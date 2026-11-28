@@ -1,0 +1,265 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+namespace Driving
+{
+    public sealed partial class DeformableSnow
+    {
+        // 480 samples across a 5 m tile. Only samples inside a sole are stored.
+        const float BootStep=TileSize/480;
+        const int BootBlocks=48; // Smaller marking cells keep fine triangles closer to the actual trail.
+        const float GrooveStep=TileSize/160;
+        internal int GrooveDetail { get; private set; }=0;
+        readonly HashSet<Tile> pendingDetail=new();
+        internal void SetGrooveDetail(int level)
+        {
+            level=Mathf.Clamp(level,0,2);
+            if(level==GrooveDetail) return;
+            GrooveDetail=level;
+            pendingDetail.UnionWith(bootTiles);
+        }
+        // Scratch buffers are shared by successive tile rebuilds.
+        readonly List<Vector3> positions=new(),shading=new(),sourceVertices=new(),sourceNormals=new();
+        readonly List<Color> tint=new(),sourceColors=new();
+        readonly List<int> indices=new(),sourceIndices=new();
+        readonly Dictionary<Vector3,int> vertexCache=new();
+        readonly Dictionary<Vector2Int,float> walkingGrooves=new();
+        readonly Dictionary<Vector2Int,float> soles=new();
+        readonly HashSet<Tile> dirtyBoots=new();
+        readonly HashSet<Tile> bootTiles=new();
+
+        // Half-widths along the heel, waist, ball and toe, measured on the hero's boot.
+        static readonly float[] widths={.025f,.042f,.046f,.041f,.036f,.048f,.055f,.054f,.047f,.033f,.009f};
+        public void StampFootprint(Vector3 point,Vector3 forward)=>StampBoot(point,forward,true);
+        public void StampBoot(Vector3 point,Vector3 forward,bool left)
+        {
+            if(!Covers(point)) return;
+            Initialize();
+            forward.y=0;forward=forward.sqrMagnitude>.001f?forward.normalized:Vector3.forward;
+            var side=new Vector3(forward.z,0,-forward.x);
+            const float reach=.17f;
+            bool changed=false;
+            for(int z=Mathf.CeilToInt((point.z-reach)/BootStep);z<=Mathf.FloorToInt((point.z+reach)/BootStep);z++)
+            for(int x=Mathf.CeilToInt((point.x-reach)/BootStep);x<=Mathf.FloorToInt((point.x+reach)/BootStep);x++)
+            {
+                var delta=new Vector3(x*BootStep-point.x,0,z*BootStep-point.z);
+                float t=Vector3.Dot(delta,forward)/.278f+.5f;
+                if(t<=0 || t>=1) continue;
+                float u=t*(widths.Length-1);int k=(int)u;
+                float w=Mathf.Lerp(widths[k],widths[k+1],u-k);
+                float lateral=Vector3.Dot(delta,side)*(left?-1f:1f);
+                float edge=w-Mathf.Abs(lateral-.009f*Mathf.Sin(t*Mathf.PI*2f));
+                edge=Mathf.Min(edge,.278f*Mathf.Min(t,1-t));
+                if(edge<=0) continue;
+                float arch=Mathf.Clamp01(1-Mathf.Abs(t-.34f)/.13f);
+                float tread=Mathf.Min(Mathf.Abs(t-.66f),Mathf.Abs(t-.81f));
+                float d=.02f*Mathf.SmoothStep(0,1,Mathf.Clamp01(edge/.017f))*(1-.75f*arch)
+                    *(1-.24f*Mathf.Clamp01(1-tread/.035f));
+                var key=new Vector2Int(x,z);
+                if(soles.TryGetValue(key,out float prior) && prior>=d) continue;
+                soles[key]=d;
+                changed=true;
+            }
+            if(changed)
+            {
+                float halfX=.14f*Mathf.Abs(forward.x)+.065f*Mathf.Abs(side.x)+3*BootStep;
+                float halfZ=.14f*Mathf.Abs(forward.z)+.065f*Mathf.Abs(side.z)+3*BootStep;
+                MarkBootArea(point.x-halfX,point.z-halfZ,point.x+halfX,point.z+halfZ,true);
+            }
+        }
+        void MarkBootArea(float left,float bottom,float right,float top,bool planted=false)
+        {
+            float size=TileSize/BootBlocks;
+            for(int j=Mathf.FloorToInt(bottom/size);j<=Mathf.FloorToInt(top/size);j++)
+            for(int i=Mathf.FloorToInt(left/size);i<=Mathf.FloorToInt(right/size);i++)
+            {
+                int tx=Mathf.FloorToInt(i/(float)BootBlocks),tz=Mathf.FloorToInt(j/(float)BootBlocks);
+                if(!tiles.TryGetValue(new Vector2Int(tx,tz),out var tile)) continue;
+                tile.bootBlocks??=new byte[BootBlocks,BootBlocks];
+                int bx=i-tx*BootBlocks,bz=j-tz*BootBlocks;
+                if(planted) tile.bootBlocks[bx,bz]=2;
+                else if(tile.bootBlocks[bx,bz]==0) tile.bootBlocks[bx,bz]=1;
+                bootTiles.Add(tile);dirtyBoots.Add(tile);
+            }
+        }
+        internal void PressPlantedBoot(Vector3 contact,Vector3 forward,float waist)
+        {
+            forward.y=0;
+            forward=forward.sqrMagnitude>.0001f ? forward.normalized : Vector3.forward;
+            // Sweep the measured heel-to-toe profile, leaving packed snow for the tread below it.
+            Vector3 heel=contact-forward*.139f;
+            for(int i=1;i<widths.Length;i++)
+            {
+                float spacing=.278f/(widths.Length-1);
+                PressLegPath(heel+forward*((i-1)*spacing),heel+forward*(i*spacing),waist,
+                    .5f*(widths[i-1]+widths[i]));
+            }
+        }
+        internal float PressLegPath(Vector3 from,Vector3 to,float waist,float radius=.06f)
+        {
+            var a=new Vector2(from.x,from.z);var b=new Vector2(to.x,to.z);var delta=b-a;
+            float length2=delta.sqrMagnitude;
+            float edge=radius+.022f;
+            // The signed field stores the channel below zero elevation and its shoulders above it.
+            const float bankWidth=.074f;
+            float reach=edge+bankWidth;
+            var lo=Vector2.Min(a,b)-Vector2.one*reach;var hi=Vector2.Max(a,b)+Vector2.one*reach;
+            float displacedVolume=0f;
+            int cellX=int.MinValue,cellZ=int.MinValue;
+            Vector4 corners=default;
+            bool changed=false;
+            for(int z=Mathf.CeilToInt(lo.y/GrooveStep);z<=Mathf.FloorToInt(hi.y/GrooveStep);z++)
+            for(int x=Mathf.CeilToInt(lo.x/GrooveStep);x<=Mathf.FloorToInt(hi.x/GrooveStep);x++)
+            {
+                var point=new Vector2(x*GrooveStep,z*GrooveStep);
+                float t=length2>.000001f?Mathf.Clamp01(Vector2.Dot(point-a,delta)/length2):1f;
+                float distance=Vector2.Distance(point,a+t*delta);
+                if(distance>=reach || !WithinMap(point.x,point.y)) continue;
+                // Several fine samples share the same four terrain heights.
+                var grid=point/CutStep;
+                int cx=Mathf.FloorToInt(grid.x),cz=Mathf.FloorToInt(grid.y);
+                if(cx!=cellX || cz!=cellZ)
+                {
+                    corners=SurfaceCorners(cx,cz);cellX=cx;cellZ=cz;
+                }
+                float surface=InterpolateSurface(corners,grid.x-cx,grid.y-cz);
+                float ground=VisualBaseHeight(point.x,point.y);
+                float feet=Mathf.Lerp(from.y,to.y,t);
+                if(surface-ground<.05f || surface>ground+waist) continue;
+                float floor=Mathf.Max(ground+.027f,feet+.025f);
+                if(surface<=floor) continue;
+                var key=new Vector2Int(x,z);
+                walkingGrooves.TryGetValue(key,out float old);
+                if(distance>=edge)
+                {
+                    // A compacted channel takes precedence over material pushed in from a later step.
+                    if(old>0) continue;
+                    float u=(distance-edge)/bankWidth;
+                    float profile=4f*u*(1f-u);
+                    float bank=Mathf.Min(.055f,(surface-floor)*.22f)*profile*profile;
+                    if(bank<=-old+.0001f) continue;
+                    walkingGrooves[key]=-bank;changed=true;
+                    continue;
+                }
+                float depth=(surface-floor)*(1-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(radius*.42f,edge,distance)));
+                if(depth<=old+.0001f) continue;
+                displacedVolume+=(depth-Mathf.Max(0,old))*GrooveStep*GrooveStep;
+                walkingGrooves[key]=depth;changed=true;
+            }
+            if(changed) MarkBootArea(lo.x-GrooveStep,lo.y-GrooveStep,hi.x+GrooveStep,hi.y+GrooveStep);
+            return displacedVolume;
+        }
+        float GrooveSink(float surface,float x,float z)
+        {
+            if(walkingGrooves.Count==0) return 0;
+            float u=x/GrooveStep,v=z/GrooveStep;int i=Mathf.FloorToInt(u),j=Mathf.FloorToInt(v);
+            walkingGrooves.TryGetValue(new Vector2Int(i,j),out float a);walkingGrooves.TryGetValue(new Vector2Int(i+1,j),out float b);
+            walkingGrooves.TryGetValue(new Vector2Int(i,j+1),out float c);walkingGrooves.TryGetValue(new Vector2Int(i+1,j+1),out float d);
+            float depression=Mathf.Lerp(Mathf.Lerp(a,b,u-i),Mathf.Lerp(c,d,u-i),v-j);
+            return Mathf.Min(depression,Mathf.Max(0,surface-VisualBaseHeight(x,z)-Residual));
+        }
+        float BootDepth(float x,float z)
+        {
+            float u=x/BootStep,v=z/BootStep;
+            int i=Mathf.FloorToInt(u),j=Mathf.FloorToInt(v);
+            soles.TryGetValue(new Vector2Int(i,j),out float a);soles.TryGetValue(new Vector2Int(i+1,j),out float b);
+            soles.TryGetValue(new Vector2Int(i,j+1),out float c);soles.TryGetValue(new Vector2Int(i+1,j+1),out float d);
+            return Mathf.Lerp(Mathf.Lerp(a,b,u-i),Mathf.Lerp(c,d,u-i),v-j)*Mathf.Min(DepthScale,1f);
+        }
+        struct BootVertex
+        {
+            public Vector3 p,n;
+            public Color color;
+            public static BootVertex Mid(BootVertex a,BootVertex b)=>new BootVertex{p=(a.p+b.p)*.5f,n=(a.n+b.n)*.5f,color=(a.color+b.color)*.5f};
+        }
+        void FlushBootMeshes()
+        {
+            // Spread older trail rebuilds over successive updates while fresh steps stay immediate.
+            foreach(var tile in pendingDetail) { dirtyBoots.Add(tile);break; }
+            foreach(var tile in dirtyBoots)
+            {
+                BuildBootMesh(tile);
+                pendingDetail.Remove(tile);
+            }
+            dirtyBoots.Clear();
+        }
+        void BuildBootMesh(Tile tile)
+        {
+            Mesh source=cutMeshes.TryGetValue(tile,out var cut)?cut:(tile.mesh?tile.mesh:flat);
+            source.GetVertices(sourceVertices);source.GetNormals(sourceNormals);
+            source.GetColors(sourceColors);source.GetTriangles(sourceIndices,0);
+            positions.Clear();shading.Clear();tint.Clear();indices.Clear();vertexCache.Clear();
+            float ox=tile.x*TileSize,oz=tile.z*TileSize;
+            int Block(float coord)=>Mathf.Clamp(Mathf.FloorToInt(coord*BootBlocks/TileSize),0,BootBlocks-1);
+            int Emit(BootVertex v)
+            {
+                if(vertexCache.TryGetValue(v.p,out int index)) return index;
+                index=positions.Count;vertexCache.Add(v.p,index);
+                float x=v.p.x+ox,z=v.p.z+oz;
+                float d=BootDepth(x,z);
+                float ground=VisualBaseHeight(x,z);
+                float top=tile.baseY+snowHeight+v.p.y;
+                float groove=GrooveSink(top,x,z);
+                if(groove!=0)
+                {
+                    v.p.y-=groove;
+                    var slope=new Vector3(GrooveSink(top,x+GrooveStep,z)-GrooveSink(top,x-GrooveStep,z),0,
+                        GrooveSink(top,x,z+GrooveStep)-GrooveSink(top,x,z-GrooveStep))/(2*GrooveStep);
+                    v.n+=Vector3.ClampMagnitude(slope,1.6f);
+                    top-=groove;
+                }
+                if(network!=null && top-ground<.025f)
+                {
+                    // Loose powder feathers outward about two centimetres beyond the pressure contour.
+                    const float radius=2f*BootStep;
+                    float blurred=.36f*d+.16f*(BootDepth(x-radius,z)+BootDepth(x+radius,z)
+                        +BootDepth(x,z-radius)+BootDepth(x,z+radius));
+                    float dust=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(Residual,.025f,top-ground));
+                    v.color.b=dust*Mathf.Clamp01(blurred/(.02f*Mathf.Min(DepthScale,1f)));
+                }
+                if(d>0)
+                {
+                    float soleFloor=ground+UndisturbedDepthAt(x,z)-groove-d;
+                    float sink=Mathf.Min(Mathf.Clamp(top-soleFloor,0,d),Mathf.Max(0,top-ground-Residual));
+                    v.p.y-=sink;
+                    if(sink>.00001f)
+                    {
+                        v.n+=new Vector3(BootDepth(x+BootStep,z)-BootDepth(x-BootStep,z),0,BootDepth(x,z+BootStep)-BootDepth(x,z-BootStep))/(2*BootStep);
+                        v.color.r=Mathf.Max(v.color.r,d/MaximumDepth);
+                    }
+                }
+                positions.Add(v.p);shading.Add(v.n.normalized);tint.Add(v.color);
+                return index;
+            }
+            float trailMeshStep=GrooveDetail==0 ? .09f : GrooveDetail==2 ? .032f : .052f;
+            float soleMeshStep=trailMeshStep*.5f;
+            void Triangle(BootVertex a,BootVertex b,BootVertex c)
+            {
+                var lo=Vector3.Min(a.p,Vector3.Min(b.p,c.p));var hi=Vector3.Max(a.p,Vector3.Max(b.p,c.p));
+                bool split=false;
+                float span=Mathf.Max(hi.x-lo.x,hi.z-lo.z);
+                if(span>soleMeshStep)
+                {
+                    for(int j=Block(lo.z);j<=Block(hi.z)&&!split;j++)
+                    for(int i=Block(lo.x);i<=Block(hi.x);i++)
+                        if(tile.bootBlocks[i,j]==2 || (tile.bootBlocks[i,j]==1 && span>trailMeshStep)) { split=true;break; }
+                }
+                if(split)
+                {
+                    // Bisect the longest edge. The interpolated base stays on the original road triangle.
+                    float ab=(b.p-a.p).sqrMagnitude,bc=(c.p-b.p).sqrMagnitude,ca=(a.p-c.p).sqrMagnitude;
+                    if(bc>ab && bc>=ca) { var t=a;a=b;b=c;c=t; }
+                    else if(ca>ab && ca>bc) { var t=c;c=b;b=a;a=t; }
+                    var m=BootVertex.Mid(a,b);Triangle(a,m,c);Triangle(m,b,c);return;
+                }
+                indices.Add(Emit(a));indices.Add(Emit(b));indices.Add(Emit(c));
+            }
+            BootVertex Read(int i)=>new BootVertex{p=sourceVertices[i],n=sourceNormals[i],color=sourceColors.Count>i?sourceColors[i]:Color.black};
+            for(int i=0;i<sourceIndices.Count;i+=3) Triangle(Read(sourceIndices[i]),Read(sourceIndices[i+1]),Read(sourceIndices[i+2]));
+            if(!tile.bootMesh) {tile.bootMesh=new Mesh{name="Snow with boot impressions"};tile.bootMesh.MarkDynamic();}
+            var mesh=tile.bootMesh;mesh.Clear();mesh.indexFormat=positions.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16;
+            mesh.SetVertices(positions);mesh.SetNormals(shading);mesh.SetColors(tint);mesh.SetTriangles(indices,0);
+            tile.filter.sharedMesh=mesh;
+        }
+    }
+}

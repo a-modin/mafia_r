@@ -1,0 +1,1218 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
+
+namespace Driving
+{
+    internal sealed class KhrushchevkaWorkshopModel
+    {
+        internal const string BalconyPanelsGroup = "Сплошная обшивка балконов";
+        const int Floors = 5;
+        int Bays => settings.Sections * 4;
+        float Length => settings.HouseLength;
+        float endOffset;
+        const float BayWidth = 3.5f;
+        const float FloorHeight = 2.75f;
+        const float Depth = 11f;
+        const float LampDepth = 6.03f;
+        const float Base = .91f;
+        const float Eaves = Base + Floors * FloorHeight;
+
+        readonly Dictionary<(string group, Material material), Geometry> parts = new();
+        readonly System.Random details, interiors;
+        readonly ApartmentLights lighting;
+        string roomGroup;
+        readonly WorkshopMaterials materials;
+        readonly KhrushchevkaWorkshop settings;
+
+        internal KhrushchevkaWorkshopModel(KhrushchevkaWorkshop settings, WorkshopMaterials materials, ApartmentLights lighting = null)
+        {
+            this.lighting = lighting;
+            this.settings = settings;
+            this.materials = materials;
+            var weather = new System.Random(settings.seed ^ 0x4AB12);
+            var offset = new Vector4((float)weather.NextDouble() * 256f, (float)weather.NextDouble() * 256f, 0, 0);
+            materials.roof.SetFloat("_RoofLength", Length);
+            materials.roofPatch.SetFloat("_RoofLength", Length);
+            materials.downpipe.SetFloat("_RoofLength", Length);
+            materials.downpipe.SetVector("_WeatherOffset", offset);
+            materials.roof.SetVector("_WeatherOffset", offset);
+            materials.roofPatch.SetVector("_WeatherOffset", offset);
+            materials.brick.SetVector("_WeatherOffset", offset);
+            materials.snow.SetVector("_WeatherOffset", offset);
+            interiors = new System.Random(settings.seed ^ 0x4C8AB);
+            details = new System.Random(settings.seed ^ 0x2C593A1);
+        }
+
+        internal static bool[] Pick(int count, float fraction, int seed)
+        {
+            var order = new int[count];
+            var picked = new bool[count];
+            for (int i = 0; i < count; i++) order[i] = i;
+            var random = new System.Random(seed);
+            int quantity = Mathf.RoundToInt(Mathf.Clamp01(fraction) * count);
+            for (int i = 0; i < quantity; i++)
+            {
+                int j = random.Next(i, count);
+                (order[i], order[j]) = (order[j], order[i]);
+                picked[order[i]] = true;
+            }
+            return picked;
+        }
+
+        internal GameObject Build()
+        {
+            var glazed = Pick(settings.BalconyCount, settings.glazing, settings.seed ^ 0x4517);
+            var barred = Pick(settings.EligibleWindowCount, settings.grilles, settings.seed ^ 0x21933);
+            var litWindows = Pick(settings.ApartmentWindowCount, settings.litWindows, settings.seed ^ 0x52A1);
+            var openLandings = Pick(settings.Sections * (Floors - 1), .1f, settings.seed ^ 0x132CA);
+            int balconyIndex = 0, grilleIndex = 0, windowIndex = 0;
+            PlinthLayer(materials.plinthFoot, .065f, .13f, 11.27f, .25f);
+            PlinthLayer(materials.plinth, .47f, .76f, 11.32f, .32f);
+            PlinthLayer(materials.plinthCap, .827f, .105f, 11.46f, .46f);
+            PlinthLayer(materials.plinthCap, .891f, .045f, 11.37f, .38f);
+            Box(materials.recess, 0, (Eaves + Base) / 2, 0, Length - .7f, Eaves - Base, 10.2f);
+
+            foreach (int side in new[] { -1, 1 })
+            {
+                for (int floor = 0; floor < Floors; floor++)
+                for (int bay = 0; bay < Bays; bay++)
+                {
+                    float x = BayX(bay);
+                    bool stair = bay % 4 == 1;
+                    bool entrance = side == -1 && floor == 0 && stair;
+                    bool balcony = floor > 0 && bay % 4 == 2;
+                    bool grille = floor == 0 && !stair && barred[grilleIndex++];
+                    bool lit = !stair && litWindows[windowIndex++];
+                    FacadeBay(x, side, floor, stair, entrance, balcony, grille, lit,
+                        openLanding: side < 0 && stair && floor > 0 && openLandings[(floor - 1) * settings.Sections + bay / 4]);
+                    if (balcony)
+                    {
+                        Balcony(x, Base + floor * FloorHeight, glazed[balconyIndex], balconyIndex, side, exposed: floor == Floors - 1);
+                        balconyIndex++;
+                    }
+                }
+                for (int i = 0; i <= settings.Sections; i++)
+                {
+                    float x = Mathf.Lerp(-Length / 2 + .3f, Length / 2 - .3f, (float)i / settings.Sections);
+                    Downpipe(x, side);
+                }
+                Box(materials.zinc, 0, Eaves + .04f, side * (RoofHalfDepth - .06f), Length + .65f, .11f, .14f);
+                for (int bay = 0; bay < Bays; bay += 2)
+                {
+                    float x = BayX(bay);
+                    Box(materials.plinthCap, x, .49f, side * 5.67f, .36f, .28f, .035f);
+                    Box(materials.recess, x, .49f, side * 5.692f, .29f, .21f, .013f);
+                    for (int k = -1; k <= 1; k++)
+                        Box(materials.iron, x + k * .077f, .49f, side * 5.708f, .018f, .20f, .018f);
+                    Box(materials.iron, x, .49f, side * 5.708f, .29f, .018f, .020f);
+                }
+            }
+
+            foreach (int side in new[] { -1, 1 })
+            {
+                endOffset = side * (Length - Depth) / 2f;
+                const float endBayWidth = (Depth - .72f) / 2f;
+                for (int floor = 0; floor < Floors; floor++)
+                for (int column = 0; column < 2; column++)
+                {
+                    bool grille = floor == 0 && barred[grilleIndex++];
+                    FacadeBay((column - .5f) * endBayWidth, side, floor, false, false, false,
+                        grille, litWindows[windowIndex++], endBayWidth);
+                }
+            }
+            endOffset = 0;
+            FireLadder();
+            AddressSign();
+            Roof();
+            Icicles();
+
+            var root = new GameObject("Кирпичная хрущёвка");
+            foreach (var pair in parts)
+            {
+                var child = new GameObject(pair.Key.group ?? pair.Key.material.name);
+                child.transform.SetParent(root.transform, false);
+                var mesh = pair.Value.ToMesh(child.name, out var center);
+                child.transform.localPosition = center;
+                child.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = child.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = pair.Key.material;
+                lighting?.Bind(pair.Key.group, renderer);
+                if (pair.Key.material == materials.windowGlass || pair.Key.material == materials.balconyGlass ||
+                    pair.Key.material == materials.brickPatina)
+                {
+                    renderer.shadowCastingMode = ShadowCastingMode.Off;
+                    renderer.receiveShadows = false;
+                }
+            }
+            var ajar = Pick(settings.Sections, .2f, settings.seed ^ 0x613AB);
+            int benchSeed = settings.seed ^ (settings.houseNumber * 0x4C8AB);
+            bool placeBenches = settings.placedInWorld && settings.courtyardBenchPrefab;
+            var skippedBenches = placeBenches ? Pick(settings.Sections, .25f, benchSeed ^ 0x7F32A) : null;
+            var damageOrder = placeBenches ? BenchDamageOrder(benchSeed) : null;
+            int placedBenchIndex = 0;
+            var lampRandom = new System.Random(settings.seed ^ 0x5D91AD);
+            for (int bay = 1; bay < Bays; bay += 4)
+            {
+                int index = bay / 4;
+                var hinge = new GameObject($"Петли подъезда {index + 1}").transform;
+                hinge.SetParent(root.transform, false);
+                hinge.localPosition = new Vector3(BayX(bay) + .696f, 0, -5.368f);
+                var leaf = root.transform.Find($"Дверь подъезда {index + 1}");
+                var handle = root.transform.Find($"Ручка подъезда {index + 1}");
+                leaf.SetParent(hinge, true);
+                handle.SetParent(hinge, true);
+                var hit = hinge.gameObject.AddComponent<BoxCollider>();
+                hit.center = hinge.InverseTransformPoint(leaf.position);
+                hit.size = leaf.GetComponent<MeshFilter>().sharedMesh.bounds.size;
+                hinge.gameObject.AddComponent<EntranceDoor>().SetInitialAngle(ajar[index] ? 9f : 0f);
+                var fixture = new GameObject("Свет у подъезда");
+                fixture.transform.SetParent(root.transform, false);
+                fixture.transform.localPosition = new Vector3(BayX(bay), 2.944f, -LampDepth);
+                var light = fixture.AddComponent<Light>();
+                fixture.transform.localRotation = Quaternion.Euler(70f, 0f, 0f);
+                light.type = LightType.Spot;
+                light.spotAngle = 110f;
+                light.innerSpotAngle = 62f;
+                light.color = new Color(1f, .71f, .43f);
+                light.range = 4.8f;
+                light.shadows = settings.placedInWorld ? LightShadows.None : LightShadows.Soft;
+                light.shadowNearPlane = .06f;
+                light.renderMode = LightRenderMode.ForcePixel;
+                var bulb = root.transform.Find(BulbName(BayX(bay))).GetComponent<MeshRenderer>();
+                fixture.AddComponent<EntranceLamp>().Configure(light, bulb, lampRandom, settings.night);
+                if (placeBenches && !skippedBenches[index])
+                {
+                    var bench = Object.Instantiate(settings.courtyardBenchPrefab, root.transform);
+                    bench.name = $"Скамейка у подъезда {index + 1}";
+                    var placement = new System.Random(benchSeed ^ (index * 0x72E5 + 0x5A93));
+                    float angle = (float)placement.NextDouble() * 2f * Mathf.PI;
+                    float radius = .5f * Mathf.Sqrt((float)placement.NextDouble());
+                    var offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
+                    float yaw = Mathf.Lerp(-100f, -80f, (float)placement.NextDouble());
+                    bench.transform.SetLocalPositionAndRotation(CourtyardHouseLayout.BenchPosition(BayX(bay)) + offset,
+                        Quaternion.Euler(0, yaw, 0));
+                    BenchDetail.SetMinimum(bench);
+                    int damage = damageOrder[placedBenchIndex++];
+                    if (bench.TryGetComponent<BenchMetalWear>(out var finish))
+                    {
+                        var random = new System.Random(benchSeed ^ (index * 0x53A9 + 0x371B));
+                        finish.variantSeed = random.Next(100000);
+                        finish.rust = Mathf.Clamp01(finish.rust + Mathf.Lerp(-.07f, .07f, (float)random.NextDouble()));
+                        finish.Apply();
+                        finish.SetMissingBoards(damage / 4);
+                        if (Application.isPlaying) finish.SetBrokenBoards(damage % 4);
+                    }
+                }
+            }
+
+            var collider = root.AddComponent<BoxCollider>();
+            // Leave the recessed doors in front of the solid house collider for picking.
+            const float recessDepth = .4f;
+            collider.center = new Vector3(0, Eaves / 2, recessDepth / 2);
+            collider.size = new Vector3(Length, Eaves, Depth - recessDepth);
+            float start = -Length / 2;
+            void FrontCollider(float left, float right, float bottom)
+            {
+                var front = root.AddComponent<BoxCollider>();
+                front.center = new Vector3((left + right) / 2, (bottom + Eaves) / 2, (-Depth + recessDepth) / 2);
+                front.size = new Vector3(right - left, Eaves - bottom, recessDepth);
+            }
+            for (int bay = 1; bay < Bays; bay += 4)
+            {
+                float left = BayX(bay) - .364f, right = BayX(bay) + .696f;
+                FrontCollider(start, left, 0);
+                FrontCollider(left, right, 2.16f);
+                start = right;
+            }
+            FrontCollider(start, Length / 2, 0);
+            return root;
+        }
+
+        // Each of the sixteen (missing, broken) pairs is available once per house.
+        static int[] BenchDamageOrder(int seed)
+        {
+            var order = new int[16];
+            for (int i = 0; i < order.Length; i++) order[i] = i;
+            var random = new System.Random(seed ^ 0x5A217);
+            for (int i = order.Length - 1; i > 0; i--)
+            {
+                int j = random.Next(i + 1);
+                (order[i], order[j]) = (order[j], order[i]);
+            }
+            return order;
+        }
+
+        float BayX(int bay) => (bay - (Bays - 1) * .5f) * BayWidth;
+
+        internal static void UpdateEntranceLights(GameObject house, float night)
+        {
+            if (!house) return;
+            foreach (var lamp in house.GetComponentsInChildren<EntranceLamp>(true)) lamp.SetNight(night);
+        }
+
+        void FacadeBay(float x, int side, int floor, bool stair, bool entrance, bool balcony, bool grille, bool occupied, float bayWidth = BayWidth, bool openLanding = false)
+        {
+            float bottom = Base + floor * FloorHeight, z = side * 5.32f;
+            bool landing = stair && side < 0 && !entrance;
+            const float boundaryShift = .4f;
+            if (landing) bottom -= boundaryShift;
+            float wallHeight = entrance ? FloorHeight - boundaryShift :
+                landing && floor == Floors - 1 ? FloorHeight + boundaryShift : FloorHeight;
+            float width = entrance ? DoorOpening : landing ? 1.26f : stair ? .94f : balcony ? 1.92f : 1.62f;
+            float low = entrance || balcony ? .025f : landing ? .10f : stair ? .91f : .63f;
+            float high = entrance ? 2.31f : landing ? 1.46f : stair ? 2.27f : 2.19f;
+            float height = high - low, y = bottom + (low + high) / 2;
+            float pier = (bayWidth - width) / 2;
+            if (!entrance) Box(materials.brick, x, bottom + low / 2, z, bayWidth, low, .36f);
+            Box(materials.brick, x, bottom + (high + wallHeight) / 2, z, bayWidth, wallHeight - high, .36f);
+            for (int s = -1; s <= 1; s += 2)
+                Box(materials.brick, x + s * (width + pier) / 2, y, z, pier, height, .36f);
+            if (entrance)
+                Box(materials.concrete, x, bottom + high + .056f, side * 5.477f, width + .20f, .112f, .14f);
+            else
+                Box(materials.lintel, x, bottom + high + .048f, side * 5.46f, width + .18f, .096f, .09f);
+
+            if (entrance)
+            {
+                Entrance(x, side);
+                return;
+            }
+            if (landing)
+            {
+                LandingWindow(x, y, width, height, openLanding);
+                return;
+            }
+            Material frame = materials.WhiteFrame(details.Next(5));
+            int apartment = details.Next(100);
+            bool dim = interiors.Next(3) == 0;
+            int tone = interiors.Next(WorkshopMaterials.ToneCount) + (dim ? WorkshopMaterials.ToneCount : 0);
+            Material pane = occupied ? materials.roomLights[tone] : materials.window;
+            roomGroup = null;
+            var room = stair ? null : lighting?.Add(materials.roomLights[tone], materials.window, out roomGroup);
+            Curtains(x, y, width, height, side, occupied, dim, room);
+            if (balcony)
+            {
+                Frame(x - .31f, y + .29f, side * 5.22f, 1.29f, height - .58f, frame, pane, side, 2);
+                Box(frame, x - .31f, y - height / 2 + .29f, side * 5.25f, 1.29f, .58f, .125f);
+                Frame(x + .645f, y, side * 5.22f, .61f, height, frame, pane, side, 1, solidLowerPanel: true);
+            }
+            else
+            {
+                int sashes = !stair && (apartment % 4 == 0 || grille && apartment % 3 == 0) ? 3 : 2;
+                Frame(x, y, side * 5.22f, width, height, frame, pane, side, sashes);
+                WindowSill(x, bottom + low, width, side);
+                if (apartment % 3 == 0)
+                {
+                    float yTop = bottom + low - .04f;
+                    float yBottom = Mathf.Max(Base + .006f, yTop - .66f);
+                    float halfWidth = width * .52f;
+                    float wall = side * 5.503f;
+                    var a = new Vector3(x - halfWidth, yBottom, wall);
+                    var b = new Vector3(x + halfWidth, yBottom, wall);
+                    var c = new Vector3(x + halfWidth, yTop, wall);
+                    var d = new Vector3(x - halfWidth, yTop, wall);
+                    Part(materials.brickPatina, null).Decal(a, b, c, d, side);
+                }
+            }
+
+            if (grille)
+                Grille(x, y, side * 5.545f, width, height, apartment % 2 == 0);
+        }
+
+        void WindowSill(float x, float y, float width, int side)
+        {
+            // Folded zinc sheet falls away from the frame and ends in a drip edge.
+            const float depth = .35f, angle = 6f, center = 5.475f;
+            float w = width + .08f, slope = -side * Mathf.Tan(angle * Mathf.Deg2Rad);
+            Box(materials.sill, x, y - .012f, side * center, w, .009f, depth, angle: side * angle);
+            Box(materials.sill, x, y - .043f, side * 5.648f, w, .030f, .010f);
+            const float snowCenter = 5.527f;
+            SnowCap(x, y - .007f + slope * side * (snowCenter - center), side * snowCenter,
+                w - .014f, .232f, .073f, canopy: true, slope: slope);
+        }
+
+        void LandingWindow(float x, float y, float width, float height, bool open)
+        {
+            var paint = materials.WhiteFrame(1);
+            const float edge = .058f, front = -5.45f;
+            Box(materials.window, x, y, -5.12f, width, height, .025f);
+            WindowSill(x, y - height / 2, width, -1);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Box(paint, x + side * (width - edge) / 2, y, front, edge, height, .09f);
+                Box(paint, x, y + side * (height - edge) / 2, front, width, edge, .09f);
+            }
+            Box(paint, x, y, front, edge, height - 2 * edge, .09f);
+            for (int sash = 0; sash < 2; sash++)
+            {
+                float w = (width - 3 * edge) / 2, h = height - 2 * edge;
+                var hinge = new Vector3(x + (sash == 0 ? -width / 2 + edge : edge / 2), y, front);
+                var rotation = Quaternion.Euler(0, open && sash == 1 ? -28f : 0f, 0);
+                Vector3 At(float u, float v) => hinge + rotation * new Vector3(u, v, 0);
+                const float rail = .036f;
+                var wood = Part(paint, null);
+                foreach (int hand in new[] { -1, 1 })
+                {
+                    wood.Box(At(w / 2 + hand * (w - rail) / 2, 0), new Vector3(rail, h, .05f), rotation);
+                    wood.Box(At(w / 2, hand * (h - rail) / 2), new Vector3(w - 2 * rail, rail, .05f), rotation);
+                }
+                Part(materials.windowGlass, null).Face(At(rail, -h / 2 + rail), At(rail, h / 2 - rail),
+                    At(w - rail, h / 2 - rail), At(w - rail, -h / 2 + rail));
+            }
+        }
+
+        void AddressSign()
+        {
+            float x = BayX(1) - 2.31f;
+            const float y = 3.56f, w = 1.22f, h = .305f, z = -5.603f;
+            Box(materials.zinc, x, y, -5.547f, w + .022f, h + .022f, .11f);
+            Part(materials.address, null).Decal(new Vector3(x - w / 2, y - h / 2, z),
+                new Vector3(x + w / 2, y - h / 2, z), new Vector3(x + w / 2, y + h / 2, z),
+                new Vector3(x - w / 2, y + h / 2, z), -1);
+        }
+
+        void Curtains(float x, float y, float width, float height, int side, bool occupied, bool dim, ApartmentLights.Room room)
+        {
+            int arrangement = interiors.Next(7);
+            int fabric = interiors.Next(materials.unlitFabric.Length);
+            var dark = materials.unlitFabric[fabric];
+            var lit = materials.backlitFabric[fabric + (dim ? materials.unlitFabric.Length : 0)];
+            if (room != null)
+            {
+                room.litCloth = lit;
+                room.darkCloth = dark;
+            }
+            var cloth = Part(occupied ? lit : dark, room == null ? null : roomGroup + " · шторы");
+            float left = .10f + .33f * (float)interiors.NextDouble();
+            float right = .10f + .33f * (float)interiors.NextDouble();
+            bool closed = arrangement <= 1;
+            if (closed) { left = arrangement == 0 ? .48f : .54f; right = 1f - left; }
+            if (arrangement == 2) { left += .22f; right = 0; }
+            if (arrangement == 3) { right += .22f; left = 0; }
+            float top = y + height * .5f - .04f;
+            float hem = y - height * .5f + .025f;
+            float gatheredWidth = .72f + .10f * (float)interiors.NextDouble();
+            for (int hand = -1; hand <= 1; hand += 2)
+            {
+                float span = (width - .07f) * (hand < 0 ? left : right);
+                if (span <= 0) continue;
+                float outer = x + hand * (width * .5f - .035f);
+                Vector3 Point(int pleat, bool upper)
+                {
+                    float t = pleat / 12f;
+                    float gather = arrangement >= 4 && !upper ? gatheredWidth : 1f;
+                    return new Vector3(outer - hand * span * t * gather,
+                        upper ? top : hem,
+                        side * (5.264f + .013f * Mathf.Cos(pleat * Mathf.PI)));
+                }
+                for (int i = 0; i < 12; i++)
+                {
+                    var a = Point(i, false); var b = Point(i + 1, false);
+                    var c = Point(i + 1, true); var d = Point(i, true);
+                    if (side * hand < 0) cloth.Face(a, b, c, d);
+                    else cloth.Face(d, c, b, a);
+                }
+            }
+        }
+
+        void Frame(float x, float y, float z, float width, float height, Material frame, Material backing, int side, int sashes, bool solidLowerPanel = false)
+        {
+            const float outer = .084f, divider = .073f;
+            float front = z + side * .116f;
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(frame, x + s * (width - outer) / 2, y, front, outer, height, .126f);
+                Box(frame, x, y + s * (height - outer) / 2, front, width, outer, .126f);
+            }
+            float left = x - width / 2 + outer, right = x + width / 2 - outer;
+            float bottom = y - height / 2 + outer, top = y + height / 2 - outer;
+            float span = width - 2 * outer;
+            for (int sash = 0; sash < sashes; sash++)
+            {
+                float edge = sash == sashes - 1 ? right :
+                    x - width / 2 + outer + span * (sashes == 2 ? .44f : (sash + 1f) / sashes);
+                float paneRight = edge - (sash == sashes - 1 ? 0 : divider / 2);
+                if (sash == 0)
+                {
+                    float transom = Mathf.Lerp(bottom, top, sashes == 1 ? .40f : .66f);
+                    Box(frame, (left + paneRight) / 2, transom, front, paneRight - left, .062f, .107f);
+                    if (solidLowerPanel)
+                    {
+                        float panelTop = transom - .031f;
+                        Box(frame, (left + paneRight) * .5f, (bottom + panelTop) * .5f, front,
+                            paneRight - left, panelTop - bottom, .060f);
+                    }
+                    else Sash(left, paneRight, bottom, transom - .031f, z, side, backing);
+                    Sash(left, paneRight, transom + .031f, top, z, side, backing);
+                }
+                else Sash(left, paneRight, bottom, top, z, side, backing);
+
+                if (sash < sashes - 1)
+                    Box(frame, edge, y, front, divider, height - 2 * outer, .128f);
+                left = edge + divider / 2;
+            }
+        }
+
+        void Sash(float left, float right, float bottom, float top, float z, int side, Material backing)
+        {
+            Box(backing, (left + right) / 2, (bottom + top) / 2, z,
+                right - left, top - bottom, .025f, roomGroup);
+            GlassQuad(materials.windowGlass, null, left, right, bottom, top, z + side * .081f, side);
+        }
+
+        void GlassQuad(Material glass, string group, float left, float right, float bottom, float top, float z, int side)
+        {
+            Part(glass, group).Decal(new Vector3(left, bottom, z), new Vector3(right, bottom, z),
+                new Vector3(right, top, z), new Vector3(left, top, z), side);
+        }
+
+        void Grille(float x, float y, float z, float width, float height, bool mirror)
+        {
+            const string group = "Решётки первого этажа";
+            float half = width / 2 - .085f, bottom = y - height / 2 + .08f, top = y + height / 2 - .08f;
+            float direction = mirror ? -1f : 1f;
+            foreach (int side in new[] { -1, 1 })
+            {
+                Box(materials.iron, x + side * half, (bottom + top) / 2, z, .028f, top - bottom, .036f, group);
+                Box(materials.iron, x, side < 0 ? bottom : top, z, 2 * half, .028f, .036f, group);
+            }
+            // Rays leave the lower corner and end on the top and far edges of the frame.
+            var corner = new Vector3(x - direction * half, bottom, z);
+            for (int i = 1; i <= 6; i++)
+            {
+                float spread = i / 7f;
+                GrilleBar(corner, new Vector3(x + direction * half, Mathf.Lerp(bottom, top, spread), z), group);
+                GrilleBar(corner, new Vector3(x + direction * half * (1 - 2 * spread), top, z), group);
+            }
+        }
+
+        void GrilleBar(Vector3 from, Vector3 to, string group)
+        {
+            var direction = to - from;
+            float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
+            Part(materials.iron, group).Box((from + to) / 2,
+                new Vector3(direction.magnitude, .022f, .027f), Quaternion.Euler(0, 0, angle));
+        }
+
+        const float DoorOpening = 1.48f;
+
+        void PlinthLayer(Material material, float y, float height, float depth, float extraLength)
+        {
+            float halfLength = (Length + extraLength) * .5f;
+            float left = -halfLength;
+            for (int bay = 1; bay < Bays; bay += 4)
+            {
+                float center = BayX(bay);
+                float right = center - DoorOpening * .5f;
+                Box(material, (left + right) * .5f, y, 0, right - left, height, depth);
+                // Continue the foundation behind the threshold and along the rear facade.
+                float rear = depth * .5f;
+                const float thresholdBack = -5.18f;
+                Box(material, center, y, (rear + thresholdBack) * .5f,
+                    DoorOpening, height, rear - thresholdBack);
+                left = center + DoorOpening * .5f;
+            }
+            Box(material, (left + halfLength) * .5f, y, 0, halfLength - left, height, depth);
+        }
+
+        string BulbName(float x) => $"Плафон подъезда {Mathf.RoundToInt((x - BayX(1)) / (4 * BayWidth)) + 1}";
+
+        const float CanopyCenterY = 3.15f, CanopyThickness = .17f;
+        const float CanopyCenterDepth = 6.19f, CanopyDepth = 1.75f;
+
+        void Entrance(float x, int side)
+        {
+            const float grade = .02f, doorHeight = 2.12f, panelWidth = .32f, leafWidth = 1.06f;
+            float centerY = grade + doorHeight / 2 + .014f;
+            float doorZ = side * 5.34f;
+            // Retain the head and jambs around the opening, with a dark recess behind it.
+            Box(materials.iron, x, 2.69f, side * 5.27f, DoorOpening, 1.07f, .10f);
+            foreach (int hand in new[] { -1, 1 })
+                Box(materials.iron, x + hand * .718f, 1.08f, side * 5.27f, .044f, 2.16f, .10f);
+            Box(materials.recess, x, 1.63f, side * 5.13f, DoorOpening, 3.21f, .04f);
+            int index = Mathf.RoundToInt((x - BayX(1)) / (4 * BayWidth));
+            int pattern = (int)((uint)settings.seed % 1000) * 5 + index;
+            var enamel = materials.entranceDoor ? materials.entranceDoor : materials.iron;
+            Part(enamel, $"Дверь подъезда {index + 1}").Panel(new Vector3(x + .166f, centerY, doorZ),
+                new Vector3(leafWidth, doorHeight, .055f), pattern);
+            Part(enamel, "Панели под кодовые замки").Panel(new Vector3(x - .536f, centerY, doorZ),
+                new Vector3(panelWidth, doorHeight, .055f), pattern, 2f);
+            Box(materials.zinc, x - .26f, 1.06f, side * 5.398f, .035f, .20f, .073f, $"Ручка подъезда {index + 1}");
+            // Two fixed, dark transom panes fill the opening above the steel door.
+            foreach (int hand in new[] { -1, 1 })
+                Box(materials.window, x + hand * .34f, 2.58f, doorZ, .635f, .70f, .036f);
+
+            Box(materials.canopyConcrete ? materials.canopyConcrete : materials.concrete, x, CanopyCenterY, side * CanopyCenterDepth, 2.62f, CanopyThickness, CanopyDepth);
+            Box(materials.roof, x, 3.24f, side * 6.19f, 2.66f, .022f, 1.79f);
+            Box(materials.roof, x, 3.205f, side * 7.08f, 2.66f, .085f, .02f);
+            foreach (int hand in new[] { -1, 1 })
+                Box(materials.roof, x + hand * 1.32f, 3.205f, side * 6.19f, .02f, .085f, 1.79f);
+            for (int seam = -1; seam <= 1; seam++)
+                Box(materials.roof, x + seam * .65f, 3.257f, side * 6.19f, .024f, .026f, 1.78f);
+            SnowCap(x, 3.251f, side * 6.19f, 2.66f, 1.79f, .26f, canopy: true);
+            Box(materials.iron, x, 3.035f, side * LampDepth, .25f, .052f, .21f);
+            Box(materials.entranceLamp, x, 2.982f, side * LampDepth, .19f, .068f, .153f, BulbName(x));
+
+        }
+
+        // Exposed cantilever, measured from the brick face to the nose of the slab.
+        const float BalconyProjection = .90f;
+        const float BalconyFront = Depth / 2 + BalconyProjection;
+
+        void BalconyParapet(float x, float y, int pattern, int facadeSide)
+        {
+            const float sideDepth = BalconyProjection + .02f;
+            float face = facadeSide * BalconyFront, sideZ = facadeSide * (BalconyFront - sideDepth / 2 + .005f);
+            const float width = 2.23f, halfWidth = 1.09f;
+            var panels = Part(materials.weatheredBalconyPanels, BalconyPanelsGroup);
+            panels.Panel(new Vector3(x, y + .522f, face), new Vector3(width, 1.036f, .055f), pattern);
+            Box(materials.iron, x, y + 1.045f, face, width + .025f, .035f, .080f);
+            Box(materials.iron, x, y + .019f, face, width, .028f, .063f);
+            for (int i = -1; i <= 1; i += 2)
+                Box(materials.zinc, x + i * width / 6, y + .55f, face + facadeSide * .029f, .012f, .95f, .008f);
+
+            foreach (int side in new[] { -1, 1 })
+            {
+                float edge = x + side * halfWidth;
+                panels.Panel(new Vector3(edge, y + .522f, sideZ), new Vector3(.055f, 1.036f, sideDepth), pattern);
+                Box(materials.iron, edge, y + 1.045f, sideZ, .080f, .035f, sideDepth + .03f);
+                Box(materials.iron, edge, y + .019f, sideZ, .063f, .028f, sideDepth);
+                Box(materials.iron, edge, y + .55f, face, .064f, 1f, .061f);
+                Box(materials.zinc, edge + side * .029f, y + .55f, sideZ, .008f, .95f, .012f);
+            }
+        }
+
+        void Balcony(float x, float y, bool glazed, int index, int side, bool exposed)
+        {
+            const float slabCenter = -.075f, slabThickness = .16f, slabDepth = BalconyProjection + .05f;
+            Box(materials.concrete, x, y + slabCenter, side * (BalconyFront - slabDepth / 2), 2.24f, slabThickness, slabDepth);
+            var pattern = new System.Random(unchecked(settings.seed + index * 73856093)).Next(1024);
+            BalconyParapet(x, y, pattern, side);
+            if (!glazed)
+            {
+                SnowCap(x, y + 1.0625f, side * BalconyFront, 2.255f, .104f, .125f);
+                foreach (int hand in new[] { -1, 1 })
+                    SnowCap(x + hand * 1.09f, y + 1.0625f, side * (Depth / 2 + BalconyProjection / 2 - .035f), .104f, BalconyProjection - .01f, .125f);
+                return;
+            }
+
+            // The upper balcony slab doubles as the ceiling of the enclosure below.
+            float frameTop = exposed ? 2.18f : FloorHeight + slabCenter - slabThickness / 2 - .0325f;
+            float postHeight = frameTop - 1.03f;
+            float postCenter = y + 1.03f + postHeight / 2;
+            var glazingRandom = new System.Random(unchecked((settings.seed ^ 0x51BAC) + index * 19349663));
+            Material trim = materials.balconyFrames[glazingRandom.Next(materials.balconyFrames.Length)];
+            int panes = glazingRandom.Next(3, 6);
+            float postWidth = Mathf.Lerp(.045f, .078f, (float)glazingRandom.NextDouble());
+            float crossbar = Mathf.Lerp(1.044f, frameTop, .43f + .35f * (float)glazingRandom.NextDouble());
+            string glazingGroup = $"Наружное стекло балкона {index + 1:00}";
+            const float halfSpan = 1.094f;
+            float leftPost = x - halfSpan;
+            Box(trim, leftPost, postCenter, side * (BalconyFront + .022f), postWidth, postHeight, .083f);
+            for (int i = 1; i <= panes; i++)
+            {
+                float offset = i == panes ? 0 : ((float)glazingRandom.NextDouble() - .5f) * .32f;
+                float rightPost = x - halfSpan + 2 * halfSpan * (i + offset) / panes;
+                Box(trim, rightPost, postCenter, side * (BalconyFront + .022f), postWidth, postHeight, .083f);
+                float left = leftPost + postWidth / 2, right = rightPost - postWidth / 2;
+                GlassQuad(materials.balconyGlass, glazingGroup, left, right, y + 1.0775f, y + crossbar - .0335f, side * (BalconyFront + .013f), side);
+                GlassQuad(materials.balconyGlass, glazingGroup, left, right, y + crossbar + .0335f, y + frameTop - .0335f, side * (BalconyFront + .013f), side);
+                leftPost = rightPost;
+            }
+            foreach (float barY in new[] { 1.044f, crossbar, frameTop })
+                Box(trim, x, y + barY, side * (BalconyFront + .022f), 2.23f, .067f, .083f);
+            foreach (int s in new[] { -1, 1 })
+            {
+                float edge = x + s * 1.095f;
+                Box(materials.balconyGlass, edge, y + (1.0775f + frameTop - .0325f) / 2, side * (Depth / 2 + BalconyProjection / 2 + .005f), .014f, frameTop - .0325f - 1.0775f, BalconyProjection - .04f, glazingGroup);
+                foreach (float barY in new[] { 1.044f, crossbar, frameTop })
+                    Box(trim, edge, y + barY, side * (Depth / 2 + BalconyProjection / 2 + .005f), .073f, .065f, BalconyProjection - .02f);
+                for (int i = 0; i < 3; i++)
+                    Box(trim, edge, postCenter, side * (Depth / 2 + .04f + i * (BalconyProjection - .058f) / 2), .073f, postHeight, .064f);
+            }
+            if (!exposed) return;
+            SnowCap(x, y + 2.260f, side * (Depth / 2 + BalconyProjection / 2 - .005f), 2.32f, (BalconyProjection + .15f), .26f, canopy: true);
+            Box(materials.zinc, x, y + 2.228f, side * (Depth / 2 + BalconyProjection / 2 - .005f), 2.32f, .064f, (BalconyProjection + .15f));
+        }
+
+        float RoofHalfLength => Length / 2 + .36f;
+        const float RoofHalfDepth = 5.83f;
+        const float SoffitBottom = Eaves - .144f;
+        const float RoofPitch = .36f;
+
+        Vector3 RoofPoint(float x, float z)
+        {
+            float run = Mathf.Min(RoofHalfLength - Mathf.Abs(x), RoofHalfDepth - Mathf.Abs(z));
+            return new Vector3(x, Eaves + .11f + run * RoofPitch, z);
+        }
+
+        const float RoofSheetWidth = .65f;
+
+        void StandingSeams(Geometry metal, float halfWidth, float halfRun, bool hip)
+        {
+            for (int i = 0; (i + .5f) * RoofSheetWidth < halfWidth - .14f; i++)
+            {
+                foreach (int side in new[] { -1, 1 })
+                foreach (int slope in new[] { -1, 1 })
+                {
+                    float across = side * (i + .5f) * RoofSheetWidth;
+                    float inner = Mathf.Max(0, halfRun - (halfWidth - Mathf.Abs(across))) + .065f;
+                    Vector3 Point(float run) => hip ? RoofPoint(run * slope, across) : RoofPoint(across, run * slope);
+                    var start = Point(halfRun - .035f);
+                    var end = Point(inner);
+                    var offset = Vector3.Cross(Vector3.up, (end - start).normalized).normalized * .022f;
+                    var fold = Vector3.up * .038f;
+                    metal.Face(start - offset, end - offset, end + fold, start + fold);
+                    metal.Face(start + fold, end + fold, end + offset, start + offset);
+                }
+            }
+        }
+
+        void SnowCap(float x, float y, float z, float width, float depth, float thickness, bool pitched = false, bool canopy = false, bool round = false, float slope = 0)
+        {
+            var cap = Part(materials.snow, "Снег");
+            float spacing = canopy ? .065f : pitched ? .25f : .13f;
+            int columns = Mathf.Max(4, Mathf.CeilToInt(width / spacing));
+            int rows = Mathf.Max(4, Mathf.CeilToInt(depth / spacing));
+            int first = cap.VertexCount;
+            float lip = Mathf.Min(width * .45f, depth * .45f, thickness * .72f);
+            var offset = materials.snow.GetVector("_WeatherOffset");
+            // Dedicated edge rows roll the snow down to meet even a narrow handrail.
+            float Axis(int i, int count, float size) => i == 0 ? -size / 2 : i == count ? size / 2 :
+                Mathf.Lerp(-size / 2 + lip, size / 2 - lip, (i - 1f) / (count - 2f));
+            for (int row = 0; row <= rows; row++)
+            for (int col = 0; col <= columns; col++)
+            {
+                float dx = Axis(col, columns, width), dz = Axis(row, rows, depth);
+                float localDepth = thickness;
+                if (round)
+                {
+                    // Map the cap grid onto a disk, tapering to the rim of the pipe lid.
+                    float u = 2f * col / columns - 1f, v = 2f * row / rows - 1f;
+                    dx = width * .5f * u * Mathf.Sqrt(1f - .5f * v * v);
+                    dz = depth * .5f * v * Mathf.Sqrt(1f - .5f * u * u);
+                    localDepth *= Mathf.Sqrt(Mathf.Max(0, (1f - u * u) * (1f - v * v)));
+                }
+                else if (canopy)
+                {
+                    dx = width * ((float)col / columns - .5f);
+                    dz = depth * ((float)row / rows - .5f);
+                    float nx = dx / (width * .5f), nz = dz / (depth * .5f);
+                    float patch = Mathf.PerlinNoise(offset.x + (x + dx) * 1.8f, offset.y + (z + dz) * 1.8f);
+                    float edge = Mathf.Min(width * .5f - Mathf.Abs(dx), depth * .5f - Mathf.Abs(dz));
+                    float edgeScale = Mathf.Min(1f, depth / .85f);
+                    float bevel = Mathf.Lerp(.14f, .35f, patch) * edgeScale;
+                    localDepth *= Mathf.SmoothStep(0, 1, edge / bevel) * (.90f + .17f * patch);
+                    // Pull the perimeter inward unevenly and soften the rectangular corners.
+                    dx -= nx * edgeScale * (.055f * patch + .08f * Mathf.Pow(Mathf.Abs(nz), 8));
+                    dz -= nz * edgeScale * (.065f * (1 - patch) + .08f * Mathf.Pow(Mathf.Abs(nx), 8));
+                }
+                var point = pitched ? RoofPoint(x + dx, z + dz) : new Vector3(x + dx, y + slope * dz, z + dz);
+                bool rim = col == 0 || row == 0 || col == columns || row == rows;
+                cap.SnowVertex(point, rim ? 0 : localDepth, thickness, pitched, canopy);
+                if (col > 0 && row > 0)
+                {
+                    int i = first + row * (columns + 1) + col;
+                    cap.SnowCell(i, columns + 1);
+                }
+            }
+        }
+
+        void Roof()
+        {
+            float ridgeEnd = RoofHalfLength - RoofHalfDepth;
+            var frontLeft = RoofPoint(-RoofHalfLength, -RoofHalfDepth);
+            var frontRight = RoofPoint(RoofHalfLength, -RoofHalfDepth);
+            var backLeft = RoofPoint(-RoofHalfLength, RoofHalfDepth);
+            var backRight = RoofPoint(RoofHalfLength, RoofHalfDepth);
+            var ridgeLeft = RoofPoint(-ridgeEnd, 0);
+            var ridgeRight = RoofPoint(ridgeEnd, 0);
+            var metal = Part(materials.roof, null);
+            metal.Face(frontLeft, ridgeLeft, ridgeRight, frontRight);
+            metal.Face(backRight, ridgeRight, ridgeLeft, backLeft);
+            metal.Face(frontLeft, backLeft, ridgeLeft);
+            metal.Face(frontRight, ridgeRight, backRight);
+
+            SnowCap(0, 0, 0, RoofHalfLength * 2, RoofHalfDepth * 2, .28f, pitched: true);
+            StandingSeams(metal, RoofHalfLength, RoofHalfDepth, false);
+            StandingSeams(metal, RoofHalfDepth, RoofHalfLength, true);
+            RoofGuardrail();
+
+            // Fold the exposed metal down over the eaves.
+            var drop = Vector3.down * .085f;
+            float soffitTop = frontLeft.y + drop.y;
+            Box(materials.roof, 0, (SoffitBottom + soffitTop) * .5f, 0,
+                RoofHalfLength * 2, soffitTop - SoffitBottom, RoofHalfDepth * 2);
+            metal.Face(frontRight, frontRight + drop, frontLeft + drop, frontLeft);
+            metal.Face(backLeft, backLeft + drop, backRight + drop, backRight);
+            metal.Face(frontLeft, frontLeft + drop, backLeft + drop, backLeft);
+            metal.Face(backRight, backRight + drop, frontRight + drop, frontRight);
+
+            float start = -(Length - 42f) / 2;
+            VentedBox(start - 17.7f, 2.98f);
+            VentedBox(start - 10.7f, -1.96f);
+            VentedBox(start + .75f, -.47f);
+            VentedBox(start + 11.92f, 2.95f);
+            RoofPipe(start - 18.9f, -.2f);
+            RoofPipe(start - 5.65f, 2.9f);
+            RoofPipe(start + 6.15f, 1.42f);
+            RoofPipe(start + 15.05f, -3.42f);
+            for (int section = 3; section < settings.Sections; section++)
+            {
+                float x = -Length / 2 + section * 14 + 7;
+                VentedBox(x - 2f, section % 2 == 0 ? 2f : -2f);
+                RoofPipe(x + 3f, 1.5f);
+            }
+
+            var aerials = Part(materials.zinc, "Телевизионные антенны");
+            var random = new System.Random(settings.seed ^ 0x74AC);
+            var aim = Quaternion.Euler(0, 24f + 41f * (float)random.NextDouble(), 0) * Vector3.right;
+            RoofAerial(start - 10.7f, -1.96f, aerials, aim, 2.9f + .4f * (float)random.NextDouble(), false);
+            // The second mast is clamped to the last ventilation shaft, including on longer blocks.
+            bool extended = settings.Sections > 3;
+            RoofAerial(extended ? Length / 2 - 9f : start + 11.92f,
+                extended ? ((settings.Sections - 1) % 2 == 0 ? 2f : -2f) : 2.95f,
+                aerials, aim, 3.8f + .4f * (float)random.NextDouble(), true);
+        }
+
+        void RoofGuardrail()
+        {
+            var steel = Part(materials.iron, "Ограждение кровли");
+            const float inset = .38f, halfOpening = .48f;
+            float x = RoofHalfLength - inset, z = RoofHalfDepth - inset;
+            // Follow the eaves from one side of the fire ladder to the other.
+            var feet = new[] {
+                RoofPoint(-x, -halfOpening), RoofPoint(-x, -z), RoofPoint(x, -z),
+                RoofPoint(x, z), RoofPoint(-x, z), RoofPoint(-x, halfOpening)
+            };
+            var top = Vector3.up * .60f;
+            for (int i = 1; i < feet.Length; i++)
+            {
+                var start = feet[i - 1];
+                var end = feet[i];
+                steel.RoundBar(new[] { start + top, end + top }, .018f);
+                steel.RoundBar(new[] { start + top * .5f, end + top * .5f }, .013f);
+                int spans = Mathf.CeilToInt(Vector3.Distance(start, end) / 1.8f);
+                for (int j = 0; j < spans; j++)
+                {
+                    var foot = Vector3.Lerp(start, end, (float)j / spans);
+                    steel.RoundBar(new[] { foot, foot + top }, .018f);
+                }
+            }
+            var last = feet[feet.Length - 1];
+            steel.RoundBar(new[] { last, last + top }, .018f);
+        }
+
+        void RoofAerial(float ventX, float z, Geometry metal, Vector3 aim, float height, bool doubleArray)
+        {
+            float x = ventX + .72f;
+            var foot = RoofPoint(x, z);
+            var tip = foot + Vector3.up * height;
+            metal.RoundBar(new[] { foot, tip }, .028f);
+            float ventY = RoofPoint(ventX, z).y;
+            foreach (float bracket in new[] { .26f, .65f })
+            {
+                Box(materials.iron, ventX + .64f, ventY + bracket, z, .19f, .048f, .09f);
+                metal.Cylinder(x, ventY + bracket, z, .038f, .056f);
+            }
+            var across = Vector3.Cross(aim, Vector3.up);
+            void Array(Vector3 hub, int rods, float span, float halfWidth)
+            {
+                metal.RoundBar(new[] { hub - aim * span * .5f, hub + aim * span * .5f }, .023f);
+                for (int i = 0; i < rods; i++)
+                {
+                    float t = (float)i / (rods - 1);
+                    var center = hub + aim * ((t - .5f) * (span - .09f)) + Vector3.up * .023f;
+                    var arm = across * Mathf.Lerp(halfWidth, halfWidth * .65f, t);
+                    metal.RoundBar(new[] { center - arm, center + arm }, .014f);
+                }
+            }
+            Array(tip - Vector3.up * .09f, doubleArray ? 6 : 4, doubleArray ? 1.65f : 1.15f, .56f);
+            if (doubleArray) Array(tip - Vector3.up * 1.08f, 3, 1.28f, 1.04f);
+        }
+
+        void Icicles()
+        {
+            var ice = Part(materials.ice, "Сосульки");
+            var random = new System.Random(settings.seed ^ 0x1C1C);
+            float Roll() => (float)random.NextDouble();
+            foreach (bool end in new[] { false, true })
+            foreach (int side in new[] { -1, 1 })
+            {
+                float run = end ? RoofHalfDepth : RoofHalfLength;
+                float edge = side * ((end ? RoofHalfLength : RoofHalfDepth) - .075f);
+                float along = -run + .06f;
+                while (along < run - .06f)
+                {
+                    int count = random.Next(3, 10);
+                    for (int i = 0; i < count && along < run - .06f; i++)
+                    {
+                        // Embed the broad end in the underside of the drip edge on every facade.
+                        var root = end ? new Vector3(edge, SoffitBottom + .008f, along)
+                            : new Vector3(along, SoffitBottom + .008f, edge);
+                        float length = .19f + 1.05f * Mathf.Pow(Roll(), 1.5f);
+                        ice.Icicle(root, length, .024f + length * .042f, Roll() * .78f,
+                            Roll() * Mathf.PI, new Vector3(Roll() - .5f, 0, Roll() - .5f) * .046f);
+                        along += .11f + Roll() * .15f;
+                    }
+                    along += .25f + Roll() * .79f;
+                }
+            }
+            for (int bay = 1; bay < Bays; bay += 4)
+            {
+                float along = -1.25f + Roll() * .08f;
+                const float underside = CanopyCenterY - CanopyThickness / 2;
+                const float lip = CanopyCenterDepth + CanopyDepth / 2 - .022f;
+                bool first = true;
+                while (along < 1.27f)
+                {
+                    float length = .19f + .46f * Mathf.Pow(Roll(), 1.35f);
+                    ice.Icicle(new Vector3(BayX(bay) + along, underside + .002f, -lip), length * .5f,
+                        .016f + .044f * length, first ? 0 : Roll() * .47f, Roll() * Mathf.PI,
+                        new Vector3(Roll() - .5f, 0, Roll() - .5f) * .015f);
+                    along += .078f + Roll() * .093f;
+                    first = false;
+                }
+            }
+        }
+
+        void VentedBox(float x, float z)
+        {
+            float y = RoofPoint(x, z).y;
+            var flashing = Part(materials.roofPatch, null);
+            var lift = Vector3.up * .018f;
+            flashing.Face(RoofPoint(x - .76f, z - .57f) + lift, RoofPoint(x - .76f, z + .57f) + lift,
+                RoofPoint(x + .76f, z + .57f) + lift, RoofPoint(x + .76f, z - .57f) + lift);
+            Box(materials.concrete, x, y + .23f, z, 1.12f, 1.05f, .82f);
+            Box(materials.recess, x, y + .38f, z - .414f, .83f, .51f, .035f);
+            for (int step = 0; step < 6; step++)
+                Box(materials.zinc, x, y + .164f + step * .086f, z - .445f, .83f, .03f, .073f, angle: -19);
+            Box(materials.concrete, x, y + .792f, z, 1.26f, .073f, .95f);
+            Box(materials.zinc, x, y + .837f, z, 1.32f, .030f, .99f);
+            SnowCap(x, y + .852f, z, 1.32f, .99f, .16f, canopy: true);
+        }
+
+        void FireLadder()
+        {
+            var steel = Part(materials.iron, "Пожарная лестница");
+            const float bottom = 2.45f, halfWidth = .30f, bend = .37f;
+            float wall = -Length / 2, front = -RoofHalfLength - .10f;
+            float shoulder = Eaves + .64f, inner = front + 2 * bend;
+            foreach (int side in new[] { -1, 1 })
+            {
+                float z = side * halfWidth;
+                Vector3 Point(float x, float y) => new Vector3(x, y, z);
+                var rail = new List<Vector3> { Point(front, bottom) };
+                for (int i = 0; i <= 12; i++)
+                {
+                    float a = i * Mathf.PI / 12;
+                    rail.Add(Point(front + bend * (1 - Mathf.Cos(a)), shoulder + bend * Mathf.Sin(a)));
+                }
+                rail.Add(Point(inner, RoofPoint(inner, z).y));
+                steel.RoundBar(rail, .028f);
+                for (float y = bottom + .23f; y < Eaves; y += 2.55f)
+                {
+                    steel.Box(Point(wall - .006f, y), new Vector3(.026f, .17f, .11f), Quaternion.identity);
+                    steel.Box(Point((wall + front) / 2, y), new Vector3(wall - front, .042f, .042f), Quaternion.identity);
+                }
+            }
+            for (float y = bottom + .075f; y <= Eaves + .24f; y += .31f)
+                steel.RoundBar(new[] { new Vector3(front, y, -halfWidth), new Vector3(front, y, halfWidth) }, .018f);
+        }
+
+        void Downpipe(float x, int side)
+        {
+            const float radius = .074f;
+            Vector3 Point(float height, float outward) => new Vector3(x, height, side * outward);
+            var route = new[] {
+                Point(Eaves + .07f, 5.77f), Point(Eaves - .13f, 5.77f),
+                Point(Eaves - .27f, 5.66f), Point(Eaves - .34f, 5.645f),
+                Point(1.27f, 5.645f), Point(1.18f, 5.69f), Point(1.04f, 5.83f),
+                Point(.96f, 5.85f), Point(.44f, 5.85f), Point(.36f, 5.89f),
+                Point(.31f, 5.97f), Point(.24f, 6.17f)
+            };
+            Part(materials.downpipe, null).Tube(route, radius, x * .35f);
+            for (int f = 1; f <= 5; f++)
+            {
+                float y = f * 2.5f;
+                Part(materials.iron, null).Cylinder(x, y, side * 5.645f, radius + .007f, .044f);
+                Box(materials.iron, x, y, side * 5.55f, .046f, .042f, .11f);
+            }
+        }
+
+        void RoofPipe(float x, float z)
+        {
+            float y = RoofPoint(x, z).y;
+            var part = Part(materials.zinc, null);
+            part.Cylinder(x, y, z, .23f, .20f);
+            part.Cylinder(x, y + .32f, z, .12f, .58f);
+            part.Cylinder(x, y + .613f, z, .19f, .065f);
+            SnowCap(x, y + .6455f, z, .37f, .37f, .085f, canopy: true, round: true);
+        }
+
+        Geometry Part(Material material, string group)
+        {
+            var key = (group, material);
+            if (!parts.TryGetValue(key, out var geometry)) parts[key] = geometry = new Geometry();
+            geometry.endOffset = endOffset;
+            return geometry;
+        }
+
+        void Box(Material material, float x, float y, float z, float w, float h, float d,
+            string group = null, float angle = 0)
+        {
+            Part(material, group).Box(new Vector3(x, y, z), new Vector3(w, h, d),
+                Quaternion.Euler(angle, 0, 0));
+        }
+
+        internal static void DestroyPreview(GameObject root)
+        {
+            if (!root) return;
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>())
+                if (!filter.GetComponentInParent<BenchMetalWear>() && filter.sharedMesh &&
+                    (filter.sharedMesh.hideFlags & HideFlags.DontSaveInEditor) != 0)
+                    Object.DestroyImmediate(filter.sharedMesh);
+            Object.DestroyImmediate(root);
+        }
+
+        sealed class Geometry
+        {
+            internal float endOffset;
+            readonly List<Vector3> vertices = new();
+            readonly List<Vector3> normals = new();
+            readonly List<Vector2> uv = new();
+            readonly List<int> triangles = new();
+
+            readonly List<Vector4> snowDepth = new();
+            internal int VertexCount => vertices.Count;
+
+            internal void SnowVertex(Vector3 point, float localDepth, float maxDepth, bool pitched, bool canopy)
+            {
+                Vertex(point + Vector3.up * (.002f + (canopy ? localDepth : 0f)), Vector3.up);
+                snowDepth.Add(new Vector4(localDepth, maxDepth, pitched ? 1f : 0f, canopy ? 1f : 0f));
+            }
+
+            readonly List<Vector2> iceGrowth = new();
+
+            internal void Icicle(Vector3 root, float length, float radius, float threshold, float phase, Vector3 lean)
+            {
+                const int facets = 7;
+                Vector3 Ring(int i, float depth, float width)
+                {
+                    float a = phase + i * (Mathf.PI * 2 / facets);
+                    return root + lean * depth + Vector3.down * (length * depth) +
+                        new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * (radius * width);
+                }
+                int first = vertices.Count;
+                for (int i = 0; i < facets; i++)
+                {
+                    var a = Ring(i, 0, 1);
+                    var b = Ring(i + 1, 0, 1);
+                    var c = Ring(i + 1, .35f, .63f);
+                    var d = Ring(i, .35f, .63f);
+                    Face(a, b, c, d);
+                    Face(d, c, root + lean + Vector3.down * length);
+                }
+                for (int i = first; i < vertices.Count; i++)
+                    iceGrowth.Add(new Vector2(threshold, root.y - vertices[i].y));
+            }
+
+            internal void SnowCell(int i, int stride)
+            {
+                int a = i - stride - 1, b = i - stride, c = i - 1;
+                if (vertices[a].y + vertices[i].y > vertices[b].y + vertices[c].y)
+                    triangles.AddRange(new[] { a, c, i, a, i, b });
+                else triangles.AddRange(new[] { a, c, b, b, c, i });
+            }
+
+            internal void Box(Vector3 center, Vector3 size, Quaternion rotation)
+            {
+                var a = rotation * new Vector3(size.x / 2, 0, 0);
+                var b = rotation * new Vector3(0, size.y / 2, 0);
+                var c = rotation * new Vector3(0, 0, size.z / 2);
+                Quad(center + a, b, c); Quad(center - a, b, -c);
+                Quad(center + b, c, a); Quad(center - b, c, -a);
+                Quad(center + c, a, b); Quad(center - c, a, -b);
+            }
+
+            internal void Panel(Vector3 center, Vector3 size, int pattern, float uvOffset = 0f)
+            {
+                int first = vertices.Count;
+                Box(center, size, Quaternion.identity);
+                for (int i = first; i < vertices.Count; i++)
+                {
+                    var local = vertices[i] - center;
+                    bool end = size.z > size.x;
+                    float across = end ? local.z + size.z / 2 : local.x + size.x / 2;
+                    // Eight UV units per pattern. The returns use a separate section of the sheet.
+                    uv[i] = new Vector2(pattern * 8f + uvOffset + across + (end ? 3f : 0f), local.y + size.y / 2);
+                }
+            }
+
+            internal void Tube(Vector3[] route, float radius, float textureOffset)
+            {
+                const int sides = 16;
+                var ring = new Vector3[sides];
+                var previous = new Vector3[sides];
+                float distance = 0;
+                for (int row = 0; row < route.Length; row++)
+                {
+                    var incoming = row > 0 ? (route[row] - route[row - 1]).normalized : Vector3.zero;
+                    var outgoing = row + 1 < route.Length ? (route[row + 1] - route[row]).normalized : Vector3.zero;
+                    var axis = (incoming + outgoing).normalized;
+                    var across = Vector3.Cross(Vector3.right, axis);
+                    for (int i = 0; i < sides; i++)
+                    {
+                        float a = i * (2 * Mathf.PI / sides);
+                        ring[i] = route[row] + radius * (Mathf.Cos(a) * Vector3.right + Mathf.Sin(a) * across);
+                    }
+                    if (row > 0)
+                    {
+                        float nextDistance = distance + Vector3.Distance(route[row - 1], route[row]);
+                        for (int i = 0; i < sides; i++)
+                        {
+                            int next = (i + 1) % sides;
+                            int first = vertices.Count;
+                            Face(previous[i], ring[i], ring[next], previous[next]);
+                            float u = textureOffset + i * (2 * Mathf.PI * radius / sides);
+                            float uNext = textureOffset + (i + 1) * (2 * Mathf.PI * radius / sides);
+                            uv[first] = new Vector2(u, distance - 7);
+                            uv[first + 1] = new Vector2(u, nextDistance - 7);
+                            uv[first + 2] = new Vector2(uNext, nextDistance - 7);
+                            uv[first + 3] = new Vector2(uNext, distance - 7);
+                        }
+                        distance = nextDistance;
+                    }
+                    if (row == route.Length - 1)
+                    {
+                        for (int i = 0; i < sides; i++)
+                        {
+                            int next = (i + 1) % sides;
+                            Vector3 inner = Vector3.Lerp(route[row], ring[i], .92f);
+                            Vector3 innerNext = Vector3.Lerp(route[row], ring[next], .92f);
+                            Face(ring[i], inner, innerNext, ring[next]);
+                            Face(inner, inner - axis * .13f, innerNext - axis * .13f, innerNext);
+                        }
+                    }
+                    (ring, previous) = (previous, ring);
+                }
+            }
+
+            internal void RoundBar(IList<Vector3> path, float radius)
+            {
+                const int sides = 10;
+                var firstDirection = (path[1] - path[0]).normalized;
+                var reference = Mathf.Abs(firstDirection.z) < .9f ? Vector3.forward : Vector3.right;
+                var previous = new Vector3[sides];
+                var ring = new Vector3[sides];
+                for (int row = 0; row < path.Count; row++)
+                {
+                    var before = row > 0 ? (path[row] - path[row - 1]).normalized : Vector3.zero;
+                    var after = row + 1 < path.Count ? (path[row + 1] - path[row]).normalized : Vector3.zero;
+                    var axis = (before + after).normalized;
+                    var radial = Vector3.ProjectOnPlane(reference, axis).normalized;
+                    var across = Vector3.Cross(axis, radial);
+                    for (int i = 0; i < sides; i++)
+                    {
+                        float a = 2 * Mathf.PI * i / sides;
+                        ring[i] = path[row] + radius * (radial * Mathf.Cos(a) + across * Mathf.Sin(a));
+                    }
+                    for (int i = 0; i < sides; i++)
+                    {
+                        int j = (i + 1) % sides;
+                        if (row == 0) Face(path[row], ring[j], ring[i]);
+                        else Face(previous[i], previous[j], ring[j], ring[i]);
+                        if (row == path.Count - 1) Face(path[row], ring[i], ring[j]);
+                    }
+                    (previous, ring) = (ring, previous);
+                }
+            }
+
+            internal void Cylinder(float x, float y, float z, float radius, float height)
+            {
+                var bottom = new Vector3(x, y - height * .5f, z);
+                var top = new Vector3(x, y + height * .5f, z);
+                const int sides = 12;
+                for (int i = 0; i < sides; i++)
+                {
+                    float a = i * Mathf.PI * 2 / sides, b = (i + 1) * Mathf.PI * 2 / sides;
+                    var u = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * radius;
+                    var v = new Vector3(Mathf.Cos(b), 0, Mathf.Sin(b)) * radius;
+                    Face(bottom + u, top + u, top + v, bottom + v);
+                    Face(top + u, top, top + v);
+                    Face(bottom + v, bottom, bottom + u);
+                }
+            }
+
+            void Quad(Vector3 center, Vector3 u, Vector3 v)
+            {
+                Face(center - u - v, center + u - v, center + u + v, center - u + v);
+            }
+
+            internal void Decal(Vector3 a, Vector3 b, Vector3 c, Vector3 d, int side)
+            {
+                int i = vertices.Count;
+                var normal = new Vector3(0, 0, side);
+                Vertex(a, normal); Vertex(b, normal); Vertex(c, normal); Vertex(d, normal);
+                uv[i] = Vector2.zero;
+                uv[i + 1] = Vector2.right;
+                uv[i + 2] = Vector2.one;
+                uv[i + 3] = Vector2.up;
+                if (side > 0) triangles.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
+                else triangles.AddRange(new[] { i, i + 2, i + 1, i, i + 3, i + 2 });
+            }
+
+            internal void Face(Vector3 a, Vector3 b, Vector3 c, Vector3? d = null)
+            {
+                var normal = Vector3.Cross(b - a, c - a).normalized;
+                int i = vertices.Count;
+                Vertex(a, normal); Vertex(b, normal); Vertex(c, normal);
+                triangles.Add(i); triangles.Add(i + 1); triangles.Add(i + 2);
+                if (!d.HasValue) return;
+                Vertex(d.Value, normal);
+                triangles.Add(i); triangles.Add(i + 2); triangles.Add(i + 3);
+            }
+
+            void Vertex(Vector3 point, Vector3 normal)
+            {
+                if (endOffset != 0)
+                {
+                    point = new Vector3(point.z + endOffset, point.y, -point.x);
+                    normal = new Vector3(normal.z, normal.y, -normal.x);
+                }
+                vertices.Add(point);
+                normals.Add(normal);
+                uv.Add(Mathf.Abs(normal.y) > .6f ? new Vector2(point.x, point.z)
+                    : Mathf.Abs(normal.x) > .6f ? new Vector2(point.z, point.y)
+                    : new Vector2(point.x, point.y));
+            }
+
+            internal Mesh ToMesh(string name, out Vector3 center)
+            {
+                var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+                var bounds = new Bounds(vertices[0], Vector3.zero);
+                foreach (var vertex in vertices) bounds.Encapsulate(vertex);
+                center = bounds.center;
+                for (int i = 0; i < vertices.Count; i++) vertices[i] -= center;
+                mesh.SetVertices(vertices);
+                mesh.SetNormals(normals);
+                mesh.SetUVs(0, uv);
+                mesh.SetTriangles(triangles, 0);
+                if (iceGrowth.Count > 0) mesh.SetUVs(1, iceGrowth);
+                if (snowDepth.Count > 0)
+                {
+                    mesh.SetUVs(1, snowDepth);
+                    mesh.RecalculateNormals();
+                    var displacedBounds = mesh.bounds;
+                    displacedBounds.Expand(new Vector3(0, .6f, 0));
+                    mesh.bounds = displacedBounds;
+                }
+                mesh.RecalculateTangents();
+                return mesh;
+            }
+        }
+    }
+}

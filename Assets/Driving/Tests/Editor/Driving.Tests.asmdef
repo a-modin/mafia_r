@@ -1,0 +1,15 @@
+{
+  "name": "Driving.Tests",
+  "references": [
+    "Driving.Runtime",
+    "Driving.Editor",
+    "Unity.InputSystem",
+    "Unity.InputSystem.TestFramework"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

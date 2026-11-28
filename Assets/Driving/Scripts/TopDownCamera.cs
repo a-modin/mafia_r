@@ -1,0 +1,399 @@
+using UnityEngine;
+namespace Driving
+{
+    [RequireComponent(typeof(Camera))]
+    public sealed class TopDownCamera : MonoBehaviour
+    {
+        public Transform target;
+        public Rigidbody targetBody;
+        public float heightDistance=32f;
+        public float smoothTime=0.18f;
+        public float rotationSmoothTime=0.95f;
+        public float maximumRotationSpeed=90f;
+        public float lookAheadSeconds=0.35f;
+        public float restingSize=14f;
+        public float walkingSize=10f;
+        public float speedSize=21f;
+        public float fullZoomSpeedKph=90f;
+        [Header("Camera controls")]
+        [SerializeField, Min(.1f)] float startingHeightMetres=32f;
+        const float TopDownPitch=60f;
+        float vehicleHeightScale=1f,walkingHeightScale=1f;
+        internal bool Boarding {get;set;}
+        bool WalkingTopDown=>target && (!targetBody || Boarding) && !OrbitMode;
+        float heightScale=>WalkingTopDown?walkingHeightScale:vehicleHeightScale;
+        public float orbitDistance=9f;
+        public float orbitSensitivity=3f;
+        public bool OrbitMode {get;private set;}
+        float ThirdPersonDistance=>targetBody?6.5f:2.5f;
+        public bool ThirdPersonMode {get;private set;}
+        bool CloseView=>ThirdPersonMode && target;
+        Transform closeTarget;
+        float closeYaw,closePitch,chaseYawVelocity;
+        public bool FreeMode {get;private set;}
+        public static bool FreeCameraActive {get;private set;}
+        float freeYaw,freePitch;
+        public bool PerspectiveTopDown {get;private set;} = true;
+        public float HeightScale=>heightScale;
+        Vector3 focus,velocity;
+        float yaw,yawVelocity,topDownYawOffset,orbitYaw,orbitPitch=25f,originalNearClip,originalFieldOfView;
+        bool dragging,previousCursorVisible,usingCameraRelativeMovement;
+        float recenterDelay;
+        Transform idleTarget;
+        Vector3 lastIdlePosition;
+        [SerializeField, Range(0,100)] int idleSwayPercent=35;
+        float swayWeight, swayPhase;
+        bool idleInput;
+        CursorLockMode previousCursorLock;
+        Camera view;
+        float? originalShadowDistance;
+        float originalRenderWidth=1f,originalRenderHeight=1f;
+        bool renderScaleActive,originalDynamicResolution;
+        void Start()
+        {
+            view=GetComponent<Camera>();
+            originalNearClip=view.nearClipPlane; originalFieldOfView=view.fieldOfView;
+            OrbitMode=false; view.orthographic=!PerspectiveTopDown;
+            float baseHeight=Mathf.Max(.01f,heightDistance)*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
+            vehicleHeightScale=Mathf.Clamp(startingHeightMetres/baseHeight,.2f,1.4f);
+            walkingHeightScale=Mathf.Clamp(28f/baseHeight,.2f,1.4f);
+            view.orthographicSize=restingSize*heightScale;
+            if(target) focus=target.position;
+            yaw=targetBody&&target?target.eulerAngles.y:transform.eulerAngles.y;
+            yawVelocity=0;
+            UpdateProjection();
+            if(Application.isPlaying) EnableRenderScale();
+            Place();
+            Debug.Log($"Top-down camera started {transform.position.y-focus.y:F1} m above focus.");
+        }
+        void Update()
+        {
+            if(renderScaleActive) UpdateRenderScale();
+            var pad=GamepadControls.Current;
+            usingCameraRelativeMovement=pad.Move.sqrMagnitude>.0001f;
+            idleInput=(Input.anyKey && !(Input.GetMouseButton(0) && PointerOverControls())) || usingCameraRelativeMovement || pad.Look.sqrMagnitude>.001f ||
+                Mathf.Abs(pad.Throttle)>.02f || pad.Handbrake;
+            if(Input.GetKeyDown(KeyCode.F)) SetFreeMode(!FreeMode);
+            if(FreeMode) { UpdateFreeCamera(pad); return; }
+            if(pad.OrbitPressed) SetOrbitMode(!OrbitMode);
+            if(!target) { ReleaseCursor(); return; }
+            RotateOrbit(pad.Look*(120f*Time.deltaTime/Mathf.Max(.01f,orbitSensitivity)));
+            if(Input.GetMouseButtonDown(1) && !PointerOverControls())
+            {
+                previousCursorLock=Cursor.lockState; previousCursorVisible=Cursor.visible;
+                dragging=true; Cursor.lockState=CursorLockMode.Locked; Cursor.visible=false;
+            }
+            if(dragging && !Input.GetMouseButton(1)) ReleaseCursor();
+            if(dragging) RotateOrbit(new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y")));
+        }
+        void LateUpdate()
+        {
+            if(FreeMode || !target) { idleTarget=null; return; }
+            float dt=Time.deltaTime;
+            FollowStep(dt);
+            ApplyIdleSway(dt);
+        }
+        void ApplyIdleSway(float dt)
+        {
+            if(idleTarget!=target)
+            {
+                idleTarget=target;
+                lastIdlePosition=target.position;
+                swayWeight=swayPhase=0f;
+            }
+            float threshold=.04f*dt;
+            bool moving=(target.position-lastIdlePosition).sqrMagnitude>threshold*threshold ||
+                (targetBody && targetBody.linearVelocity.sqrMagnitude>.01f);
+            lastIdlePosition=target.position;
+            bool resting=!idleInput && !dragging && !Boarding && !moving;
+            swayWeight=Mathf.MoveTowards(swayWeight,resting?1f:0f,dt*(resting?.7f:3.5f));
+            if(swayWeight<=0f) return;
+            swayPhase=Mathf.Repeat(swayPhase+dt*(2f*Mathf.PI/6f),4f*Mathf.PI);
+            float weight=Mathf.SmoothStep(0f,1f,swayWeight)*(.08f*idleSwayPercent);
+            // FollowStep reconstructs the base pose each frame, so the rocking never accumulates.
+            transform.rotation*=Quaternion.Euler(.08f*Mathf.Sin(swayPhase)*weight,
+                .10f*Mathf.Sin(.5f*swayPhase)*weight,.06f*Mathf.Sin(swayPhase+.8f)*weight);
+        }
+        public void SetHeightScale(float value) {
+            if(WalkingTopDown) walkingHeightScale=Mathf.Clamp(value,.2f,1.4f);
+            else vehicleHeightScale=Mathf.Clamp(value,.2f,1.4f);
+        }
+        public void SetThirdPersonMode(bool enabled)
+        {
+            if(ThirdPersonMode==enabled) return;
+            ThirdPersonMode=enabled;
+            closeTarget=null;
+            if(FreeMode || !view || !target) return;
+            if(CloseView) FollowStep(0f);
+            else { UpdateProjection(); Place(); }
+        }
+        public void SetOrbitMode(bool enabled)
+        {
+            SetThirdPersonMode(false);
+            if(OrbitMode==enabled) return;
+            if(!view) view=GetComponent<Camera>();
+            if(enabled) orbitYaw=yaw;
+            else { yaw=orbitYaw; topDownYawOffset=0f; yawVelocity=0; ReleaseCursor(); }
+            OrbitMode=enabled;
+            if(enabled) RestoreShadowDistance();
+            view.orthographic=!enabled && !PerspectiveTopDown;
+            view.nearClipPlane=enabled?.1f:originalNearClip;
+            view.fieldOfView=enabled?60f:originalFieldOfView;
+            UpdateProjection();
+            Place();
+        }
+        public void SetFreeMode(bool enabled)
+        {
+            if(FreeMode==enabled) return;
+            if(!view) view=GetComponent<Camera>();
+            ReleaseCursor();
+            FreeMode=enabled; FreeCameraActive=enabled;
+            if(enabled)
+            {
+                freeYaw=transform.eulerAngles.y;
+                freePitch=Mathf.DeltaAngle(0,transform.eulerAngles.x);
+                view.orthographic=false; view.fieldOfView=60f; view.nearClipPlane=.1f;
+            }
+            else
+            {
+                view.nearClipPlane=OrbitMode?.1f:originalNearClip;
+                UpdateProjection();
+                Place();
+            }
+        }
+        void UpdateFreeCamera(GamepadControls.Frame pad)
+        {
+            if(Input.GetMouseButtonDown(1) && !PointerOverControls())
+            {
+                previousCursorLock=Cursor.lockState; previousCursorVisible=Cursor.visible;
+                dragging=true; Cursor.lockState=CursorLockMode.Locked; Cursor.visible=false;
+            }
+            if(dragging && !Input.GetMouseButton(1)) ReleaseCursor();
+            Vector2 look=pad.Look*120f*Time.deltaTime;
+            if(dragging) look+=new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y"))*orbitSensitivity;
+            freeYaw+=look.x; freePitch=Mathf.Clamp(freePitch-look.y,-85f,85f);
+            transform.rotation=Quaternion.Euler(freePitch,freeYaw,0);
+            float x=(Input.GetKey(KeyCode.D)?1f:0f)-(Input.GetKey(KeyCode.A)?1f:0f)+pad.Move.x;
+            float z=(Input.GetKey(KeyCode.W)?1f:0f)-(Input.GetKey(KeyCode.S)?1f:0f)+pad.Move.y;
+            float y=(Input.GetKey(KeyCode.E)?1f:0f)-(Input.GetKey(KeyCode.Q)?1f:0f)+pad.Throttle;
+            Vector3 movement=transform.right*x+transform.forward*z+Vector3.up*y;
+            transform.position+=Vector3.ClampMagnitude(movement,1f)*(Input.GetKey(KeyCode.LeftShift)?35f:12f)*Time.deltaTime;
+        }
+        public void SetTopDownPerspective(bool enabled)
+        {
+            PerspectiveTopDown=enabled;
+            if(!view) view=GetComponent<Camera>();
+            UpdateProjection();
+        }
+        void UpdateProjection()
+        {
+            if(!view || FreeMode) return;
+            view.nearClipPlane=CloseView || OrbitMode ? .1f : originalNearClip;
+            if(CloseView || OrbitMode)
+            {
+                view.orthographic=false;
+                view.fieldOfView=CloseView?52f:60f;
+                return;
+            }
+            view.orthographic=!PerspectiveTopDown;
+            if(PerspectiveTopDown)
+            {
+                float distance=Mathf.Max(.01f,heightDistance*heightScale);
+                view.fieldOfView=Mathf.Clamp(2f*Mathf.Atan(view.orthographicSize/distance)*Mathf.Rad2Deg,1f,120f);
+            }
+        }
+        void EnableRenderScale()
+        {
+            originalDynamicResolution=view.allowDynamicResolution;
+            originalRenderWidth=ScalableBufferManager.widthScaleFactor;
+            originalRenderHeight=ScalableBufferManager.heightScaleFactor;
+            renderScaleActive=true; view.allowDynamicResolution=true;
+            UpdateRenderScale();
+        }
+        void UpdateRenderScale()
+        {
+            float scale=Mathf.Min(1f,1920f/Mathf.Max(1,Screen.width),1080f/Mathf.Max(1,Screen.height));
+            if(Mathf.Abs(ScalableBufferManager.widthScaleFactor-scale)>.001f || Mathf.Abs(ScalableBufferManager.heightScaleFactor-scale)>.001f)
+                ScalableBufferManager.ResizeBuffers(scale,scale);
+        }
+        public void RotateOrbit(Vector2 mouseDelta)
+        {
+            if(mouseDelta.sqrMagnitude>.0001f) recenterDelay=1.25f;
+            if(CloseView)
+            {
+                closeYaw+=mouseDelta.x*orbitSensitivity;
+                closePitch=Mathf.Clamp(closePitch-mouseDelta.y*orbitSensitivity,-12f,65f);
+                return;
+            }
+            if(!OrbitMode)
+            {
+                topDownYawOffset=Mathf.Repeat(topDownYawOffset+mouseDelta.x*orbitSensitivity,360);
+                if(!targetBody) yaw=Mathf.Repeat(yaw+mouseDelta.x*orbitSensitivity,360);
+                return;
+            }
+            orbitYaw=Mathf.Repeat(orbitYaw+mouseDelta.x*orbitSensitivity,360);
+            orbitPitch=Mathf.Clamp(orbitPitch-mouseDelta.y*orbitSensitivity,10,75);
+        }
+        public void FollowStep(float deltaTime)
+        {
+            if(!target||!view) return;
+            if(CloseView)
+            {
+                if(closeTarget!=target || (target.position-focus).sqrMagnitude>35f*35f)
+                {
+                    closeTarget=target;
+                    closeYaw=target.eulerAngles.y;
+                    closePitch=12f;
+                    recenterDelay=0f;
+                    chaseYawVelocity=0f;
+                    velocity=Vector3.zero;
+                    focus=target.position;
+                    RestoreShadowDistance();
+                }
+                else if(targetBody)
+                {
+                    // Bound positional lag so the car stays framed even at highway speed.
+                    focus=Vector3.SmoothDamp(focus,target.position,ref velocity,.19f,Mathf.Infinity,deltaTime);
+                    focus=target.position+Vector3.ClampMagnitude(focus-target.position,1.15f);
+                    var travel=Vector3.ProjectOnPlane(targetBody.linearVelocity,Vector3.up);
+                    if(!dragging && recenterDelay<=0f && travel.sqrMagnitude>1f)
+                    {
+                        float heading=target.eulerAngles.y;
+                        if(Vector3.Dot(travel,target.forward)>0f)
+                        {
+                            float travelYaw=Mathf.Atan2(travel.x,travel.z)*Mathf.Rad2Deg;
+                            heading+=Mathf.Clamp(Mathf.DeltaAngle(heading,travelYaw),-65f,65f)*.8f;
+                        }
+                        closeYaw=Mathf.SmoothDampAngle(closeYaw,heading,ref chaseYawVelocity,.58f,135f,deltaTime);
+                    }
+                    else chaseYawVelocity=0f;
+                }
+                else
+                {
+                    if(!usingCameraRelativeMovement && !dragging && recenterDelay<=0f &&
+                        Vector3.Dot(target.position-focus,target.forward)>.01f*deltaTime)
+                        closeYaw=Mathf.MoveTowardsAngle(closeYaw,target.eulerAngles.y,90f*deltaTime);
+                    focus=target.position;
+                }
+                recenterDelay=Mathf.Max(0,recenterDelay-deltaTime);
+                UpdateProjection();
+                Place();
+                return;
+            }
+            closeTarget=null;
+            var motion=targetBody ? targetBody.linearVelocity : Vector3.zero;
+            motion.y=0;
+            if(targetBody && motion.magnitude>1f)
+            {
+                recenterDelay=Mathf.Max(0,recenterDelay-deltaTime);
+                if(recenterDelay<=0)
+                {
+                    float returnSpeed=25f*Mathf.Clamp01((motion.magnitude-1f)/3f);
+                    if(OrbitMode) orbitYaw=Mathf.MoveTowardsAngle(orbitYaw,target.eulerAngles.y,returnSpeed*deltaTime);
+                    else topDownYawOffset=Mathf.MoveTowardsAngle(topDownYawOffset,0,returnSpeed*deltaTime);
+                }
+            }
+            var desired=target.position+(OrbitMode?Vector3.zero:Vector3.ClampMagnitude(motion*lookAheadSeconds,9f));
+            if(Vector3.Distance(focus,desired)>35f) { focus=desired; velocity=Vector3.zero; }
+            focus=Vector3.SmoothDamp(focus,desired,ref velocity,smoothTime,Mathf.Infinity,deltaTime);
+            float size=targetBody?Mathf.Lerp(restingSize,speedSize,Mathf.SmoothStep(0f,1f,motion.magnitude*3.6f/Mathf.Max(1f,fullZoomSpeedKph))):walkingSize;
+            view.orthographicSize=Mathf.Lerp(view.orthographicSize,size*heightScale,1f-Mathf.Exp(-2f*deltaTime));
+            if(!OrbitMode && targetBody)
+                yaw=Mathf.SmoothDampAngle(yaw,target.eulerAngles.y+topDownYawOffset,ref yawVelocity,Mathf.Max(0.05f,rotationSmoothTime),Mathf.Max(1f,maximumRotationSpeed),deltaTime);
+            else yawVelocity=0;
+            UpdateShadowDistance();
+            UpdateProjection();
+            Place();
+        }
+        void UpdateShadowDistance()
+        {
+            if(OrbitMode) return;
+            originalShadowDistance ??= QualitySettings.shadowDistance;
+            float required=Mathf.Min(75f,heightDistance*heightScale+view.orthographicSize*.866f+8f);
+            QualitySettings.shadowDistance=Mathf.Max(originalShadowDistance.Value,required);
+        }
+        void RestoreShadowDistance()
+        {
+            if(!originalShadowDistance.HasValue) return;
+            QualitySettings.shadowDistance=originalShadowDistance.Value;
+            originalShadowDistance=null;
+        }
+        void Place()
+        {
+            if(CloseView || OrbitMode)
+            {
+                var angle=CloseView?Quaternion.Euler(closePitch,closeYaw,0):Quaternion.Euler(orbitPitch,orbitYaw,0);
+                var pivot=focus+Vector3.up*(CloseView?1.1f:.85f);
+                var direction=-(angle*Vector3.forward);
+                float distance=CloseView?ThirdPersonDistance:orbitDistance*(.5f+.5f*heightScale);
+                // Ignore our own vehicle/hero, but pull in before buildings, trees and other cars.
+                foreach(var hit in Physics.SphereCastAll(pivot,.22f,direction,distance,~0,QueryTriggerInteraction.Ignore))
+                {
+                    if(target && hit.collider.transform.IsChildOf(target)) continue;
+                    distance=Mathf.Min(distance,Mathf.Max(.3f,hit.distance-.08f));
+                }
+                transform.SetPositionAndRotation(pivot+direction*distance,angle);
+            }
+            else
+            {
+                var angle=Quaternion.Euler(TopDownPitch,yaw,0f);
+                transform.SetPositionAndRotation(focus-angle*Vector3.forward*heightDistance*heightScale,angle);
+            }
+        }
+        bool PointerOverControls()
+        {
+            if(!SceneModeSwitch.InterfaceVisible) return false;
+            float scale=WorldAtmosphere.SettingsScale;
+            var pointer=new Vector2(Input.mousePosition.x/scale,(Screen.height-Input.mousePosition.y)/scale);
+            return WorldAtmosphere.SettingsRect(scale).Contains(pointer);
+        }
+        void ReleaseCursor()
+        {
+            if(!dragging) return;
+            dragging=false; Cursor.lockState=previousCursorLock; Cursor.visible=previousCursorVisible;
+        }
+        void OnEnable() { if(Application.isPlaying && view && !renderScaleActive) EnableRenderScale(); }
+        void OnDisable() { ReleaseCursor(); if(FreeMode) SetFreeMode(false); RestoreShadowDistance(); if(renderScaleActive) { ScalableBufferManager.ResizeBuffers(originalRenderWidth,originalRenderHeight); if(view) view.allowDynamicResolution=originalDynamicResolution; renderScaleActive=false; } }
+        void OnApplicationFocus(bool focused) { if(!focused) ReleaseCursor(); }
+        internal void DrawCameraSettings()
+        {
+            var panel=new Rect(0,44,340,146);
+            float height=OrbitMode?orbitDistance*(.5f+.5f*heightScale)*Mathf.Sin(orbitPitch*Mathf.Deg2Rad):heightDistance*heightScale*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
+            GUI.Label(new Rect(panel.x+15,panel.y+10,310,24),CloseView?"Дистанция камеры: "+ThirdPersonDistance.ToString("0.0")+" м":"Высота камеры: "+height.ToString("0.0")+" м");
+            bool cameraControlsEnabled=GUI.enabled; GUI.enabled=cameraControlsEnabled && !FreeMode && !CloseView;
+            SetHeightScale(GUI.HorizontalSlider(new Rect(panel.x+15,panel.y+40,310,20),heightScale,.2f,1.4f));
+            GUI.enabled=cameraControlsEnabled && !FreeMode;
+            if(GUI.Button(new Rect(panel.x+15,panel.y+66,150,30),OrbitMode?"Вокруг: ВКЛ":"Вокруг: ВЫКЛ"))
+                SetOrbitMode(!OrbitMode);
+            bool oldEnabled=GUI.enabled; GUI.enabled=oldEnabled && !OrbitMode && !CloseView;
+            if(GUI.Button(new Rect(panel.x+175,panel.y+66,150,30),PerspectiveTopDown?"Перспектива":"Ортография"))
+                SetTopDownPerspective(!PerspectiveTopDown);
+            GUI.enabled=oldEnabled;
+            GUI.Label(new Rect(panel.x+15,panel.y+107,310,24),OrbitMode?(GamepadControls.Connected?"Правый стик — обзор · R3 — режим":"ПКМ + мышь — вращать камеру"):(GamepadControls.Connected?"Правый стик — вращать камеру":"ПКМ + мышь — вращать камеру"));
+            GUI.enabled=cameraControlsEnabled;
+            var freePanel=new Rect(5,185,320,FreeMode?98:44);
+            GUI.enabled=cameraControlsEnabled && !FreeMode;
+            if(GUI.Button(new Rect(15,freePanel.y+7,150,30),ThirdPersonMode?"3-е лицо: ВКЛ":"3-е лицо: ВЫКЛ"))
+                SetThirdPersonMode(!ThirdPersonMode);
+            GUI.enabled=cameraControlsEnabled;
+            if(GUI.Button(new Rect(175,freePanel.y+7,150,30),FreeMode?"Вернуть камеру · F":"Свободная камера · F")) SetFreeMode(!FreeMode);
+            if(!FreeMode)
+            {
+                GUI.Label(new Rect(15,224,310,22),"Покачивание в покое · "+idleSwayPercent+"%");
+                idleSwayPercent=Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,248,310,16),idleSwayPercent,0,100));
+            }
+            var sceneCamera=view ? view : GetComponent<Camera>();
+            if(sceneCamera)
+            {
+                var meshView=SceneMeshView.For(sceneCamera);
+                int choice=GUI.Toolbar(new Rect(15,265,310,25),(int)meshView.Current,SceneModeSwitch.MeshModes);
+                if(choice!=(int)meshView.Current) meshView.SetMode((SceneMeshView.Mode)choice);
+            }
+            if(FreeMode)
+            {
+                GUI.Label(new Rect(freePanel.x+10,freePanel.y+34,280,22),"WASD — полёт · Q/E — высота");
+                GUI.Label(new Rect(freePanel.x+10,freePanel.y+55,280,22),"ПКМ — обзор · Shift — быстрее");
+            }
+        }
+    }
+}

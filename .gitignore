@@ -1,0 +1,59 @@
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]serSettings/
+[Bb]uilds/
+*.csproj
+*.sln
+.DS_Store
+
+# Generated Unity/editor data and local IDE settings
+/[Bb]uild/
+/[Rr]ecordings/
+/[Mm]emoryCaptures/
+/.vs/
+/.idea/
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+sysinfo.txt
+mono_crash.*
+*.log
+
+# Python and Blender temporary files; keep original model sources
+__pycache__/
+*.py[cod]
+*.blend[0-9]*
+*.tmp
+*.swp
+
+# Local credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+
+# Local history snapshots, test reports, renders and intermediate exports
+/Backups/
+/Assets/BeforeEffectsBackup.unity
+/Assets/BeforeEffectsBackup.unity.meta
+
+# Keep editable model sources in working folders, not generated previews/exports.
+/Artifacts/**
+!/Artifacts/**/
+!/Artifacts/**/*.blend
+/output/**
+!/output/**/
+!/output/**/*.blend
+!/output/**/*.py
+/output/**/backup/

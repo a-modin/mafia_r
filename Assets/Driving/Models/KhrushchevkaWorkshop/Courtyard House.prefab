@@ -1,0 +1,85 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &145695517
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 145695519}
+  - component: {fileID: 145695518}
+  m_Layer: 0
+  m_Name: Courtyard House
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &145695519
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 145695517}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &145695518
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 145695517}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 435bbd8218c814d04b384468bb0dacc7, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Driving.Runtime::Driving.KhrushchevkaWorkshop
+  entrances: 4
+  seed: 447
+  glazing: 0.25
+  grilles: 0.9
+  wear: 0.5
+  litWindows: 0.32
+  night: 0
+  roofWear: 0.25
+  downpipeWear: 0.12
+  snowAmount: 1
+  icicleAmount: 1
+  palette:
+    brick: {fileID: 2100000, guid: e5d8dbd2e5a9f4bc99a83cd353c9c710, type: 2}
+    plinth: {fileID: 2100000, guid: 3dbd91bb4cd634f168ef6d6c85231d73, type: 2}
+    concrete: {fileID: 2100000, guid: 62c9405b89ef14a3697ce89cae07b1d8, type: 2}
+    recess: {fileID: 2100000, guid: 49a1fd78179324bb19d202c540b9d4dc, type: 2}
+    zinc: {fileID: 2100000, guid: a8d24abd779ff47df809250a0006c45d, type: 2}
+    iron: {fileID: 2100000, guid: ee5aaccf4fafb41dbad89e754e8e6d64, type: 2}
+    roof: {fileID: 2100000, guid: df8de07aff598484097f94c56aee6175, type: 2}
+    ivory: {fileID: 2100000, guid: 5f68aacbe6fe243109001c96b47e8fe6, type: 2}
+    timber: {fileID: 2100000, guid: cbc6266373dbc4348af4a3f1862e3160, type: 2}
+    window: {fileID: 2100000, guid: 8f473a5f9663446198a8874fa47c979d, type: 2}
+    lit: {fileID: 2100000, guid: 31b3dbd00de4a4e20bb79c64faa30b97, type: 2}
+    curtains: {fileID: 2100000, guid: 9e568c12a6caa47bb93566e58f8b30d1, type: 2}
+    sage: {fileID: 2100000, guid: 7dc5703239cc14d81ab15569e4792eff, type: 2}
+    windowGlass: {fileID: 2100000, guid: 24ac90e749b084005b4020ced4fe8f65, type: 2}
+    balconyGlass: {fileID: 2100000, guid: baec3c78982884bf3ba06433af2d3f8b, type: 2}
+    brickPatina: {fileID: 2100000, guid: e7844e5a050d94251b7e53d7284c4191, type: 2}
+    ground: {fileID: 2100000, guid: ae43d59c3dfaf49d2bfee52d57819b8c, type: 2}
+    plinthCap: {fileID: 2100000, guid: 57cc25000bc49406e92d41086cc3c13f, type: 2}
+    plinthFoot: {fileID: 2100000, guid: 2b3c85b553276446097209b32f743ac7, type: 2}
+    groundSnow: {fileID: 2100000, guid: 5dea7e54cf62447ceae3794223931b89, type: 2}
+    stepConcrete: {fileID: 2100000, guid: 6b45d171b645f4877897d6d66e84c72f, type: 2}
+    canopyConcrete: {fileID: 2100000, guid: ebd660f1a2d6b42b98d804254a5a0846, type: 2}
+    canopyMetal: {fileID: 2100000, guid: 4b51762b872744bcaa69e0b5fcbcd165, type: 2}
+    entranceDoor: {fileID: 2100000, guid: 5c547c1427585492489444e2234cbd5d, type: 2}
+  courtyardBenchPrefab: {fileID: 2277104206417750346, guid: 575b31301f650497fb2602a555049c7a, type: 3}
+  placedInWorld: 1
+  houseNumber: 12

@@ -1,0 +1,292 @@
+using UnityEngine;
+namespace Driving
+{
+    public sealed class VehicleInput : MonoBehaviour
+    {
+        public VehicleController vehicle;
+        public VehicleController[] vehicles;
+        public WalkingPlayer walker;
+        public float Throttle {get;private set;}
+        public float Steering {get;private set;}
+        public bool Handbrake {get;private set;}
+        public string Hint {get;private set;}
+        public bool IsTransitioning=>accessCar;
+        public VehicleController TransitionVehicle=>accessCar;
+        VehicleController accessCar;
+        VehicleInteractions accessPanels;
+        int accessDoor,accessPhase;
+        bool accessEntering;
+        float accessTime;
+        bool animatedEntry, accessTrafficWasEnabled, entryControllerWasEnabled;
+        Vector3 entryOriginalPosition;
+        Quaternion entryOriginalRotation;
+        const float EntryPlaybackSpeed=6f;
+        float entryFrameRate, entryDuration, previousAnimatorSpeed;
+        Vector3 entryStartLocal,entryEndLocal,entrySeatLocal;
+        Quaternion entryFacingLocal;
+        EntryFootLift entryFootLift;
+        void Update()
+        {
+            if(IsTransitioning) { AdvanceDoorTransition(Time.deltaTime); return; }
+            if(TopDownCamera.FreeCameraActive) { if(vehicle) vehicle.SetInput(0,0,true); return; }
+            var pad=GamepadControls.Current;
+            if(Input.GetKeyDown(KeyCode.E)||pad.EnterPressed)
+            {
+                if(vehicle) BeginExitVehicle(); else BeginEnterNearestVehicle();
+                return;
+            }
+            if(!vehicle) return;
+            if(Input.GetKeyDown(KeyCode.Tab)||pad.NextCarPressed) SwitchVehicle();
+            Throttle=(Input.GetKey(KeyCode.W)||Input.GetKey(KeyCode.UpArrow)?1f:0f)-(Input.GetKey(KeyCode.S)||Input.GetKey(KeyCode.DownArrow)?1f:0f);
+            Steering=(Input.GetKey(KeyCode.D)||Input.GetKey(KeyCode.RightArrow)?1f:0f)-(Input.GetKey(KeyCode.A)||Input.GetKey(KeyCode.LeftArrow)?1f:0f);
+            bool keyboardSteering = Steering != 0 || pad.Move.x == 0;
+            if(Throttle==0) Throttle=pad.Throttle;
+            if(Steering==0) Steering=pad.Move.x;
+            Handbrake=Input.GetKey(KeyCode.Space)||pad.Handbrake;
+            var panels=vehicle.GetComponent<VehicleInteractions>();
+            if(panels)
+            {
+                if(pad.LightsPressed) panels.CycleHeadlights();
+                if(pad.HazardsPressed) panels.SetHazards(!panels.HazardsEnabled);
+                if(pad.EnginePressed) panels.ToggleEngine();
+                if(pad.CloseAllPressed) panels.CloseAll();
+            }
+            if(Input.GetKeyDown(KeyCode.R)||pad.ResetPressed) { vehicle.ResetVehicle(); return; }
+            vehicle.SetInput(Throttle,Steering,Handbrake,keyboardSteering);
+        }
+        public bool ExitVehicle()
+        {
+            if(!FindExitPosition(out var position)) return false;
+            var previous=vehicle; previous.ParkWithCurrentSteering(); vehicle=null;
+            walker.SetWalking(true,position); SetView(walker.transform,null);
+            var traffic=previous.GetComponent<TrafficDriver>(); if(traffic) traffic.enabled=true;
+            Hint="WASD — ходьба · Shift — бег · E рядом с машиной — сесть"; UpdateAudio(); return true;
+        }
+        bool FindExitPosition(out Vector3 position)
+        {
+            position=Vector3.zero;
+            if(!vehicle||!walker) return false;
+            if(vehicle.SpeedKph>5f) { Hint="Остановись, чтобы выйти"; return false; }
+            Vector3[] directions={-vehicle.transform.right,vehicle.transform.right,-vehicle.transform.forward,vehicle.transform.forward};
+            foreach(var direction in directions)
+            {
+                position=vehicle.transform.position+direction*(Mathf.Abs(Vector3.Dot(direction,vehicle.transform.forward))>0.5f?3.5f:1.8f);
+                if(!Physics.Raycast(position+Vector3.up*2f,Vector3.down,out RaycastHit floor,5f,~0,QueryTriggerInteraction.Ignore)||floor.normal.y<0.6f||floor.point.y>vehicle.transform.position.y+0.2f) continue;
+                position=floor.point+Vector3.up*0.04f;
+                if(Physics.CheckCapsule(position+Vector3.up*0.35f,position+Vector3.up*1.45f,0.31f,~0,QueryTriggerInteraction.Ignore)) continue;
+                return true;
+            }
+            Hint="Для выхода нужно свободное место рядом"; return false;
+        }
+        public bool EnterNearestVehicle()
+        {
+            if(vehicle||!walker||vehicles==null) return false;
+            var nearest=NearestVehicle();
+            if(!nearest) { Hint="Подойди к остановившейся машине и нажми E"; return false; }
+            Enter(nearest); return true;
+        }
+        VehicleController NearestVehicle()
+        {
+            if(!walker||vehicles==null) return null;
+            VehicleController nearest=null; float distance=3.2f;
+            foreach(var car in vehicles)
+            {
+                if(!car||!car.gameObject.activeInHierarchy||car.SpeedKph>5f) continue;
+                float d=Vector3.Distance(car.transform.position,walker.transform.position);
+                if(d<distance) { nearest=car; distance=d; }
+            }
+            return nearest;
+        }
+        public bool BeginExitVehicle()
+        {
+            if(IsTransitioning || !FindExitPosition(out var position)) return false;
+            var panels=vehicle.GetComponent<VehicleInteractions>();
+            if(!panels) return ExitVehicle();
+            BeginAccess(vehicle,panels,false,position); return true;
+        }
+        public bool BeginEnterNearestVehicle()
+        {
+            if(IsTransitioning || vehicle || !walker) return false;
+            var nearest=NearestVehicle();
+            if(!nearest) { Hint="Подойди к остановившейся машине и нажми E"; return false; }
+            var panels=nearest.GetComponent<VehicleInteractions>();
+            if(!panels) { PressDriverSeat(nearest); Enter(nearest); return true; }
+            if(panels.AccessDoor(walker.transform.position)!=0) { Hint="Подойди к левой передней двери"; return false; }
+            BeginAccess(nearest,panels,true,walker.transform.position); return true;
+        }
+        void BeginAccess(VehicleController car,VehicleInteractions panels,bool entering,Vector3 position)
+        {
+            accessCar=car; accessPanels=panels; accessEntering=entering;
+            accessDoor=panels.AccessDoor(position); accessTime=0; accessPhase=0;
+            animatedEntry=entering && StartAnimatedEntry(car,panels);
+            if(!animatedEntry) panels.SetPanelOpen(accessDoor,true);
+            car.ParkWithCurrentSteering();
+            Hint=entering?"Открываем дверь…":"Выходим из машины…";
+        }
+        bool StartAnimatedEntry(VehicleController car,VehicleInteractions panels)
+        {
+            if(!walker || !walker.animator || !walker.animator.runtimeAnimatorController ||
+               !walker.animator.HasState(0,Animator.StringToHash("EnterCarTest")) ||
+               accessDoor>=panels.panels.Length || !panels.panels[accessDoor]) return false;
+            AnimationClip clip=null;
+            foreach(var candidate in walker.animator.runtimeAnimatorController.animationClips)
+                if(candidate && candidate.name=="car") { clip=candidate; break; }
+            if(!clip || clip.frameRate<=0) return false;
+            entryFrameRate=clip.frameRate; entryDuration=clip.length;
+            var side=accessDoor==0?-1f:1f;
+            var doorLocal=car.transform.InverseTransformPoint(panels.panels[accessDoor].position);
+            var ground=car.transform.InverseTransformPoint(walker.transform.position).y;
+            entryEndLocal=new Vector3(doorLocal.x+side*.14f,ground,doorLocal.z-1.12f);
+            entryStartLocal=entryEndLocal+Vector3.right*side*.3f;
+            entrySeatLocal=new Vector3(side*.4f,ground-.3f,doorLocal.z-.65f);
+            entryFacingLocal=Quaternion.LookRotation(Vector3.right*-side,Vector3.up);
+            var traffic=car.GetComponent<TrafficDriver>();
+            accessTrafficWasEnabled=traffic && traffic.enabled;
+            if(traffic) traffic.enabled=false;
+            walker.SetControlsLocked(true);
+            entryOriginalPosition=walker.transform.position; entryOriginalRotation=walker.transform.rotation;
+            entryControllerWasEnabled=walker.controller && walker.controller.enabled;
+            if(entryControllerWasEnabled) walker.controller.enabled=false;
+            PlaceWalker(car.transform.TransformPoint(entryStartLocal),car.transform.rotation*entryFacingLocal);
+            walker.animator.SetFloat("Speed",0); walker.animator.SetBool("Running",false);
+            entryFootLift=walker.animator.GetComponent<EntryFootLift>();
+            if(!entryFootLift) entryFootLift=walker.animator.gameObject.AddComponent<EntryFootLift>();
+            entryFootLift.Weight=0f;
+            previousAnimatorSpeed=walker.animator.speed;
+            walker.animator.speed=EntryPlaybackSpeed;
+            walker.animator.Play("EnterCarTest",0,0f);
+            SetView(car.transform,car.body,true);
+            panels.SetPanelProgress(accessDoor,0);
+            return true;
+        }
+        void PlaceWalker(Vector3 position,Quaternion rotation)
+        {
+            var controller=walker.controller;
+            bool enabled=controller && controller.enabled;
+            if(enabled) controller.enabled=false;
+            walker.transform.SetPositionAndRotation(position,rotation);
+            if(enabled) controller.enabled=true;
+        }
+        void AdvanceAnimatedEntry()
+        {
+            if(!walker || !walker.animator) { CancelAccess(); return; }
+            float frame=accessTime*entryFrameRate;
+            if(accessPhase==0 && EntryTimeline.Seat(frame)>=.5f)
+            {
+                PressDriverSeat(accessCar);
+                accessPhase=1;
+            }
+            if(entryFootLift) entryFootLift.Weight=EntryTimeline.FootLift(frame);
+            var local=Vector3.Lerp(entryStartLocal,entryEndLocal,EntryTimeline.Approach(frame));
+            local=Vector3.Lerp(local,entrySeatLocal,EntryTimeline.Seat(frame));
+            var facing=Quaternion.Slerp(entryFacingLocal,Quaternion.identity,EntryTimeline.Turn(frame));
+            PlaceWalker(accessCar.transform.TransformPoint(local),accessCar.transform.rotation*facing);
+            accessPanels.SetPanelProgress(accessDoor,EntryTimeline.Door(frame));
+            if(accessTime>=entryDuration)
+            {
+                var car=accessCar;
+                accessPanels.SetPanelProgress(accessDoor,0); accessPanels.ReleasePanel(accessDoor);
+                if(entryFootLift) entryFootLift.Weight=0f;
+                walker.animator.speed=previousAnimatorSpeed;
+                animatedEntry=false;
+                Enter(car); CancelAccess();
+            }
+        }
+        public void AdvanceDoorTransition(float deltaTime)
+        {
+            if(!accessCar || !accessPanels) { CancelAccess(); return; }
+            accessCar.ParkWithCurrentSteering();
+            if(accessCar.SpeedKph>5f) { Hint="Остановись, чтобы открыть дверь"; CancelAccess(); return; }
+            accessTime+=deltaTime*(accessEntering ? EntryPlaybackSpeed : 1f);
+            if(animatedEntry) { AdvanceAnimatedEntry(); return; }
+            if(accessEntering)
+            {
+                float opening=Mathf.Min(accessTime/.35f,(1f-accessTime)/.35f);
+                accessPanels.SetPanelProgress(accessDoor,opening);
+                if(accessPhase==0 && accessTime>=.4f)
+                {
+                    if(!walker || Vector3.Distance(walker.transform.position,accessCar.transform.position)>3.2f) { CancelAccess(); return; }
+                    PressDriverSeat(accessCar);
+                    Enter(accessCar); accessPhase=1;
+                }
+                if(accessTime>=1f) CancelAccess();
+                return;
+            }
+            if(accessPhase==0 && accessTime>=.4f)
+            {
+                if(!ExitVehicle()) { CancelAccess(); return; }
+                accessCar.ParkWithCurrentSteering(); accessPhase=1; accessTime=0;
+            }
+            else if(accessPhase==1 && accessTime>=.25f)
+            {
+                accessPanels.SetPanelOpen(accessDoor,false); accessPhase=2; accessTime=0;
+            }
+            else if(accessPhase==2 && accessTime>=.35f) CancelAccess();
+        }
+        static void PressDriverSeat(VehicleController car)
+        {
+            if(!car.body || car.body.isKinematic) return;
+            var seat=car.transform.TransformPoint(new Vector3(-.56f,.35f,.25f));
+            car.body.AddForceAtPosition(Vector3.down*220f,seat,ForceMode.Impulse);
+        }
+        void CancelAccess()
+        {
+            if(entryFootLift) entryFootLift.Weight=0f;
+            if(accessPanels) { accessPanels.SetPanelOpen(accessDoor,false); accessPanels.ReleasePanel(accessDoor); }
+            if(animatedEntry)
+            {
+                if(walker)
+                {
+                    PlaceWalker(entryOriginalPosition,entryOriginalRotation);
+                    if(walker.controller && entryControllerWasEnabled) walker.controller.enabled=true;
+                    walker.SetControlsLocked(false);
+                    if(walker.animator)
+                    {
+                        walker.animator.speed=previousAnimatorSpeed;
+                        walker.animator.Play("Idle",0,0f);
+                    }
+                    SetView(walker.transform,null);
+                }
+                if(accessCar) { var traffic=accessCar.GetComponent<TrafficDriver>(); if(traffic) traffic.enabled=accessTrafficWasEnabled; }
+            }
+            bool readyToDrive=accessEntering && vehicle && vehicle==accessCar;
+            animatedEntry=false; accessCar=null; accessPanels=null;
+            if(readyToDrive) SetView(vehicle.transform,vehicle.body);
+        }
+        void Enter(VehicleController next)
+        {
+            if(vehicle) { vehicle.ParkWithCurrentSteering(); var old=vehicle.GetComponent<TrafficDriver>(); if(old) old.enabled=true; }
+            vehicle=next;
+            var traffic=vehicle.GetComponent<TrafficDriver>(); if(traffic) traffic.enabled=false;
+            if(walker) walker.SetWalking(false,vehicle.transform.position);
+            vehicle.SetInput(0,0,false); SetView(vehicle.transform,vehicle.body,IsTransitioning); Hint=""; UpdateAudio();
+        }
+        void SetView(Transform target,Rigidbody body,bool boarding=false)
+        {
+            var camera=Object.FindFirstObjectByType<TopDownCamera>(); if(camera) { camera.target=target; camera.targetBody=body; camera.Boarding=boarding; }
+            var hud=Object.FindFirstObjectByType<DrivingHUD>(); if(hud) hud.vehicle=vehicle;
+        }
+        void UpdateAudio()
+        {
+            if(vehicles==null) return;
+            foreach(var car in vehicles) if(car) foreach(var source in car.GetComponentsInChildren<AudioSource>())
+            {
+                source.spatialBlend=car==vehicle?0f:1f;
+                source.minDistance=12f; source.maxDistance=75f; source.rolloffMode=AudioRolloffMode.Linear;
+            }
+        }
+        public void SwitchVehicle()
+        {
+            if(IsTransitioning) return;
+            if(!vehicle||vehicles==null||vehicles.Length<2) return;
+            int current=System.Array.IndexOf(vehicles,vehicle);
+            for(int offset=1;offset<vehicles.Length;offset++)
+            {
+                var next=vehicles[(current+offset)%vehicles.Length];
+                if(next&&next.gameObject.activeInHierarchy) { Enter(next); return; }
+            }
+        }
+        void OnDisable() { CancelAccess(); if(vehicle) vehicle.SetInput(0,0,true); }
+        void OnApplicationFocus(bool focused) { if(!focused&&vehicle) vehicle.SetInput(0,0,true); }
+    }
+}

@@ -1,0 +1,257 @@
+using UnityEngine;
+namespace Driving
+{
+    [DisallowMultipleComponent]
+    [RequireComponent(typeof(Rigidbody))]
+    public sealed class VehicleController : MonoBehaviour
+    {
+        [Header("References · FL, FR, RL, RR")]
+        public Rigidbody body;
+        public WheelCollider[] wheels = new WheelCollider[4];
+        [Header("Engine & brakes")]
+        public bool frontWheelDrive;
+        [Min(0)] public float rearWheelTorque = 1250f;
+        [Min(1)] public float maxSpeedKph = 120f;
+        [Min(1)] public float reverseMaxKph = 25f;
+        [Min(0)] public float brakeTorque = 2800f;
+        [Min(0)] public float handbrakeTorque = 4000f;
+        [Header("Steering")]
+        [Range(5,45)] public float lowSpeedSteer = 33f;
+        [Range(3,20)] public float highSpeedSteer = 9f;
+        [Min(0.1f)] public float steeringResponse = 3.2f;
+        [Header("Chassis")]
+        public Vector3 centerOfMass = new Vector3(0,-0.22f,0.05f);
+        [Min(0)] public float antiRoll = 4200f;
+        [Min(0)] public float aerodynamicDrag = 0.42f;
+        [Range(0.3f,3f)] public float frontGrip = 1.9f;
+        [Range(0.3f,3f)] public float rearGrip = 1.75f;
+        [Range(0.1f,1.5f)] public float handbrakeGrip = 0.65f;
+        [Range(0,3)] public float yawDamping = 0.35f;
+        [Range(0, 12)] public float driftStability;
+        [Tooltip("Longitudinal grip of the rear tires with the handbrake applied.")]
+        [Range(0.1f, 1f)] public float lockedWheelGrip = 1f;
+        public float SpeedKph => body ? body.linearVelocity.magnitude * 3.6f : 0f;
+        public float DrivenWheelSpeedKph { get; private set; }
+        static readonly float[] ForwardRatios = { 4.05f, 2.55f, 1.75f, 1.28f, 1f };
+        const float FinalDrive = 4.1f, ReverseRatio = 3.65f, IdleRpm = 900f;
+        const float ShiftDuration = .22f;
+        float shiftTime;
+        public int Gear { get; private set; } = 1;
+        public float EngineRpm { get; private set; } = IdleRpm;
+        public float ClutchEngagement => 1f - Mathf.SmoothStep(0f, 1f, shiftTime / ShiftDuration);
+        public bool HandbrakeApplied => handbrake;
+        public float BrakeAmount { get; private set; }
+        public bool EngineRunning { get; private set; } = true;
+        public float EngineLoad => EngineRunning ? Mathf.Abs(throttle) : 0f;
+        public void SetEngineRunning(bool running)
+        {
+            if (EngineRunning == running) return;
+            EngineRunning = running;
+            ResetTransmission();
+        }
+        void ResetTransmission()
+        {
+            Gear = EngineRunning ? 1 : 0;
+            EngineRpm = EngineRunning ? IdleRpm : 0f;
+            shiftTime = 0f;
+        }
+
+        float TransmissionTorque(float drive, float dt)
+        {
+            int axle = frontWheelDrive ? 0 : 2;
+            var left = wheels[axle];
+            var right = wheels[axle + 1];
+            float wheelRpm = (Mathf.Abs(left.rpm) + Mathf.Abs(right.rpm)) * .5f;
+            DrivenWheelSpeedKph = (Mathf.Abs(left.rpm) * left.radius + Mathf.Abs(right.rpm) * right.radius) * Mathf.PI * .06f;
+            if (!EngineRunning) return 0f;
+
+            if (drive < 0f) Gear = -1;
+            else if (drive > 0f && Gear < 1) Gear = 1;
+
+            shiftTime = Mathf.Max(0f, shiftTime - dt);
+            float ratio = Gear < 0 ? ReverseRatio : ForwardRatios[Gear - 1];
+            float shaftRpm = wheelRpm * FinalDrive;
+            if (Gear > 0 && shiftTime == 0f && !handbrake)
+            {
+                int next = Gear;
+                if (Gear < ForwardRatios.Length && shaftRpm * ratio > 4600f) next++;
+                else if (Gear > 1 && shaftRpm * ratio < 2100f) next--;
+                if (next != Gear)
+                {
+                    Gear = next;
+                    ratio = ForwardRatios[Gear - 1];
+                    shiftTime = ShiftDuration;
+                }
+            }
+            float coupledRpm = Mathf.Clamp(shaftRpm * ratio, IdleRpm, 6000f);
+            EngineRpm = Mathf.Lerp(EngineRpm, coupledRpm, 1f - Mathf.Exp(-10f * dt));
+            float torqueCurve = Mathf.Lerp(.82f, 1f, Mathf.InverseLerp(IdleRpm, 2600f, EngineRpm));
+            float revLimiter = 1f - Mathf.InverseLerp(5100f, 5800f, shaftRpm * ratio);
+            // The tuning slider specifies peak wheel torque in first gear.
+            return drive * rearWheelTorque * (ratio / ForwardRatios[0]) * torqueCurve * revLimiter * ClutchEngagement;
+        }
+        public float ForwardSpeed => body ? Vector3.Dot(body.linearVelocity,transform.forward) : 0f;
+        float throttleDemand, steeringDemand, throttle, steering, rearGripBlend;
+        bool handbrake, holdSteering, keyboardSteering;
+        float impactRecovery;
+        readonly float[] forwardGrip=new float[4];
+        public float ImpactRecovery => impactRecovery;
+        public void ReactToImpact(float normalSpeed,Vector3 point,Vector3 normal)
+        {
+            if(normalSpeed<3f) return;
+            // Contact impulses belong to the physics solver. Adding an outward impulse here
+            // launches even a car already stopped by a wall and can add unwanted spin.
+            impactRecovery=Mathf.Max(impactRecovery,Mathf.Clamp(normalSpeed*.07f,.35f,1.1f));
+            if(body) body.WakeUp();
+        }
+        Vector3 spawnPosition;
+        Quaternion spawnRotation;
+        bool initialized;
+
+        void Awake() { Initialize(); }
+        void Start() { Initialize(); CaptureSpawnPose(); }
+        void Initialize()
+        {
+            if (!body) body = GetComponent<Rigidbody>();
+            body.centerOfMass = centerOfMass;
+            body.maxAngularVelocity = 7f;
+            if (wheels != null && wheels.Length == 4 && wheels[0])
+                wheels[0].ConfigureVehicleSubsteps(5f,12,15);
+            for(int i=0;i<4;i++) if(wheels!=null && i<wheels.Length && wheels[i]) forwardGrip[i]=wheels[i].forwardFriction.stiffness;
+            initialized = true;
+        }
+        public void CaptureSpawnPose()
+        {
+            if (!body) body=GetComponent<Rigidbody>();
+            spawnPosition=body.position; spawnRotation=body.rotation;
+        }
+        public void SetInput(float demand, float turn, bool parkBrake, bool digitalSteering = false)
+        {
+            keyboardSteering = digitalSteering;
+            holdSteering=false;
+            throttleDemand=Mathf.Clamp(demand,-1,1);
+            steeringDemand=Mathf.Clamp(turn,-1,1); handbrake=parkBrake;
+        }
+        public void ParkWithCurrentSteering()
+        {
+            throttleDemand=0;
+            steeringDemand=steering;
+            handbrake=true;
+            holdSteering=true;
+        }
+        public static void ResolvePedals(float demand,float forwardSpeed,out float drive,out float brake)
+            => VehiclePedals.Resolve(demand,forwardSpeed,out drive,out brake);
+
+        void FixedUpdate()
+        {
+            if (!initialized) Initialize();
+            if (wheels == null || wheels.Length != 4 || !body) return;
+            for(int i=0;i<4;i++) if(!wheels[i]) return;
+            float dt=Time.fixedDeltaTime;
+            impactRecovery=Mathf.Max(0,impactRecovery-dt);
+            float collisionGrip=Mathf.Lerp(1f,.65f,Mathf.Clamp01(impactRecovery/.35f));
+            float steerRate = steeringResponse;
+            if (keyboardSteering)
+            {
+                // Build lock progressively at road speed. Unwind faster when the driver lifts or reverses.
+                bool unwinding = steeringDemand == 0f || steering * steeringDemand < 0f;
+                float speedBlend = Mathf.InverseLerp(12f, 85f, SpeedKph);
+                steerRate *= unwinding ? 1.5f : Mathf.Lerp(1f, .56f, speedBlend);
+            }
+            steering=Mathf.MoveTowards(steering,steeringDemand,steerRate*dt);
+            throttle=Mathf.MoveTowards(throttle,throttleDemand,4f*dt);
+            rearGripBlend=Mathf.MoveTowards(rearGripBlend,handbrake ? 1f : 0f,5f*dt);
+            float speed=ForwardSpeed;
+            ResolvePedals(throttle,speed,out float drive,out float brake);
+            // The brake responds immediately even while the throttle is smoothing through zero.
+            ResolvePedals(throttleDemand,speed,out float requestedDrive,out float immediateBrake);
+            if (immediateBrake>0) { drive=0; brake=immediateBrake; }
+            // A new pedal direction must never reuse the previous smoothed torque.
+            if (drive * throttleDemand < 0f || Mathf.Abs(throttleDemand)<0.01f) drive=0f;
+            BrakeAmount=brake;
+            float limit=drive>=0 ? maxSpeedKph : reverseMaxKph;
+            float powerFade=1f-Mathf.InverseLerp(limit*0.82f,limit,Mathf.Abs(speed)*3.6f);
+            float torque = TransmissionTorque(drive, dt) * powerFade;
+            float steerAngle=steering*Mathf.Lerp(lowSpeedSteer,highSpeedSteer,Mathf.InverseLerp(0,90,SpeedKph));
+            float slidingRearGrip = Mathf.Lerp(1f, lockedWheelGrip, rearGripBlend);
+            var snow = DeformableSnow.Active;
+            int grounded=0;
+            for(int i=0;i<4;i++)
+            {
+                var wheel=wheels[i];
+                bool rear=i>=2;
+                if(!holdSteering) wheel.steerAngle=rear ? 0 : steerAngle;
+                bool driven = frontWheelDrive ? !rear : rear;
+                if (driven)
+                {
+                    float treadSpeed = Mathf.Abs(wheel.rpm) * (2f * Mathf.PI / 60f) * wheel.radius * 3.6f;
+                    float overspeed = treadSpeed - Mathf.Abs(speed) * 3.6f;
+                    float spinFade = Mathf.InverseLerp(12f, 38f, overspeed);
+                    wheel.motorTorque = handbrake ? 0f : torque * (1f - spinFade);
+                }
+                else wheel.motorTorque = 0f;
+                float coast=Mathf.Abs(throttleDemand)<0.01f ? (Mathf.Abs(speed)<0.5f ? 180f : 55f) : 0f;
+                wheel.brakeTorque=(brake*brakeTorque+coast+(rear && handbrake ? handbrakeTorque : 0f))*collisionGrip;
+                bool inContact = wheel.GetGroundHit(out var contact);
+                float grip = collisionGrip;
+                if (inContact && snow && snow.isActiveAndEnabled && DeformableSnow.Covers(contact.point))
+                    grip *= snow.TireGripAt(contact.point);
+                var friction=wheel.sidewaysFriction;
+                friction.stiffness=(rear ? Mathf.Lerp(rearGrip,handbrakeGrip,rearGripBlend) : frontGrip)*grip;
+                wheel.sidewaysFriction=friction;
+                var forwardFriction=wheel.forwardFriction;
+                if(forwardGrip[i]<=0) forwardGrip[i]=forwardFriction.stiffness;
+                forwardFriction.stiffness=forwardGrip[i]*grip;
+                if (rear) forwardFriction.stiffness *= slidingRearGrip;
+                wheel.forwardFriction=forwardFriction;
+                if(inContact) grounded++;
+            }
+            ApplyAntiRoll(wheels[0],wheels[1]); ApplyAntiRoll(wheels[2],wheels[3]);
+            if (grounded >= 2)
+            {
+                float yawRate = Vector3.Dot(body.angularVelocity, transform.up);
+                float yawAcceleration = -yawRate * yawDamping * slidingRearGrip;
+                if (driftStability > 0 && speed > 2f)
+                {
+                    var localVelocity = transform.InverseTransformDirection(body.linearVelocity);
+                    float slip = Mathf.Atan2(localVelocity.x, localVelocity.z);
+                    // Give the driver room to deepen the slide while steering into the turn.
+                    float turningIntoSlide = Mathf.Clamp01(-steering * Mathf.Sign(slip));
+                    float allowedSlip = Mathf.Lerp(12f, 38f, turningIntoSlide) * Mathf.Deg2Rad;
+                    float excess = Mathf.Max(0f, Mathf.Abs(slip) - allowedSlip);
+                    float assist = Mathf.Clamp01(excess / (12f * Mathf.Deg2Rad));
+                    yawAcceleration += (1f - rearGripBlend) * driftStability * (Mathf.Sign(slip) * excess - 0.4f * assist * yawRate);
+                }
+                body.AddTorque(transform.up * yawAcceleration, ForceMode.Acceleration);
+            }
+            var velocity=body.linearVelocity;
+            body.AddForce(-velocity*velocity.magnitude*aerodynamicDrag);
+        }
+        void ApplyAntiRoll(WheelCollider left, WheelCollider right)
+        {
+            bool onLeft=left.GetGroundHit(out WheelHit leftHit);
+            bool onRight=right.GetGroundHit(out WheelHit rightHit);
+            float a=onLeft ? (-left.transform.InverseTransformPoint(leftHit.point).y-left.radius)/left.suspensionDistance : 1f;
+            float b=onRight ? (-right.transform.InverseTransformPoint(rightHit.point).y-right.radius)/right.suspensionDistance : 1f;
+            float force=Mathf.Clamp(a-b,-1f,1f)*antiRoll;
+            if(onLeft) body.AddForceAtPosition(left.transform.up*-force,left.transform.position);
+            if(onRight) body.AddForceAtPosition(right.transform.up*force,right.transform.position);
+        }
+        public void ResetVehicle()
+        {
+            if(!body) return;
+            body.position=spawnPosition; body.rotation=spawnRotation;
+            body.linearVelocity=Vector3.zero; body.angularVelocity=Vector3.zero;
+            throttleDemand=steeringDemand=throttle=steering=rearGripBlend=0f; handbrake=false; holdSteering=false;
+            foreach(var wheel in wheels) if(wheel)
+            { wheel.motorTorque=0; wheel.brakeTorque=0; wheel.steerAngle=0; }
+            DrivenWheelSpeedKph = 0f;
+            ResetTransmission();
+            BrakeAmount=0f; impactRecovery=0;
+            var effects=GetComponent<VehicleEffects>(); if(effects) effects.ClearExhaust();
+            var damage=GetComponent<VehicleDamage>(); if(damage) damage.Restore();
+            var marks=GetComponent<TireMarks>(); if(marks) marks.BreakTrails();
+            body.WakeUp();
+        }
+    }
+}

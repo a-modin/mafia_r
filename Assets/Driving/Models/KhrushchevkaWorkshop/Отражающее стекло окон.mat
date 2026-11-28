@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: "\u041E\u0442\u0440\u0430\u0436\u0430\u044E\u0449\u0435\u0435 \u0441\u0442\u0435\u043A\u043B\u043E
+    \u043E\u043A\u043E\u043D"
+  m_Shader: {fileID: 4800000, guid: d2ece2989bf50420e8a54bb57a7ce159, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 2995
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _Daylight: 1
+    m_Colors:
+    - _Color: {r: 0.83, g: 0.9, b: 0.96, a: 0.35}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

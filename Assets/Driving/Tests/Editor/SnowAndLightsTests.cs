@@ -1,0 +1,248 @@
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Driving.Editor;
+namespace Driving.Tests
+{
+    public class SnowAndLightsTests
+    {
+        [TearDown] public void Cleanup()=>EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        [Test] public void SnowflakesRemainVisibleAtNightAndOnlyScatterHeadlightsWithinTwoMetres()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Requires a graphics device.");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.fog = false;
+            var world = new GameObject("Night").AddComponent<WorldAtmosphere>();
+            var particles = new GameObject("Snow").AddComponent<ParticleSystem>();
+            var lighting = particles.gameObject.AddComponent<SnowfallLighting>();
+            var update = typeof(SnowfallLighting).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+            var light = new GameObject("Lamp").AddComponent<Light>();
+            light.type = LightType.Spot;
+            light.spotAngle = 70;
+            light.innerSpotAngle = 50;
+            light.range = 20;
+            light.intensity = 4;
+            world.headlights = new[] { light };
+
+            var flake = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            flake.transform.localScale = Vector3.one * .10f;
+            var material = new Material(Shader.Find("Driving/Soft Snowflake"));
+            var renderer = flake.GetComponent<Renderer>();
+            renderer.sharedMaterial = material;
+            var camera = new GameObject("Camera").AddComponent<Camera>();
+            camera.transform.position = Vector3.back * 5;
+            camera.orthographic = true;
+            camera.orthographicSize = .08f;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.black;
+            var rt = RenderTexture.GetTemporary(32, 32, 16);
+            var image = new Texture2D(1, 1, TextureFormat.RGB24, false, true);
+            var previous = RenderTexture.active;
+            float Sample(float distance)
+            {
+                light.transform.position = (world.streetLights == null ? Vector3.back : Vector3.up) * distance;
+                update.Invoke(lighting, null);
+                var block = new MaterialPropertyBlock();
+                particles.GetComponent<ParticleSystemRenderer>().GetPropertyBlock(block);
+                renderer.SetPropertyBlock(block);
+                camera.targetTexture = rt;
+                camera.Render();
+                RenderTexture.active = rt;
+                image.ReadPixels(new Rect(16, 16, 1, 1), 0, 0);
+                image.Apply();
+                return image.GetPixel(0, 0).grayscale;
+            }
+            try
+            {
+                light.enabled = false;
+                float ambient = Sample(1);
+                Assert.That(ambient, Is.GreaterThan(.045f), "Night snow must be visible without lamps.");
+                light.enabled = true;
+                Assert.That(Sample(1), Is.GreaterThan(ambient + .05f));
+                Assert.That(Sample(-1), Is.EqualTo(ambient).Within(.01f), "Behind the headlight");
+                Assert.That(Sample(2), Is.EqualTo(ambient).Within(.01f));
+                Assert.That(Sample(5), Is.EqualTo(ambient).Within(.01f));
+                world.headlights = null;
+                world.streetLights = new[] { light };
+                Assert.That(Sample(-2), Is.EqualTo(ambient).Within(.01f), "Above the fixture");
+                float underLamp = Sample(5);
+                Assert.That(underLamp, Is.GreaterThan(ambient + .05f), "Street lights retain their own range.");
+
+                // All these parked headlights face away from the flake, but are closer than the lamp.
+                world.headlights = new Light[16];
+                for (int i = 0; i < world.headlights.Length; i++)
+                {
+                    var beam = new GameObject("Parked headlight").AddComponent<Light>();
+                    beam.type = LightType.Spot;
+                    beam.transform.position = Vector3.right * (.2f + i * .05f);
+                    beam.transform.forward = Vector3.right;
+                    world.headlights[i] = beam;
+                }
+                Assert.That(Sample(5), Is.EqualTo(underLamp).Within(.01f), "Parked cars must not displace the street lamp.");
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(rt);
+                Object.DestroyImmediate(image);
+                Object.DestroyImmediate(material);
+            }
+        }
+        [Test] public void SnowCanBeClearedAndRestartedAndUsesLitVolume()
+        {
+            DrivingSceneBuilder.Build();
+            var world=Object.FindFirstObjectByType<WorldAtmosphere>();
+            var toggle=typeof(WorldAtmosphere).GetMethod("SetSnowEnabled"); Assert.That(toggle,Is.Not.Null);
+            world.snow.Emit(20); Assert.That(world.snow.particleCount,Is.GreaterThan(0));
+            toggle.Invoke(world,new object[]{false}); Assert.That(world.snow.isStopped,Is.True); Assert.That(world.snow.particleCount,Is.Zero);
+            toggle.Invoke(world,new object[]{true}); Assert.That(world.snow.isPlaying,Is.True);
+            var renderer=world.snow.GetComponent<ParticleSystemRenderer>();
+            Assert.That(renderer.renderMode,Is.EqualTo(ParticleSystemRenderMode.Stretch));
+            Assert.That(renderer.sharedMaterial.shader.name,Is.EqualTo("Driving/Soft Snowflake"));
+            Assert.That(world.snow.collision.type,Is.EqualTo(ParticleSystemCollisionType.World));
+        }
+        [Test] public void RearLightsFollowNightBrakingAndActualReverseMotion()
+        {
+            DrivingSceneBuilder.Build(); var world=Object.FindFirstObjectByType<WorldAtmosphere>();
+            var car=Object.FindFirstObjectByType<VehicleInput>().vehicle; var effects=car.GetComponent<VehicleEffects>();
+            var step=typeof(VehicleEffects).GetMethod("UpdateEffects"); Assert.That(step,Is.Not.Null);
+            var tick=typeof(VehicleController).GetMethod("FixedUpdate",BindingFlags.Instance|BindingFlags.NonPublic);
+            var reverse=(Light[])typeof(VehicleEffects).GetField("reverseLights").GetValue(effects);
+            world.hour=12; world.ApplyLighting(); step.Invoke(effects,new object[]{1f}); Assert.That(effects.brakeLights[0].intensity,Is.Zero);
+            world.hour=0; world.ApplyLighting(); step.Invoke(effects,new object[]{1f}); float running=effects.brakeLights[0].intensity; Assert.That(running,Is.GreaterThan(0));
+            car.body.linearVelocity=Vector3.forward*8; car.SetInput(-1,0,false); tick.Invoke(car,null); step.Invoke(effects,new object[]{1f});
+            Assert.That(effects.brakeLights[0].intensity,Is.GreaterThan(running*3)); Assert.That(reverse[0].intensity,Is.Zero);
+            car.body.linearVelocity=Vector3.back*3; tick.Invoke(car,null); step.Invoke(effects,new object[]{1f});
+            Assert.That(reverse[0].intensity,Is.GreaterThan(0)); Assert.That(reverse[0].color,Is.EqualTo(Color.white));
+            Assert.That(effects.brakeLights[0].intensity,Is.EqualTo(running).Within(0.01f));
+        }
+        [Test] public void BrokenReverseLampStaysDarkAndRepairRestoresIt()
+        {
+            var car=DrivingSceneBuilder.CreateVehicle(Vector3.zero); var effects=car.GetComponent<VehicleEffects>();
+            var lens=effects.reverseLenses[0]; var damage=car.GetComponent<VehicleDamage>();
+            car.body.linearVelocity=Vector3.back*2; effects.UpdateEffects(1); Assert.That(effects.reverseLights[0].intensity,Is.GreaterThan(0));
+            damage.ApplyImpact(lens.transform.position,Vector3.forward,12); effects.UpdateEffects(1);
+            Assert.That(damage.IsLampBroken(lens),Is.True); Assert.That(effects.reverseLights[0].intensity,Is.Zero);
+            damage.Restore(); effects.UpdateEffects(1); Assert.That(effects.reverseLights[0].intensity,Is.GreaterThan(0));
+        }
+        [TestCase(false)] [TestCase(true)] public void RearLensesActuallyGlowInTopDownGpuRender(bool luxury)
+        {
+            if(SystemInfo.graphicsDeviceType==UnityEngine.Rendering.GraphicsDeviceType.Null) Assert.Ignore("Requires GPU.");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+            RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat; RenderSettings.ambientLight=Color.black; RenderSettings.reflectionIntensity=0; RenderSettings.fog=false;
+            var car=DrivingSceneBuilder.CreateVehicle(Vector3.zero,luxury); var effects=car.GetComponent<VehicleEffects>();
+            // Reproduce the live editor state: Unity had disabled this keyword on material load.
+            foreach(var lens in effects.brakeLenses) lens.sharedMaterial.DisableKeyword("_EMISSION");
+            var camera=new GameObject("Lamp render camera").AddComponent<Camera>(); camera.orthographic=true; camera.orthographicSize=4;
+            camera.transform.rotation=Quaternion.Euler(60,0,0); camera.transform.position=-camera.transform.forward*15;
+            camera.clearFlags=CameraClearFlags.SolidColor; camera.backgroundColor=Color.black; camera.allowHDR=true;
+            var rt=new RenderTexture(512,512,24,RenderTextureFormat.ARGBHalf); var image=new Texture2D(512,512,TextureFormat.RGBAFloat,false); var previous=RenderTexture.active; camera.targetTexture=rt;
+            try
+            {
+                effects.nightAmount=1; effects.UpdateEffects(1);
+                camera.Render(); RenderTexture.active=rt; image.ReadPixels(new Rect(0,0,512,512),0,0); image.Apply();
+                float running=0; int redPixels=0; foreach(var pixel in image.GetPixels()) if(pixel.r>pixel.g*3) { running=Mathf.Max(running,pixel.r); if(pixel.r>0.5f) redPixels++; }
+                System.IO.File.WriteAllBytes("/tmp/unity-rear-"+luxury+".png",image.EncodeToPNG());
+                Assert.That(redPixels,Is.GreaterThan(8),"Red running lenses must visibly glow in the actual top-down view.");
+                Assert.That(running,Is.GreaterThan(1));
+                car.body.linearVelocity=Vector3.forward*8; car.SetInput(-1,0,false);
+                typeof(VehicleController).GetMethod("FixedUpdate",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(car,null); effects.UpdateEffects(1);
+                camera.Render(); RenderTexture.active=rt; image.ReadPixels(new Rect(0,0,512,512),0,0); image.Apply();
+                float braking=0; foreach(var pixel in image.GetPixels()) if(pixel.r>pixel.g*3) braking=Mathf.Max(braking,pixel.r);
+                Assert.That(braking,Is.GreaterThan(running*1.5f));
+            }
+            finally { camera.targetTexture=null; RenderTexture.active=previous; Object.DestroyImmediate(image); Object.DestroyImmediate(rt); }
+        }
+        [Test] public void SnowCollidesWithRaisedRoof()
+        {
+            DrivingSceneBuilder.Build(); var snow=Object.FindFirstObjectByType<WorldAtmosphere>().snow;
+            snow.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
+            var emission=snow.emission; emission.enabled=false; var noise=snow.noise; noise.enabled=false;
+            var velocity=snow.velocityOverLifetime; velocity.enabled=false;
+            var roof=GameObject.CreatePrimitive(PrimitiveType.Cube); roof.transform.position=new Vector3(0,10,0); roof.transform.localScale=new Vector3(10,1,10);
+            Physics.SyncTransforms();
+            snow.SetParticles(new[]{new ParticleSystem.Particle{position=new Vector3(0,12,0),velocity=Vector3.down*4,startLifetime=10,remainingLifetime=10,startSize=0.1f,startColor=Color.white}},1);
+            snow.Simulate(1,false,false,true); Assert.That(snow.particleCount,Is.Zero,"A flake must hit the roof rather than fall through it.");
+        }
+        [Test] public void HeadlightsIlluminateAnotherCarInGpuRender()
+        {
+            if(SystemInfo.graphicsDeviceType==UnityEngine.Rendering.GraphicsDeviceType.Null) Assert.Ignore("Requires a real graphics device; run separately without -nographics.");
+            DrivingSceneBuilder.Build(); var world=Object.FindFirstObjectByType<WorldAtmosphere>();
+            foreach(var light in Object.FindObjectsByType<Light>(FindObjectsSortMode.None)) light.enabled=false;
+            RenderSettings.fog=false; RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat; RenderSettings.ambientLight=Color.black; RenderSettings.reflectionIntensity=0;
+            var driver=Object.FindFirstObjectByType<VehicleInput>();
+            var source=driver.vehicle;
+            var target=driver.vehicles.Single(c=>!c.GetComponent<VehiclePaint>()).gameObject;
+            foreach(var renderer in target.GetComponentsInChildren<MeshRenderer>()) renderer.gameObject.layer=8;
+            foreach(var car in Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None)) if(car!=source&&car.gameObject!=target) car.gameObject.SetActive(false);
+            source.transform.SetPositionAndRotation(new Vector3(0,0.8f,0),Quaternion.identity); target.transform.SetPositionAndRotation(new Vector3(0,0.8f,7),Quaternion.identity);
+            foreach(var renderer in source.GetComponentsInChildren<Renderer>()) renderer.enabled=false;
+            var camera=Object.FindFirstObjectByType<TopDownCamera>().GetComponent<Camera>();
+            camera.GetComponent<CameraFinish>().enabled=false; camera.cullingMask=1<<8; camera.clearFlags=CameraClearFlags.SolidColor; camera.backgroundColor=Color.black;
+            camera.orthographicSize=3.5f; camera.transform.position=new Vector3(5,4,3); camera.transform.LookAt(target.transform.position);
+            var rt=new RenderTexture(256,256,24); var image=new Texture2D(256,256,TextureFormat.RGB24,false); var previous=RenderTexture.active; camera.targetTexture=rt;
+            try
+            {
+                camera.Render(); RenderTexture.active=rt; image.ReadPixels(new Rect(0,0,256,256),0,0); image.Apply(); var dark=image.GetPixels();
+                world.hour=0; world.ApplyLighting();
+                RenderSettings.fog=false; RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat; RenderSettings.ambientLight=Color.black; RenderSettings.reflectionIntensity=0;
+                foreach(var lamp in source.GetComponentsInChildren<Light>()) if(lamp.name=="Headlight beam") lamp.enabled=true;
+                camera.Render(); RenderTexture.active=rt; image.ReadPixels(new Rect(0,0,256,256),0,0); image.Apply(); var lit=image.GetPixels();
+                float total=0,max=0; for(int i=0;i<lit.Length;i++) { float delta=lit[i].grayscale-dark[i].grayscale; total+=delta; max=Mathf.Max(max,delta); }
+                System.IO.File.WriteAllBytes("/tmp/unity-headlight-car.png",image.EncodeToPNG());
+                Assert.That(max,Is.GreaterThan(0.03f)); Assert.That(total/lit.Length,Is.GreaterThan(0.0005f));
+            }
+            finally { camera.targetTexture=null; RenderTexture.active=previous; Object.DestroyImmediate(image); Object.DestroyImmediate(rt); }
+        }
+        [Test] public void VehicleHeadlightsHaveOnlyTwoBrightnessStates()
+        {
+            DrivingSceneBuilder.Build(); var world=Object.FindFirstObjectByType<WorldAtmosphere>();
+            world.hour=0; world.ApplyLighting(); float night=world.headlights[0].intensity;
+            world.hour=18; world.ApplyLighting(); Assert.That(world.headlights[0].intensity,Is.EqualTo(night));
+            world.hour=12; world.ApplyLighting(); Assert.That(world.headlights[0].intensity,Is.Zero);
+            world.hour=14; world.ApplyLighting(); Assert.That(world.headlights[0].intensity,Is.Zero);
+            foreach(var lamp in world.streetLights) Assert.That(lamp.renderMode,Is.EqualTo(LightRenderMode.ForcePixel));
+        }
+        [Test] public void PopulationSliderChangesTrafficAndPreservesPlayersCar()
+        {
+            DrivingSceneBuilder.Build(); var type=typeof(VehicleController).Assembly.GetType("Driving.TrafficPopulation"); Assert.That(type,Is.Not.Null);
+            var population=Object.FindFirstObjectByType(type); var set=type.GetMethod("SetCount"); var count=type.GetProperty("ActiveCount");
+            var driver=Object.FindFirstObjectByType<VehicleInput>();
+            foreach(var seed in Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None)) seed.vehicle.CaptureSpawnPose();
+            set.Invoke(population,new object[]{0}); Assert.That((int)count.GetValue(population),Is.Zero); Assert.That(driver.vehicle.gameObject.activeSelf,Is.True);
+            set.Invoke(population,new object[]{8}); Assert.That((int)count.GetValue(population),Is.EqualTo(8));
+            driver.vehicle=Object.FindFirstObjectByType<TrafficDriver>().vehicle; var chosen=driver.vehicle;
+            set.Invoke(population,new object[]{0}); Assert.That(chosen.gameObject.activeSelf,Is.True); Assert.That((int)count.GetValue(population),Is.Zero);
+            set.Invoke(population,new object[]{12}); Assert.That((int)count.GetValue(population),Is.EqualTo(12));
+            Assert.That(driver.vehicles.Length,Is.GreaterThanOrEqualTo(14));
+        }
+        [Test] public void EnablingTrafficAvoidsAnOccupiedSpawnPoint()
+        {
+            DrivingSceneBuilder.Build(); var population=Object.FindFirstObjectByType<TrafficPopulation>();
+            foreach(var ai in population.seeds) ai.vehicle.CaptureSpawnPose();
+            var seed=population.seeds[0]; var position=seed.transform.position; population.SetCount(0);
+            var blocker=GameObject.CreatePrimitive(PrimitiveType.Cube); blocker.transform.position=position; blocker.transform.localScale=new Vector3(4,2,6);
+            Physics.SyncTransforms(); population.SetCount(4);
+            Assert.That(population.ActiveCount,Is.EqualTo(4));
+            Assert.That(Vector3.Distance(seed.transform.position,position),Is.GreaterThan(6),"Spawn must move away from occupied space.");
+        }
+        [Test] public void HeadlightsStartAtLensesAndCoverNearbyCarsAndRoad()
+        {
+            DrivingSceneBuilder.Build(); var world=Object.FindFirstObjectByType<WorldAtmosphere>();
+            for(int i=0;i<world.headlights.Length;i++)
+            {
+                var light=world.headlights[i]; var lens=world.headlightLenses[i];
+                var lensFace=lens.bounds.ClosestPoint(light.transform.position);
+                Assert.That(Vector3.Distance(light.transform.position,lensFace),Is.LessThan(.1f),"The source belongs immediately in front of the lens face.");
+                Assert.That(light.cullingMask&(1<<8),Is.Not.Zero);
+                // Both a nearby road point and a car at headlight height must be inside the beam.
+                foreach(var delta in new[]{new Vector3(0,-0.85f,2),new Vector3(0,0,4)})
+                    Assert.That(Vector3.Angle(light.transform.forward,light.transform.parent.TransformDirection(delta)),Is.LessThan(light.spotAngle*0.5f));
+            }
+        }
+    }
+}

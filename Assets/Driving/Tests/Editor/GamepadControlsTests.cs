@@ -1,0 +1,63 @@
+using System.Reflection;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+namespace Driving.Tests
+{
+    public class GamepadControlsTests : InputTestFixture
+    {
+        Gamepad pad;
+        public override void Setup() { base.Setup(); pad=InputSystem.AddDevice<Gamepad>(); }
+        public override void TearDown() { base.TearDown(); }
+        object Read()
+        {
+            var type=typeof(VehicleController).Assembly.GetType("Driving.GamepadControls");
+            Assert.That(type,Is.Not.Null,"Missing gamepad input adapter");
+            return type.GetMethod("Read").Invoke(null,new object[]{pad});
+        }
+        T Field<T>(object frame,string name)=>(T)frame.GetType().GetField(name).GetValue(frame);
+        void State(GamepadState state) { InputSystem.QueueStateEvent(pad,state); InputSystem.Update(); }
+        [Test] public void TriggersAreAnalogAndBrakeWinsWhenBothAreHeld()
+        {
+            State(new GamepadState{rightTrigger=.6f}); Assert.That(Field<float>(Read(),"Throttle"),Is.InRange(.4f,.7f));
+            State(new GamepadState{rightTrigger=1,leftTrigger=.7f}); Assert.That(Field<float>(Read(),"Throttle"),Is.LessThan(-.6f));
+        }
+        [Test] public void StickDriftIsIgnoredButSteeringAndLookRemainAnalog()
+        {
+            State(new GamepadState{leftStick=new Vector2(.02f,0),rightStick=new Vector2(0,.03f)});
+            Assert.That(Field<Vector2>(Read(),"Move"),Is.EqualTo(Vector2.zero)); Assert.That(Field<Vector2>(Read(),"Look"),Is.EqualTo(Vector2.zero));
+            State(new GamepadState{leftStick=new Vector2(.7f,0),rightStick=new Vector2(-.5f,.4f)});
+            Assert.That(Field<Vector2>(Read(),"Move").x,Is.InRange(.4f,.95f)); Assert.That(Field<Vector2>(Read(),"Look").x,Is.LessThan(-.1f));
+        }
+        [Test] public void TriangleIsOnePressAndCrossIsHeldHandbrake()
+        {
+            State(new GamepadState().WithButton(GamepadButton.North).WithButton(GamepadButton.South));
+            Assert.That(Field<bool>(Read(),"EnterPressed"),Is.True); Assert.That(Field<bool>(Read(),"Handbrake"),Is.True);
+            InputSystem.Update(); Assert.That(Field<bool>(Read(),"EnterPressed"),Is.False); Assert.That(Field<bool>(Read(),"Handbrake"),Is.True);
+        }
+        [Test] public void RemovedControllerCannotLeaveThrottleOrButtonsHeld()
+        {
+            State(new GamepadState{rightTrigger=1}.WithButton(GamepadButton.North));
+            InputSystem.RemoveDevice(pad);
+            Assert.That(Field<float>(Read(),"Throttle"),Is.Zero); Assert.That(Field<bool>(Read(),"EnterPressed"),Is.False);
+        }
+        [Test] public void CameraAndVehicleActionsHaveSeparateButtons()
+        {
+            State(new GamepadState().WithButton(GamepadButton.RightStick).WithButton(GamepadButton.DpadUp).WithButton(GamepadButton.DpadDown).WithButton(GamepadButton.DpadLeft));
+            var frame=Read(); Assert.That(Field<bool>(frame,"OrbitPressed"),Is.True); Assert.That(Field<bool>(frame,"LightsPressed"),Is.True);
+            Assert.That(Field<bool>(frame,"EnginePressed"),Is.True); Assert.That(Field<bool>(frame,"HazardsPressed"),Is.True); Assert.That(Field<bool>(frame,"EnterPressed"),Is.False);
+        }
+        [Test] public void CrossIsHeldForRunningAndLeftStickPressDoesNotRun()
+        {
+            var field=Read().GetType().GetField("RunHeld");
+            Assert.That(field,Is.Not.Null,"Run input must be available as a held input.");
+            State(new GamepadState().WithButton(GamepadButton.LeftStick));
+            Assert.That((bool)field.GetValue(Read()),Is.False);
+            State(new GamepadState().WithButton(GamepadButton.South));
+            Assert.That((bool)field.GetValue(Read()),Is.True);
+            InputSystem.Update(); Assert.That((bool)field.GetValue(Read()),Is.True);
+            State(new GamepadState()); Assert.That((bool)field.GetValue(Read()),Is.False);
+        }
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Driving.Runtime",
+  "rootNamespace": "Driving",
+  "references": [
+    "Unity.InputSystem"
+  ]
+}

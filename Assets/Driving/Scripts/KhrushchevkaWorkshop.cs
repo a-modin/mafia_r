@@ -1,0 +1,283 @@
+using System;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+
+namespace Driving
+{
+    [DisallowMultipleComponent]
+    public sealed class KhrushchevkaWorkshop : MonoBehaviour
+    {
+        [Range(3, 8)] public int entrances = 4;
+        internal int Sections => Mathf.Clamp(entrances, 3, 8);
+        internal int BalconyCount => Sections * 8;
+        internal int EligibleWindowCount => Sections * 6 + 4;
+        internal int ApartmentWindowCount => EligibleWindowCount * 5;
+        internal float HouseLength => Sections * 14f;
+
+        internal void ResizeWalkway()
+        {
+            foreach (var root in gameObject.scene.GetRootGameObjects())
+                if (root.name == "Дорожка перед подъездами")
+                {
+                    var scale = root.transform.localScale;
+                    scale.x = HouseLength + 7f;
+                    root.transform.localScale = scale;
+                    break;
+                }
+        }
+
+        public int seed = 447;
+        [Range(0, 1)] public float glazing = .25f;
+        [Range(0, 1)] public float grilles = .9f;
+        [Range(0, 1)] public float wear = .50f;
+        [Range(0, 1)] public float litWindows = .32f;
+        [Range(0, 1)] public float night;
+        [Range(0, 1)] public float roofWear = .25f;
+        [Range(0, 1)] public float downpipeWear = .12f;
+        [Range(0, 1)] public float snowAmount = 1f;
+        [Range(0, 1)] public float icicleAmount = 1f;
+        [SerializeField, HideInInspector] internal WorkshopMaterials palette;
+        [SerializeField, HideInInspector] internal GameObject courtyardBenchPrefab;
+
+        [SerializeField, HideInInspector] internal bool placedInWorld;
+        [SerializeField, HideInInspector] internal int houseNumber = 12;
+        WorldAtmosphere atmosphere;
+        GameObject preview;
+        Mesh[] previewMeshes = Array.Empty<Mesh>();
+        WorkshopMaterials previewMaterials;
+        ApartmentLights apartmentLights;
+        int displayedSections, displayedSeed, displayedGlazing, displayedGrilles, displayedLitWindows;
+        bool refreshRequested;
+        Camera orbitCamera;
+        BenchMetalWear[] courtyardBenches;
+        float displayedBenchSnow = -1f;
+        readonly OrbitCamera orbit = new();
+        bool orbitDrag;
+        float? savedShadowDistance;
+        const float PanelScale = 2f;
+        Vector2 panelScroll;
+        internal static Rect ControlsArea => new(16, 65, Mathf.Clamp(Screen.width - 32f, 1f, 244f * PanelScale),
+            Mathf.Clamp(Screen.height - 73f, 1f, 398f * PanelScale));
+
+        void OnEnable()
+        {
+            if (!Application.isPlaying) return;
+            if (placedInWorld)
+            {
+                foreach (var root in gameObject.scene.GetRootGameObjects())
+                    if ((atmosphere = root.GetComponentInChildren<WorldAtmosphere>(true))) break;
+            }
+            else SceneManager.activeSceneChanged += OnActiveSceneChanged;
+            RefreshRuntime();
+        }
+
+        void OnDisable()
+        {
+            SceneManager.activeSceneChanged -= OnActiveSceneChanged;
+            orbitDrag = false;
+            if (savedShadowDistance.HasValue)
+            {
+                QualitySettings.shadowDistance = savedShadowDistance.Value;
+                savedShadowDistance = null;
+            }
+        }
+
+        void OnDestroy()
+        {
+            ClearModel();
+            if (previewMaterials == null) return;
+            foreach (var material in previewMaterials.PreviewInstances()) Destroy(material);
+        }
+
+        void OnActiveSceneChanged(Scene previous, Scene next)
+        {
+            if (next == gameObject.scene) SetLighting(next, night);
+        }
+
+        void LateUpdate()
+        {
+            if (refreshRequested)
+            {
+                refreshRequested = false;
+                RefreshRuntime();
+            }
+            if (SceneManager.GetActiveScene() == gameObject.scene)
+            {
+                apartmentLights?.Tick(Time.deltaTime, night);
+                if (!placedInWorld) UpdateCamera();
+                else if (atmosphere && !Mathf.Approximately(night, atmosphere.NightAmount))
+                {
+                    night = atmosphere.NightAmount;
+                    previewMaterials.Apply(wear, night, roofWear);
+                    KhrushchevkaWorkshopModel.UpdateEntranceLights(preview, night);
+                }
+            }
+        }
+
+        void UpdateCamera()
+        {
+            if (!orbitCamera)
+            {
+                foreach (var root in gameObject.scene.GetRootGameObjects())
+                    if (root.TryGetComponent(out orbitCamera)) break;
+                if (!orbitCamera) return;
+
+                var pivot = transform.TransformPoint(new Vector3(0, 7.3f, 0));
+                var angles = orbitCamera.transform.eulerAngles;
+                orbit.SetTarget(pivot, Vector3.Distance(orbitCamera.transform.position, pivot));
+                orbit.SetAngles(angles.y, Mathf.DeltaAngle(0f, angles.x));
+            }
+
+            Vector3 mouse = Input.mousePosition;
+            var pointer = new Vector2(mouse.x, Screen.height - mouse.y);
+            bool overView = !SceneModeSwitch.InterfaceVisible || (!ControlsArea.Contains(pointer) && !SceneModeSwitch.ToolbarArea.Contains(pointer));
+            if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1)) orbitDrag = false;
+            if (overView && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))) orbitDrag = true;
+            orbit.ReadInput(orbitCamera, orbitDrag, overView, transform.position.y + .25f);
+            savedShadowDistance ??= QualitySettings.shadowDistance;
+            float distanceToHouse = Vector3.Distance(orbitCamera.transform.position, transform.TransformPoint(0, 7.3f, 0));
+            QualitySettings.shadowDistance = Mathf.Max(savedShadowDistance.Value, distanceToHouse + HouseLength / 2 + 8f);
+        }
+
+        internal void RefreshRuntime()
+        {
+            if (palette?.windowGlass == null) return;
+            previewMaterials ??= palette.CreatePreview(wear, night, roofWear, snowAmount, icicleAmount, downpipeWear, houseNumber);
+            previewMaterials.downpipe.SetFloat("_Wear", downpipeWear);
+            previewMaterials.ice.SetFloat("_Amount", icicleAmount);
+            previewMaterials.snow.SetFloat("_Amount", snowAmount);
+            previewMaterials.Apply(wear, night, roofWear);
+            int balconyCount = Count(BalconyCount, glazing);
+            int grilleCount = Count(EligibleWindowCount, grilles);
+            int litCount = Count(ApartmentWindowCount, litWindows);
+            if (!preview || Sections != displayedSections || seed != displayedSeed || balconyCount != displayedGlazing ||
+                grilleCount != displayedGrilles)
+            {
+                if (!placedInWorld) ResizeWalkway();
+                displayedSections = Sections;
+                ClearModel();
+                apartmentLights = placedInWorld ? null : new ApartmentLights(seed);
+                preview = new KhrushchevkaWorkshopModel(this, previewMaterials, apartmentLights).Build();
+                previewMeshes = preview.GetComponentsInChildren<MeshFilter>(true)
+                    .Where(filter => !filter.GetComponentInParent<BenchMetalWear>())
+                    .Select(filter => filter.sharedMesh).Distinct().ToArray();
+                courtyardBenches = placedInWorld ? preview.GetComponentsInChildren<BenchMetalWear>(true) : null;
+                displayedBenchSnow = -1f;
+                SceneManager.MoveGameObjectToScene(preview, gameObject.scene);
+                preview.transform.SetParent(transform, false);
+                displayedSeed = seed;
+                displayedGlazing = balconyCount;
+                displayedGrilles = grilleCount;
+                displayedLitWindows = -1;
+            }
+            if (courtyardBenches != null && displayedBenchSnow != snowAmount)
+            {
+                displayedBenchSnow = snowAmount;
+                foreach (var bench in courtyardBenches)
+                    bench.SetSnowDepth(BenchSnow.MaxDepth * snowAmount);
+            }
+            if (litCount != displayedLitWindows)
+            {
+                apartmentLights?.SetTarget(litWindows);
+                displayedLitWindows = litCount;
+            }
+            KhrushchevkaWorkshopModel.UpdateEntranceLights(preview, night);
+            if (!placedInWorld) SetLighting(gameObject.scene, night);
+        }
+
+        void ClearModel()
+        {
+            if (!preview) return;
+            preview.SetActive(false);
+            foreach (var mesh in previewMeshes)
+                if (mesh) Destroy(mesh);
+            previewMeshes = Array.Empty<Mesh>();
+            Destroy(preview);
+            preview = null;
+        }
+
+        void OnGUI()
+        {
+            if(!SceneModeSwitch.InterfaceVisible) return;
+            if (placedInWorld || SceneManager.GetActiveScene() != gameObject.scene) return;
+            var previousMatrix = GUI.matrix;
+            var area = ControlsArea;
+            GUI.matrix = previousMatrix * Matrix4x4.TRS(area.position, Quaternion.identity, new Vector3(PanelScale, PanelScale, 1));
+            GUILayout.BeginArea(new Rect(0, 0, area.width / PanelScale, area.height / PanelScale), GUI.skin.box);
+            panelScroll = GUILayout.BeginScrollView(panelScroll, false, false);
+            GUILayout.Label("Мастерская хрущёвок", GUI.skin.label);
+            seed = ChangeSeed(seed);
+            entrances = Mathf.RoundToInt(Slider($"Подъезды · {Sections}", Sections, 3f, 8f));
+            glazing = Slider($"Остекление балконов · {Count(BalconyCount, glazing)}/{BalconyCount}", glazing);
+            grilles = Slider($"Решётки на окнах · {Count(EligibleWindowCount, grilles)}/{EligibleWindowCount}", grilles);
+            wear = Slider($"Износ фасада · {Mathf.RoundToInt(wear * 100)}%", wear);
+            roofWear = Slider($"Износ крыши · {Mathf.RoundToInt(100f * roofWear)}%", roofWear);
+            downpipeWear = Slider($"Износ водостоков · {Mathf.RoundToInt(100f * downpipeWear)}%", downpipeWear);
+            snowAmount = Slider($"Снег · {Mathf.RoundToInt(100f * snowAmount)}%", snowAmount);
+            icicleAmount = Slider($"Сосульки · {Mathf.RoundToInt(icicleAmount * 100f)}%", icicleAmount);
+            litWindows = Slider($"Свет в окнах · {Mathf.RoundToInt(litWindows * 100)}%", litWindows);
+            night = Slider("День / ночь", night);
+            if (GUILayout.Button("Новый вариант"))
+            {
+                seed = Guid.NewGuid().GetHashCode();
+                seedText = null;
+                refreshRequested = true;
+            }
+            GUILayout.Label("Клик по двери · открыть / закрыть");
+            GUILayout.Label("Мышь / стик · вращение");
+            GUILayout.Label("Колёсико · приближение");
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+            GUI.matrix = previousMatrix;
+        }
+
+        string seedText;
+        int seedValue;
+        int ChangeSeed(int value)
+        {
+            if (value != seedValue) seedText = value.ToString();
+            seedValue = value;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Seed", GUILayout.Width(41));
+            seedText = GUILayout.TextField(seedText ?? value.ToString(), 11);
+            GUILayout.EndHorizontal();
+            if (!int.TryParse(seedText, out int next)) return value;
+            if (next != value) refreshRequested = true;
+            seedValue = next;
+            return next;
+        }
+
+        float Slider(string label, float value, float min = 0f, float max = 1f)
+        {
+            GUILayout.Label(label);
+            float next = GUILayout.HorizontalSlider(value, min, max);
+            if (next != value) refreshRequested = true;
+            return next;
+        }
+
+        static int Count(int slots, float ratio) => Mathf.RoundToInt(slots * Mathf.Clamp01(ratio));
+
+        internal static void SetLighting(Scene scene, float night)
+        {
+            if (scene != SceneManager.GetActiveScene()) return;
+            var daySky = new Color(.68f, .74f, .79f);
+            var nightSky = new Color(.048f, .064f, .10f);
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = Color.Lerp(new Color(.51f, .54f, .58f),
+                new Color(.20f, .23f, .29f), night);
+            RenderSettings.fog = false;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                if (root.TryGetComponent(out Camera camera))
+                    camera.backgroundColor = Color.Lerp(daySky, nightSky, night);
+                if (root.TryGetComponent(out Light light))
+                {
+                    light.color = Color.Lerp(new Color(1f, .94f, .84f), new Color(.61f, .72f, 1f), night);
+                    light.intensity = Mathf.Lerp(.86f, .20f, night);
+                }
+            }
+        }
+    }
+}

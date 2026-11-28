@@ -1,0 +1,64 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Driving.Editor
+{
+    public static class ModelViewerSceneBuilder
+    {
+        const string ScenePath = "Assets/Driving/Scenes/ModelViewer.unity";
+        [MenuItem("Driving/Build model viewer")]
+        public static void Build()
+        {
+            if (EditorApplication.isPlaying) { Debug.LogWarning("Stop Play mode before building the model viewer."); return; }
+            var previous = SceneManager.GetActiveScene();
+            var alreadyOpen = SceneManager.GetSceneByPath(ScenePath);
+            if (alreadyOpen.IsValid() && alreadyOpen.isDirty) { Debug.LogWarning("Save the open model viewer scene before rebuilding it."); return; }
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            SceneManager.SetActiveScene(scene);
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(.48f,.5f,.54f);
+            RenderSettings.fog = false;
+            var camera = new GameObject("Main Camera").AddComponent<Camera>();
+            camera.tag = "MainCamera"; camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = new Color(.10f,.13f,.17f); camera.fieldOfView = 40f;
+            var key = new GameObject("Key light").AddComponent<Light>(); key.type = LightType.Directional; key.intensity = 1.3f; key.transform.rotation = Quaternion.Euler(45,-35,0);
+            var fill = new GameObject("Fill light").AddComponent<Light>(); fill.type = LightType.Directional; fill.intensity = .5f; fill.color = new Color(.72f,.82f,1f); fill.transform.rotation = Quaternion.Euler(25,145,0);
+            var viewer = new GameObject("Model Viewer").AddComponent<ModelViewer>();
+            var list = new List<ModelViewer.Entry>();
+            Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            Add(list,"Автомобили","Mercedes W140","Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
+            Add(list,"Персонажи","Герой","Assets/Driving/Models/TripoHero/Hero.fbx", "Assets/Driving/Models/TripoHero/Hero_WalkSource.fbx", "Assets/Driving/Models/TripoHero/TripoRun.fbx");
+            Add(list,"Окружение","Кирпичная хрущёвка","Assets/Driving/Models/BrickKhrushchevka/Brick Khrushchevka.prefab");
+            for(int i=0;i<3;i++) Add(list,"Деревья","Зимняя берёза " + (i+1),"Assets/Driving/Models/WinterBirch/Winter Birch " + i + ".prefab");
+            viewer.entries = list.ToArray();
+            viewer.heroMaterial = AssetDatabase.LoadAssetAtPath<Material>("Assets/Driving/Models/TripoHero/Hero.mat");
+            viewer.wireShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Driving/Shaders/ModelViewerWire.shader");
+            if (alreadyOpen.IsValid() && alreadyOpen.isLoaded) EditorSceneManager.CloseScene(alreadyOpen, true);
+            if (!EditorSceneManager.SaveScene(scene, ScenePath)) { Debug.LogError("Could not save model viewer scene."); return; }
+            AssetDatabase.SaveAssets();
+            if (previous.IsValid() && previous.isLoaded) { SceneManager.SetActiveScene(previous); EditorSceneManager.CloseScene(scene, true); }
+            Debug.Log("Model viewer saved to " + ScenePath);
+        }
+        static void Add(List<ModelViewer.Entry> list, string category, string label, string path, params string[] animationPaths)
+        {
+            foreach (var dependency in AssetDatabase.GetDependencies(path))
+            {
+                if (AssetImporter.GetAtPath(dependency) is ModelImporter importer && !importer.isReadable)
+                { importer.isReadable = true; importer.SaveAndReimport(); }
+            }
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (!prefab) { Debug.LogWarning("Model viewer: missing " + path); return; }
+            var clips = new List<AnimationClip>();
+            if (category == "Персонажи") {
+                foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                    if (asset is AnimationClip own && !own.name.StartsWith("__preview__")) clips.Add(own);
+                foreach (var animationPath in animationPaths)
+                    foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(animationPath))
+                        if (asset is AnimationClip clip && !clip.name.StartsWith("__preview__")) clips.Add(clip);
+            }
+            list.Add(new ModelViewer.Entry { category = category, label = label, prefab = prefab, animations = clips.ToArray() });
+        }
+    }
+}

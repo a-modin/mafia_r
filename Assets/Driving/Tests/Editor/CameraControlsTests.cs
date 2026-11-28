@@ -1,0 +1,230 @@
+using System.Reflection;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEditor.SceneManagement;
+namespace Driving.Tests
+{
+    public class CameraControlsTests
+    {
+        TopDownCamera follow; Camera view; Rigidbody car;
+        [SetUp] public void Setup()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+            car=new GameObject("Car").AddComponent<Rigidbody>(); car.useGravity=false;
+            view=new GameObject("Camera").AddComponent<Camera>(); view.orthographic=true;
+            follow=view.gameObject.AddComponent<TopDownCamera>(); follow.target=car.transform; follow.targetBody=car;
+            typeof(TopDownCamera).GetMethod("Start",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(follow,null);
+        }
+        [TearDown] public void Cleanup()=>EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        void Invoke(string name,object value)
+        {
+            var method=typeof(TopDownCamera).GetMethod(name);
+            Assert.That(method,Is.Not.Null,"Missing camera control: "+name);
+            method.Invoke(follow,new[]{value});
+        }
+        void Step(int count=200) { for(int i=0;i<count;i++) follow.FollowStep(.02f); }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void IdleSwayStartsImmediatelyAndFadesWhenMoving(bool onFoot)
+        {
+            if(onFoot) { follow.targetBody=null;follow.SetThirdPersonMode(true); }
+            var sway=typeof(TopDownCamera).GetMethod("ApplyIdleSway",BindingFlags.Instance|BindingFlags.NonPublic);
+            float Tick()
+            {
+                follow.FollowStep(.02f);
+                float pitch=view.transform.eulerAngles.x;
+                sway.Invoke(follow,new object[]{.02f});
+                return Mathf.Abs(Mathf.DeltaAngle(pitch,view.transform.eulerAngles.x));
+            }
+            Tick();
+            var weight=typeof(TopDownCamera).GetField("swayWeight",BindingFlags.Instance|BindingFlags.NonPublic);
+            Assert.That((float)weight.GetValue(follow),Is.Positive);
+            float peak=0;
+            for(int i=0;i<350;i++) peak=Mathf.Max(peak,Tick());
+            Assert.That(peak,Is.InRange(.21f,.24f));
+            var strength=typeof(TopDownCamera).GetField("idleSwayPercent",BindingFlags.Instance|BindingFlags.NonPublic);
+            strength.SetValue(follow,0);
+            Assert.That(Tick(),Is.LessThan(.001f));
+            strength.SetValue(follow,100);
+            peak=0;
+            for(int i=0;i<300;i++) peak=Mathf.Max(peak,Tick());
+            Assert.That(peak,Is.InRange(.62f,.66f));
+            for(int i=0;i<20;i++) { car.transform.position+=Vector3.forward*.03f;Tick(); }
+            Assert.That((float)weight.GetValue(follow),Is.Zero);
+            Tick();
+            Assert.That((float)weight.GetValue(follow),Is.Positive);
+        }
+        [Test] public void CloseCameraTracksWalkerOrbitsAndResumesAfterDriving()
+        {
+            var walker=new GameObject("Walker").transform;
+            follow.target=walker;
+            follow.targetBody=null;
+            walker.rotation=Quaternion.Euler(0,85,0);
+            Assert.That(follow.ThirdPersonMode,Is.False);
+            follow.SetThirdPersonMode(true);
+            var initial=view.transform.position;
+            Assert.That(Mathf.DeltaAngle(85,view.transform.eulerAngles.y),Is.EqualTo(0).Within(.01f));
+            walker.position+=Vector3.forward*2f;
+            Step(1);
+            Assert.That(Vector3.Distance(initial+Vector3.forward*2f,view.transform.position),Is.LessThan(.01f));
+            follow.RotateOrbit(new Vector2(25,-5));
+            Step();
+            Assert.That(Mathf.DeltaAngle(85,view.transform.eulerAngles.y),Is.EqualTo(75).Within(.01f));
+            var pivot=walker.position+Vector3.up*1.1f;
+            Assert.That(Vector3.Distance(pivot,view.transform.position),Is.EqualTo(2.5f).Within(.01f));
+            var wall=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.transform.position=Vector3.Lerp(pivot,view.transform.position,.6f);
+            Physics.SyncTransforms();
+            Step(1);
+            Assert.That(Vector3.Distance(pivot,view.transform.position),Is.LessThan(2f));
+            Object.DestroyImmediate(wall);
+            follow.target=car.transform;
+            follow.targetBody=car;
+            Step(1);
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(12f).Within(.01f));
+            car.transform.SetPositionAndRotation(Vector3.forward*10f,Quaternion.Euler(0,90,0));
+            car.linearVelocity=car.transform.forward*8f;
+            Step(1);
+            Assert.That(view.transform.eulerAngles.y,Is.InRange(.01f,1f));
+            Step();
+            Assert.That(Mathf.DeltaAngle(90,view.transform.eulerAngles.y),Is.EqualTo(0f).Within(.01f));
+            var carPivot=car.transform.position+Vector3.up*1.1f;
+            Assert.That(Vector3.Distance(carPivot,view.transform.position),Is.EqualTo(6.5f).Within(.01f));
+            car.transform.position+=Vector3.right;
+            Step(1);
+            var trackedPivot=view.transform.position+view.transform.forward*6.5f;
+            Assert.That(car.transform.position.x-trackedPivot.x,Is.InRange(.5f,1.15f));
+            // In a slide, frame the trajectory; reversing must keep the view behind the car.
+            car.linearVelocity=new Vector3(4f,0f,8f);
+            Step();
+            Assert.That(view.transform.eulerAngles.y,Is.InRange(35f,45f));
+            car.linearVelocity=-car.transform.forward*5f;
+            Step();
+            Assert.That(Mathf.DeltaAngle(90,view.transform.eulerAngles.y),Is.EqualTo(0f).Within(.05f));
+            follow.target=walker;
+            follow.targetBody=null;
+            Step(1);
+            Assert.That(Vector3.Distance(pivot,view.transform.position),Is.EqualTo(2.5f).Within(.01f));
+            follow.SetThirdPersonMode(false);
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(60f).Within(.01f));
+        }
+        [Test] public void TopDownShadowDistanceCoversGroundAndRestoresPreviousSetting()
+        {
+            float previous=QualitySettings.shadowDistance;
+            try
+            {
+                QualitySettings.shadowDistance=40f;
+                follow.FollowStep(.02f);
+                Assert.That(QualitySettings.shadowDistance,Is.GreaterThan(45f));
+                Assert.That(QualitySettings.shadowDistance,Is.LessThanOrEqualTo(75f));
+                follow.SetHeightScale(1.4f);
+                Step();
+                Assert.That(QualitySettings.shadowDistance,Is.GreaterThan(60f));
+                follow.SetOrbitMode(true);
+                Assert.That(QualitySettings.shadowDistance,Is.EqualTo(40f));
+            }
+            finally { Object.DestroyImmediate(view.gameObject); QualitySettings.shadowDistance=previous; }
+        }
+        [Test] public void WalkingUsesTwentyEightMetresAndRestoresDrivingHeight()
+        {
+            Step(); Assert.That(view.transform.position.y,Is.EqualTo(32f).Within(.01f));
+            follow.SetHeightScale(.9f); Step();
+            float driving=view.transform.position.y;
+            follow.targetBody=null; Step();
+            Assert.That(view.transform.position.y,Is.EqualTo(28f).Within(.01f));
+            follow.SetHeightScale(.55f);
+            follow.targetBody=car; Step();
+            Assert.That(view.transform.position.y,Is.EqualTo(driving).Within(.01f));
+        }
+        [Test] public void LowerHeightActuallyLowersAndMagnifiesOrthographicView()
+        {
+            float y=view.transform.position.y,size=view.orthographicSize;
+            Invoke("SetHeightScale",.35f); Step();
+            Assert.That(view.transform.position.y,Is.LessThan(y*.6f));
+            Assert.That(view.orthographicSize,Is.LessThan(size*.6f));
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(60).Within(.01f));
+        }
+        [Test] public void OrbitIsOptInAndCarSteeringDoesNotOverrideMouseAngle()
+        {
+            Assert.That(view.orthographic,Is.False,"Top-down view starts in perspective");
+            Invoke("SetOrbitMode",true); Invoke("RotateOrbit",new Vector2(20,-5)); Step();
+            Assert.That(view.orthographic,Is.False);
+            float yaw=view.transform.eulerAngles.y;
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(0,yaw)),Is.GreaterThan(20));
+            car.transform.rotation=Quaternion.Euler(0,160,0); Step();
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(yaw,view.transform.eulerAngles.y)),Is.LessThan(.01f));
+            Invoke("SetOrbitMode",false); Step();
+            Assert.That(view.orthographic,Is.False);
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(160,view.transform.eulerAngles.y)),Is.LessThan(1));
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(60).Within(.01f));
+        }
+        [Test] public void TopDownProjectionCanBeSwitchedAndSurvivesOrbit()
+        {
+            Assert.That(view.orthographic,Is.False);
+            follow.RotateOrbit(new Vector2(10,100)); Step();
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(60).Within(.01f));
+            follow.SetTopDownPerspective(false);
+            Assert.That(view.orthographic,Is.True);
+            follow.SetOrbitMode(true); follow.SetOrbitMode(false);
+            Assert.That(view.orthographic,Is.True);
+            follow.SetTopDownPerspective(true);
+            Assert.That(view.orthographic,Is.False);
+        }
+        [TestCase(false)] [TestCase(true)] public void DrivingGraduallyRecentersCameraButParkingKeepsManualAngle(bool orbit)
+        {
+            follow.SetOrbitMode(orbit);
+            follow.RotateOrbit(new Vector2(30,0)); Step();
+            float parkedAngle=view.transform.eulerAngles.y;
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(0,parkedAngle)),Is.GreaterThan(60));
+            car.linearVelocity=Vector3.forward*10f;
+            Step(25);
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(parkedAngle,view.transform.eulerAngles.y)),Is.LessThan(2));
+            Step(250);
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(0,view.transform.eulerAngles.y)),Is.LessThan(10));
+        }
+        [Test] public void FreeCameraReturnsToTheSelectedTopDownProjection()
+        {
+            follow.SetTopDownPerspective(false);
+            follow.SetFreeMode(true);
+            Assert.That(TopDownCamera.FreeCameraActive,Is.True);
+            Assert.That(view.orthographic,Is.False);
+            follow.SetFreeMode(false);
+            Assert.That(TopDownCamera.FreeCameraActive,Is.False);
+            Assert.That(view.orthographic,Is.True);
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(60).Within(.01f));
+        }
+        [Test] public void OrbitPitchRemainsAboveGroundAndBelowVertical()
+        {
+            Invoke("SetOrbitMode",true); Invoke("RotateOrbit",new Vector2(0,10000)); Step();
+            Assert.That(view.transform.eulerAngles.x,Is.InRange(9.9f,75.1f));
+            Assert.That(view.transform.position.y,Is.GreaterThan(1));
+            Invoke("RotateOrbit",new Vector2(0,-10000)); Step();
+            Assert.That(view.transform.eulerAngles.x,Is.InRange(9.9f,75.1f));
+        }
+        [Test] public void OrbitStaysCenteredAfterSwitchingToDistantWalkingTarget()
+        {
+            Invoke("SetOrbitMode",true);
+            var hero=new GameObject("Hero"); hero.transform.position=new Vector3(100,0,100);
+            follow.target=hero.transform; follow.targetBody=null; Step();
+            var center=view.WorldToViewportPoint(hero.transform.position+Vector3.up*.85f);
+            Assert.That(center.x,Is.EqualTo(.5f).Within(.01f));
+            Assert.That(center.y,Is.EqualTo(.5f).Within(.01f));
+            Assert.That(view.orthographic,Is.False);
+        }
+        [Test] public void OrbitAvoidsWallWithoutCollidingWithOwnCar()
+        {
+            car.gameObject.AddComponent<BoxCollider>().size=new Vector3(2,2,4);
+            Invoke("SetOrbitMode",true); Physics.SyncTransforms(); Step();
+            var pivot=car.transform.position+Vector3.up*.85f;
+            var clearPosition=view.transform.position;
+            float clearDistance=Vector3.Distance(clearPosition,pivot);
+            Assert.That(clearDistance,Is.GreaterThan(6),"Own car must not push the camera inward");
+            var wall=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.transform.position=Vector3.Lerp(pivot,clearPosition,.55f); wall.transform.localScale=new Vector3(8,5,.5f);
+            Physics.SyncTransforms(); Step();
+            Assert.That(Vector3.Distance(view.transform.position,pivot),Is.LessThan(clearDistance*.7f));
+            Object.DestroyImmediate(wall); Physics.SyncTransforms(); Step();
+            Assert.That(Vector3.Distance(view.transform.position,pivot),Is.EqualTo(clearDistance).Within(.05f));
+        }
+    }
+}

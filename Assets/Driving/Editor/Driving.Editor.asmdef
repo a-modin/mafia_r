@@ -1,0 +1,11 @@
+{
+  "name": "Driving.Editor",
+  "rootNamespace": "Driving.Editor",
+  "references": [
+    "Driving.Runtime",
+    "Unity.InputSystem"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ]
+}

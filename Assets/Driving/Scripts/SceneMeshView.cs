@@ -1,0 +1,109 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Driving
+{
+    [RequireComponent(typeof(Camera))]
+    public sealed class SceneMeshView : MonoBehaviour
+    {
+        public enum Mode { Normal, Wire, ClayWire }
+        public Mode Current { get; private set; }
+        readonly Dictionary<Mesh,Mesh> edges = new();
+        readonly Dictionary<SkinnedMeshRenderer,Mesh> poses = new();
+        readonly Plane[] planes = new Plane[6];
+        MeshFilter[] filters;
+        SkinnedMeshRenderer[] skins;
+        float nextScan;
+        Camera view;
+        Material ink;
+        CommandBuffer lines;
+
+        public static SceneMeshView For(Camera camera)
+        {
+            return camera.TryGetComponent<SceneMeshView>(out var result) ? result : camera.gameObject.AddComponent<SceneMeshView>();
+        }
+
+        public void SetMode(Mode mode)
+        {
+            if (Current == mode) return;
+            view = GetComponent<Camera>();
+            if (Current == Mode.ClayWire) view.ResetReplacementShader();
+            if (mode == Mode.ClayWire) view.SetReplacementShader(Resources.Load<Shader>("InspectionClay"), "RenderType");
+            if (mode != Mode.Normal && lines == null)
+            {
+                ink = new Material(Resources.Load<Shader>("InspectionWire"));
+                lines = new CommandBuffer { name = "Model triangle edges" };
+                view.AddCommandBuffer(CameraEvent.AfterForwardAlpha, lines);
+                nextScan = 0;
+            }
+            Current = mode;
+            if (mode == Mode.Normal) Release();
+        }
+
+        Mesh Edges(Mesh source)
+        {
+            if (edges.TryGetValue(source, out var result)) return result;
+            if (!source.isReadable) return null;
+            result = new Mesh { name = source.name + " edges", indexFormat = source.indexFormat };
+            result.vertices = source.vertices;
+            var indices = new List<int>();
+            for (int sub = 0; sub < source.subMeshCount; sub++)
+            {
+                if (source.GetTopology(sub) != MeshTopology.Triangles) continue;
+                var tris = source.GetTriangles(sub);
+                for (int i = 0; i < tris.Length; i += 3)
+                {
+                    int a = tris[i], b = tris[i+1], c = tris[i+2];
+                    indices.Add(a); indices.Add(b); indices.Add(b); indices.Add(c); indices.Add(c); indices.Add(a);
+                }
+            }
+            result.SetIndices(indices, MeshTopology.Lines, 0);
+            edges.Add(source, result);
+            return result;
+        }
+
+        bool Visible(Renderer r) => r && r.enabled && r.gameObject.activeInHierarchy &&
+            (view.cullingMask & (1 << r.gameObject.layer)) != 0 && GeometryUtility.TestPlanesAABB(planes, r.bounds);
+
+        void OnPreCull()
+        {
+            if (lines == null) return;
+            if (filters == null || Time.unscaledTime >= nextScan)
+            {
+                filters = FindObjectsByType<MeshFilter>(FindObjectsSortMode.None);
+                skins = FindObjectsByType<SkinnedMeshRenderer>(FindObjectsSortMode.None);
+                nextScan = Time.unscaledTime + .5f;
+            }
+            lines.Clear();
+            GeometryUtility.CalculateFrustumPlanes(view, planes);
+            foreach (var f in filters)
+            {
+                if (!f || !f.sharedMesh || !f.TryGetComponent<MeshRenderer>(out var r) || !Visible(r)) continue;
+                var mesh = Edges(f.sharedMesh);
+                if (mesh) lines.DrawMesh(mesh, f.transform.localToWorldMatrix, ink, 0, 0);
+            }
+            foreach (var skin in skins)
+            {
+                if (!Visible(skin) || !skin.sharedMesh) continue;
+                if (!poses.TryGetValue(skin, out var pose)) poses.Add(skin, pose = new Mesh());
+                skin.BakeMesh(pose);
+                var mesh = Edges(pose);
+                mesh.vertices = pose.vertices;
+                lines.DrawMesh(mesh, skin.transform.localToWorldMatrix, ink, 0, 0);
+            }
+        }
+
+        void OnDisable() => SetMode(Mode.Normal);
+        void Release()
+        {
+            if (lines == null) return;
+            view.RemoveCommandBuffer(CameraEvent.AfterForwardAlpha, lines);
+            lines.Release(); lines = null;
+            foreach (var mesh in edges.Values) Destroy(mesh);
+            foreach (var mesh in poses.Values) Destroy(mesh);
+            edges.Clear(); poses.Clear(); filters = null;
+            Destroy(ink);
+        }
+    }
+}
