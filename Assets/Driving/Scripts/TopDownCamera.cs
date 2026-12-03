@@ -17,6 +17,7 @@ namespace Driving
         public float fullZoomSpeedKph=90f;
         [Header("Camera controls")]
         [SerializeField, Min(.1f)] float startingHeightMetres=32f;
+        public const float StartingOnFootYaw = 46f;
         const float TopDownPitch=60f;
         float vehicleHeightScale=1f,walkingHeightScale=1f;
         internal bool Boarding {get;set;}
@@ -57,9 +58,9 @@ namespace Driving
             float baseHeight=Mathf.Max(.01f,heightDistance)*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
             vehicleHeightScale=Mathf.Clamp(startingHeightMetres/baseHeight,.2f,1.4f);
             walkingHeightScale=Mathf.Clamp(28f/baseHeight,.2f,1.4f);
-            view.orthographicSize=restingSize*heightScale;
+            view.orthographicSize=(WalkingTopDown ? walkingSize : restingSize)*heightScale;
             if(target) focus=target.position;
-            yaw=targetBody&&target?target.eulerAngles.y:transform.eulerAngles.y;
+            yaw = targetBody && target ? target.eulerAngles.y : StartingOnFootYaw;
             yawVelocity=0;
             UpdateProjection();
             if(Application.isPlaying) EnableRenderScale();

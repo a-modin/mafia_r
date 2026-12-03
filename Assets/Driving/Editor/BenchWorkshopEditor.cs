@@ -8,19 +8,9 @@ using UnityEngine.SceneManagement;
 
 namespace Driving.Editor
 {
-    [InitializeOnLoad]
     public static class BenchWorkshopEditor
     {
         const string PrefabPath = "Assets/Driving/Models/Bench/Courtyard_Bench.prefab";
-        static BenchWorkshopEditor()
-        {
-            EditorApplication.delayCall += () =>
-            {
-                if (!File.Exists(SceneModeSwitch.BenchWorkshopPath) || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.BenchWorkshopPath);
-            };
-        }
-
         [MenuItem("Driving/Benches/Open Bench Workshop")]
         public static void Open()
         {
@@ -81,9 +71,8 @@ namespace Driving.Editor
             workshop.previewCamera = camera;
             EditorSceneManager.SaveScene(scene, SceneModeSwitch.BenchWorkshopPath);
             var scenes = EditorBuildSettings.scenes.Where(s => s.path != SceneModeSwitch.BenchWorkshopPath).ToList();
-            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
+            scenes.Add(new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
-            EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.BenchWorkshopPath);
             AssetDatabase.SaveAssets();
         }
     }

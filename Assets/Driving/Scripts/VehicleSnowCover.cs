@@ -1,0 +1,582 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Driving
+{
+    [ExecuteAlways, DisallowMultipleComponent]
+    public sealed class VehicleSnowCover : MonoBehaviour
+    {
+        [InspectorName("Снежная шапка")] public bool covered = true;
+        [SerializeField, HideInInspector] MeshRenderer[] caps;
+        [SerializeField] Material powderMaterial;
+        [SerializeField] Texture2D wiperContactMap;
+        MeshRenderer windshieldDrift, windshieldFilm;
+        Vector4 wipeProgress;
+        const int ContactBins = 254; // One timestamp for each painted blade-contact code, 0..253.
+        Texture2D glassWipeTimes;
+        float[] lastGlassContact;
+        static readonly int WipeTimes = Shader.PropertyToID("_GlassWipeTimes");
+        static readonly int GlassClock = Shader.PropertyToID("_GlassSnowClock");
+        static readonly int WiperMap = Shader.PropertyToID("_WiperContactMap");
+        static readonly int WipeProgress = Shader.PropertyToID("_WipeProgress");
+        static readonly int PowderU = Shader.PropertyToID("_GlassPowderU");
+        static readonly int PowderV = Shader.PropertyToID("_GlassPowderV");
+        static readonly int PowderBounds = Shader.PropertyToID("_GlassPowderBounds");
+        static readonly int PowderDiagonalBounds = Shader.PropertyToID("_GlassPowderDiagonalBounds");
+        static readonly int WiperU = Shader.PropertyToID("_WiperU");
+        static readonly int WiperV = Shader.PropertyToID("_WiperV");
+        static readonly int SnowLost = Shader.PropertyToID("_SnowLost");
+        const float SnowTrailStartSpeed = 30f / 3.6f;
+        const float SnowTrailPeakSpeed = 60f / 3.6f;
+        const float ThinLayerAt = .50f;
+        enum Layer { Body, GlassDrift, GlassFilm, SideGlass }
+        Layer[] layers;
+        SettlingMesh[] settling;
+        float lastSettle = -1f;
+
+        // Each car owns only the meshes that actually start settling.
+        sealed class SettlingMesh
+        {
+            readonly MeshFilter filter;
+            readonly Mesh original, instance;
+            readonly Vector3[] start, startNormals, current, normals;
+            readonly List<Vector3> surface = new(), surfaceNormals = new();
+            public Vector3[] Points => current;
+
+            public SettlingMesh(MeshFilter filter)
+            {
+                this.filter = filter;
+                original = filter.sharedMesh;
+                start = original.vertices;
+                startNormals = original.normals;
+                original.GetUVs(2, surface);
+                original.GetUVs(3, surfaceNormals);
+                current = new Vector3[start.Length];
+                normals = new Vector3[start.Length];
+                instance = Instantiate(original);
+                instance.MarkDynamic();
+                filter.sharedMesh = instance;
+            }
+
+            public void SetThicknessLoss(float t)
+            {
+                for (int i = 0; i < current.Length; i++)
+                {
+                    current[i] = Vector3.LerpUnclamped(start[i], surface[i], t);
+                    normals[i] = Vector3.LerpUnclamped(startNormals[i], surfaceNormals[i], t).normalized;
+                }
+                instance.vertices = current;
+                instance.normals = normals;
+                instance.RecalculateBounds();
+                SceneMeshView.RefreshVertices(instance, current);
+            }
+
+            public void Release()
+            {
+                if (filter) filter.sharedMesh = original;
+                if (Application.isPlaying) Destroy(instance); else DestroyImmediate(instance);
+            }
+        }
+        MaterialPropertyBlock finish;
+        MeshRenderer[] panels;
+        [System.Serializable]
+        struct GlassPatternSet
+        {
+            public string panel;
+            // Each sampled offset preserves this pane's covered area as the snow wears off.
+            public int[] seeds;
+            public float[] residualThresholds;
+        }
+        [SerializeField, HideInInspector] GlassPatternSet[] glassPatterns;
+        static readonly int MaskOffset = Shader.PropertyToID("_GlassMaskOffset");
+        static readonly int SideSnowRemaining = Shader.PropertyToID("_SideSnowRemaining");
+        float[] sideSnowLost;
+        float[] patchThreshold;
+        // At this noise threshold the continuous coat has become isolated patches.
+        // Calibrated from the area of each pane under the procedural snow mask.
+        [SerializeField] Vector3 glassThresholds = new(.555f, .557f, .51f); // windscreen, rear, side
+        const float GlassClearSeconds = 720f;
+        float glassWear;
+        float LossFor(int i)
+        {
+            if (layers[i] == Layer.SideGlass) return 0f;
+            float cleared = Mathf.InverseLerp(ThinLayerAt, 1f, lost);
+            return layers[i] == Layer.GlassFilm
+                ? Mathf.Lerp(cleared * patchThreshold[i], 1f, glassWear * glassWear)
+                : cleared;
+        }
+
+        Rigidbody body;
+        ParticleSystem powder;
+        const int StreamCount = 3;
+        readonly int[] roofAnchors = new int[StreamCount * 2];
+        MeshRenderer roof;
+        Vector3[] roofPoints;
+        float gustPhase;
+        float lost, emissionRemainder;
+        bool traffic;
+        bool IsTrafficVehicle => TryGetComponent<TrafficDriver>(out _);
+        internal bool StartsWithSnow => isActiveAndEnabled && covered && !IsTrafficVehicle;
+
+        void OnEnable()
+        {
+            if (caps == null) return;
+            traffic = IsTrafficVehicle;
+            panels = new MeshRenderer[caps.Length];
+            patchThreshold = new float[caps.Length];
+            layers = new Layer[caps.Length];
+            if (sideSnowLost?.Length != caps.Length) sideSnowLost = new float[caps.Length];
+            body = GetComponent<Rigidbody>();
+            finish ??= new MaterialPropertyBlock();
+            var patternRandom = new System.Random(GetInstanceID());
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap) continue;
+                panels[i] = cap.transform.parent.GetComponent<MeshRenderer>();
+                string panelName = cap.transform.parent.name;
+                bool endGlass = panelName == "Glass_Windshield" || panelName == "Glass_Rear";
+                layers[i] = cap.name.StartsWith("Contact snow ", System.StringComparison.Ordinal) ? Layer.GlassFilm
+                    : endGlass ? Layer.GlassDrift
+                    : panelName.StartsWith("Glass_", System.StringComparison.Ordinal) ? Layer.SideGlass : Layer.Body;
+                patchThreshold[i] = layers[i] == Layer.GlassDrift ? 1f : panelName switch
+                {
+                    "Glass_Windshield" => glassThresholds.x,
+                    "Glass_Rear" => glassThresholds.y,
+                    _ when layers[i] == Layer.SideGlass => glassThresholds.z,
+                    _ => 1f
+                };
+                cap.GetPropertyBlock(finish);
+                if (patchThreshold[i] < 1f && glassPatterns != null)
+                {
+                    foreach (var set in glassPatterns)
+                    {
+                        if (set.panel != panelName || set.seeds == null || set.seeds.Length == 0) continue;
+                        int variant = patternRandom.Next(set.seeds.Length);
+                        int seed = set.seeds[variant];
+                        if (set.residualThresholds?.Length == set.seeds.Length)
+                            patchThreshold[i] = set.residualThresholds[variant];
+                        // A small continuous shift also distinguishes cars that pick the same sample.
+                        float jitter = ((float)patternRandom.NextDouble() - .5f) * .004f;
+                        finish.SetVector(MaskOffset, new Vector4(
+                            (seed * 71 % 193) * .037f + jitter, (seed * 103 % 181) * .043f, (seed * 43 % 197) * .031f, 0));
+                        break;
+                    }
+                }
+                // Keep more of the rear pane covered for every calibrated pattern.
+                if (layers[i] == Layer.GlassFilm && panelName == "Glass_Rear")
+                    patchThreshold[i] = Mathf.Max(0f, patchThreshold[i] - .04f);
+                if (layers[i] == Layer.SideGlass) finish.SetFloat(SideSnowRemaining, 1f - sideSnowLost[i]);
+                finish.SetFloat("_PanelSpace", 1f);
+                finish.SetFloat(SnowLost, LossFor(i));
+                if (panelName == "Glass_Windshield" && wiperContactMap)
+                {
+                    if (layers[i] == Layer.GlassDrift) windshieldDrift = cap;
+                    else windshieldFilm = cap;
+                    // Project the current snow surface into the same car-local plane as the rubber lips.
+                    SetContactProjection(cap.transform);
+                    SetWipeProperties(cap);
+                }
+                cap.SetPropertyBlock(finish);
+                if (panels[i] && (layers[i] == Layer.SideGlass || layers[i] == Layer.GlassFilm))
+                    BindGlassPowder(panels[i], layers[i] == Layer.SideGlass);
+                if (Application.isPlaying && cap == windshieldFilm && panels[i] && wiperContactMap)
+                    BindGlassWipeTimes(panels[i]);
+            }
+            UpdateVisibility();
+        }
+
+        void BindGlassPowder(MeshRenderer pane, bool side)
+        {
+            var toCar = transform.worldToLocalMatrix * pane.transform.localToWorldMatrix;
+            Vector4 u = toCar.GetRow(side ? 2 : 0);
+            Vector4 v = toCar.GetRow(1);
+            if (!side)
+            {
+                // Project along the slope of the front or rear glass in car-local metres.
+                float towardsRear = pane.name == "Glass_Windshield" ? -1f : 1f;
+                v = (v + towardsRear * toCar.GetRow(2)) * .70710678f;
+            }
+            // Offset the grain without moving it when the car or its doors move.
+            u.w += (GetInstanceID() % 179) * .017f + toCar.m03;
+            var filter = pane.GetComponent<MeshFilter>();
+            if (!filter || !filter.sharedMesh || !filter.sharedMesh.isReadable) return;
+
+            // Eight support lines follow the tapered corners as well as the lower seal.
+            var minimum = Vector4.one * float.PositiveInfinity;
+            var maximum = Vector4.one * float.NegativeInfinity;
+            foreach (var point in filter.sharedMesh.vertices)
+            {
+                var position = new Vector4(point.x, point.y, point.z, 1);
+                float x = Vector4.Dot(u, position), y = Vector4.Dot(v, position);
+                var distances = new Vector4(x, y, x+y, x-y);
+                minimum = Vector4.Min(minimum, distances);
+                maximum = Vector4.Max(maximum, distances);
+            }
+            var materials = pane.sharedMaterials;
+            for (int slot = 0; slot < materials.Length; slot++)
+            {
+                if (!materials[slot] || !materials[slot].HasProperty(PowderU)) continue;
+                pane.GetPropertyBlock(finish, slot);
+                finish.SetVector(PowderU, u);
+                finish.SetVector(PowderV, v);
+                finish.SetVector(PowderBounds, new Vector4(minimum.x, minimum.y, maximum.x, maximum.y));
+                finish.SetVector(PowderDiagonalBounds, new Vector4(minimum.z, minimum.w, maximum.z, maximum.w));
+                pane.SetPropertyBlock(finish, slot);
+            }
+        }
+
+        void SetContactProjection(Transform panel)
+        {
+            var toCar = transform.worldToLocalMatrix * panel.localToWorldMatrix;
+            var u = .5f * toCar.GetRow(0);
+            var v = .70710678f * (toCar.GetRow(1) - toCar.GetRow(2));
+            u.w += .5f;
+            v.w += .25f;
+            finish.SetVector(WiperU, u);
+            finish.SetVector(WiperV, v);
+            finish.SetTexture(WiperMap, wiperContactMap);
+        }
+
+        void BindGlassWipeTimes(MeshRenderer pane)
+        {
+            if (!glassWipeTimes)
+            {
+                lastGlassContact = new float[ContactBins];
+                glassWipeTimes = new Texture2D(ContactBins, 1, TextureFormat.RFloat, false, true)
+                {
+                    filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
+                    name = "Windshield blade contact times"
+                };
+                glassWipeTimes.SetPixelData(lastGlassContact, 0);
+                glassWipeTimes.Apply(false);
+            }
+            var materials = pane.sharedMaterials;
+            for (int slot = 0; slot < materials.Length; slot++)
+            {
+                if (!materials[slot] || !materials[slot].HasProperty(WipeTimes)) continue;
+                pane.GetPropertyBlock(finish, slot);
+                SetContactProjection(pane.transform);
+                finish.SetTexture(WipeTimes, glassWipeTimes);
+                pane.SetPropertyBlock(finish, slot);
+            }
+        }
+
+        internal void ClearGlassFlecks(float from, float to)
+        {
+            if (!glassWipeTimes) return;
+            float exposure = Shader.GetGlobalFloat(GlassClock);
+            int first = Mathf.RoundToInt(from * (ContactBins - 1));
+            int last = Mathf.RoundToInt(to * (ContactBins - 1));
+            bool changed = false;
+            for (int i = first; i <= last; i++)
+            {
+                if (lastGlassContact[i] == exposure) continue;
+                lastGlassContact[i] = exposure;
+                changed = true;
+            }
+            if (!changed) return;
+            glassWipeTimes.SetPixelData(lastGlassContact, 0);
+            glassWipeTimes.Apply(false);
+        }
+
+        internal void WipeWindshield(int pass, float outwardPose)
+        {
+            if (!covered || traffic || !wiperContactMap) return;
+            // Codes 0..253 store first contact. 255 marks glass beyond both blades.
+            float threshold = (253f * outwardPose + .5f) / 255f;
+            if (threshold <= wipeProgress[pass]) return;
+            wipeProgress[pass] = threshold;
+            ApplyWipe(windshieldDrift);
+            ApplyWipe(windshieldFilm);
+        }
+
+        void SetWipeProperties(MeshRenderer cap)
+        {
+            var progress = wipeProgress;
+            // Before the drift settles, expose the contact film only behind the blade.
+            progress.w = cap == windshieldFilm && lost < ThinLayerAt ? 1f : 0f;
+            if (cap == windshieldDrift) progress.z = progress.x;
+            finish.SetVector(WipeProgress, progress);
+        }
+
+        void ApplyWipe(MeshRenderer cap)
+        {
+            if (!cap) return;
+            cap.GetPropertyBlock(finish);
+            SetWipeProperties(cap);
+            cap.SetPropertyBlock(finish);
+        }
+
+        internal void OnDoorLatched(Transform door)
+        {
+            if (!covered || traffic || layers == null) return;
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (layers[i] != Layer.SideGlass || !cap || !panels[i] || !panels[i].enabled ||
+                    !cap.gameObject.activeInHierarchy || !cap.transform.IsChildOf(door)) continue;
+                float before = 1f - sideSnowLost[i];
+                if (before == 0f) continue;
+                float after = before * .5f;
+                if (after < .01f) after = 0f;
+                sideSnowLost[i] = 1f - after;
+                cap.GetPropertyBlock(finish);
+                finish.SetFloat(SideSnowRemaining, after);
+                cap.SetPropertyBlock(finish);
+                cap.enabled = after > 0f;
+                if (powderMaterial) DropWindowSnow(cap, before);
+            }
+        }
+
+        void DropWindowSnow(MeshRenderer cap, float remaining)
+        {
+            var mesh = cap.GetComponent<MeshFilter>().sharedMesh;
+            var points = mesh.vertices;
+            var heights = mesh.uv2;
+            var triangles = mesh.triangles;
+            var outward = transform.right * Mathf.Sign(transform.InverseTransformPoint(cap.bounds.center).x);
+            var burst = new GameObject("Снег с двери");
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(burst, gameObject.scene);
+            burst.layer = gameObject.layer;
+            burst.transform.SetPositionAndRotation(cap.bounds.center, Quaternion.identity);
+            var flakes = burst.AddComponent<ParticleSystem>();
+            flakes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = flakes.main;
+            main.loop = false;
+            main.duration = .1f;
+            main.gravityModifier = 1f;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.stopAction = ParticleSystemStopAction.Destroy;
+            var emission = flakes.emission;
+            emission.enabled = false;
+            var shape = flakes.shape;
+            shape.enabled = false;
+            var collision = flakes.collision;
+            collision.enabled = true;
+            collision.type = ParticleSystemCollisionType.World;
+            collision.enableDynamicColliders = false;
+            collision.lifetimeLoss = 1f;
+            var renderer = flakes.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = powderMaterial;
+            renderer.minParticleSize = .0025f;
+            flakes.Play();
+
+            int count = Mathf.CeilToInt(remaining * 42f);
+            for (int i = 0; i < count; i++)
+            {
+                int tri = 3 * Random.Range(0, triangles.Length / 3);
+                int a = triangles[tri], b = triangles[tri + 1], c = triangles[tri + 2];
+                // Start near the snowy upper or lower edge of the pane.
+                bool upper = Random.value < .3f;
+                int edge = a;
+                if (upper ? heights[b].x > heights[edge].x : heights[b].x < heights[edge].x) edge = b;
+                if (upper ? heights[c].x > heights[edge].x : heights[c].x < heights[edge].x) edge = c;
+                var point = Vector3.Lerp(points[edge], Vector3.Lerp(points[b], points[c], Random.value), Random.value * remaining * .3f);
+                flakes.Emit(new ParticleSystem.EmitParams {
+                    position = cap.transform.TransformPoint(point) + outward * .045f,
+                    velocity = (body ? body.GetPointVelocity(cap.bounds.center) : Vector3.zero)
+                        + outward * Random.Range(.65f, 1.35f) + transform.forward * Random.Range(-.35f, .35f)
+                        + Vector3.down * Random.Range(.15f, .7f),
+                    startSize = Random.Range(.055f, .11f), startLifetime = 1.4f, startColor = Color.white
+                }, 1);
+            }
+        }
+
+        void FixedUpdate()
+        {
+            if (Application.IsPlaying(gameObject) && covered && !traffic && body && !body.isKinematic && glassWear < 1f)
+                ShedSnow(body.linearVelocity, Time.fixedDeltaTime);
+        }
+
+        void ShedSnow(Vector3 velocity, float dt)
+        {
+            var travel = Vector3.ProjectOnPlane(velocity, Vector3.up);
+            float speed = travel.magnitude;
+            if (speed < SnowTrailStartSpeed) return;
+
+            // The cap settles over 24 metres. The remaining film takes another 144.
+            float capRate = Mathf.Min(speed / 48f, 1f / 6.4f);
+            float capTime = Mathf.Min(dt, Mathf.Max(0f, ThinLayerAt - lost) / capRate);
+            float afterCap = lost + capTime * capRate;
+            float filmRate = capRate / 6f;
+            float filmTime = Mathf.Min(dt - capTime, (1f - afterCap) / filmRate);
+            float particlesPerSecond = Mathf.Lerp(140f, 1250f, Mathf.InverseLerp(SnowTrailStartSpeed, SnowTrailPeakSpeed, speed));
+            emissionRemainder += (capTime + filmTime / 6f) * particlesPerSecond * Mathf.Lerp(1f, .3f, lost);
+            glassWear = Mathf.Min(1f, glassWear + (dt - capTime - filmTime) / GlassClearSeconds);
+            lost = Mathf.Min(1f, afterCap + filmTime * filmRate);
+            float settle = Mathf.Clamp01(lost / ThinLayerAt);
+            if (settle > lastSettle && (settle - lastSettle >= .012f || settle == 1f))
+            {
+                settling ??= new SettlingMesh[caps.Length];
+                for (int i = 0; i < caps.Length; i++)
+                {
+                    if (!caps[i] || (layers[i] != Layer.Body && layers[i] != Layer.GlassDrift)) continue;
+                    var filter = caps[i].GetComponent<MeshFilter>();
+                    if (!filter.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2)) continue;
+                    settling[i] ??= new SettlingMesh(filter);
+                    settling[i].SetThicknessLoss(settle);
+                }
+                lastSettle = settle;
+            }
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap || layers[i] == Layer.SideGlass) continue;
+                cap.GetPropertyBlock(finish);
+                finish.SetFloat(SnowLost, LossFor(i));
+                if (cap == windshieldFilm) SetWipeProperties(cap);
+                cap.SetPropertyBlock(finish);
+            }
+            int count = Mathf.FloorToInt(emissionRemainder);
+            emissionRemainder -= count;
+            if (count > 0 && powderMaterial) EmitPowder(travel / speed, speed, count, dt);
+            if (lost >= 1f && powder)
+            {
+                // Detached world-space particles finish falling even after the car leaves.
+                powder.transform.SetParent(null, true);
+                var main = powder.main;
+                main.stopAction = ParticleSystemStopAction.Destroy;
+                powder.Stop(false, ParticleSystemStopBehavior.StopEmitting);
+                powder = null;
+            }
+        }
+
+        // Sample in car space because the two imported models have different mesh axes.
+        // Store vertex indices so each stream follows the roof as the snow cap settles.
+        void FindRoofAnchors()
+        {
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap || layers[i] != Layer.Body || cap.transform.parent.name != "Body" ||
+                    !cap.name.StartsWith("Снег · ", System.StringComparison.Ordinal)) continue;
+                roof = cap;
+                roofPoints = settling?[i]?.Points ?? cap.GetComponent<MeshFilter>().sharedMesh.vertices;
+                var toCar = transform.worldToLocalMatrix * cap.transform.localToWorldMatrix;
+                var bounds = new Bounds(toCar.MultiplyPoint3x4(roofPoints[0]), Vector3.zero);
+                foreach (var point in roofPoints) bounds.Encapsulate(toCar.MultiplyPoint3x4(point));
+                for (int j = 0; j < roofAnchors.Length; j++)
+                {
+                    float lane = j % StreamCount - 1;
+                    var target = bounds.center + Vector3.Scale(bounds.extents,
+                        new Vector3(.72f * lane, 1f, j < StreamCount ? -.38f : .38f));
+                    float nearest = float.PositiveInfinity;
+                    for (int k = 0; k < roofPoints.Length; k++)
+                    {
+                        float distance = (toCar.MultiplyPoint3x4(roofPoints[k]) - target).sqrMagnitude;
+                        if (distance >= nearest) continue;
+                        nearest = distance;
+                        roofAnchors[j] = k;
+                    }
+                }
+                return;
+            }
+        }
+
+        void EmitPowder(Vector3 direction, float speed, int count, float dt)
+        {
+            if (!powder)
+            {
+                var plume = new GameObject("Сдуваемый снег");
+                plume.layer = gameObject.layer;
+                plume.transform.SetParent(transform, false);
+                powder = plume.AddComponent<ParticleSystem>();
+                powder.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                var main = powder.main;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
+                main.maxParticles = 1536;
+                main.gravityModifier = .14f;
+                main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
+                // Windblown snow expires in flight. Only the snowbank system places ground deposits.
+                var collision = powder.collision;
+                collision.enabled = false;
+                var emission = powder.emission;
+                emission.enabled = false;
+                var shape = powder.shape;
+                shape.enabled = false;
+                var renderer = plume.GetComponent<ParticleSystemRenderer>();
+                renderer.renderMode = ParticleSystemRenderMode.Stretch;
+                renderer.lengthScale = 3.6f;
+                renderer.velocityScale = .035f;
+                renderer.sharedMaterial = powderMaterial;
+                renderer.minParticleSize = 0f;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = true;
+                var fade = powder.colorOverLifetime;
+                fade.enabled = true;
+                var mist = new Gradient();
+                mist.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                    new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(.84f, .10f), new GradientAlphaKey(.68f, .48f), new GradientAlphaKey(0f, 1f) });
+                fade.color = mist;
+                powder.Play();
+                FindRoofAnchors();
+            }
+            if (!roof || !roof.enabled) return;
+            var sideways = Vector3.Cross(Vector3.up, direction);
+            int bank = Vector3.Dot(direction, transform.forward) >= 0f ? 0 : StreamCount;
+            float trailSpeed = Mathf.Min(speed, SnowTrailPeakSpeed);
+            float airSpeed = Mathf.Min(.70f * trailSpeed + .45f, 12f);
+            float lifetime = Mathf.Clamp((2.5f + .30f * trailSpeed) / airSpeed, .52f, 1.3f);
+            if (lost >= ThinLayerAt) lifetime *= .55f;
+            float phaseStep = dt * Mathf.Lerp(3f, 7f, Mathf.Clamp01(speed / 15f));
+            for (int i = 0; i < count; i++)
+            {
+                int lane = Random.Range(0, StreamCount);
+                float fraction = (i + Random.value) / count;
+                float phase = gustPhase + phaseStep * fraction + .85f * lane;
+                float curl = Mathf.Sin(phase) + .28f * Mathf.Sin(phase * 1.67f + lane);
+                // Neighbouring grains share a gust. Small differences fray the edges.
+                var origin = roof.transform.TransformPoint(roofPoints[roofAnchors[bank + lane]]);
+                origin -= direction * (speed * dt * (1f - fraction));
+                origin += sideways * (.10f * curl + Random.Range(-.06f, .06f));
+                bool grain = Random.value < .48f;
+                var flake = new ParticleSystem.EmitParams {
+                    position = origin + Vector3.up * Random.Range(.025f, .065f),
+                    velocity = direction * (speed - airSpeed * Random.Range(.94f, 1.06f))
+                               + sideways * (.42f * curl + Random.Range(-.14f, .14f))
+                               + Vector3.up * (.30f + .18f * Mathf.Cos(phase) + Random.Range(-.1f, .1f)),
+                    startColor = new Color(1f, 1f, 1f, grain ? .50f : .29f),
+                    startSize = grain ? Random.Range(.030f, .060f) : Random.Range(.13f, .23f),
+                    startLifetime = lifetime * Random.Range(.84f, 1.16f)
+                };
+                powder.Emit(flake, 1);
+            }
+            gustPhase += phaseStep;
+        }
+
+        void LateUpdate() => UpdateVisibility();
+
+        void UpdateVisibility()
+        {
+            if (panels == null) return;
+            for (int i = 0; i < panels.Length; i++)
+            {
+                // Broken glass keeps its transform but disables the pane renderer.
+                bool layerVisible = layers[i] switch
+                {
+                    Layer.SideGlass => sideSnowLost[i] < 1f,
+                    Layer.GlassDrift => lost < ThinLayerAt,
+                    Layer.GlassFilm => (lost >= ThinLayerAt || (caps[i] == windshieldFilm && wipeProgress.x > 0f)) && LossFor(i) < 1f,
+                    _ => LossFor(i) < 1f
+                };
+                bool visible = covered && !traffic && layerVisible && panels[i] && panels[i].enabled;
+                if (caps[i] && caps[i].enabled != visible) caps[i].enabled = visible;
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (glassWipeTimes) Destroy(glassWipeTimes);
+            if (settling != null)
+                foreach (var mesh in settling) mesh?.Release();
+        }
+
+        void OnDisable()
+        {
+            if (caps == null) return;
+            foreach (var cap in caps)
+                if (cap) cap.enabled = false;
+        }
+    }
+}

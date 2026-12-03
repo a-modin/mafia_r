@@ -12,7 +12,6 @@ namespace Driving
         {
             public Transform ankle,toe,knee,hip;
             public Vector3 lastFront,lastAnkle,lastKnee,lastHip;
-            public float powderCarry;
             public bool sampled,planted;
         }
         Boot leftBoot,rightBoot;
@@ -25,7 +24,7 @@ namespace Driving
         public int FootprintCount { get; private set; }
         void Awake() { walker=GetComponent<WalkingPlayer>(); }
         void OnEnable() => ResetStride();
-        public void ResetStride() { leftBoot.sampled=rightBoot.sampled=false; leftBoot.powderCarry=rightBoot.powderCarry=0; connected=false; left=true; untilNext=StepDistance*0.5f; }
+        public void ResetStride() { leftBoot.sampled=rightBoot.sampled=false; connected=false; left=true; untilNext=StepDistance*0.5f; }
         void LateUpdate()
         {
             if(!walker || !walker.IsWalking || !walker.controller || !walker.controller.enabled)
@@ -103,11 +102,8 @@ namespace Driving
             {
                 float waist=walker.controller.bounds.size.y*.55f;
                 // Cut up to the rounded toe in the current animation pose, including during swing.
-                float swept=snow.PressLegPath(heel,front,waist,.05f);
-                if(boot.sampled) swept+=snow.PressLegPath(boot.lastFront,front,waist,.05f);
-                var velocity=walker.GroundVelocity;
-                if(boot.sampled && swept>0 && Vector3.Dot(front-boot.lastFront,velocity)>0)
-                    snow.ThrowBootSnow(front,velocity,swept,ref boot.powderCarry);
+                snow.PressLegPath(heel,front,waist,.05f);
+                if(boot.sampled) snow.PressLegPath(boot.lastFront,front,waist,.05f);
                 if(boot.sampled && boot.knee && boot.hip)
                 {
                     SweepLimb(snow,boot.lastAnkle,boot.lastKnee,ankle,boot.knee.position,.065f,waist);

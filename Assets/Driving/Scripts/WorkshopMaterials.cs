@@ -116,14 +116,13 @@ namespace Driving
             roofPatch.SetFloat("_Wear", roofWear);
             weatheredBalconyPanels.SetFloat("_Wear", wear);
             brick.SetFloat("_Wear", wear);
+            // Reapply room emission to existing material instances when the clock changes.
             for (int i = 0; i < roomLights.Length; i++)
-            {
-                roomLights[i].SetColor("_EmissionColor", LightTones[i % LightTones.Length] * night * (i < LightTones.Length ? 1f : DimIntensity));
-            }
+                roomLights[i].SetColor("_EmissionColor", LightTones[i % LightTones.Length] *
+                    (i < LightTones.Length ? 1f : DimIntensity));
             for (int i = 0; i < backlitFabric.Length; i++)
-            {
-                backlitFabric[i].SetColor("_EmissionColor", FabricTints[i % FabricTints.Length] * new Color(.65f, .50f, .36f) * night * (i < FabricTints.Length ? 1f : DimIntensity));
-            }
+                backlitFabric[i].SetColor("_EmissionColor", FabricTints[i % FabricTints.Length] *
+                    new Color(.65f, .50f, .36f) * (i < FabricTints.Length ? 1f : DimIntensity));
             brickPatina.color = new Color(.36f, .31f, .24f, wear * .71f);
             address.SetColor("_EmissionColor", new Color(.74f, .73f, .66f) * night);
             entranceLamp.SetColor("_EmissionColor", new Color(1f, .62f, .29f) * (.51f * night));

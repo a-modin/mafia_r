@@ -24,7 +24,7 @@ namespace Driving
             if (!mesh)
             {
                 mesh = new Mesh { name = headlights ? "Headlight halos" : "Street lamp halos" };
-                if (headlights) mesh.MarkDynamic();
+                mesh.MarkDynamic();
                 gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
                 material = new Material(Resources.Load<Shader>("StreetLampHalo"));
                 target = gameObject.AddComponent<MeshRenderer>();
@@ -50,7 +50,7 @@ namespace Driving
 
         void LateUpdate()
         {
-            if (headlights && mesh) UpdateLights();
+            if (mesh) UpdateLights();
         }
 
         void UpdateLights()
@@ -61,10 +61,10 @@ namespace Driving
             bool visible = false;
             foreach (var lamp in lights)
             {
-                bool active = lamp && lamp.isActiveAndEnabled && (!headlights || lamp.intensity > 0f);
+                bool active = lamp && lamp.isActiveAndEnabled && lamp.intensity > 0f;
                 visible |= active;
                 Vector3 centre = lamp ? transform.InverseTransformPoint(lamp.transform.position) : Vector3.zero;
-                Color colour = active ? lamp.color : Color.black;
+                Color colour = active ? lamp.color * (headlights ? 1f : Mathf.Clamp01(lamp.intensity/3.1f)) : Color.black;
                 // Use the lens facing, independent of the downward aim of the road beam.
                 Vector3 facing = headlights && lamp ? Vector3.ProjectOnPlane(lamp.transform.forward, Vector3.up).normalized : Vector3.zero;
                 for (int i = 0; i < 4; i++)
@@ -86,7 +86,7 @@ namespace Driving
 
         public void SetBrightness(float night)
         {
-            material.SetFloat("_Brightness", night);
+            material.SetFloat("_Brightness", headlights ? night : 1f);
             gameObject.SetActive(night > 0f);
         }
 

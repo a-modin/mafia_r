@@ -35,10 +35,19 @@ namespace Driving
                 ink = new Material(Resources.Load<Shader>("InspectionWire"));
                 lines = new CommandBuffer { name = "Model triangle edges" };
                 view.AddCommandBuffer(CameraEvent.AfterForwardAlpha, lines);
+                VerticesChanged += RefreshEdges;
                 nextScan = 0;
             }
             Current = mode;
             if (mode == Mode.Normal) Release();
+        }
+
+        static event System.Action<Mesh, Vector3[]> VerticesChanged;
+        internal static void RefreshVertices(Mesh source, Vector3[] vertices) => VerticesChanged?.Invoke(source, vertices);
+
+        void RefreshEdges(Mesh source, Vector3[] vertices)
+        {
+            if (edges.TryGetValue(source, out var outline)) outline.vertices = vertices;
         }
 
         Mesh Edges(Mesh source)
@@ -98,6 +107,7 @@ namespace Driving
         void Release()
         {
             if (lines == null) return;
+            VerticesChanged -= RefreshEdges;
             view.RemoveCommandBuffer(CameraEvent.AfterForwardAlpha, lines);
             lines.Release(); lines = null;
             foreach (var mesh in edges.Values) Destroy(mesh);

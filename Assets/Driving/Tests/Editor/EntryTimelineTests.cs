@@ -23,6 +23,7 @@ namespace Driving.Tests {
     camera.target=walker.transform; camera.targetBody=null;
     typeof(TopDownCamera).GetMethod("Start",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(camera,null);
     float walkingScale=camera.HeightScale;
+    camera.targetBody=car.body; float drivingScale=camera.HeightScale; camera.targetBody=null;
     Assert.That(input.BeginEnterNearestVehicle(),Is.True); Assert.That(walker.ControlsLocked,Is.True);
     Assert.That(walker.animator.speed,Is.EqualTo(6f));
     Assert.That(camera.HeightScale,Is.EqualTo(walkingScale));
@@ -49,7 +50,7 @@ namespace Driving.Tests {
     input.AdvanceDoorTransition(95f/(6f*clip.frameRate)); Assert.That(Quaternion.Angle(Quaternion.identity,panels.panels[0].localRotation),Is.LessThan(.1f));
     Assert.That(input.vehicle,Is.Null); Assert.That(camera.HeightScale,Is.EqualTo(walkingScale)); input.AdvanceDoorTransition((clip.length-213f/clip.frameRate)/6f+.0001f);
     Assert.That(walker.animator.speed,Is.EqualTo(1f));
-    Assert.That(camera.HeightScale/walkingScale,Is.EqualTo(30f/25f).Within(.001f));
+    Assert.That(camera.HeightScale,Is.EqualTo(drivingScale).Within(.001f));
     Assert.That(input.vehicle,Is.SameAs(car)); Assert.That(walker.IsWalking,Is.False); Assert.That(input.IsTransitioning,Is.False);
    } finally { camera.target=oldTarget; camera.targetBody=oldBody; if(cameraObject) UnityEngine.Object.DestroyImmediate(cameraObject); UnityEngine.Object.DestroyImmediate(driverObject); UnityEngine.Object.DestroyImmediate(playerObject); UnityEngine.Object.DestroyImmediate(carObject); }
   }

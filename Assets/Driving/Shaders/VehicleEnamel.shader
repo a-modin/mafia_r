@@ -1,6 +1,9 @@
 Shader "Driving/Vehicle enamel"
 {
     Properties {
+        [HideInInspector] _RoadGrime ("Road grime", Range(0,1)) = 0
+        _WetMudColor ("Wet road mud", Color) = (.285,.19,.132,1)
+        _DryMudColor ("Dry road dust", Color) = (.465,.335,.24,1)
         _Color ("Enamel colour", Color) = (.8,.8,.8,1)
         _Glossiness ("Clean smoothness", Range(0,1)) = .77
     }
@@ -11,9 +14,15 @@ Shader "Driving/Vehicle enamel"
         #pragma target 3.0
         fixed4 _Color;
         half _Glossiness;
-        struct Input { float3 panel; float upward; };
+        float4x4 _GrimePanelToCar;
+        half _RoadGrime;
+        fixed4 _WetMudColor, _DryMudColor;
+        struct Input { float3 car; float3 panel; float upward; float finishMask; };
         void vert(inout appdata_full v, out Input o) {
             UNITY_INITIALIZE_OUTPUT(Input,o);
+            // Green marks the ribbed pillar trim. Blue marks sheltered cabin-side paint.
+            o.finishMask=v.color.g-v.color.b;
+            o.car=mul(_GrimePanelToCar,v.vertex).xyz;
             o.panel=v.vertex.xyz * float3(length(unity_ObjectToWorld._m00_m10_m20),
                 length(unity_ObjectToWorld._m01_m11_m21),length(unity_ObjectToWorld._m02_m12_m22));
             o.upward=UnityObjectToWorldNormal(v.normal).y;
@@ -34,6 +43,43 @@ Shader "Driving/Vehicle enamel"
             o.Albedo=lerp(_Color.rgb*.94,float3(.29,.27,.24),salt*.19);
             o.Smoothness=saturate(_Glossiness-.06*film-.24*salt);
             o.Specular=lerp(.044,.031,salt);
+            // The FBX marks the complete insert, including its bevels, per polygon.
+            if (IN.finishMask > .5) {
+                float ribs = smoothstep(.15,.55,frac((IN.panel.y-.955)*52));
+                o.Albedo = lerp(float3(.023,.024,.026),float3(.075,.077,.079),ribs);
+                o.Smoothness = .24;
+            }
+            if (_RoadGrime > 0 && IN.finishMask > -.5) {
+                float3 car = IN.car;
+                // A thin dusty film dulls exposed paint even above the road spray.
+                float2 surface = car.xz + car.y * float2(.37,.81);
+                float dust = _RoadGrime * lerp(.09,.30,film);
+                float rub = enamelGrain(surface * float2(50,5) + film);
+                float scuff = smoothstep(.64,.91,rub) * smoothstep(.48,.75,film) * _RoadGrime;
+                o.Albedo = lerp(o.Albedo,_DryMudColor.rgb,dust);
+                o.Albedo = lerp(o.Albedo,float3(.42,.40,.38),.075 * scuff);
+                o.Smoothness = lerp(o.Smoothness,.26,saturate(dust * 2.3 + .27 * scuff));
+                float2 spray = float2(car.z + car.x * .79, car.y);
+                float wash = enamelGrain(spray * float2(3.5, 6.0));
+                float streak = enamelGrain(spray * float2(13.0, 4.0) + wash * .75);
+                float deposit = wash * .65 + streak * .35;
+                // The 2107's handles span .81–.87 m. Use one level across all panels.
+                float top = lerp(.49, .84, _RoadGrime) + (wash - .5) * .025;
+                float fade = 1 - smoothstep(top - .20, top, car.y);
+                // Break the upper wash into patches and isolated drops.
+                float drops = enamelGrain(spray * float2(41, 54) + streak * .8);
+                float edgeHeight = smoothstep(top - .18, top + .025, car.y);
+                float threshold = lerp(.26, .84, edgeHeight);
+                float softness = max(.08, fwidth(drops) * .5);
+                float spatter = smoothstep(threshold - softness, threshold + softness, drops);
+                float edgeBand = smoothstep(top - .18, top - .11, car.y)
+                               * (1 - smoothstep(top - .015, top + .025, car.y));
+                fade = lerp(fade, spatter, edgeBand * .65);
+                float coverage = fade * lerp(.77, 1.0, deposit) * _RoadGrime;
+                float3 mud = lerp(_WetMudColor.rgb, _DryMudColor.rgb, deposit);
+                o.Albedo = lerp(o.Albedo,mud,coverage);
+                o.Smoothness = lerp(o.Smoothness,.18,coverage);
+            }
             o.Occlusion=1; o.Alpha=1;
         }
         ENDCG

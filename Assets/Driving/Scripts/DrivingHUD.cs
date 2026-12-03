@@ -5,12 +5,11 @@ namespace Driving
     {
         public VehicleController vehicle;
         public VehicleInput driver;
-        const string SpeedometerKey = "Driving.ShowSpeedometer";
         bool showSpeedometer;
 
         void Awake()
         {
-            showSpeedometer = PlayerPrefs.GetInt(SpeedometerKey, 0) != 0;
+            showSpeedometer = false;
         }
 
         internal void DrawSpeedometerSetting(Rect rect)
@@ -18,7 +17,6 @@ namespace Driving
             bool selected = GUI.Toggle(rect, showSpeedometer, "Спидометр");
             if (selected == showSpeedometer) return;
             showSpeedometer = selected;
-            PlayerPrefs.SetInt(SpeedometerKey, selected ? 1 : 0);
         }
 
         GUIStyle title,small,speed,label;
@@ -88,6 +86,9 @@ namespace Driving
             if(!controls) { GUI.Label(new Rect(15,55,310,30),"Подойди к машине для управления"); return; }
             var panel=new Rect(0,44,340,212);
             GUI.Label(new Rect(panel.x+15,panel.y+8,310,24),driver.vehicle&&controls.gameObject==driver.vehicle.gameObject?"Управление машиной":"Управление машиной рядом");
+            if (controls.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 0 &&
+                GUI.Button(new Rect(184,49,141,24), paint.ColourName + "  ›"))
+                paint.Apply(paint.colourIndex + 1);
             bool enabled=GUI.enabled; GUI.enabled=enabled&&!driver.IsTransitioning;
             for(int i=0;i<6;i++)
             {
@@ -101,6 +102,11 @@ namespace Driving
             if(GUI.Button(Button(panel,1,4),"Аварийка: "+(controls.HazardsEnabled?"вкл":"выкл"))) controls.SetHazards(!controls.HazardsEnabled);
             if(GUI.Button(Button(panel,0,5),controls.EngineRunning?"Двигатель: заглушить":"Двигатель: завести")) controls.ToggleEngine();
             if(GUI.Button(Button(panel,1,5),"Закрыть всё")) controls.CloseAll();
+            if (controls.TryGetComponent<VehicleGrime>(out var grime))
+            {
+                GUI.Label(new Rect(15,278,105,22), $"Грязь {grime.Percent}%");
+                grime.Percent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(123,285,202,15), grime.Percent, 0, 100));
+            }
             GUI.enabled=enabled;
         }
         static Rect Button(Rect panel,int column,int row)=>new Rect(panel.x+15+column*160,panel.y+34+row*28,150,24);

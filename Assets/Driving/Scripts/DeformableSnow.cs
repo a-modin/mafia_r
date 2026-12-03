@@ -116,8 +116,14 @@ namespace Driving
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload+=BeforeScriptReload;
 #endif
         }
+        void OnDisable()
+        {
+            if (Active == this) Active = null;
 #if UNITY_EDITOR
-        void OnDisable() => UnityEditor.AssemblyReloadEvents.beforeAssemblyReload-=BeforeScriptReload;
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload-=BeforeScriptReload;
+#endif
+        }
+#if UNITY_EDITOR
         void BeforeScriptReload()
         {
             // Release native meshes/textures while their owning dictionaries still exist.

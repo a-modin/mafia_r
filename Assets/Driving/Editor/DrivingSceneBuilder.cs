@@ -83,7 +83,7 @@ namespace Driving.Editor
             var palette=System.Array.ConvertAll(paints, colour=>AssetDatabase.LoadAssetAtPath<Material>(
                 "Assets/Driving/Materials/Vehicles/Colours/"+colour+".mat"));
             var cars=new System.Collections.Generic.List<VehicleController>();
-            VehicleController Sedan(Vector3 position,int colour,string role)
+            VehicleController Sedan(Vector3 position,int colour,string role,bool idling=false)
             {
                 var sedan=PlaceCar(sedanPrefab,position,"VAZ-2107 · "+paints[colour]+" · "+role);
                 var paint=sedan.gameObject.AddComponent<VehiclePaint>();
@@ -91,16 +91,36 @@ namespace Driving.Editor
                 paint.Apply(colour);
                 foreach(var panel in sedan.GetComponentsInChildren<MeshRenderer>())
                     PrefabUtility.RecordPrefabInstancePropertyModifications(panel);
+                if (idling)
+                {
+                    var snow = sedan.GetComponent<VehicleSnowCover>();
+                    snow.covered = false;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(snow);
+                }
                 return sedan;
             }
             var car=Sedan(new Vector3(7.5f,.08f,-152),rowColours[0],"player");
             Object.DestroyImmediate(car.GetComponent<ParkedVehicle>());
-            var driver=car.gameObject.AddComponent<VehicleInput>(); driver.vehicle=car;
+            var driver=car.gameObject.AddComponent<VehicleInput>(); driver.vehicle=car; driver.startOnFoot=true;
             cars.Add(car);
             for(int i=1;i<rowColours.Length;i++)
-                cars.Add(Sedan(new Vector3(7.5f-i*6f,.08f,-152),rowColours[i],"parked"));
-            var parked=PlaceCar(mercedesPrefab,new Vector3(13.5f,.08f,-152),"Mercedes-Benz S 600 W140");
+            {
+                bool idling = i == 1;
+                var position = rowColours[i] == 3 ? new Vector3(10f,.08f,-20.2f)
+                    : new Vector3(7.5f-i*6f,.08f,idling ? -145 : -152);
+                cars.Add(Sedan(position,rowColours[i],"parked",idling));
+            }
+            var parked=PlaceCar(mercedesPrefab,new Vector3(10f,.08f,-36.3f),"Mercedes-Benz S 600 W140");
             cars.Add(parked);
+            int[] oppositeColours = { 4, 2, 1 };
+            for (int i = 0; i < oppositeColours.Length; i++)
+            {
+                var position = new Vector3(-.7f,.08f,-35f - i * 7.5f);
+                var sedan = Sedan(position,oppositeColours[i],"courtyard",idling: i == 2);
+                sedan.transform.rotation = Quaternion.Euler(0,180,0);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(sedan.transform);
+                cars.Add(sedan);
+            }
             var route=DistrictBuilder.TrafficRoute();
             for(int i=0;i<4;i++)
             {
@@ -114,7 +134,11 @@ namespace Driving.Editor
                 cars.Add(sedan);
             }
             driver.vehicles=cars.ToArray();
-            driver.walker=CreateWalker(car.transform.position);
+            driver.walker=CreateWalker(new Vector3(15.8f,.08f,-17.25f));
+            var pedestrian = Object.Instantiate(driver.walker, new Vector3(5.5f, .08f, -45f), Quaternion.identity);
+            pedestrian.name = "Courtyard pedestrian";
+            pedestrian.stationaryPedestrian = true;
+            pedestrian.visual.gameObject.SetActive(true);
             foreach(var vehicle in driver.vehicles)
             foreach(var source in vehicle.GetComponentsInChildren<AudioSource>())
             {
@@ -127,8 +151,8 @@ namespace Driving.Editor
             camera.nearClipPlane=0.1f; camera.farClipPlane=250;
             camera.clearFlags=CameraClearFlags.SolidColor; camera.backgroundColor=new Color(0.19f,0.26f,0.29f);
             camera.allowHDR=true; camera.gameObject.AddComponent<AudioListener>();
-            camera.transform.rotation=Quaternion.Euler(60,0,0);
-            camera.transform.position=car.transform.position-camera.transform.forward*32;
+            camera.transform.rotation=Quaternion.Euler(60,TopDownCamera.StartingOnFootYaw,0);
+            camera.transform.position=driver.walker.transform.position-camera.transform.forward*32;
             var follow=camera.gameObject.AddComponent<TopDownCamera>(); follow.target=car.transform; follow.targetBody=car.body;
             AtmosphereBuilder.Create(sun,follow,driver.vehicles);
             var population=new GameObject("Traffic population").AddComponent<TrafficPopulation>(); population.driver=driver;
@@ -144,12 +168,13 @@ namespace Driving.Editor
             SnowPrototypeTools.Install();
             EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(),ScenePath);
             var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
-            scenes.RemoveAll(scene => scene.path == ScenePath || scene.path == SceneModeSwitch.ViewerPath ||
+            scenes.RemoveAll(scene => scene.path == SceneModeSwitch.RagdollPath || scene.path == ScenePath || scene.path == SceneModeSwitch.ViewerPath ||
                 scene.path == SceneModeSwitch.WorkshopPath || scene.path == SceneModeSwitch.BenchWorkshopPath);
-            scenes.Insert(0, new EditorBuildSettingsScene(ScenePath, true));
-            scenes.Insert(1, new EditorBuildSettingsScene(SceneModeSwitch.ViewerPath, true));
-            scenes.Insert(2, new EditorBuildSettingsScene(SceneModeSwitch.WorkshopPath, true));
-            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
+            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.ViewerPath, true));
+            scenes.Insert(1, new EditorBuildSettingsScene(SceneModeSwitch.RagdollPath, true));
+            scenes.Insert(2, new EditorBuildSettingsScene(ScenePath, true));
+            scenes.Insert(3, new EditorBuildSettingsScene(SceneModeSwitch.WorkshopPath, true));
+            scenes.Insert(4, new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
             AssetDatabase.SaveAssets();
             Debug.Log("DRIVING_SCENE_READY: "+ScenePath);
@@ -527,8 +552,12 @@ namespace Driving.Editor
         {
             EditorApplication.delayCall+=()=>
             {
-                if(Application.isBatchMode || File.Exists(DrivingSceneBuilder.ScenePath) || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                DrivingSceneBuilder.Build();
+                if (!File.Exists(DrivingSceneBuilder.ScenePath))
+                {
+                    if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    DrivingSceneBuilder.Build();
+                }
+                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.ViewerPath);
             };
         }
     }

@@ -12,7 +12,7 @@ namespace Driving.Editor
             const string request="Artifacts/SnowFootprints/validate.request";
             if(!File.Exists(request)||!EditorApplication.isPlaying||EditorApplication.isCompiling) return;
             File.Delete(request);
-            Object.FindFirstObjectByType<WalkingPlayer>().gameObject.AddComponent<SnowWalkingCheck>();
+            Object.FindFirstObjectByType<VehicleInput>().walker.gameObject.AddComponent<SnowWalkingCheck>();
         }
     }
     // Explicitly invoked Play Mode check; never saved with the scene.

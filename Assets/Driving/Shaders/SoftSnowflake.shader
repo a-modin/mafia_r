@@ -1,6 +1,7 @@
 Shader "Driving/Soft Snowflake"
 {
     Properties {
+        [HideInInspector] _FlakeFalloff ("Particle softness", Float) = 3.5
         [HideInInspector] _SnowAmbient ("Ambient snow light", Color) = (.52,.57,.64,1)
         [HideInInspector] _SnowOpacity ("Ambient and lit opacity", Vector) = (.25,.98,0,0)
     }
@@ -20,6 +21,7 @@ Shader "Driving/Soft Snowflake"
             int _SnowLightCount;
             float4 _SnowLightPosition[16],_SnowLightColour[16],_SnowLightDirection[16];
             float4 _SnowAmbient, _SnowOpacity;
+            float _FlakeFalloff;
             struct appdata { float4 vertex:POSITION; fixed4 color:COLOR; float2 uv:TEXCOORD0; };
             struct v2f { float4 pos:SV_POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; float distance:TEXCOORD1; UNITY_FOG_COORDS(2) };
             v2f vert(appdata v) {
@@ -55,7 +57,7 @@ Shader "Driving/Soft Snowflake"
             fixed4 frag(v2f i):SV_Target {
                 float2 p=i.uv*2-1;
                 float r=dot(p,p);
-                float alpha=exp(-r*3.5)*(1-smoothstep(.55,1,r))*i.color.a*smoothstep(.7,3,i.distance);
+                float alpha=exp(-r*_FlakeFalloff)*(1-smoothstep(.55,1,r))*i.color.a*smoothstep(.7,3,i.distance);
                 fixed4 col=fixed4(i.color.rgb,alpha);
                 UNITY_APPLY_FOG(i.fogCoord,col); return col;
             }

@@ -191,7 +191,7 @@ namespace Driving
             }
         }
         [SerializeField] Material snowClodMaterial;
-        ParticleSystem impactSnow,impactClods,bootSpray,tyreDirt,tyreSnow;
+        ParticleSystem impactSnow,impactClods,tyreDirt,tyreSnow;
         struct Landing
         {
             public Vector3 point,rotation;
@@ -287,33 +287,6 @@ namespace Driving
             powder=CreateSpray(label,limit,world.snow.GetComponent<ParticleSystemRenderer>().sharedMaterial,PowderGravity);
             powder.gameObject.AddComponent<SnowfallLighting>().GroundSpray=true;
             return true;
-        }
-
-        internal void ThrowBootSnow(Vector3 toe,Vector3 velocity,float displacedVolume,ref float carry)
-        {
-            float speed=velocity.magnitude;
-            if(speed<.1f || displacedVolume<=0) return;
-            float strength=Mathf.InverseLerp(.1f,5f,speed);
-            carry+=displacedVolume*Mathf.Lerp(380f,1450f,strength);
-            int count=Mathf.Min(12,Mathf.FloorToInt(carry));
-            if(count==0) return;
-            carry-=Mathf.Floor(carry);
-            if(!bootSpray) bootSpray=CreateClods("Boot snow spray",192);
-            var forward=velocity/speed;
-            var side=Vector3.Cross(Vector3.up,forward);
-            toe.y=Mathf.Max(toe.y,VehicleSurfaceY(new Vector2(toe.x,toe.z)))+.015f;
-            for(int i=0;i<count;i++)
-            {
-                float rise=Random.Range(.65f,1.2f)*Mathf.Lerp(.65f,1.75f,strength);
-                var particle=new ParticleSystem.EmitParams {
-                    position=toe+side*Random.Range(-.04f,.04f),
-                    velocity=forward*Random.Range(.65f,1.2f)*Mathf.Lerp(.55f,2.3f,strength)
-                        +side*Random.Range(-.4f,.4f)+Vector3.up*rise,
-                    startSize=Random.Range(.014f,.044f),rotation=Random.Range(0f,360f),
-                    startColor=Color.white,startLifetime=2f*rise/9.81f
-                };
-                bootSpray.Emit(particle,1);
-            }
         }
 
         ParticleSystem CreateClods(string label,int limit,float gravity=1f)
@@ -522,7 +495,6 @@ namespace Driving
             }
             if(tyreSnow) Release(tyreSnow.gameObject);
             if(tyreDirt) Release(tyreDirt.gameObject);
-            if(bootSpray) Release(bootSpray.gameObject);
             if(impactClods) Release(impactClods.gameObject);
             if(impactSnow) Release(impactSnow.gameObject);
             foreach(var pair in cutMeshes)

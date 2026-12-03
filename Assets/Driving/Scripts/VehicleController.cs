@@ -251,6 +251,7 @@ namespace Driving
             var effects=GetComponent<VehicleEffects>(); if(effects) effects.ClearExhaust();
             var damage=GetComponent<VehicleDamage>(); if(damage) damage.Restore();
             var marks=GetComponent<TireMarks>(); if(marks) marks.BreakTrails();
+            if (TryGetComponent<VehicleBloodMarks>(out var blood)) blood.Clear();
             body.WakeUp();
         }
     }

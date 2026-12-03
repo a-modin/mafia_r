@@ -147,6 +147,8 @@ namespace Driving
                 float outerFade=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(5.65f,6.75f,pixels[i].r*Reach/255));
                 float height=shoulder*(1+outerFade*(ridge*(.32f+1.52f*mound)*(.77f+.44f*clumps)
                     +apron*(.14f+.30f*clumps)));
+                // A cleared pedestrian path retains a little powder for boot impressions.
+                if (pixels[i].a == 0) height = Mathf.Max(height, 3f / 64f);
                 pixels[i].a=(byte)Mathf.Clamp(Mathf.RoundToInt(height*64),0,255);
             }
             var lo=south; var hi=south;
@@ -340,7 +342,7 @@ namespace Driving
                 float encoded = distance < halfWidth ? 0 : (distance - halfWidth) * 255f / 2f;
                 int index = z * Width + x;
                 if (encoded >= pixels[index].r) continue;
-                pixels[index] = new Color32((byte)Mathf.Clamp(Mathf.RoundToInt(encoded), 0, 255), 128, 255, 255);
+                pixels[index] = new Color32((byte)Mathf.Clamp(Mathf.RoundToInt(encoded), 0, 255), 128, 255, 0);
                 roadTiles.Add(new Vector2Int(Mathf.FloorToInt(point.x / TileSize), Mathf.FloorToInt(point.y / TileSize)));
             }
         }

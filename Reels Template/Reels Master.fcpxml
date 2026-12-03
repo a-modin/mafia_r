@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.15">
+  <resources>
+    <format id="r1" frameDuration="1/60s" width="1080" height="1920" colorSpace="1-1-1 (Rec. 709)" />
+    <effect id="r2" name="Basic Title" uid=".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti" />
+  </resources>
+  <library>
+    <event name="Reels — Шаблоны">
+      <project name="REELS — МАСТЕР 1080×1920 60p">
+        <sequence format="r1" duration="30s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+            <gap name="Место для видео — 30 секунд" offset="0s" start="0s" duration="30s">
+              <title ref="r2" lane="1" offset="0s" name="01 — Заголовок" start="3600s" duration="5s" role="titles">
+                <param name="Position" key="9999/999166631/999166633/1/100/101" value="-60 480" />
+                <param name="Flatten" key="9999/999166631/999166633/2/351" value="1" />
+                <text>
+                  <text-style ref="ts1">ТВОЙ ЗАГОЛОВОК
+В ДВЕ СТРОКИ</text-style>
+                </text>
+                <text-style-def id="ts1" name="01 — Заголовок">
+                  <text-style font="Helvetica Neue" fontSize="64" fontFace="Bold" fontColor="1 1 1 1" strokeColor="0.02 0.02 0.02 1" strokeWidth="3" shadowColor="0 0 0 0.8" shadowOffset="0 -3" shadowBlurRadius="6" alignment="center" />
+                </text-style-def>
+                <note>Копируй этот титр для сохранения стиля и позиции. Длинный текст разбивай на короткие строки.</note>
+              </title>
+              <title ref="r2" lane="1" offset="5s" name="02 — Подпись" start="3600s" duration="20s" role="titles">
+                <param name="Position" key="9999/999166631/999166633/1/100/101" value="-60 -310" />
+                <param name="Flatten" key="9999/999166631/999166633/2/351" value="1" />
+                <text>
+                  <text-style ref="ts2">Основной текст
+или короткая подпись</text-style>
+                </text>
+                <text-style-def id="ts2" name="02 — Подпись">
+                  <text-style font="Helvetica Neue" fontSize="48" fontFace="Medium" fontColor="1 1 1 1" strokeColor="0.02 0.02 0.02 1" strokeWidth="3" shadowColor="0 0 0 0.8" shadowOffset="0 -3" shadowBlurRadius="6" alignment="center" />
+                </text-style-def>
+                <note>Копируй этот титр для сохранения стиля и позиции. Длинный текст разбивай на короткие строки.</note>
+              </title>
+              <title ref="r2" lane="1" offset="25s" name="03 — Финал" start="3600s" duration="5s" role="titles">
+                <param name="Position" key="9999/999166631/999166633/1/100/101" value="-60 0" />
+                <param name="Flatten" key="9999/999166631/999166633/2/351" value="1" />
+                <text>
+                  <text-style ref="ts3">СЛЕДИ ЗА РАЗРАБОТКОЙ
+Продолжение в профиле</text-style>
+                </text>
+                <text-style-def id="ts3" name="03 — Финал">
+                  <text-style font="Helvetica Neue" fontSize="52" fontFace="Bold" fontColor="1 1 1 1" strokeColor="0.02 0.02 0.02 1" strokeWidth="3" shadowColor="0 0 0 0.8" shadowOffset="0 -3" shadowBlurRadius="6" alignment="center" />
+                </text-style-def>
+                <note>Копируй этот титр для сохранения стиля и позиции. Длинный текст разбивай на короткие строки.</note>
+              </title>
+            </gap>
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>

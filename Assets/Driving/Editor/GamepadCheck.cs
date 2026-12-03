@@ -24,7 +24,7 @@ namespace Driving.Editor
             if(command=="damagepreview")
             {
                 var driver=Object.FindFirstObjectByType<VehicleInput>();
-                var car=driver.vehicle; var damage=car.GetComponent<VehicleDamage>();
+                var car=driver.vehicle ? driver.vehicle : driver.vehicles[0]; var damage=car.GetComponent<VehicleDamage>();
                 Renderer pane=null; foreach(var r in car.GetComponentsInChildren<Renderer>()) if(r.name=="Glass_FL_Main") pane=r;
                 var go=new GameObject("Damage preview camera"); var view=go.AddComponent<Camera>();
                 view.CopyFrom(Camera.main); view.enabled=false; view.orthographic=false; view.fieldOfView=48;

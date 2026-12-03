@@ -105,7 +105,7 @@ namespace Driving
             }
             if (SceneManager.GetActiveScene() == gameObject.scene)
             {
-                apartmentLights?.Tick(Time.deltaTime, night);
+                if (!placedInWorld) apartmentLights?.Tick(Time.deltaTime, night);
                 if (!placedInWorld) UpdateCamera();
                 else if (atmosphere && !Mathf.Approximately(night, atmosphere.NightAmount))
                 {
@@ -151,14 +151,13 @@ namespace Driving
             previewMaterials.Apply(wear, night, roofWear);
             int balconyCount = Count(BalconyCount, glazing);
             int grilleCount = Count(EligibleWindowCount, grilles);
-            int litCount = Count(ApartmentWindowCount, litWindows);
-            if (!preview || Sections != displayedSections || seed != displayedSeed || balconyCount != displayedGlazing ||
+            if (!preview || apartmentLights == null || Sections != displayedSections || seed != displayedSeed || balconyCount != displayedGlazing ||
                 grilleCount != displayedGrilles)
             {
                 if (!placedInWorld) ResizeWalkway();
                 displayedSections = Sections;
                 ClearModel();
-                apartmentLights = placedInWorld ? null : new ApartmentLights(seed);
+                apartmentLights = new ApartmentLights(seed);
                 preview = new KhrushchevkaWorkshopModel(this, previewMaterials, apartmentLights).Build();
                 previewMeshes = preview.GetComponentsInChildren<MeshFilter>(true)
                     .Where(filter => !filter.GetComponentInParent<BenchMetalWear>())
@@ -178,13 +177,18 @@ namespace Driving
                 foreach (var bench in courtyardBenches)
                     bench.SetSnowDepth(BenchSnow.MaxDepth * snowAmount);
             }
-            if (litCount != displayedLitWindows)
-            {
-                apartmentLights?.SetTarget(litWindows);
-                displayedLitWindows = litCount;
-            }
+            SetLitWindows(litWindows);
             KhrushchevkaWorkshopModel.UpdateEntranceLights(preview, night);
             if (!placedInWorld) SetLighting(gameObject.scene, night);
+        }
+
+        internal void SetLitWindows(float fraction)
+        {
+            litWindows = Mathf.Clamp01(fraction);
+            int litCount = Count(ApartmentWindowCount, litWindows);
+            if (apartmentLights == null || litCount == displayedLitWindows) return;
+            apartmentLights.SetTarget(litWindows);
+            displayedLitWindows = litCount;
         }
 
         void ClearModel()

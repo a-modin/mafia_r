@@ -9,6 +9,108 @@ namespace Driving.Tests
     public class SnowAndLightsTests
     {
         [TearDown] public void Cleanup()=>EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        [TestCase(false)] [TestCase(true)] public void StreetLampAgeingDistribution(bool preview)
+        {
+            var root=new GameObject("Street lamp ageing");
+            try
+            {
+                var world=root.AddComponent<WorldAtmosphere>();
+                world.previewAgedStreetLights=preview;
+                world.streetLights=new Light[100]; world.streetBulbs=new Renderer[100];
+                var lot=new GameObject("Practice lot perimeter lights").transform;
+                lot.SetParent(root.transform);
+                for(int i=0;i<100;i++)
+                {
+                    var post=new GameObject("Post "+i); post.transform.SetParent(i%2==0 ? lot : root.transform);
+                    post.transform.localPosition=new Vector3(i%2==0 ? 11.8f : 79f,0,-28f);
+                    var beam=new GameObject("Beam"); beam.transform.SetParent(post.transform);
+                    world.streetLights[i]=beam.AddComponent<Light>();
+                    var bulb=GameObject.CreatePrimitive(PrimitiveType.Cube); bulb.transform.SetParent(post.transform);
+                    world.streetBulbs[i]=bulb.GetComponent<Renderer>();
+                }
+                world.hour=0; world.ApplyLighting();
+                Assert.That(world.streetLights[0].color.b,Is.GreaterThan(world.streetLights[0].color.r),"Cool courtyard light");
+                Assert.That(world.streetLights[1].color.r,Is.GreaterThan(world.streetLights[1].color.b*2),"Amber roadside light");
+                var update=typeof(WorldAtmosphere).GetMethod("UpdateStreetLights",BindingFlags.NonPublic|BindingFlags.Instance);
+                var min=Enumerable.Repeat(float.MaxValue,100).ToArray(); var max=new float[100];
+                var previous=new float[100]; var lastOutage=Enumerable.Repeat(-1000f,100).ToArray();
+                var properties=new MaterialPropertyBlock();
+                for(int sample=0;sample<=2880;sample++)
+                {
+                    float time=sample*.25f;
+                    update.Invoke(world,new object[]{time});
+                    for(int i=0;i<100;i++)
+                    {
+                        float intensity=world.streetLights[i].intensity;
+                        min[i]=Mathf.Min(min[i],intensity); max[i]=Mathf.Max(max[i],intensity);
+                        world.streetBulbs[i].GetPropertyBlock(properties);
+                        Assert.That(properties.GetColor("_EmissionColor").r,Is.EqualTo(world.streetLights[i].color.r*intensity/3.1f*4.1f).Within(.001f),"Glass emission follows the beam.");
+                        if(sample>0)
+                        {
+                            Assert.That((intensity-previous[i])/3.1f,Is.LessThan(.04f),"Restart warms up gradually instead of flashing on.");
+                            if(intensity==0 && previous[i]>0)
+                            {
+                                Assert.That(time-lastOutage[i],Is.GreaterThanOrEqualTo(preview ? 22f : 150f),"Outages must be minutes apart, not rapid flickering.");
+                                lastOutage[i]=time;
+                            }
+                        }
+                        previous[i]=intensity;
+                    }
+                }
+                Assert.That(max.Count(v=>v==0),Is.EqualTo(preview ? 0 : 40),"40% stay permanently broken.");
+                Assert.That(Enumerable.Range(0,100).Count(i=>max[i]>0 && max[i]<3.1f*.6f && max[i]-min[i]<.001f),Is.EqualTo(preview ? 50 : 3),"Half of the 6 aged lamps stay dim.");
+                Assert.That(Enumerable.Range(0,100).Count(i=>max[i]>3 && min[i]==0),Is.EqualTo(preview ? 50 : 3),"The other half occasionally go dark and restart.");
+                Assert.That(Enumerable.Range(0,100).Count(i=>min[i]>3),Is.EqualTo(preview ? 0 : 54),"90% of the 60 survivors remain steady.");
+                world.hour=12;world.ApplyLighting();
+                Assert.That(world.streetLights.All(l=>l.intensity==0),Is.True);
+                world.hour=0;world.ApplyLighting();
+                Assert.That(Enumerable.Range(0,100).Where(i=>max[i]==0).All(i=>world.streetLights[i].intensity==0),Is.True,"Day/night changes preserve permanent outages.");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test] public void TwoCourtyardLampsDipTwiceThenThreeTimes()
+        {
+            var root=new GameObject("Courtyard preview");
+            try
+            {
+                var world=root.AddComponent<WorldAtmosphere>();
+                Assert.That(world.previewAgedStreetLights,Is.False);
+                world.streetLights=new Light[10];
+                for(int i=0;i<10;i++)
+                {
+                    var post=new GameObject("Street post").transform;
+                    post.position=i<2 ? Vector3.zero : Vector3.right*79;
+                    post.SetParent(root.transform);
+                    var beam=new GameObject("Beam").AddComponent<Light>();
+                    beam.transform.SetParent(post);
+                    world.streetLights[i]=beam;
+                }
+                world.hour=0; world.ApplyLighting();
+                var update=typeof(WorldAtmosphere).GetMethod("UpdateStreetLights",BindingFlags.NonPublic|BindingFlags.Instance);
+                foreach(var light in world.streetLights.Take(2))
+                {
+                    int dips=0, bursts=0; float last=-10; bool dim=false;
+                    for(int frame=0;frame<33*60;frame++)
+                    {
+                        float t=frame/60f;
+                        update.Invoke(world,new object[]{t});
+                        bool now=light.intensity<2;
+                        Assert.That(light.intensity,Is.Positive);
+                        if(now && !dim)
+                        {
+                            if(t-last>1) { bursts++; if(bursts==2) Assert.That(dips,Is.EqualTo(2)); }
+                            dips++; last=t;
+                        }
+                        dim=now;
+                    }
+                    Assert.That(bursts,Is.EqualTo(2));
+                    Assert.That(dips,Is.EqualTo(5));
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
         [Test] public void SnowflakesRemainVisibleAtNightAndOnlyScatterHeadlightsWithinTwoMetres()
         {
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)

@@ -96,7 +96,8 @@ namespace Driving.Editor
                     var after=mask.GetPixel(12,24);
                     if(before.g>.004f || after.g<.99f || Mathf.Abs(before.r-after.r)>.004f)
                         throw new System.Exception("A skid must darken an ordinary track without deepening it");
-                    var car=Object.FindFirstObjectByType<VehicleInput>().vehicle;
+                    var driver=Object.FindFirstObjectByType<VehicleInput>();
+                    var car=driver.vehicle ? driver.vehicle : driver.vehicles[0];
                     var effects=car.GetComponent<VehicleEffects>();
                     var smoke=effects.exhaust;
                     var savedVelocity=car.body.linearVelocity;
@@ -106,7 +107,7 @@ namespace Driving.Editor
                         {
                             car.body.linearVelocity=car.transform.forward*speed;
                             effects.UpdateEffects(0);
-                            float expected=speed==0 ? Mathf.Lerp(10,21,car.EngineLoad) : 0;
+                            float expected=car.EngineRunning && speed==0 ? Mathf.Lerp(10,21,car.EngineLoad) : 0;
                             if(!Mathf.Approximately(smoke.emission.rateOverTime.constant,expected))
                                 throw new System.Exception("Unexpected exhaust rate at "+speed+" m/s");
                         }
@@ -217,9 +218,11 @@ namespace Driving.Editor
         readonly System.Collections.Generic.List<float> frameTimes=new System.Collections.Generic.List<float>();
         readonly System.Text.StringBuilder log=new System.Text.StringBuilder();
         Vector3 origin; Quaternion rotation;
+        bool engineWasRunning;
         void Start()
         {
-            input=Object.FindFirstObjectByType<VehicleInput>(); car=input.vehicle; input.enabled=false;
+            input=Object.FindFirstObjectByType<VehicleInput>(); car=input.vehicle ? input.vehicle : input.vehicles[0];
+            engineWasRunning=car.EngineRunning; car.SetEngineRunning(true); input.enabled=false;
             snow=GetComponent<DeformableSnow>(); origin=car.transform.position; rotation=car.transform.rotation;
             log.AppendLine("Play Mode on "+SystemInfo.graphicsDeviceType+"; real Rigidbody + WheelCollider contacts, unchanged physics");
         }
@@ -241,7 +244,7 @@ namespace Driving.Editor
             if(phase==4) car.SetInput(0.5f,0.5f,false);
             if(phase==5)
             {
-                car.SetInput(0,0,false); input.enabled=true;
+                car.SetInput(0,0,false); car.SetEngineRunning(engineWasRunning); input.enabled=true;
                 foreach(var recorder in Object.FindObjectsByType<SnowWheelTracks>(FindObjectsSortMode.None)) log.AppendLine(recorder.name+": "+recorder.Samples+" wheel samples");
                 frameTimes.Sort(); log.AppendLine("Frame ms median="+frameTimes[frameTimes.Count/2]+", p99="+frameTimes[(int)(frameTimes.Count*0.99f)]+", max="+frameTimes[frameTimes.Count-1]);
                 log.AppendLine("Total snow CPU avg ms="+(sum/frames)+", max ms="+max+", detailed tiles="+snow.DetailedTileCount+", frames="+frames);
@@ -255,9 +258,11 @@ namespace Driving.Editor
         VehicleInput input; VehicleController car; TrafficPopulation traffic; DeformableSnow snow;
         float elapsed; bool launched; int originalCount; double sum,max; float peakSpeed;
         readonly System.Collections.Generic.List<float> times=new System.Collections.Generic.List<float>();
+        bool engineWasRunning;
         void Start()
         {
-            snow=GetComponent<DeformableSnow>(); input=Object.FindFirstObjectByType<VehicleInput>(); car=input.vehicle;
+            snow=GetComponent<DeformableSnow>(); input=Object.FindFirstObjectByType<VehicleInput>(); car=input.vehicle ? input.vehicle : input.vehicles[0];
+            engineWasRunning=car.EngineRunning; car.SetEngineRunning(true);
             input.enabled=false; car.ResetVehicle(); car.body.position=new Vector3(4.5f,0.8f,-80); car.body.rotation=Quaternion.identity;
             car.GetComponent<SnowWheelTracks>().BreakTrails();
             traffic=Object.FindFirstObjectByType<TrafficPopulation>(); originalCount=traffic.desiredCount; traffic.SetCount(12);
@@ -282,7 +287,7 @@ namespace Driving.Editor
             foreach(var recorder in Object.FindObjectsByType<SnowWheelTracks>(FindObjectsSortMode.None)) log.AppendLine(recorder.name+": "+recorder.Samples+" wheel samples");
             File.WriteAllText("Artifacts/DeformableSnow/stress-validation.txt",log.ToString());
             SnowPrototypeTools.Capture("high-speed-12-cars");
-            car.SetInput(0,0,false); input.enabled=true; traffic.SetCount(originalCount); Destroy(this);
+            car.SetInput(0,0,false); car.SetEngineRunning(engineWasRunning); input.enabled=true; traffic.SetCount(originalCount); Destroy(this);
         }
     }
 

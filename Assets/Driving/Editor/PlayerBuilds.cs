@@ -7,7 +7,7 @@ namespace Driving.Editor
 {
     public static class PlayerBuilds
     {
-        static readonly string[] Scenes={SceneModeSwitch.BenchWorkshopPath,SceneModeSwitch.GamePath,SceneModeSwitch.ViewerPath,SceneModeSwitch.WorkshopPath};
+        static readonly string[] Scenes={SceneModeSwitch.ViewerPath,SceneModeSwitch.RagdollPath,SceneModeSwitch.GamePath,SceneModeSwitch.WorkshopPath,SceneModeSwitch.BenchWorkshopPath,SceneModeSwitch.CombatPath};
         [MenuItem("Driving/Build Windows")]
         public static void Windows()=>Build(BuildTarget.StandaloneWindows64,"Builds/Updated/Windows/Drive 01.exe");
         [MenuItem("Driving/Build macOS")]

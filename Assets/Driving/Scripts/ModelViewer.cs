@@ -17,9 +17,17 @@ namespace Driving
         Material solidMaterial;
         readonly List<Renderer> modelRenderers = new List<Renderer>();
         readonly List<Material[]> originalMaterials = new List<Material[]>();
+        readonly List<Vector3> pickVertices = new();
+        readonly List<int> pickIndices = new();
+        Vector2 pressPosition;
+        bool pendingPanelClick;
         Camera viewCamera;
         GameObject current;
         VehicleInteractions interactions;
+        public Material[] sedanColours;
+        VehiclePaint paint;
+        VehicleGrime grime;
+        VehicleSnowCover snow;
         Animator animator;
         PlayableGraph graph;
         readonly OrbitCamera orbit = new();
@@ -46,6 +54,7 @@ namespace Driving
         void Select(int index)
         {
             if (graph.IsValid()) graph.Destroy();
+            pendingPanelClick = false;
             modelRenderers.Clear(); originalMaterials.Clear();
             if (current) Destroy(current);
             selected = index; animationIndex = -1; headlights = false;
@@ -55,10 +64,21 @@ namespace Driving
             current.name = entry.label;
             current.transform.position = Vector3.zero;
             current.transform.rotation = Quaternion.identity;
-            foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects;
+            foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover;
             foreach (var body in current.GetComponentsInChildren<Rigidbody>(true)) { body.isKinematic = true; body.detectCollisions = false; }
             foreach (var collider in current.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
             foreach (var particle in current.GetComponentsInChildren<ParticleSystem>(true)) particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            grime = current.GetComponent<VehicleGrime>();
+            snow = current.GetComponent<VehicleSnowCover>();
+            paint = null;
+            if (sedanColours != null && sedanColours.Length > 0 &&
+                Array.Exists(current.GetComponentsInChildren<MeshRenderer>(true),
+                    panel => Array.Exists(panel.sharedMaterials, material => material && Array.IndexOf(sedanColours, material) >= 0)))
+            {
+                paint = current.AddComponent<VehiclePaint>();
+                paint.palette = sedanColours;
+                paint.colourIndex = Mathf.Max(0, Array.FindIndex(sedanColours, m => m && m.name.Contains("180 ")));
+            }
             interactions = current.GetComponentInChildren<VehicleInteractions>();
             animator = current.GetComponentInChildren<Animator>();
             foreach (var renderer in current.GetComponentsInChildren<Renderer>(true))
@@ -91,10 +111,83 @@ namespace Driving
             if (!viewCamera || !current) return;
             Vector3 mouse = Input.mousePosition;
             bool overView = !SceneModeSwitch.InterfaceVisible || (mouse.x > Sidebar && mouse.x < Screen.width - RightPanel);
-            orbit.ReadInput(viewCamera, overView && (Input.GetMouseButton(0) || Input.GetMouseButton(1)), overView);
+            if (SceneModeSwitch.InterfaceVisible)
+            {
+                Vector2 guiPoint = new Vector2(mouse.x, Screen.height - mouse.y);
+                overView &= !SceneModeSwitch.ToolbarArea.Contains(guiPoint) &&
+                            !new Rect((Screen.width - 160f) / 2, 72, 315, 28).Contains(guiPoint);
+            }
+            if (Input.GetMouseButtonDown(0))
+            {
+                pendingPanelClick = overView && interactions;
+                pressPosition = mouse;
+            }
+            if (!overView || Input.GetMouseButton(1) || ((Vector2)mouse - pressPosition).sqrMagnitude > 25f)
+                pendingPanelClick = false;
+            if (Input.GetMouseButtonUp(0) && pendingPanelClick)
+            {
+                pendingPanelClick = false;
+                TogglePanelAt(viewCamera.ScreenPointToRay(mouse));
+            }
+            bool drag = Input.GetMouseButton(1) || (Input.GetMouseButton(0) && !pendingPanelClick);
+            orbit.ReadInput(viewCamera, overView && drag, overView);
             // Center the model in the viewport between the two panels.
             float offset = (Sidebar - RightPanel) / (2f * Mathf.Max(1, Screen.width));
             viewCamera.lensShift = new Vector2(-offset * 2f, 0);
+        }
+        void TogglePanelAt(Ray ray)
+        {
+            int index = PickPanel(ray);
+            if (index >= 0) interactions.SetPanelOpen(index, !interactions.IsPanelOpen(index));
+        }
+
+        // The viewer disables driving colliders. Pick the nearest visible surface,
+        // including the fixed body so a click cannot pass through to the far door.
+        int PickPanel(Ray ray)
+        {
+            float nearest = float.PositiveInfinity;
+            Transform surface = null;
+            foreach (var renderer in modelRenderers)
+            {
+                if (!(renderer is MeshRenderer) || !renderer.enabled || !renderer.gameObject.activeInHierarchy ||
+                    !renderer.bounds.IntersectRay(ray, out float entry) || entry > nearest ||
+                    !renderer.TryGetComponent<MeshFilter>(out var filter)) continue;
+                var mesh = filter.sharedMesh;
+                if (!mesh || !mesh.isReadable) continue;
+                var inverse = renderer.transform.worldToLocalMatrix;
+                var origin = inverse.MultiplyPoint3x4(ray.origin);
+                // Keep the original parameterization so distances agree across scaled meshes.
+                var direction = inverse.MultiplyVector(ray.direction);
+                mesh.GetVertices(pickVertices);
+                for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
+                {
+                    if (mesh.GetTopology(submesh) != MeshTopology.Triangles) continue;
+                    mesh.GetTriangles(pickIndices, submesh);
+                    for (int i = 0; i < pickIndices.Count; i += 3)
+                    {
+                        var a = pickVertices[pickIndices[i]];
+                        var ab = pickVertices[pickIndices[i + 1]] - a;
+                        var ac = pickVertices[pickIndices[i + 2]] - a;
+                        var cross = Vector3.Cross(direction, ac);
+                        float determinant = Vector3.Dot(ab, cross);
+                        if (Mathf.Abs(determinant) < 1e-10f) continue;
+                        var delta = origin - a;
+                        float u = Vector3.Dot(delta, cross) / determinant;
+                        if (u < 0 || u > 1) continue;
+                        var q = Vector3.Cross(delta, ab);
+                        float v = Vector3.Dot(direction, q) / determinant;
+                        if (v < 0 || u + v > 1) continue;
+                        float distance = Vector3.Dot(ac, q) / determinant;
+                        if (distance <= 0 || distance >= nearest) continue;
+                        nearest = distance;
+                        surface = renderer.transform;
+                    }
+                }
+            }
+            if (surface)
+                for (int i = 0; i < interactions.panels.Length; i++)
+                    if (interactions.panels[i] && surface.IsChildOf(interactions.panels[i])) return i;
+            return -1;
         }
         void ApplyDisplayMode()
         {
@@ -167,9 +260,25 @@ namespace Driving
             if (GUILayout.Button("Серый без сетки", displayMode == DisplayMode.Solid ? selectedButton : button)) { displayMode = DisplayMode.Solid; ApplyDisplayMode(); }
             if (GUILayout.Button("Материалы + сетка", displayMode == DisplayMode.Wire ? selectedButton : button)) { displayMode = DisplayMode.Wire; ApplyDisplayMode(); }
             if (GUILayout.Button("Серый + сетка", displayMode == DisplayMode.ClayWire ? selectedButton : button)) { displayMode = DisplayMode.ClayWire; ApplyDisplayMode(); }
+            if (grime)
+            {
+                if (paint && GUILayout.Button("Цвет: " + paint.ColourName + "  ›", button))
+                {
+                    displayMode = DisplayMode.Textured;
+                    ApplyDisplayMode();
+                    paint.Apply(paint.colourIndex + 1);
+                    for (int i = 0; i < modelRenderers.Count; i++)
+                        originalMaterials[i] = modelRenderers[i].sharedMaterials;
+                }
+                GUILayout.Label($"Грязь {grime.Percent}%", small);
+                grime.Percent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.Percent, 0, 100));
+            }
+            if (snow && GUILayout.Button(snow.covered ? "Снежная шапка · вкл" : "Снежная шапка · выкл", button))
+                snow.covered = !snow.covered;
             if (interactions)
             {
                 GUILayout.Space(12); GUILayout.Label("ДЕТАЛИ", small);
+                GUILayout.Label("Клик по двери, капоту или багажнику открывает и закрывает их.", small);
                 string[] names = { "Передняя левая дверь", "Передняя правая дверь", "Задняя левая дверь", "Задняя правая дверь", "Капот", "Багажник" };
                 for (int i=0; i<interactions.panels.Length && i<names.Length; i++) if (interactions.panels[i])
                     if (GUILayout.Button(names[i] + (interactions.IsPanelOpen(i) ? "  ·  открыто" : ""), button)) interactions.SetPanelOpen(i, !interactions.IsPanelOpen(i));

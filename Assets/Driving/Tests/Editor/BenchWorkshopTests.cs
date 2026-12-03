@@ -9,11 +9,9 @@ namespace Driving.Tests
     public sealed class BenchWorkshopTests
     {
         [Test]
-        public void StartupSceneContainsExistingBenchWithItsOriginalSettings()
+        public void WorkshopContainsExistingBenchWithItsOriginalSettings()
         {
             const string path = "Assets/Driving/Scenes/BenchWorkshop.unity";
-            Assert.That(EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(path));
-            Assert.That(AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(path));
             var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
             try
             {

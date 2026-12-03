@@ -219,7 +219,10 @@ namespace Driving
                 }
                 if(d>0)
                 {
-                    float soleFloor=ground+UndisturbedDepthAt(x,z)-groove-d;
+                    // A boot presses the light cover on cleared paths about one centimetre.
+                    float layer = UndisturbedDepthAt(x,z);
+                    if (network != null && layer < .05f) d *= .5f;
+                    float soleFloor=ground+layer-groove-d;
                     float sink=Mathf.Min(Mathf.Clamp(top-soleFloor,0,d),Mathf.Max(0,top-ground-Residual));
                     v.p.y-=sink;
                     if(sink>.00001f)
@@ -232,7 +235,7 @@ namespace Driving
                 return index;
             }
             float trailMeshStep=GrooveDetail==0 ? .09f : GrooveDetail==2 ? .032f : .052f;
-            float soleMeshStep=trailMeshStep*.5f;
+            float soleMeshStep=trailMeshStep*.35f;
             void Triangle(BootVertex a,BootVertex b,BootVertex c)
             {
                 var lo=Vector3.Min(a.p,Vector3.Min(b.p,c.p));var hi=Vector3.Max(a.p,Vector3.Max(b.p,c.p));

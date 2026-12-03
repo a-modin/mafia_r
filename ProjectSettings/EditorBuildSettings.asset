@@ -6,16 +6,22 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/Driving/Scenes/BenchWorkshop.unity
-    guid: 88af79406b0a54e70b2bc2b468086dba
+    path: Assets/Driving/Scenes/ModelViewer.unity
+    guid: fe2ec99028aa44bf689575936042f250
+  - enabled: 1
+    path: Assets/Driving/Scenes/RagdollPlayground.unity
+    guid: 581ef8438f6ca48c8970162c0e333557
   - enabled: 1
     path: Assets/Driving/Scenes/DrivingPlayground.unity
     guid: ced8b93c56b394312a4dd526a7fa382a
   - enabled: 1
-    path: Assets/Driving/Scenes/ModelViewer.unity
-    guid: fe2ec99028aa44bf689575936042f250
-  - enabled: 1
     path: Assets/Driving/Scenes/KhrushchevkaWorkshop.unity
     guid: b2da7a27fd00e4d96b9c71d8e659ee42
+  - enabled: 1
+    path: Assets/Driving/Scenes/BenchWorkshop.unity
+    guid: 88af79406b0a54e70b2bc2b468086dba
+  - enabled: 1
+    path: Assets/Driving/Scenes/CombatSandbox.unity
+    guid: 89e02618575fe41ed90680e17342a66e
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0

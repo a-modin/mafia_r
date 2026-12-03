@@ -2,23 +2,40 @@ using UnityEngine;
 using UnityEngine.Rendering;
 namespace Driving
 {
-    public sealed class WorldAtmosphere : MonoBehaviour
+    public sealed partial class WorldAtmosphere : MonoBehaviour
     {
         [Range(0,24)] public float hour=15.5f;
         public bool runClock;
         public static readonly Color HalogenColour=new Color(1f,0.72f,0.35f);
         public bool snowEnabled=true;
         public const float MaxSnowfallRate=10000f;
-        public const float DefaultSnowfallRate=3000f;
+        public const float DefaultSnowfallRate=1000f;
         // The slider belongs to the running session. Older scenes can contain a different saved rate.
         float currentSnowfallRate=DefaultSnowfallRate;
         int settingsTab;
         bool settingsHadCar;
         static readonly string[] DrivingTabs={"Снег","Мир","Камера","Авто","Ходовая","Графика"};
         [System.NonSerialized] bool mirrorWindows;
-        MaterialPropertyBlock mirrorBlock,clearGlass,tintedGlass;
+        MaterialPropertyBlock windowFinish;
+        static readonly int GlassSnowClock = Shader.PropertyToID("_GlassSnowClock");
+        float glassSnowClock;
         static readonly string[] SettingsTabs={"Снег","Мир","Камера","Авто","Графика"};
         CameraFinish cameraFinish;
+        StreetLightShadows streetShadows;
+        StreetLampOptics lampOptics;
+        StreetLampSnow lampSnow;
+        void ConfigureLampOptics()
+        {
+            lampOptics=GetComponent<StreetLampOptics>();
+            if(!lampOptics) lampOptics=gameObject.AddComponent<StreetLampOptics>();
+            lampOptics.Configure(this);
+            lampSnow=GetComponent<StreetLampSnow>();
+            if(!lampSnow) lampSnow=gameObject.AddComponent<StreetLampSnow>();
+            lampSnow.Configure(this);
+            lampSnow.SetAmount(houseSnowAmount);
+            var glow=transform.Find("Street lamp glow");
+            if(glow && glow.TryGetComponent<StreetLampHalos>(out var halos)) halos.Initialize(streetLights);
+        }
         DrivingHUD hud;
         DeformableSnow groundSnow;
         public float SnowfallRate => currentSnowfallRate;
@@ -38,7 +55,7 @@ namespace Driving
         public Material sky;
         float appliedHour=-100,nextReflection,nextEnvironmentUpdate;
         int reflectionId=-1;
-        readonly KhrushchevkaWorkshop[] houses=new KhrushchevkaWorkshop[8];
+        KhrushchevkaWorkshop[] houses=new KhrushchevkaWorkshop[8];
         int houseCount=6;
         float houseSnowAmount=1f;
         internal int ConfiguredHouseCount => houseCount;
@@ -46,6 +63,10 @@ namespace Driving
         void OnEnable()
         {
             if(!Application.isPlaying) return;
+            Shader.SetGlobalFloat(GlassSnowClock, glassSnowClock);
+            streetShadows=GetComponent<StreetLightShadows>();
+            if(!streetShadows) streetShadows=gameObject.AddComponent<StreetLightShadows>();
+            ConfigureLampOptics();
             SetMirrorWindows(mirrorWindows);
             ApplySnowfall();
         }
@@ -60,17 +81,8 @@ namespace Driving
 
         void ApplyWindowFinish(VehicleController car)
         {
-            if(mirrorBlock==null)
-            {
-                mirrorBlock=new MaterialPropertyBlock();
-                mirrorBlock.SetColor("_Color",Color.white);
-                mirrorBlock.SetFloat("_Metallic",1f);
-                mirrorBlock.SetFloat("_Glossiness",1f);
-                clearGlass=new MaterialPropertyBlock();
-                clearGlass.SetColor("_Color",new Color(.92f,.96f,1f,0f));
-                tintedGlass=new MaterialPropertyBlock();
-                tintedGlass.SetColor("_Color",new Color(.035f,.045f,.05f,.8f));
-            }
+            windowFinish ??= new MaterialPropertyBlock();
+            var grime = car.GetComponent<VehicleGrime>();
             foreach(var pane in car.GetComponentsInChildren<MeshRenderer>(true))
             {
                 var slots=pane.sharedMaterials;
@@ -82,8 +94,12 @@ namespace Driving
                     bool rear=part=="Glass_Rear" || part.StartsWith("Glass_RL_") || part.StartsWith("Glass_RR_")
                         || part.StartsWith("Glass_SideRear_") || part.StartsWith("Glass_SideQuarter_")
                         || part=="Sloped hatch glass";
-                    var finish=rear ? tintedGlass : clearGlass;
-                    pane.SetPropertyBlock(mirrorWindows ? mirrorBlock : finish,i);
+                    pane.GetPropertyBlock(windowFinish,i);
+                    windowFinish.SetColor("_Color",mirrorWindows ? Color.white : rear ? new Color(.035f,.045f,.05f,.8f) : new Color(.92f,.96f,1f,0f));
+                    windowFinish.SetFloat("_Metallic",mirrorWindows ? 1f : glass.GetFloat("_Metallic"));
+                    windowFinish.SetFloat("_Glossiness",mirrorWindows ? 1f : glass.GetFloat("_Glossiness"));
+                    windowFinish.SetFloat(VehicleGrime.WindowAmount, grime && grime.isActiveAndEnabled ? grime.Percent * .01f : 0f);
+                    pane.SetPropertyBlock(windowFinish,i);
                 }
             }
         }
@@ -91,6 +107,9 @@ namespace Driving
         void Start()
         {
             PracticeLotLighting.Install(this);
+            ConfigureLampOptics();
+            streetShadows=GetComponent<StreetLightShadows>();
+            if(!streetShadows) streetShadows=gameObject.AddComponent<StreetLightShadows>();
             if(reflections) reflections.enabled=SystemInfo.graphicsDeviceType!=GraphicsDeviceType.Null;
             if(snow&&!snow.GetComponent<SnowfallVolume>()) snow.gameObject.AddComponent<SnowfallVolume>();
             if(snow) CreateNearSnow();
@@ -121,7 +140,7 @@ namespace Driving
             int index=0;
             foreach(var house in district.GetComponentsInChildren<KhrushchevkaWorkshop>(true))
                 if(index<houses.Length) houses[index++]=house;
-            if(index>=2) { houseSnowAmount=houses[0].snowAmount; SetHouseCount(houseCount); }
+            if(index>=2) { houseSnowAmount=houses[0].snowAmount; SetHouseCount(houseCount); if(lampSnow) lampSnow.SetAmount(houseSnowAmount); }
         }
         public void SetHouseCount(int count)
         {
@@ -153,6 +172,7 @@ namespace Driving
         {
             if(float.IsNaN(amount)||float.IsInfinity(amount)) return;
             houseSnowAmount=Mathf.Clamp01(amount);
+            if(lampSnow) lampSnow.SetAmount(houseSnowAmount);
             foreach(var house in houses)
             {
                 if(!house) continue;
@@ -162,9 +182,17 @@ namespace Driving
         }
         void Update()
         {
+            if (snowEnabled && currentSnowfallRate > 0f)
+            {
+                glassSnowClock += Time.deltaTime * currentSnowfallRate / DefaultSnowfallRate;
+                Shader.SetGlobalFloat(GlassSnowClock, glassSnowClock);
+            }
             if(runClock) hour=Mathf.Repeat(hour+Time.deltaTime*24f/600f,24f);
             if(Mathf.Abs(hour-appliedHour)>0.01f) ApplyLighting();
+            else UpdateStreetLights(Time.time);
         }
+        void OnDisable() => Shader.SetGlobalFloat(GlassSnowClock, 0f);
+
         void LateUpdate()
         {
             FollowWeather();
@@ -299,9 +327,8 @@ namespace Driving
                 sky.SetColor("_SunColor", sun && sun.enabled ? sun.color * day : Color.black);
             }
             if(emission==null) emission=new MaterialPropertyBlock();
-            if(streetLights!=null) foreach(var light in streetLights) if(light) light.intensity=(1-day)*3.1f;
+            UpdateStreetLights(Time.time);
             if (streetHalos) streetHalos.SetBrightness(1f - day);
-            if(streetBulbs!=null) foreach(var bulb in streetBulbs) SetGlow(bulb,new Color(1f,0.66f,0.32f)*(0.1f+(1-day)*4));
             if(nightWindows!=null) foreach(var window in nightWindows)
             {
                 if(!window) continue;
@@ -338,6 +365,13 @@ namespace Driving
         void SetGlow(Renderer lens,Color colour)
         {
             if(!lens) return;
+            var materials=lens.sharedMaterials;
+            for(int i=0;i<materials.Length;i++)
+                if(materials[i] && materials[i].name=="Street lamp luminous glass")
+                {
+                    lens.GetPropertyBlock(emission,i); emission.SetColor("_EmissionColor",colour);
+                    lens.SetPropertyBlock(emission,i); return;
+                }
             if(lens.sharedMaterial&&!lens.sharedMaterial.IsKeywordEnabled("_EMISSION")) lens.sharedMaterial.EnableKeyword("_EMISSION");
             lens.GetPropertyBlock(emission); emission.SetColor("_EmissionColor",colour); lens.SetPropertyBlock(emission);
         }
@@ -354,7 +388,7 @@ namespace Driving
         void OnGUI()
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
-            if(!groundSnow && Event.current.type==EventType.Layout) BindSettings();
+            if ((!groundSnow || !houses[0]) && Event.current.type == EventType.Layout) BindSettings();
             float scale=SettingsScale;
             var previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
@@ -396,12 +430,13 @@ namespace Driving
             GUI.matrix=previous;
         }
 
-        static void DrawQualitySettings()
+        void DrawQualitySettings()
         {
             GUI.Label(new Rect(15,52,310,24),"Качество графики");
             int current=QualitySettings.GetQualityLevel();
             int selected=GUI.SelectionGrid(new Rect(15,82,310,120),current,QualitySettings.names,2);
             if(selected!=current) QualitySettings.SetQualityLevel(selected,true);
+            if(streetShadows) streetShadows.DrawSettings();
         }
 
         static void DrawHandlingSettings(VehicleController car)
@@ -471,8 +506,17 @@ namespace Driving
             GUI.Label(new Rect(15,141,310,24),"Хрущёвки · "+houseCount);
             int count=Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,165,310,20),houseCount,0,houses.Length));
             if(count!=houseCount) SetHouseCount(count);
+            if (houses[0])
+            {
+                int percent = Mathf.RoundToInt(houses[0].litWindows * 100);
+                GUI.Label(new Rect(15,229,310,22), $"Свет в окнах · {percent}%");
+                int selectedPercent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,252,310,18), percent, 0, 100));
+                if (selectedPercent != percent)
+                    foreach (var house in houses)
+                        if (house) house.SetLitWindows(selectedPercent / 100f);
+            }
             if (cameraFinish)
-                cameraFinish.SetWinterTwilight(GUI.Toggle(new Rect(15,249,310,28),
+                cameraFinish.SetWinterTwilight(GUI.Toggle(new Rect(15,271,310,24),
                     cameraFinish.WinterTwilight, "Зимние сумерки"));
             if(!traffic) return;
             GUI.Label(new Rect(15,186,310,24),"Машины на дорогах · "+traffic.desiredCount);

@@ -7,6 +7,10 @@ namespace Driving
     {
         VehicleController vehicle;
         BoxCollider hull;
+        readonly MeshRenderer[] tyres = new MeshRenderer[4];
+        readonly float[] treadSnow = new float[4];
+        static readonly int TreadSnow = Shader.PropertyToID("_TreadSnow");
+        MaterialPropertyBlock treadBlock;
         readonly Vector3[] previous=new Vector3[4], sides=new Vector3[4];
         readonly bool[] connected=new bool[4];
         readonly float[] sprayCarry=new float[4];
@@ -28,6 +32,11 @@ namespace Driving
         void Awake()
         {
             vehicle=GetComponent<VehicleController>();
+            var visuals = GetComponent<VehicleVisuals>();
+            if (visuals && visuals.visuals != null)
+                for (int i = 0; i < Mathf.Min(tyres.Length, visuals.visuals.Length); i++)
+                    if (visuals.visuals[i]) tyres[i] = visuals.visuals[i].GetComponent<MeshRenderer>();
+            treadBlock = new MaterialPropertyBlock();
             foreach(var box in GetComponents<BoxCollider>())
                 if(!box.isTrigger && (!hull || box.size.z>hull.size.z)) hull=box;
         }
@@ -41,11 +50,15 @@ namespace Driving
             for(int i=0;i<Mathf.Min(4,vehicle.wheels.Length);i++)
             {
                 var wheel=vehicle.wheels[i];
-                if(!wheel || !wheel.GetGroundHit(out var hit) || !DeformableSnow.Covers(hit.point)) { connected[i]=false; continue; }
-                grounded=true;
-                var side=hit.sidewaysDir.normalized;
+                if(!wheel || !wheel.GetGroundHit(out var hit)) { connected[i]=false; continue; }
+                bool onSnowMap = DeformableSnow.Covers(hit.point);
+                bool freshSnow = onSnowMap && !snow.OnSnowRoad(hit.point);
                 var motion=Vector3.ProjectOnPlane(vehicle.body.GetPointVelocity(hit.point),hit.normal);
                 float speed=motion.magnitude;
+                if (speed > .08f) UpdateTreadSnow(i, freshSnow, speed * Time.fixedDeltaTime);
+                if (!onSnowMap) { connected[i]=false; continue; }
+                grounded=true;
+                var side=hit.sidewaysDir.normalized;
                 float lateral=Vector3.Dot(motion,side);
                 // Use the steered tyre's contact frame, including the motion from body yaw.
                 // A rolling tyre follows its heading even when the car is cornering.
@@ -92,6 +105,18 @@ namespace Driving
             if(grounded && vehicle.wheels.Length==4 && vehicle.wheels[0] && vehicle.wheels[1] && vehicle.wheels[2] && vehicle.wheels[3])
                 SweepHull(snow);
             else haveHull=false;
+        }
+        void UpdateTreadSnow(int index, bool freshSnow, float metres)
+        {
+            var tyre = tyres[index];
+            if (!tyre) return;
+            float amount = Mathf.MoveTowards(treadSnow[index], freshSnow ? 1f : 0f,
+                metres / (freshSnow ? 3f : 9f));
+            if (amount == treadSnow[index]) return;
+            treadSnow[index] = amount;
+            tyre.GetPropertyBlock(treadBlock);
+            treadBlock.SetFloat(TreadSnow, amount);
+            tyre.SetPropertyBlock(treadBlock);
         }
         float Wheelspin(WheelCollider wheel,WheelHit hit,Vector3 motion)
         {

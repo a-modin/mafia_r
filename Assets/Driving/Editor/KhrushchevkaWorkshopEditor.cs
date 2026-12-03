@@ -74,11 +74,7 @@ namespace Driving.Editor
                 if (change == PlayModeStateChange.ExitingEditMode) ClearAll();
                 if (change == PlayModeStateChange.EnteredEditMode) RefreshLoadedScenes();
             };
-            EditorApplication.delayCall += () =>
-            {
-                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.BenchWorkshopPath);
-                RefreshLoadedScenes();
-            };
+            EditorApplication.delayCall += RefreshLoadedScenes;
         }
 
         [MenuItem("Driving/Buildings/Open Khrushchevka Workshop")]

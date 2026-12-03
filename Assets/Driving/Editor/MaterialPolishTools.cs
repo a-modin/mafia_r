@@ -59,13 +59,10 @@ namespace Driving.Editor
         }
         public static void ConfigureGlass(Material material)
         {
-            material.shader=Shader.Find("Standard");
+            material.shader=Shader.Find("Driving/Vehicle Glass");
             material.color=new Color(.27f,.39f,.43f,.42f);
             material.SetFloat("_Metallic",0); material.SetFloat("_Glossiness",.94f);
-            material.SetFloat("_Mode",3); material.SetInt("_SrcBlend",(int)BlendMode.One);
-            material.SetInt("_DstBlend",(int)BlendMode.OneMinusSrcAlpha); material.SetInt("_ZWrite",0);
-            material.SetOverrideTag("RenderType","Transparent"); material.renderQueue=3000;
-            material.DisableKeyword("_ALPHATEST_ON"); material.DisableKeyword("_ALPHABLEND_ON"); material.EnableKeyword("_ALPHAPREMULTIPLY_ON");
+            material.renderQueue=3000;
             EditorUtility.SetDirty(material);
         }
         public static void ConfigureSnow(ParticleSystem snow)

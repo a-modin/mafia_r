@@ -13,13 +13,21 @@ namespace Driving
 
         public const string BenchWorkshopPath = "Assets/Driving/Scenes/BenchWorkshop.unity";
 
+        public const string CombatPath = "Assets/Driving/Scenes/CombatSandbox.unity";
+
+        public const string RagdollPath = "Assets/Driving/Scenes/RagdollPlayground.unity";
+
         public static bool InterfaceVisible { get; private set; } = true;
-        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath };
-        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки" };
+        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath };
+        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
-        GUIStyle button, hint;
+        GUIStyle button, hint, fpsStyle;
+        float frameSeconds;
+        int frameCount;
+        internal float DisplayFPS { get; private set; }
+        bool showFPS;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
@@ -44,13 +52,24 @@ namespace Driving
 
         void OnGUI()
         {
+            if (showFPS && InterfaceVisible)
+            {
+                fpsStyle ??=new GUIStyle(GUI.skin.label) { fontSize=28,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter };
+                var fpsRect=new Rect(Mathf.Max(0,Screen.width-184),8,172,48);
+                GUI.Box(fpsRect,GUIContent.none);
+                GUI.Label(fpsRect,DisplayFPS>0 ? $"{DisplayFPS:0} FPS" : "FPS …",fpsStyle);
+            }
             if (!InterfaceVisible) return;
+            showFPS=GUI.Toggle(new Rect(12,12,80,28),showFPS,"FPS");
             var toggleRect = new Rect((Screen.width - 160f) / 2f, 72f, 160f, 28f);
             if (GUI.Button(toggleRect, "Скрыть интерфейс · H"))
             {
                 InterfaceVisible = false;
                 return;
             }
+            bool onPlayground = SceneManager.GetActiveScene().path == RagdollPath;
+            if (loadingPath == null && GUI.Button(new Rect(toggleRect.xMax + 5, 72, 150, 28), onPlayground ? "Сбросить всех · F5" : "Начать заново · F5"))
+                RestartGame();
             button ??= new GUIStyle(GUI.skin.button) { fontSize = 15, fontStyle = FontStyle.Bold };
             hint ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
             var toolbar = ToolbarArea;
@@ -80,11 +99,18 @@ namespace Driving
 
         void Update()
         {
+            frameSeconds+=Time.unscaledDeltaTime; frameCount++;
+            if(frameSeconds>=.5f)
+            {
+                DisplayFPS=frameCount/frameSeconds;
+                frameSeconds=0; frameCount=0;
+            }
             if(Input.GetKeyDown(KeyCode.H)) InterfaceVisible=!InterfaceVisible;
             var pad = Gamepad.current;
             string destination = requestedPath;
             requestedPath = null;
             if (loadingPath != null) return;
+            if (Input.GetKeyDown(KeyCode.F5)) { RestartGame(); return; }
             if (destination == null && (Input.GetKeyDown(KeyCode.F2) ||
                 (pad != null && pad.selectButton.wasPressedThisFrame)))
             {
@@ -93,6 +119,22 @@ namespace Driving
             }
 
             if (destination != null) SwitchTo(destination);
+        }
+
+        void RestartGame()
+        {
+            requestedPath = null;
+            if (SceneManager.GetActiveScene().path == RagdollPath)
+            {
+                // Load a fresh round while the other modes retain their suspended scenes.
+                loadingPath = RagdollPath;
+                SceneManager.LoadSceneAsync(RagdollPath, LoadSceneMode.Additive);
+                return;
+            }
+            parkedRoots.Clear();
+            InterfaceVisible = true;
+            loadingPath = GamePath;
+            SceneManager.LoadSceneAsync(GamePath, LoadSceneMode.Single);
         }
 
         internal void SwitchTo(string destination)
@@ -117,7 +159,14 @@ namespace Driving
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             if (scene.path != loadingPath) return;
-            Activate(scene);
+            var previous = SceneManager.GetActiveScene();
+            if (mode == LoadSceneMode.Additive && previous.path == RagdollPath && scene.path == RagdollPath)
+            {
+                Suspend(previous);
+                SceneManager.SetActiveScene(scene);
+                SceneManager.UnloadSceneAsync(previous);
+            }
+            else if (mode == LoadSceneMode.Additive) Activate(scene);
             loadingPath = null;
         }
 

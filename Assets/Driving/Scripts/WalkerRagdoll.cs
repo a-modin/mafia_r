@@ -1,0 +1,228 @@
+using System.Collections.Generic;
+using UnityEngine;
+using static UnityEngine.HumanBodyBones;
+
+namespace Driving
+{
+    // Unit-scale physics bodies allow imported bones to keep their original scale and hierarchy.
+    internal sealed class WalkerRagdoll
+    {
+        static PhysicsMaterial slidingMaterial;
+        float slideUntil;
+        float bumperTime;
+        float initialContactTime;
+        // The project-wide limit is shared with wheels and allows nearly eight turns per second.
+        const float MaxBodyAngularSpeed = 9f;
+        float normalSeparationLimit;
+        readonly PhysicsMaterial bodyMaterial;
+        readonly GameObject root;
+        readonly List<Part> parts = new();
+        struct Part
+        {
+            public Transform bone;
+            public Rigidbody body;
+            public CapsuleCollider collider;
+            public Quaternion rotationOffset, localRotation;
+            public Vector3 localPosition;
+        }
+
+        public float Mass { get; private set; }
+        public Transform Pelvis => parts[0].body.transform;
+
+        public WalkerRagdoll(WalkingPlayer walker, Vector3 velocity, Vector3 contact, float rollover = 0f)
+        {
+            root = new GameObject("Fallen player");
+            root.transform.SetParent(walker.transform, false);
+            var animator = walker.animator;
+            if (animator && animator.isHuman)
+            {
+                Transform Bone(HumanBodyBones id) => animator.GetBoneTransform(id);
+                var hips = Bone(Hips);
+                var spine = Bone(Spine);
+                var head = Bone(Head);
+                var pelvis = Add(hips, spine.position, null, .14f, 13);
+                var torso = Add(spine, head.position, pelvis, .14f, 18);
+                Add(head, head.position + (head.position - hips.position) * .25f, torso, .095f, 5);
+                Limb(LeftUpperLeg, LeftLowerLeg, LeftFoot, pelvis, .08f, 8);
+                Limb(RightUpperLeg, RightLowerLeg, RightFoot, pelvis, .08f, 8);
+                Limb(LeftUpperArm, LeftLowerArm, LeftHand, torso, .055f, 3);
+                Limb(RightUpperArm, RightLowerArm, RightHand, torso, .055f, 3);
+
+                void Limb(HumanBodyBones upper, HumanBodyBones lower, HumanBodyBones end, Rigidbody parent, float radius, float mass)
+                {
+                    bool leg = upper == LeftUpperLeg || upper == RightUpperLeg;
+                    var proximal = Bone(upper);
+                    var middle = Bone(lower);
+                    var tip = Bone(end);
+                    var first = Add(proximal, middle.position, parent, radius, mass);
+                    var second = Add(middle, tip.position, null, radius * .8f, mass * .6f);
+                    var upperDirection = (middle.position - proximal.position).normalized;
+                    var lowerDirection = (tip.position - middle.position).normalized;
+                    // A knee folds behind the thigh, an elbow folds in front of the upper arm.
+                    var bendAxis = Vector3.Cross(upperDirection, walker.transform.forward * (leg ? -1 : 1));
+                    if (bendAxis.sqrMagnitude < .01f)
+                        bendAxis = walker.transform.right * (leg ? 1 : -1);
+                    var poseAxis = Vector3.Cross(upperDirection, lowerDirection);
+                    if (poseAxis.sqrMagnitude > .01f)
+                        bendAxis = Vector3.Dot(poseAxis, bendAxis) < 0 ? -poseAxis : poseAxis;
+                    bendAxis.Normalize();
+                    float flexion = Vector3.SignedAngle(upperDirection, lowerDirection, bendAxis);
+                    float maxFlexion = leg ? 135f : 145f;
+                    // Unity measures hinge travel from the pose in which the joint was created.
+                    var hinge = second.gameObject.AddComponent<HingeJoint>();
+                    hinge.axis = second.transform.InverseTransformDirection(bendAxis);
+                    hinge.connectedBody = first;
+                    hinge.limits = new JointLimits { min = -flexion, max = Mathf.Min(179f, maxFlexion - flexion) };
+                    hinge.useLimits = true;
+                    // Zero is the pose at impact. A light spring resists flailing without locking the limb.
+                    hinge.spring = new JointSpring { spring = leg ? .12f : .025f, damper = leg ? .06f : .012f, targetPosition = 0f };
+                    hinge.useSpring = true;
+                }
+            }
+            else
+            {
+                // The scene builder's block character uses pivots in place of a humanoid avatar.
+                var torsoBone = walker.visual.Find("Torso");
+                var torso = Add(torsoBone, torsoBone.position + walker.transform.up * .28f, null, .16f, 24);
+                var head = walker.visual.Find("Head");
+                Add(head, head.position + walker.transform.up * .12f, torso, .14f, 5);
+                foreach (var leg in walker.legs) Add(leg, leg.position - leg.up * .72f, torso, .09f, 10);
+                foreach (var arm in walker.arms) Add(arm, arm.position - arm.up * .51f, torso, .07f, 4);
+            }
+
+            Physics.SyncTransforms();
+            Rigidbody nearest = null;
+            float distance = float.PositiveInfinity;
+            var translation = velocity * Mathf.Lerp(.65f, .22f, rollover);
+            var playground = walker.GetComponentInParent<PlaygroundPopulation>();
+            var contactMaterial = playground ? playground.BodyMaterial : null;
+            bodyMaterial = contactMaterial;
+            translation.y += Mathf.Min(5.7f, velocity.magnitude * .42f) * rollover;
+            if (playground && rollover > 0)
+            {
+                // During the initial leg sweep the vertical bumper face must let the body rise.
+                contactMaterial = playground.BumperMaterial;
+                bumperTime = .22f;
+            }
+            if (!contactMaterial && rollover > 0)
+            {
+                if (!slidingMaterial)
+                    slidingMaterial = new PhysicsMaterial("Ragdoll on bodywork")
+                    {
+                        staticFriction = .04f, dynamicFriction = .025f,
+                        frictionCombine = PhysicsMaterialCombine.Minimum,
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+                contactMaterial = slidingMaterial;
+                slideUntil = Time.time + 1.5f;
+            }
+            var spin = Vector3.Cross(velocity.normalized, Vector3.up) * (Mathf.Min(5.5f, velocity.magnitude * .40f) * rollover);
+            var pivot = parts[0].body.worldCenterOfMass;
+            normalSeparationLimit = parts[0].body.maxDepenetrationVelocity;
+            initialContactTime = rollover < 1f && velocity.sqrMagnitude > 0f ? 1.1f : 0f;
+            foreach (var part in parts)
+            {
+                if (initialContactTime > 0f)
+                {
+                    // Keep the solver from ejecting or spinning overlapping limbs on a gentle hit.
+                    part.body.maxAngularVelocity = Mathf.Lerp(1.4f, MaxBodyAngularSpeed, rollover);
+                    part.body.maxDepenetrationVelocity = Mathf.Lerp(1f, normalSeparationLimit, rollover);
+                }
+                // Start the linked bodies rotating together so the legs lead and the torso rolls back.
+                part.body.linearVelocity = translation + Vector3.Cross(spin, part.body.worldCenterOfMass - pivot);
+                part.body.angularVelocity = spin;
+                if (contactMaterial) part.collider.sharedMaterial = contactMaterial;
+                float d = (part.body.worldCenterOfMass - contact).sqrMagnitude;
+                if (d < distance) { nearest = part.body; distance = d; }
+            }
+            // At low speeds the bumper itself tips the legs. An extra off-centre kick
+            // on a small limb can spin the whole chain before the first contact is solved.
+            if (rollover > 0f)
+                nearest.AddForceAtPosition(velocity * (.35f * rollover * nearest.mass), contact, ForceMode.Impulse);
+        }
+
+        Rigidbody Add(Transform bone, Vector3 end, Rigidbody parent, float radius, float mass)
+        {
+            var segment = end - bone.position;
+            var part = new GameObject(bone.name);
+            part.transform.SetParent(root.transform, false);
+            var rotation = Quaternion.FromToRotation(Vector3.up, segment.normalized);
+            part.transform.SetPositionAndRotation(bone.position, rotation);
+            var shape = part.AddComponent<CapsuleCollider>();
+            shape.center = Vector3.up * (segment.magnitude * .5f);
+            shape.radius = radius;
+            shape.height = Mathf.Max(radius * 2, segment.magnitude);
+            var body = part.AddComponent<Rigidbody>();
+            body.mass = mass;
+            body.angularDamping = .45f;
+            body.maxAngularVelocity = MaxBodyAngularSpeed;
+            Mass += mass;
+            body.solverIterations = 16;
+            body.solverVelocityIterations = 4;
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            if (parent)
+            {
+                var joint = part.AddComponent<CharacterJoint>();
+                // The capsule's local Y follows the limb; limit twisting around its long axis.
+                joint.axis = Vector3.up;
+                joint.swingAxis = Vector3.right;
+                joint.connectedBody = parent;
+                joint.enableProjection = true;
+                joint.lowTwistLimit = new SoftJointLimit { limit = -32 };
+                joint.highTwistLimit = new SoftJointLimit { limit = 32 };
+                joint.swing1Limit = new SoftJointLimit { limit = 60 };
+                joint.swing2Limit = new SoftJointLimit { limit = 37 };
+            }
+            parts.Add(new Part { bone = bone, body = body, collider = shape, localRotation = bone.localRotation,
+                localPosition = bone.localPosition, rotationOffset = Quaternion.Inverse(rotation) * bone.rotation });
+            return body;
+        }
+
+        public void AdvanceBumperContact(float dt)
+        {
+            if (initialContactTime > 0f)
+            {
+                initialContactTime -= dt;
+                if (initialContactTime <= 0f)
+                    foreach (var part in parts)
+                    {
+                        part.body.maxAngularVelocity = MaxBodyAngularSpeed;
+                        part.body.maxDepenetrationVelocity = normalSeparationLimit;
+                    }
+            }
+            if (bumperTime <= 0) return;
+            bumperTime -= dt;
+            if (bumperTime <= 0)
+                foreach (var part in parts) part.collider.sharedMaterial = bodyMaterial;
+        }
+
+        public bool IsSettled()
+        {
+            foreach (var part in parts)
+                if (part.body.linearVelocity.sqrMagnitude > .16f || part.body.angularVelocity.sqrMagnitude > 2.25f)
+                    return false;
+            return true;
+        }
+
+        public void ApplyPose()
+        {
+            if (slideUntil > 0 && Time.time >= slideUntil)
+            {
+                foreach (var part in parts) part.collider.sharedMaterial = null;
+                slideUntil = 0;
+            }
+            foreach (var part in parts)
+                part.bone.SetPositionAndRotation(part.body.transform.position, part.body.transform.rotation * part.rotationOffset);
+        }
+
+        public void Restore()
+        {
+            root.SetActive(false);
+            foreach (var part in parts)
+                part.bone.SetLocalPositionAndRotation(part.localPosition, part.localRotation);
+            if (Application.isPlaying) Object.Destroy(root);
+            else Object.DestroyImmediate(root);
+        }
+    }
+}

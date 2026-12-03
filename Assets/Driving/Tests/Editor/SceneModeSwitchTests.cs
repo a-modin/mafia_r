@@ -5,6 +5,8 @@ using NUnit.Framework;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -12,16 +14,97 @@ namespace Driving.Tests
 {
     public sealed class SceneModeSwitchTests
     {
+        [Test]
+        public void ApartmentInteriorsEmitLightAtMiddayAndMidnight()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/KhrushchevkaWorkshop/Courtyard House.prefab");
+            var materials = prefab.GetComponent<KhrushchevkaWorkshop>().palette.CreatePreview(0f, 0f, 0f);
+            try
+            {
+                foreach (float night in new[] { 1f, 0f })
+                {
+                    materials.Apply(0f, night, 0f);
+                    foreach (var material in materials.roomLights.Concat(materials.backlitFabric))
+                    {
+                        Assert.That(material.IsKeywordEnabled("_EMISSION"), Is.True, material.name);
+                        Assert.That(material.GetColor("_EmissionColor").maxColorComponent,
+                            Is.GreaterThan(.05f), material.name);
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var material in materials.PreviewInstances())
+                    Object.DestroyImmediate(material);
+            }
+        }
+
         [UnityTest]
-        public IEnumerator FourModesKeepTheirOwnStateAcrossSwitches()
+        public IEnumerator PlaygroundToGameFollowsTheControlledCharacterAndCar()
+        {
+            yield return new EnterPlayMode();
+            var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
+            switcher.SwitchTo(SceneModeSwitch.RagdollPath);
+            yield return WaitFor(SceneModeSwitch.RagdollPath);
+            var playgroundCamera = Camera.main.GetComponent<TopDownCamera>();
+            var playgroundCar = playgroundCamera.target;
+            switcher.SwitchTo(SceneModeSwitch.GamePath);
+            yield return WaitFor(SceneModeSwitch.GamePath);
+            var driver = Object.FindFirstObjectByType<VehicleInput>();
+            var camera = Camera.main.GetComponent<TopDownCamera>();
+            Assert.That(driver.walker.IsWalking);
+            Assert.That(camera.target, Is.EqualTo(driver.walker.transform));
+            Assert.That(playgroundCamera.target, Is.EqualTo(playgroundCar));
+
+            var car = driver.vehicles[0];
+            var door = car.transform.TransformPoint(new Vector3(-1.45f, .1f, .4f));
+            driver.walker.SetWalking(true, door);
+            Assert.That(driver.BeginEnterNearestVehicle(), Is.True);
+            float limit = Time.realtimeSinceStartup + 15;
+            while (driver.IsTransitioning && Time.realtimeSinceStartup < limit) yield return null;
+            Assert.That(driver.vehicle, Is.EqualTo(car));
+            Assert.That(camera.target, Is.EqualTo(car.transform));
+            var pad = InputSystem.AddDevice<Gamepad>();
+            try
+            {
+                var start = car.body.position;
+                InputSystem.QueueStateEvent(pad, new GamepadState { rightTrigger = 1 });
+                limit = Time.realtimeSinceStartup + 8;
+                while (Vector3.Distance(car.body.position, start) < 1 && Time.realtimeSinceStartup < limit) yield return null;
+                Assert.That(driver.Throttle, Is.GreaterThan(.9f));
+                Assert.That(Vector3.Distance(car.body.position, start), Is.GreaterThanOrEqualTo(1));
+            }
+            finally { InputSystem.RemoveDevice(pad); }
+            switcher.SwitchTo(SceneModeSwitch.RagdollPath);
+            yield return WaitFor(SceneModeSwitch.RagdollPath);
+            Assert.That(Camera.main.GetComponent<TopDownCamera>().target, Is.EqualTo(playgroundCar));
+            switcher.SwitchTo(SceneModeSwitch.GamePath);
+            yield return WaitFor(SceneModeSwitch.GamePath);
+            Assert.That(driver.vehicle, Is.EqualTo(car));
+            Assert.That(camera.target, Is.EqualTo(car.transform));
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator ModesKeepTheirOwnStateAcrossSwitches()
         {
             Assert.That(EditorSceneManager.playModeStartScene, Is.Not.Null);
-            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.BenchWorkshopPath));
+            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.ViewerPath));
             EditorSceneManager.OpenScene(SceneModeSwitch.WorkshopPath);
             yield return new EnterPlayMode();
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             Assert.That(switcher, Is.Not.Null);
-            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.BenchWorkshopPath));
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.ViewerPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.ViewerPath));
+            yield return null;
+            var model = GameObject.Find("Mercedes W140");
+            Assert.That(model, Is.Not.Null);
+            Assert.That(model.GetComponent<VehicleInteractions>(), Is.Not.Null);
+            switcher.SwitchTo(SceneModeSwitch.RagdollPath);
+            yield return WaitFor(SceneModeSwitch.RagdollPath);
+            switcher.SwitchTo(SceneModeSwitch.BenchWorkshopPath);
+            yield return WaitFor(SceneModeSwitch.BenchWorkshopPath);
             var benchWorkshop = Object.FindFirstObjectByType<BenchWorkshop>();
             Assert.That(benchWorkshop, Is.Not.Null);
             benchWorkshop.bench.paintWear = .73f;
@@ -145,7 +228,7 @@ namespace Driving.Tests
             switcher.SwitchTo(SceneModeSwitch.GamePath);
             yield return WaitFor(SceneModeSwitch.GamePath);
             Assert.That(gameState.activeSelf, Is.True);
-            Assert.That(SceneManager.sceneCount, Is.EqualTo(4));
+            Assert.That(SceneManager.sceneCount, Is.EqualTo(5));
             switcher.SwitchTo(SceneModeSwitch.BenchWorkshopPath);
             yield return WaitFor(SceneModeSwitch.BenchWorkshopPath);
             Assert.That(benchWorkshop.bench.paintWear, Is.EqualTo(.73f));
