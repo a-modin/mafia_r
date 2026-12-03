@@ -37,6 +37,17 @@ namespace Driving.Tests
                 Assert.That(root.transform.position, Is.EqualTo(stance));
                 Assert.That(hero.GetComponent<SedanEntryMotion>(), Is.Not.Null);
                 const float dt = 1f / 60f;
+                var skin = hero.GetComponentInChildren<SkinnedMeshRenderer>();
+                var head = walker.animator.GetBoneTransform(HumanBodyBones.Head);
+                var headIndex = System.Array.IndexOf(skin.bones, head);
+                var vertices = skin.sharedMesh.vertices;
+                var weights = skin.sharedMesh.boneWeights;
+                var headPoints = new System.Collections.Generic.List<Vector3>();
+                var bind = skin.sharedMesh.bindposes[headIndex];
+                for (int j = 0; j < weights.Length; j++)
+                    if (weights[j].boneIndex0 == headIndex && weights[j].weight0 > .99f)
+                        headPoints.Add(bind.MultiplyPoint3x4(vertices[j]));
+                Assert.That(headPoints.Count, Is.GreaterThan(0));
                 for (int i=1; i<=213; i++)
                 {
                     input.AdvanceDoorTransition(dt);
@@ -46,6 +57,19 @@ namespace Driving.Tests
                         hero.GetComponent<SedanEntryMotion>().ApplyPose();
                     }
                     float time = i * dt - .25f; // Minimum alignment time when already at the door.
+                    if (time >= .8f)
+                    {
+                        var toCar = car.transform.worldToLocalMatrix * head.localToWorldMatrix;
+                        float highest = 0f;
+                        foreach (var vertex in headPoints)
+                        {
+                            var p = toCar.MultiplyPoint3x4(vertex);
+                            // Inner edge of the driver's roof rail through to the seat centre.
+                            if (p.x >= -.68f && p.z > -.4f && p.z < .7f)
+                                highest = Mathf.Max(highest, p.y);
+                        }
+                        Assert.That(highest, Is.LessThan(1.31f), $"Roof clearance at {time:F2}s");
+                    }
                     if (time >= .32f && time <= 1.06f)
                     {
                         CheckForearmClear(walker.animator, hinge, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand);
@@ -84,6 +108,20 @@ namespace Driving.Tests
                 Assert.That(input.vehicle, Is.SameAs(input.vehicles[0]));
                 Assert.That(input.IsTransitioning, Is.False);
                 Assert.That(panels.IsPanelOpen(0), Is.False);
+                foreach (var foot in new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
+                {
+                    bool left = foot == HumanBodyBones.LeftFoot;
+                    var ankle = car.transform.InverseTransformPoint(walker.animator.GetBoneTransform(foot).position);
+                    var knee = car.transform.InverseTransformPoint(walker.animator.GetBoneTransform(
+                        left ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg).position);
+                    var toes = car.transform.InverseTransformPoint(walker.animator.GetBoneTransform(
+                        left ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes).position);
+                    Assert.That(ankle.z, Is.InRange(.68f, .90f), $"{foot} ahead of seat cushion");
+                    Assert.That(ankle.y, Is.InRange(.49f, .56f), $"{foot} above footwell floor");
+                    Assert.That(toes.y, Is.GreaterThan(.39f), $"{foot} toe clearance");
+                    Assert.That(knee.z, Is.LessThan(ankle.z), $"{foot} knee behind ankle");
+                    Assert.That(knee.y, Is.GreaterThan(ankle.y + .12f), $"{foot} bent knee");
+                }
             }
             finally
             {

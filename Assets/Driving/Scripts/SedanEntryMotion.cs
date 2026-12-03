@@ -9,6 +9,7 @@ namespace Driving
         Animator animator;
         Transform car, door, player;
         Vector3 seatOffset;
+        bool zhiguliPose;
         Quaternion carAxesInDoor;
         AnimatorCullingMode previousCulling;
         HumanoidLimb leftLeg, rightLeg, leftArm, rightArm;
@@ -43,6 +44,7 @@ namespace Driving
                 animator.GetBoneTransform(HumanBodyBones.RightLittleIntermediate)
             };
             car = carRoot;
+            zhiguliPose = car.TryGetComponent<VehicleInteractions>(out var cabin) && cabin.useZhiguliDrivingPose;
             seatOffset = driverSeatOffset;
             door = driverDoor;
             // Imported doors have different local axes. Author grip offsets in vehicle axes.
@@ -101,6 +103,11 @@ namespace Driving
             hip = Vector3.Lerp(hip, new Vector3(.34f, -.115f, -.79f) + seatOffset, Phase(1.46f, 2.17f));
             float yaw = 46f * (1f - Phase(.74f, 1.62f)) - 30f * (Phase(1f, 1.65f) - Phase(1.77f, 2.4f));
             float pitch = 16f * reach + 37f * Phase(.77f, 1.49f) - 24f * Phase(1.86f, 2.49f);
+            if (zhiguliPose)
+            {
+                hip.y -= .07f * (Phase(1.02f, 1.48f) - Phase(1.85f, 2.35f));
+                pitch += 12f * Phase(1.82f, 2.43f);
+            }
             float lean = -16f * (Phase(.88f, 1.6f) - Phase(1.84f, 2.4f));
             var pose = Quaternion.Euler(pitch, yaw, lean);
             player.SetPositionAndRotation(World(hip - pose * standingHip), car.rotation * pose);
@@ -115,10 +122,12 @@ namespace Driving
         {
             if (!car || t < 0f) return;
             float planted = Phase(0f, .20f);
+            // Move the ankles past the front cushion with room below for the shoe soles.
+            Vector3 footwell = zhiguliPose ? new Vector3(0f, .083f, .19f) : Vector3.zero;
             Foot(rightLeg, new Vector3(-.38f, ground + .09f, -.98f),
-                new Vector3(.46f, -.24f, -.32f), Phase(.90f, 1.68f), .38f, planted);
+                new Vector3(.46f, -.24f, -.32f) + footwell, Phase(.90f, 1.68f), .38f, planted);
             Foot(leftLeg, new Vector3(-.55f, ground + .09f, -.83f),
-                new Vector3(.21f, -.24f, -.36f), Phase(1.78f, 2.49f), .35f, planted);
+                new Vector3(.21f, -.24f, -.36f) + footwell, Phase(1.78f, 2.49f), .35f, planted);
 
             PoseArms();
         }
@@ -169,8 +178,11 @@ namespace Driving
         {
             var ankle = Vector3.Lerp(from, to, step);
             ankle.y += 4f * step * (1f-step) * lift;
-            leg.Reach(World(ankle), car.forward, weight);
-            leg.RotateEnd(car.rotation * Quaternion.Euler(-12f * Mathf.Sin(Mathf.PI * step), 46f*(1f-step), 0f), weight);
+            var kneeBend = zhiguliPose ? car.forward + car.up * step : car.forward;
+            leg.Reach(World(ankle), kneeBend, weight);
+            float toeLift = 12f * Mathf.Sin(Mathf.PI * step);
+            if (zhiguliPose) toeLift += 18f * step;
+            leg.RotateEnd(car.rotation * Quaternion.Euler(-toeLift, 46f*(1f-step), 0f), weight);
         }
 
         internal void HoldDrivingPose()

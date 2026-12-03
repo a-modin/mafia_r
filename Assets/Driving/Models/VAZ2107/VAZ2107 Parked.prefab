@@ -2536,6 +2536,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleInteractions
   useSedanEntryMotion: 1
+  useZhiguliDrivingPose: 1
+  driverSeatOffset: {x: 0, y: -0.055, z: 0}
   hoodOpenAngle: 62
   panels:
   - {fileID: 687793516302246937}

@@ -6,6 +6,8 @@ namespace Driving
     {
         // FL, FR, RL, RR, hood, trunk. The imported pivots are the actual hinges.
         public bool useSedanEntryMotion;
+        [Tooltip("Use the low roof rail and forward footwell of the VAZ-2107.")]
+        public bool useZhiguliDrivingPose;
         [Tooltip("Driver seat adjustment in vehicle-local metres")] public Vector3 driverSeatOffset;
         public float hoodOpenAngle=62f;
         public Transform[] panels=new Transform[0];
