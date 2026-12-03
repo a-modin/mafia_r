@@ -7,6 +7,10 @@ namespace Driving
         public VehicleController vehicle;
         public AudioSource idleEngine;
         public AudioSource loadedEngine;
+        public EngineSoundBank engineBank;
+        EngineLoopMixer mixer;
+        EngineAudioOutput engineOutput;
+        AudioClip engineStream, originalClip;
         public AudioSource tireSlip;
         public AudioSource brakeFriction;
         [Range(0,1)] public float engineVolume=0.38f;
@@ -15,8 +19,34 @@ namespace Driving
         [Min(0)] public float slipThreshold=0.18f;
         void OnEnable()
         {
-            StartLoop(idleEngine); StartLoop(loadedEngine); StartLoop(tireSlip); StartLoop(brakeFriction);
+            if (engineBank && loadedEngine)
+            {
+                if (idleEngine) idleEngine.Stop();
+                originalClip = loadedEngine.clip;
+                mixer = engineBank.CreateMixer();
+                loadedEngine.Stop();
+                SetOutputRate(false);
+                AudioSettings.OnAudioConfigurationChanged += SetOutputRate;
+                engineOutput = loadedEngine.GetComponent<EngineAudioOutput>();
+                if (!engineOutput) engineOutput = loadedEngine.gameObject.AddComponent<EngineAudioOutput>();
+                engineOutput.mixer = mixer;
+                var carrier = new float[1024];
+                System.Array.Fill(carrier, 1f);
+                engineStream = AudioClip.Create("Engine RPM and load", carrier.Length, 1, mixer.outputRate, false);
+                engineStream.SetData(carrier, 0);
+                loadedEngine.clip = engineStream;
+                loadedEngine.loop = true;
+                loadedEngine.pitch = 1f;
+                loadedEngine.volume = 0f;
+            }
+            else
+            {
+                StartLoop(idleEngine);
+                StartLoop(loadedEngine);
+            }
+            StartLoop(tireSlip); StartLoop(brakeFriction);
         }
+        void SetOutputRate(bool deviceChanged) => mixer.outputRate = AudioSettings.outputSampleRate;
         static void StartLoop(AudioSource source)
         {
             if(!source||!source.clip) return;
@@ -29,9 +59,20 @@ namespace Driving
             float speed=vehicle.SpeedKph;
             float load=vehicle.EngineLoad*(1f-vehicle.BrakeAmount);
             float rpm = vehicle.EngineRpm;
-            float pullMix=Mathf.InverseLerp(1100,2700,rpm);
-            SetSound(idleEngine,vehicle.EngineRunning?engineVolume*(1f-pullMix)*0.5f:0,Mathf.Clamp(rpm/900f,0.75f,2.5f));
-            SetSound(loadedEngine,vehicle.EngineRunning?engineVolume*pullMix*Mathf.Lerp(.45f,1f,vehicle.ClutchEngagement)*Mathf.Lerp(0.45f,1f,load):0,Mathf.Clamp(rpm/2200f,0.65f,2.4f));
+            if (mixer != null)
+            {
+                mixer.SetControls(rpm, load * vehicle.ClutchEngagement);
+                if (vehicle.EngineRunning && !loadedEngine.isPlaying) loadedEngine.Play();
+                SetSound(loadedEngine, vehicle.EngineRunning ? engineVolume : 0f, 1f);
+                if (!vehicle.EngineRunning && loadedEngine.volume < .001f && loadedEngine.isPlaying)
+                    loadedEngine.Stop();
+            }
+            else
+            {
+                float pullMix=Mathf.InverseLerp(1100,2700,rpm);
+                SetSound(idleEngine,vehicle.EngineRunning?engineVolume*(1f-pullMix)*0.5f:0,Mathf.Clamp(rpm/900f,0.75f,2.5f));
+                SetSound(loadedEngine,vehicle.EngineRunning?engineVolume*pullMix*Mathf.Lerp(.45f,1f,vehicle.ClutchEngagement)*Mathf.Lerp(0.45f,1f,load):0,Mathf.Clamp(rpm/2200f,0.65f,2.4f));
+            }
             float slip=0;
             if(vehicle.wheels!=null)
                 foreach(var wheel in vehicle.wheels)
@@ -52,6 +93,15 @@ namespace Driving
         void OnDisable()
         {
             if(idleEngine) idleEngine.Stop(); if(loadedEngine) loadedEngine.Stop();
+            if (engineStream)
+            {
+                AudioSettings.OnAudioConfigurationChanged -= SetOutputRate;
+                if (engineOutput) engineOutput.mixer = null;
+                if (loadedEngine) loadedEngine.clip = originalClip;
+                if (Application.isPlaying) Destroy(engineStream);
+                else DestroyImmediate(engineStream);
+                mixer = null;
+            }
             if(tireSlip) tireSlip.Stop(); if(brakeFriction) brakeFriction.Stop();
         }
     }

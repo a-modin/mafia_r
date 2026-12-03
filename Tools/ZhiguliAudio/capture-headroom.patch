@@ -1,0 +1,7 @@
+diff --git a/src/engine_generator.cpp b/src/engine_generator.cpp
+--- a/src/engine_generator.cpp
++++ b/src/engine_generator.cpp
+@@ -105,2 +105,3 @@
+         Synthesizer::AudioParameters audio = m_simulator.synthesizer().getAudioParameters();
++        audio.volume = 0.25f; // Reserve headroom before the 16-bit output stage.
+         audio.inputSampleNoise = static_cast<float>(engine->getInitialJitter());

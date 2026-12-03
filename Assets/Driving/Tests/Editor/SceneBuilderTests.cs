@@ -14,10 +14,10 @@ namespace Driving.Tests
             EditorSceneManager.OpenScene(DrivingSceneBuilder.ScenePath);
             var cars=Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
             var driver=Object.FindFirstObjectByType<VehicleInput>();
-            Assert.That(cars.Length,Is.EqualTo(11));
-            Assert.That(Object.FindObjectsByType<WheelCollider>(FindObjectsSortMode.None).Length,Is.EqualTo(44));
+            Assert.That(cars.Length,Is.EqualTo(14));
+            Assert.That(Object.FindObjectsByType<WheelCollider>(FindObjectsSortMode.None).Length,Is.EqualTo(56));
             var models=cars.Select(c=>PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(c.gameObject)).ToArray();
-            Assert.That(models.Count(path=>path=="Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"),Is.EqualTo(10));
+            Assert.That(models.Count(path=>path=="Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"),Is.EqualTo(13));
             Assert.That(models.Count(path=>path=="Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab"),Is.EqualTo(1));
             Assert.That(Object.FindObjectsByType<Camera>(FindObjectsSortMode.None).Length,Is.EqualTo(1));
             var ground=GameObject.Find("Ground").GetComponent<Renderer>();
@@ -32,7 +32,9 @@ namespace Driving.Tests
                 foreach(var source in new[]{sound.idleEngine,sound.loadedEngine,sound.tireSlip,sound.brakeFriction})
                 {
                     Assert.That(source,Is.Not.Null); Assert.That(source.clip,Is.Not.Null);
-                    Assert.That(source.clip.length,Is.GreaterThan(1f));
+                    bool bankEngine=sound.engineBank && (source==sound.idleEngine || source==sound.loadedEngine);
+                    if(bankEngine) Assert.That(source.clip.samples,Is.Positive);
+                    else Assert.That(source.clip.length,Is.GreaterThan(1f));
                     Assert.That(source.spatialBlend,Is.EqualTo(car==driver.vehicle?0f:1f));
                 }
                 Assert.That(car.GetComponent<VehicleDamage>(),Is.Not.Null);
@@ -40,7 +42,7 @@ namespace Driving.Tests
                 Assert.That(car.body,Is.Not.Null);
                 foreach(var wheel in car.wheels) Assert.That(wheel,Is.Not.Null);
             }
-            var traffic=Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None);
+            var traffic=Object.FindFirstObjectByType<TrafficPopulation>().seeds;
             var colours=new System.Collections.Generic.HashSet<Material>();
             foreach(var ai in traffic)
             {
@@ -52,11 +54,17 @@ namespace Driving.Tests
             Assert.That(colours.Count,Is.EqualTo(4));
             var inputs=Object.FindObjectsByType<VehicleInput>(FindObjectsSortMode.None);
             Assert.That(inputs.Length,Is.EqualTo(1));
-            Assert.That(Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None).Length,Is.EqualTo(6));
+            Assert.That(Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None).Length,Is.EqualTo(13));
             var rowPaints=cars.Where(c=>!c.GetComponent<TrafficDriver>()).Select(c=>c.GetComponent<VehiclePaint>()).Where(p=>p).ToArray();
             Assert.That(rowPaints.Select(p=>p.ColourName).Distinct().Count(),Is.EqualTo(6));
             foreach(var paint in rowPaints)
                 Assert.That(paint.GetComponentsInChildren<MeshRenderer>().Any(r=>r.sharedMaterials.Contains(paint.palette[paint.colourIndex])),Is.True);
+            Assert.That(cars.Count(c=>c.GetComponent<VehicleSnowCover>().covered),Is.EqualTo(7));
+            foreach(var car in cars)
+                Assert.That(SnowRoadNetwork.PracticeLot.Contains(new Vector2(car.transform.position.x,car.transform.position.z)),Is.True);
+            Assert.That(Vector3.Distance(driver.walker.transform.position,driver.vehicle.transform.position),Is.LessThan(3f));
+            var wall=GameObject.Find("Practice lot brick crash wall").GetComponent<BoxCollider>();
+            Assert.That(wall.isTrigger,Is.False);
             var first=driver.vehicle;
             var follow=Object.FindFirstObjectByType<TopDownCamera>();
             Assert.That(follow.target,Is.SameAs(first.transform));
@@ -72,7 +80,7 @@ namespace Driving.Tests
             }
             Assert.That(driver.vehicle,Is.SameAs(first));
             Assert.That(driver.walker,Is.Not.Null);
-            Assert.That(Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None).Length,Is.EqualTo(4));
+            Assert.That(Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None),Is.Empty);
         }
     }
 }

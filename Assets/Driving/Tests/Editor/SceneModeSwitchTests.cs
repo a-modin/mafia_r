@@ -90,14 +90,16 @@ namespace Driving.Tests
         public IEnumerator ModesKeepTheirOwnStateAcrossSwitches()
         {
             Assert.That(EditorSceneManager.playModeStartScene, Is.Not.Null);
-            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.ViewerPath));
+            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.GamePath));
             EditorSceneManager.OpenScene(SceneModeSwitch.WorkshopPath);
             yield return new EnterPlayMode();
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             Assert.That(switcher, Is.Not.Null);
-            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.ViewerPath));
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.ViewerPath));
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.GamePath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.GamePath));
             yield return null;
+            switcher.SwitchTo(SceneModeSwitch.ViewerPath);
+            yield return WaitFor(SceneModeSwitch.ViewerPath);
             var model = GameObject.Find("Mercedes W140");
             Assert.That(model, Is.Not.Null);
             Assert.That(model.GetComponent<VehicleInteractions>(), Is.Not.Null);

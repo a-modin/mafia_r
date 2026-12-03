@@ -23,7 +23,7 @@ namespace Driving
                 var fade=exhaust.colorOverLifetime;
                 var density=new Gradient();
                 density.SetKeys(new[]{new GradientColorKey(Color.gray,0),new GradientColorKey(Color.gray,1)},
-                    new[]{new GradientAlphaKey(.72f,0),new GradientAlphaKey(.42f,.22f),new GradientAlphaKey(0,1)});
+                    new[]{new GradientAlphaKey(.72f*1.15f,0),new GradientAlphaKey(.42f*1.15f,.22f),new GradientAlphaKey(0,1)});
                 fade.color=density;
                 var shape=exhaust.shape;
                 shape.radius=.012f;

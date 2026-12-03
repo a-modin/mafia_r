@@ -79,11 +79,11 @@ namespace Driving.Editor
             var sedanPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
             var mercedesPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
             string[] paints={"377 Мурена","107 Баклажан","215 Сафари","180 Гранат","456 Тёмно-синий","210 Примула","202 Снежно-белый"};
-            int[] rowColours={6,1,3,4,2,5};
+            int[] colours={6,1,3,4,2,5,-1,4,2,1,3,4,2,5};
             var palette=System.Array.ConvertAll(paints, colour=>AssetDatabase.LoadAssetAtPath<Material>(
                 "Assets/Driving/Materials/Vehicles/Colours/"+colour+".mat"));
             var cars=new System.Collections.Generic.List<VehicleController>();
-            VehicleController Sedan(Vector3 position,int colour,string role,bool idling=false)
+            VehicleController Sedan(Vector3 position,int colour,string role)
             {
                 var sedan=PlaceCar(sedanPrefab,position,"VAZ-2107 · "+paints[colour]+" · "+role);
                 var paint=sedan.gameObject.AddComponent<VehiclePaint>();
@@ -91,56 +91,43 @@ namespace Driving.Editor
                 paint.Apply(colour);
                 foreach(var panel in sedan.GetComponentsInChildren<MeshRenderer>())
                     PrefabUtility.RecordPrefabInstancePropertyModifications(panel);
-                if (idling)
-                {
-                    var snow = sedan.GetComponent<VehicleSnowCover>();
-                    snow.covered = false;
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(snow);
-                }
                 return sedan;
             }
-            var car=Sedan(new Vector3(7.5f,.08f,-152),rowColours[0],"player");
+            for(int i=0;i<colours.Length;i++)
+            {
+                var parked=colours[i]<0 ? PlaceCar(mercedesPrefab,Vector3.zero,"Mercedes-Benz S 600 W140")
+                    : Sedan(Vector3.zero,colours[i],i==0?"player":"parked");
+                ParkOnLot(parked,i);
+                cars.Add(parked);
+            }
+            var car=cars[0];
             Object.DestroyImmediate(car.GetComponent<ParkedVehicle>());
             var driver=car.gameObject.AddComponent<VehicleInput>(); driver.vehicle=car; driver.startOnFoot=true;
-            cars.Add(car);
-            for(int i=1;i<rowColours.Length;i++)
-            {
-                bool idling = i == 1;
-                var position = rowColours[i] == 3 ? new Vector3(10f,.08f,-20.2f)
-                    : new Vector3(7.5f-i*6f,.08f,idling ? -145 : -152);
-                cars.Add(Sedan(position,rowColours[i],"parked",idling));
-            }
-            var parked=PlaceCar(mercedesPrefab,new Vector3(10f,.08f,-36.3f),"Mercedes-Benz S 600 W140");
-            cars.Add(parked);
-            int[] oppositeColours = { 4, 2, 1 };
-            for (int i = 0; i < oppositeColours.Length; i++)
-            {
-                var position = new Vector3(-.7f,.08f,-35f - i * 7.5f);
-                var sedan = Sedan(position,oppositeColours[i],"courtyard",idling: i == 2);
-                sedan.transform.rotation = Quaternion.Euler(0,180,0);
-                PrefabUtility.RecordPrefabInstancePropertyModifications(sedan.transform);
-                cars.Add(sedan);
-            }
             var route=DistrictBuilder.TrafficRoute();
-            for(int i=0;i<4;i++)
+            var seeds=new TrafficDriver[4];
+            for(int i=0;i<seeds.Length;i++)
             {
-                int start=i*route.Length/4;
-                var sedan=Sedan(route[start]+Vector3.up*.08f,rowColours[i+2],"traffic");
+                int start=i*route.Length/seeds.Length;
+                var sedan=Sedan(route[start]+Vector3.up*.08f,colours[10+i],"traffic");
                 Object.DestroyImmediate(sedan.GetComponent<ParkedVehicle>());
                 sedan.transform.rotation=Quaternion.LookRotation(route[(start+1)%route.Length]-route[start]);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(sedan.transform);
                 var traffic=sedan.gameObject.AddComponent<TrafficDriver>(); traffic.vehicle=sedan;
                 traffic.waypoints=route; traffic.cruisingSpeed=50+i*10;
+                seeds[i]=traffic;
+                sedan.gameObject.SetActive(false);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(sedan.gameObject);
                 cars.Add(sedan);
             }
+            CreateCrashWall();
             driver.vehicles=cars.ToArray();
-            driver.walker=CreateWalker(new Vector3(15.8f,.08f,-17.25f));
+            driver.walker=CreateWalker(ParkingPlayerStart(car));
             var pedestrian = Object.Instantiate(driver.walker, new Vector3(5.5f, .08f, -45f), Quaternion.identity);
             pedestrian.name = "Courtyard pedestrian";
             pedestrian.stationaryPedestrian = true;
             pedestrian.visual.gameObject.SetActive(true);
             foreach(var vehicle in driver.vehicles)
-            foreach(var source in vehicle.GetComponentsInChildren<AudioSource>())
+            foreach(var source in vehicle.GetComponentsInChildren<AudioSource>(true))
             {
                 source.spatialBlend=vehicle==car?0f:1f; source.minDistance=12f; source.maxDistance=75f;
                 source.rolloffMode=AudioRolloffMode.Linear;
@@ -157,7 +144,7 @@ namespace Driving.Editor
             AtmosphereBuilder.Create(sun,follow,driver.vehicles);
             var population=new GameObject("Traffic population").AddComponent<TrafficPopulation>(); population.driver=driver;
             population.world=Object.FindFirstObjectByType<WorldAtmosphere>(); population.world.traffic=population;
-            population.seeds=Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None);
+            population.seeds=seeds; population.desiredCount=0;
             var hud=new GameObject("Driving HUD").AddComponent<DrivingHUD>(); hud.vehicle=car; hud.driver=driver;
             PlayerSettings.companyName="Driving Lab"; PlayerSettings.productName="Drive 01";
             PlayerSettings.defaultScreenWidth=1440; PlayerSettings.defaultScreenHeight=900;
@@ -170,15 +157,42 @@ namespace Driving.Editor
             var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
             scenes.RemoveAll(scene => scene.path == SceneModeSwitch.RagdollPath || scene.path == ScenePath || scene.path == SceneModeSwitch.ViewerPath ||
                 scene.path == SceneModeSwitch.WorkshopPath || scene.path == SceneModeSwitch.BenchWorkshopPath);
-            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.ViewerPath, true));
+            scenes.Insert(0, new EditorBuildSettingsScene(ScenePath, true));
             scenes.Insert(1, new EditorBuildSettingsScene(SceneModeSwitch.RagdollPath, true));
-            scenes.Insert(2, new EditorBuildSettingsScene(ScenePath, true));
+            scenes.Insert(2, new EditorBuildSettingsScene(SceneModeSwitch.ViewerPath, true));
             scenes.Insert(3, new EditorBuildSettingsScene(SceneModeSwitch.WorkshopPath, true));
             scenes.Insert(4, new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
             AssetDatabase.SaveAssets();
             Debug.Log("DRIVING_SCENE_READY: "+ScenePath);
         }
+        internal static void ParkOnLot(VehicleController car,int space)
+        {
+            var lot=SnowRoadNetwork.PracticeLot;
+            var position=new Vector3(lot.center.x+105f+space*4.2f,.08f,lot.yMin+6f);
+            car.transform.SetPositionAndRotation(position,Quaternion.identity);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(car.transform);
+            var snow=car.GetComponent<VehicleSnowCover>();
+            snow.covered=space%2==0;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(snow);
+            var controls=new SerializedObject(car.GetComponent<VehicleInteractions>());
+            controls.FindProperty("startEngineOff").boolValue=snow.covered;
+            controls.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        internal static Vector3 ParkingPlayerStart(VehicleController firstCar) =>
+            firstCar.transform.position + new Vector3(-1.7f,0,.4f);
+
+        internal static void CreateCrashWall()
+        {
+            var lot=SnowRoadNetwork.PracticeLot;
+            var position=new Vector3(lot.xMax-5f,1.3f,lot.yMin+12f);
+            var size=new Vector3(.65f,2.6f,16f);
+            var brick=AssetDatabase.LoadAssetAtPath<Material>("Assets/Driving/Models/BrickKhrushchevka/Beige silicate brick.mat");
+            var wall=Box("Practice lot brick crash wall",position,size,brick,true);
+            BrickKhrushchevkaBuilder.ApplyBrickUVs(wall,position,size);
+        }
+
         static VehicleController PlaceCar(GameObject prefab,Vector3 position,string name)
         {
             var instance=(GameObject)PrefabUtility.InstantiatePrefab(prefab);
@@ -557,7 +571,7 @@ namespace Driving.Editor
                     if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     DrivingSceneBuilder.Build();
                 }
-                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.ViewerPath);
+                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.GamePath);
             };
         }
     }

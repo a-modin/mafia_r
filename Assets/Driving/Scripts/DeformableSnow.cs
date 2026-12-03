@@ -138,8 +138,6 @@ namespace Driving
                 network = new SnowRoadNetwork();
                 networkMaterial = new Material(courtyardRoadSnow);
                 networkMaterial.EnableKeyword("SNOW_ROAD_NETWORK");
-                var lot = SnowRoadNetwork.PracticeLot;
-                networkMaterial.SetVector("_PracticeLot", new Vector4(lot.xMin, lot.yMin, lot.xMax, lot.yMax));
                 networkMaterial.SetVector("_RingRoad",new Vector4(RingRoad.HalfWidth,RingRoad.HalfLength,RingRoad.TurnRadius,RingRoad.RoadHalfWidth));
                 networkMaterial.SetVector("_RoadFieldMap", SnowRoadNetwork.FieldMapping);
                 networkMaterial.SetTexture("_RoadField", network.field);

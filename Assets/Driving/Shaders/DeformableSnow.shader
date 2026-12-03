@@ -78,7 +78,7 @@ Shader "Driving/Deformable Snow"
         #endif
         #ifdef SNOW_ROAD_NETWORK
         sampler2D _RoadField,_OldTracks,_RingTracks;
-        float4 _OldTrackMap, _PracticeLot, _RoadFieldMap, _RingRoad;
+        float4 _OldTrackMap, _RoadFieldMap, _RingRoad;
         float4 networkProfile(float2 p)
         {
             float4 fieldSample=tex2Dlod(_RoadField,float4((p + _RoadFieldMap.xy) * _RoadFieldMap.zw,0,0));
@@ -282,15 +282,6 @@ Shader "Driving/Deformable Snow"
             // Sole pressure brushes the thin powder aside. Retain grit and the
             // variation of the underlying surface, including painted lines below.
             float brushed=saturate(IN.color.b)*road*(1-.35*dust);
-            // One row of stalls at the far edge leaves the centre clear for manoeuvres.
-            float2 lotPos = p - _PracticeLot.xy;
-            if (lotPos.x > 5 && p.x < _PracticeLot.z - 5 && lotPos.y > 2 && lotPos.y < 8)
-            {
-                float stripe = abs(frac((lotPos.x - 5) / 3.0 + .5) - .5) * 3.0;
-                float stripeDistance = min(stripe, abs(lotPos.y - 2.15));
-                float paint = 1 - smoothstep(.055, .055 + max(.025, footprint), stripeDistance);
-                o.Albedo = lerp(o.Albedo, float3(.85,.71,.39), paint * .83);
-            }
             #endif
             o.Metallic=0;
             #ifdef BUILDING_SNOW

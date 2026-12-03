@@ -104,7 +104,7 @@ namespace Driving.Tests
             Assert.That(GameObject.Find("Ground").GetComponent<Renderer>().bounds.size.x,Is.GreaterThanOrEqualTo(350));
             Assert.That(GameObject.Find("Khrushchevka courtyard").transform.childCount,Is.GreaterThanOrEqualTo(12));
             Assert.That(Object.FindObjectsByType<CapsuleCollider>(FindObjectsSortMode.None).Length,Is.GreaterThan(65));
-            var route=Object.FindFirstObjectByType<TrafficDriver>().waypoints;
+            var route=Object.FindFirstObjectByType<TrafficPopulation>().seeds[0].waypoints;
             var bounds=new Bounds(route[0],Vector3.zero); foreach(var point in route) bounds.Encapsulate(point);
             Assert.That(bounds.size.x,Is.GreaterThan(175)); Assert.That(bounds.size.z,Is.GreaterThan(175));
             var walker=Object.FindFirstObjectByType<WalkingPlayer>();
@@ -172,6 +172,7 @@ namespace Driving.Tests
         [Test] public void TrafficRouteClearsBuildingsAndTreesInPlayground()
         {
             DrivingSceneBuilder.Build();
+            Object.FindFirstObjectByType<TrafficPopulation>().SetCount(4);
             var traffic=Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None);
             var cars=Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
             var signals=Object.FindObjectsByType<TrafficSignal>(FindObjectsSortMode.None);

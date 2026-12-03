@@ -751,7 +751,7 @@ AudioSource:
   serializedVersion: 4
   OutputAudioMixerGroup: {fileID: 0}
   m_audioClip: {fileID: 0}
-  m_Resource: {fileID: 8300000, guid: 63caf03e32418476ab28712b8a644834, type: 3}
+  m_Resource: {fileID: 8300000, guid: 17283883126147beb834b6275c514aa7, type: 3}
   m_PlayOnAwake: 1
   m_Volume: 0
   m_Pitch: 1
@@ -2628,6 +2628,7 @@ MonoBehaviour:
   vehicle: {fileID: 2385509576708495152}
   idleEngine: {fileID: 7208833044978244296}
   loadedEngine: {fileID: 2202131145823230647}
+  engineBank: {fileID: 11400000, guid: db1ba3fc38005056a040978a7ae6ef60, type: 2}
   tireSlip: {fileID: 5375301046268528776}
   brakeFriction: {fileID: 2067218655906561490}
   engineVolume: 0.38
@@ -5712,7 +5713,7 @@ AudioSource:
   serializedVersion: 4
   OutputAudioMixerGroup: {fileID: 0}
   m_audioClip: {fileID: 0}
-  m_Resource: {fileID: 8300000, guid: 282cd9fe2309d4fa0937b1b7c83dbe2e, type: 3}
+  m_Resource: {fileID: 8300000, guid: 206cac18308a4e81865e1677fa9f142e, type: 3}
   m_PlayOnAwake: 1
   m_Volume: 0
   m_Pitch: 1

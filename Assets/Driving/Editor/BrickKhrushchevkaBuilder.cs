@@ -61,12 +61,14 @@ namespace Driving.Editor
         static GameObject Box(string name,Vector3 p,Vector3 s,Material m)
         {
             var go=ApartmentBlockBuilder.Cube(root,name,p,s,m);
-            if(m==brick) {
-                var mesh=Object.Instantiate(go.GetComponent<MeshFilter>().sharedMesh); var uv=mesh.uv; var verts=mesh.vertices; var normals=mesh.normals;
-                for(int i=0;i<uv.Length;i++) { var v=Vector3.Scale(verts[i],s)+p; var normal=normals[i]; uv[i]=Mathf.Abs(normal.x)>.5f?new Vector2(v.z,v.y)/2:Mathf.Abs(normal.y)>.5f?new Vector2(v.x,v.z)/2:new Vector2(v.x,v.y)/2; }
-                mesh.uv=uv; go.GetComponent<MeshFilter>().sharedMesh=mesh;
-            }
+            if(m==brick) ApplyBrickUVs(go,p,s);
             return go;
+        }
+        internal static void ApplyBrickUVs(GameObject go,Vector3 p,Vector3 s)
+        {
+            var mesh=Object.Instantiate(go.GetComponent<MeshFilter>().sharedMesh); var uv=mesh.uv; var verts=mesh.vertices; var normals=mesh.normals;
+            for(int i=0;i<uv.Length;i++) { var v=Vector3.Scale(verts[i],s)+p; var normal=normals[i]; uv[i]=Mathf.Abs(normal.x)>.5f?new Vector2(v.z,v.y)/2:Mathf.Abs(normal.y)>.5f?new Vector2(v.x,v.z)/2:new Vector2(v.x,v.y)/2; }
+            mesh.uv=uv; go.GetComponent<MeshFilter>().sharedMesh=mesh;
         }
         static void B(string n,float x,float y,float z,float w,float h,float d,Material m) { Box(n,new Vector3(x,y,z),new Vector3(w,h,d),m); }
         static void Pipe(string n,Vector3 a,Vector3 b,float radius,Material m)
