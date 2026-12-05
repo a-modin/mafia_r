@@ -19,7 +19,7 @@ namespace Driving.Tests {
     walker.animator.avatar=AssetDatabase.LoadAllAssetsAtPath("Assets/Driving/Models/TripoHero/Hero.fbx").OfType<Avatar>().FirstOrDefault(a=>a.isValid&&a.isHuman);
     walker.animator.runtimeAnimatorController=AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Driving/Models/TripoHero/Hero.controller");
     walker.SetWalking(true,new Vector3(-2,0,.47f)); walker.animator.Rebind();
-    var input=driverObject.AddComponent<VehicleInput>(); input.walker=walker; input.vehicles=new[]{car};
+    var input=driverObject.AddComponent<VehicleInput>(); input.useImportedCarEntry=false; input.walker=walker; input.vehicles=new[]{car};
     camera.target=walker.transform; camera.targetBody=null;
     typeof(TopDownCamera).GetMethod("Start",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(camera,null);
     float walkingScale=camera.HeightScale;

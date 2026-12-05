@@ -24003,7 +24003,7 @@ MonoBehaviour:
   walkingSize: 10
   speedSize: 21
   fullZoomSpeedKph: 90
-  startingHeightMetres: 32
+  startingHeightMetres: 28
   orbitDistance: 9
   orbitSensitivity: 3
   idleSwayPercent: 35

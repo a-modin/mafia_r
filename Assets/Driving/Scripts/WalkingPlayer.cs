@@ -50,7 +50,7 @@ namespace Driving
         Transform walkingParent;
         bool seated;
 
-        internal void SitIn(VehicleController vehicle, SedanEntryMotion entry)
+        internal void SitIn(VehicleController vehicle, SedanEntryMotion entry, MixamoCarEntry importedEntry = null)
         {
             if (!seated) walkingParent = transform.parent;
             if (!controller) controller = GetComponent<CharacterController>();
@@ -60,7 +60,13 @@ namespace Driving
             GroundVelocity = Vector3.zero;
             if (visual) visual.gameObject.SetActive(true);
             transform.SetParent(vehicle.transform, true);
-            if (animator && animator.isHuman && vehicle.TryGetComponent<VehicleInteractions>(out var panels)
+            if (importedEntry)
+            {
+                importedEntry.HoldDrivingPose();
+                return;
+            }
+            if (animator && animator.isHuman && animator.GetBoneTransform(HumanBodyBones.Hips)
+                && vehicle.TryGetComponent<VehicleInteractions>(out var panels)
                 && panels.panels.Length > 0 && panels.panels[0])
             {
                 if (!entry)

@@ -37,6 +37,21 @@ namespace Driving
             lower.localRotation = Quaternion.Slerp(originalLower, lower.localRotation, weight);
         }
 
+        public Pose EndPose => new Pose(end.position, end.rotation);
+
+        // Move the shoulder while preserving the wrist contact and the elbow's bend plane.
+        public void KeepContact(Pose contact, Vector3 relaxedBend, float relax, float weight)
+        {
+            if (weight <= 0f) return;
+            var target = Vector3.Lerp(end.position, contact.position, weight);
+            var rotation = Quaternion.Slerp(end.rotation, contact.rotation, weight);
+            var axis = end.position - upper.position;
+            var bend = Vector3.ProjectOnPlane(lower.position - upper.position, axis);
+            bend = Quaternion.FromToRotation(axis, target - upper.position) * bend;
+            Reach(target, Vector3.Slerp(bend.normalized, relaxedBend.normalized, relax), 1f);
+            end.rotation = rotation;
+        }
+
         public void OrientPalm(Vector3 fingers, Vector3 thumbSide, Quaternion? palmFrame, float weight)
         {
             if (!palmFrame.HasValue || weight <= 0f) return;

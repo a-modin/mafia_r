@@ -127,7 +127,7 @@ namespace Driving.Tests
         }
         [Test] public void WalkingUsesTwentyEightMetresAndRestoresDrivingHeight()
         {
-            Step(); Assert.That(view.transform.position.y,Is.EqualTo(32f).Within(.01f));
+            Step(); Assert.That(view.transform.position.y,Is.EqualTo(28f).Within(.01f));
             follow.SetHeightScale(.9f); Step();
             float driving=view.transform.position.y;
             follow.targetBody=null; Step();

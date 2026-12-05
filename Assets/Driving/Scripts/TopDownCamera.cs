@@ -16,7 +16,7 @@ namespace Driving
         public float speedSize=21f;
         public float fullZoomSpeedKph=90f;
         [Header("Camera controls")]
-        [SerializeField, Min(.1f)] float startingHeightMetres=32f;
+        [SerializeField, Min(.1f)] float startingHeightMetres=28f;
         public const float StartingOnFootYaw = 46f;
         const float TopDownPitch=60f;
         float vehicleHeightScale=1f,walkingHeightScale=1f;

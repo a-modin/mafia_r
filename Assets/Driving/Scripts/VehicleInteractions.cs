@@ -142,10 +142,23 @@ namespace Driving
         public void ReleasePanel(int index) { Initialize(); if(index>=0&&index<controlledPanels.Length) controlledPanels[index]=false; }
         void ApplyPanel(int i,float next)
         {
+
+            float angle=i<4?(i%2==0?58:-58):i==4?hoodOpenAngle:65;
+            panels[i].localRotation=closedPanels[i]*Quaternion.AngleAxis(angle*Mathf.SmoothStep(0,1,next),panelAxes[i]);
+            RecordPanelProgress(i,next);
+        }
+
+        internal void TrackAnimatedPanel(int i, float next)
+        {
+            controlledPanels[i]=true;
+            open[i]=next>0;
+            RecordPanelProgress(i,next);
+        }
+
+        void RecordPanelProgress(int i,float next)
+        {
             bool latched=i<4 && progress[i]>0 && next==0;
             progress[i]=next;
-            float angle=i<4?(i%2==0?58:-58):i==4?hoodOpenAngle:65;
-            panels[i].localRotation=closedPanels[i]*Quaternion.AngleAxis(angle*Mathf.SmoothStep(0,1,progress[i]),panelAxes[i]);
             if(latched && TryGetComponent<VehicleSnowCover>(out var snow) && snow.isActiveAndEnabled)
                 snow.OnDoorLatched(panels[i]);
         }

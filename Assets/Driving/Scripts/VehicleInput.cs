@@ -7,6 +7,8 @@ namespace Driving
         public VehicleController[] vehicles;
         public WalkingPlayer walker;
         public bool startOnFoot;
+        [Tooltip("Try the supplied Mixamo car entry; disable to compare with the previous motion.")]
+        public bool useImportedCarEntry = true;
         public float Throttle {get;private set;}
         public float Steering {get;private set;}
         public bool Handbrake {get;private set;}
@@ -27,6 +29,7 @@ namespace Driving
         Quaternion entryFacingLocal;
         EntryFootLift entryFootLift;
         SedanEntryMotion sedanEntry;
+        MixamoCarEntry importedEntry;
         void Awake()
         {
             if (!startOnFoot || !walker || !vehicle) return;
@@ -147,7 +150,9 @@ namespace Driving
             if(!walker || !walker.animator || !walker.animator.runtimeAnimatorController ||
                accessDoor>=panels.panels.Length || !panels.panels[accessDoor]) return false;
             bool sedan=panels.useSedanEntryMotion && walker.animator.isHuman;
-            if(!sedan && !PrepareRecordedEntry(car,panels)) return false;
+            bool imported=useImportedCarEntry && walker.animator.isHuman && walker.animator.GetBoneTransform(HumanBodyBones.Hips) &&
+                walker.animator.HasState(0,Animator.StringToHash(MixamoCarEntry.State));
+            if(!imported && !sedan && !PrepareRecordedEntry(car,panels)) return false;
             var traffic=car.GetComponent<TrafficDriver>();
             accessTrafficWasEnabled=traffic && traffic.enabled;
             if(traffic) traffic.enabled=false;
@@ -158,7 +163,20 @@ namespace Driving
             previousAnimatorSpeed=walker.animator.speed;
             walker.animator.SetBool("Running",false);
             panels.SetPanelProgress(accessDoor,0);
-            if(sedan)
+            if(imported)
+            {
+                importedEntry=walker.animator.GetComponent<MixamoCarEntry>();
+                if(!importedEntry) importedEntry=walker.animator.gameObject.AddComponent<MixamoCarEntry>();
+                if(!importedEntry.Begin(car.transform,panels.panels[accessDoor],walker,panels.driverSeatOffset,
+                    panels.useZhiguliDrivingPose))
+                {
+                    importedEntry=null;
+                    animatedEntry=true;
+                    CancelAccess();
+                    return false;
+                }
+            }
+            else if(sedan)
             {
                 sedanEntry=walker.animator.GetComponent<SedanEntryMotion>();
                 if(!sedanEntry) sedanEntry=walker.animator.gameObject.AddComponent<SedanEntryMotion>();
@@ -205,6 +223,15 @@ namespace Driving
         void AdvanceAnimatedEntry()
         {
             if(!walker || !walker.animator) { CancelAccess(); return; }
+            if(importedEntry)
+            {
+                float opening = importedEntry.Sample(accessTime);
+                if (importedEntry.DirectPlayback) accessPanels.TrackAnimatedPanel(accessDoor, opening);
+                else accessPanels.SetPanelProgress(accessDoor,opening);
+                if(accessPhase==0 && importedEntry.Seated) { PressDriverSeat(accessCar); accessPhase=1; }
+                if(importedEntry.Finished) FinishAnimatedEntry();
+                return;
+            }
             if(sedanEntry)
             {
                 accessPanels.SetPanelProgress(accessDoor,sedanEntry.Sample(accessTime));
@@ -241,7 +268,7 @@ namespace Driving
             if(!accessCar || !accessPanels || (walker && walker.IsFallen)) { CancelAccess(); return; }
             accessCar.ParkWithCurrentSteering();
             if(accessCar.SpeedKph>5f) { Hint="Остановись, чтобы открыть дверь"; CancelAccess(); return; }
-            accessTime+=deltaTime*(accessEntering && !sedanEntry ? EntryPlaybackSpeed : 1f);
+            accessTime+=deltaTime*(accessEntering && !sedanEntry && !importedEntry ? EntryPlaybackSpeed : 1f);
             if(animatedEntry) { AdvanceAnimatedEntry(); return; }
             if(accessEntering)
             {
@@ -275,6 +302,7 @@ namespace Driving
         }
         void CancelAccess()
         {
+            if(importedEntry) { importedEntry.StopMotion(); importedEntry=null; }
             if(sedanEntry) { sedanEntry.StopMotion(); sedanEntry=null; }
             if(entryFootLift) entryFootLift.Weight=0f;
             if(accessPanels) { accessPanels.SetPanelOpen(accessDoor,false); accessPanels.ReleasePanel(accessDoor); }
@@ -304,7 +332,7 @@ namespace Driving
             vehicle=next;
             var traffic=vehicle.GetComponent<TrafficDriver>(); if(traffic) traffic.enabled=false;
             Throttle = 0f;
-            if (walker) walker.SitIn(vehicle, sedanEntry);
+            if (walker) walker.SitIn(vehicle, sedanEntry, importedEntry);
             vehicle.SetInput(0,0,false); SetView(vehicle.transform,vehicle.body,IsTransitioning); Hint=""; UpdateAudio();
         }
         void SetView(Transform target,Rigidbody body,bool boarding=false)

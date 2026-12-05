@@ -31,6 +31,7 @@ namespace Driving.Tests
                 walker.animator.Rebind();
                 walker.animator.Update(0);
                 var input = driver.AddComponent<VehicleInput>();
+                input.useImportedCarEntry = false; // This test exercises the previous procedural motion.
                 input.vehicles = new[]{ car.GetComponent<VehicleController>() };
                 input.walker = walker;
                 Assert.That(input.BeginEnterNearestVehicle(), Is.True);
