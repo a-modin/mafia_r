@@ -125,6 +125,8 @@ namespace Driving
             if(walking) { safePosition=position; walkingOutbound=true; blockedTime=0; }
             controller.enabled=walking;
         }
+        internal static Vector2 KeyboardMovement => new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
+
         void Update()
         {
             if (!IsWalking) return;
@@ -139,7 +141,7 @@ namespace Driving
             if(ControlsLocked && !IsFallen) return;
             if(Input.GetKeyDown(KeyCode.R)||pad.ResetPressed) { ReturnToSafeGround(); return; }
             if(IsFallen) return;
-            var input=new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
+            var input = KeyboardMovement;
             bool shiftHeld=Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
             if(input.sqrMagnitude>0) Move(input,Time.deltaTime,shiftHeld);
             else MoveWithStick(pad.Move,Camera.main?Camera.main.transform.rotation:Quaternion.identity,Time.deltaTime,pad.RunHeld);

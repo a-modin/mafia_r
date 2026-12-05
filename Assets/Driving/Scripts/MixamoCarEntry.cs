@@ -38,7 +38,8 @@ namespace Driving
         Vector3 reachStart, gripHip, standingHip, standingHipLocal;
         float closerStance, reachDuration, reachWeight;
         Quaternion startFacing, reachFacing;
-        bool walkingToDoor;
+        bool walkingToDoor, enteringOpenDoor;
+        float StartFrame => enteringOpenDoor ? 54f : GripFrame;
         readonly Transform[] blendBones = new Transform[(int)HumanBodyBones.LastBone];
         readonly Quaternion[] standingRotations = new Quaternion[(int)HumanBodyBones.LastBone];
         static readonly Quaternion Facing = Quaternion.Euler(0, 90, 0);
@@ -53,8 +54,9 @@ namespace Driving
         public bool Seated => progress >= .6f;
         public bool Finished { get; private set; }
 
-        public bool Begin(Transform vehicle, Transform door, WalkingPlayer player, Vector3 seatOffset, bool useBlender = false)
+        public bool Begin(Transform vehicle, Transform door, WalkingPlayer player, Vector3 seatOffset, bool useBlender = false, bool doorAlreadyOpen = false)
         {
+            enteringOpenDoor = doorAlreadyOpen;
             animator = player.animator;
             if (!animator || !animator.isHuman || !animator.HasState(0, Animator.StringToHash(State))) return false;
             AnimationClip doorClip = null;
@@ -76,7 +78,7 @@ namespace Driving
             if (useBlender)
             {
                 if (animator.TryGetComponent<EntryFootLift>(out var lift)) lift.Weight = 0;
-                blender = new BlenderEntryPlayback(walker, car, door, clip, doorClip);
+                blender = new BlenderEntryPlayback(walker, car, door, clip, doorClip, doorAlreadyOpen);
                 Sample(0);
                 return true;
             }
@@ -96,7 +98,7 @@ namespace Driving
             // Underside of the exterior pull, measured from each closed door mesh.
             var handle = vaz ? new Vector3(-.061f, .115f, -.84f) : new Vector3(-.185f, .059f, -.93f);
             handleInDoor = door.InverseTransformPoint(door.position + car.rotation * handle);
-            animator.Play(State, 0, GripFrame / LastFrame);
+            animator.Play(State, 0, StartFrame / LastFrame);
             animator.Update(0);
             gripHip = walker.transform.InverseTransformPoint(hips.position);
             spine = animator.GetBoneTransform(HumanBodyBones.Spine);
@@ -162,7 +164,7 @@ namespace Driving
             approach = walkingToDoor ? walkDistance / Mathf.Max(.4f, walker.walkSpeed) : 0f;
             if (!walkingToDoor) reachStart = start;
             reachFacing = walkingToDoor ? Facing : startFacing;
-            reachDuration = Mathf.Clamp(.24f + .36f * Vector3.Distance(reachStart, stance), .24f, .48f);
+            reachDuration = enteringOpenDoor ? .18f : Mathf.Clamp(.24f + .36f * Vector3.Distance(reachStart, stance), .24f, .48f);
             if (walkingToDoor)
             {
                 animator.Play("Walk", 0, 0);
@@ -205,7 +207,7 @@ namespace Driving
                 var rotation = Quaternion.Slerp(startFacing, walkFacing, Ease(along, 0, .3f));
                 rotation = Quaternion.Slerp(rotation, Facing, Ease(along, .65f, 1));
                 walker.transform.SetPositionAndRotation(car.TransformPoint(Vector3.Lerp(start, reachStart, along)), car.rotation * rotation);
-                return 0;
+                return enteringOpenDoor ? 1f : 0f;
             }
             if (walkingToDoor)
             {
@@ -213,7 +215,7 @@ namespace Driving
                 walkingToDoor = false;
             }
             reachWeight = Ease(elapsed, approach, GripTime);
-            progress = Mathf.Min(1f, GripFrame / LastFrame + Mathf.Max(0f, elapsed - GripTime) / duration);
+            progress = Mathf.Min(1f, StartFrame / LastFrame + Mathf.Max(0f, elapsed - GripTime) / duration);
             var root = origin;
             root.x += closerStance * (1f - Ease(progress * LastFrame, GripFrame, ReleaseFrame));
             root.y = Mathf.Lerp(start.y, seatedRootY, Ease(progress, .33f, .62f));

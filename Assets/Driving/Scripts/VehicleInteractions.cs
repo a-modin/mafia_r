@@ -131,6 +131,7 @@ namespace Driving
             closedVents=new Quaternion[vents.Length]; ventAxes=new Vector3[vents.Length];
             for(int i=0;i<vents.Length;i++) if(vents[i]) { closedVents[i]=vents[i].localRotation; ventAxes[i]=vents[i].InverseTransformDirection(transform.up).normalized; }
         }
+        internal Quaternion ClosedPanelRotation(int index) => closedPanels[index];
         public bool IsPanelOpen(int index) { Initialize(); return index>=0 && index<open.Length && open[index]; }
         public void SetPanelOpen(int index,bool value) { Initialize(); if(index>=0 && index<open.Length) open[index]=value; }
         public void SetPanelProgress(int index,float value)

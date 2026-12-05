@@ -20,7 +20,12 @@ namespace Driving.Editor
         {
             if (!EditorApplication.isCompiling && !EditorApplication.isUpdating && EditorApplication.isPlaying && SessionState.GetBool("CarEntryPreview", false))
             {
-                try { AdvancePreview(); }
+                try
+                {
+                    if (SessionState.GetBool("ExitStickPreview",false)) CheckExitStick();
+                    else if (SessionState.GetBool("W140ExitPreview",false)) CheckMercedesExit();
+                    else AdvancePreview();
+                }
                 catch (Exception e) { SessionState.SetBool("CarEntryPreview", false); File.WriteAllText(Output + "play-error.txt", e.ToString()); Debug.LogException(e); }
                 return;
             }
@@ -33,6 +38,7 @@ namespace Driving.Editor
             {
                 if (command == "setup") Setup();
                 if (command == "blender-entry") SetupBlenderEntry();
+                if (command == "exit-bake") BlenderEntryBake.Bake(true);
                 if (command == "clean-bake") BlenderEntryBake.Bake();
                 if (command == "probe") Probe();
                 if (command == "validate") Validate();
@@ -40,6 +46,9 @@ namespace Driving.Editor
                     testMode = TestMode.EditMode,
                     testNames = new[] { "Driving.Tests.MixamoCarEntryTests", "Driving.Tests.SedanEntryTests", "Driving.Tests.EntryTimelineTests", "Driving.Tests.DeepMotionAnimationTests", "Driving.Tests.HeroAnimationTests", "Driving.Tests.VehicleInteractionsTests", "Driving.Tests.CameraControlsTests" }
                 }));
+                if (command == "exit-stick-check") { SessionState.SetBool("ExitStickPreview",true); Preview(); }
+                if (command == "w140-exit-preview") { SessionState.SetBool("W140ExitPreview",true); Preview(); }
+                if (command == "exit-preview") { SessionState.SetBool("CarExitPreview", true); Preview(); }
                 if (command == "preview") Preview();
                 if (command == "contacts") { SessionState.SetBool("CarEntryContacts", true); Preview(); }
             }
@@ -288,7 +297,7 @@ namespace Driving.Editor
                 previewInput = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
                 if (!previewInput || !previewInput.walker || !previewInput.walker.IsWalking) return;
                 var car = previewInput.vehicles.First(v => v && v.name.Contains("2107"));
-                var place = car.transform.TransformPoint(new Vector3(-2.2f, 0, -1.35f));
+                var place = car.transform.TransformPoint(new Vector3(-2.6f, 0, 1.25f));
                 if (Physics.Raycast(place + Vector3.up * 3, Vector3.down, out var floor, 6, ~0, QueryTriggerInteraction.Ignore)) place.y = floor.point.y + .04f;
                 previewInput.walker.SetWalking(true, place);
                 previewInput.walker.transform.rotation = car.transform.rotation * Quaternion.Euler(0, 90, 0);
@@ -301,7 +310,7 @@ namespace Driving.Editor
                 sourceCheck = new BlenderEntryBake.PlaybackCheck(car.transform,car.GetComponent<VehicleInteractions>().panels[0],previewInput.walker.animator.transform);
                 Require(previewInput.BeginEnterNearestVehicle(), "Play mode entry did not start");
                 Require(Vector3.Distance(place,previewInput.walker.transform.position)<.005f,"Walker jumped on entry input");
-                observedWalk = false;
+                observedWalk = previewInput.walker.animator.enabled && previewInput.walker.animator.GetCurrentAnimatorStateInfo(0).IsName("Walk");
                 previewStarted = EditorApplication.timeSinceStartup;
                 previewStage = 0;
                 return;
@@ -357,12 +366,177 @@ namespace Driving.Editor
             previewReport.AppendLine($"Compared {sourceCheck.Samples} samples to Blender, max bone error {sourceCheck.BoneError:F5} m, door error {sourceCheck.DoorError:F5} m / {sourceCheck.AngleError:F3} deg");
             File.WriteAllText(Output + "blender-door-play.txt", previewReport.ToString());
             Capture(Camera.main, "play-seated");
-            Require(previewInput.ExitVehicle(), "Play mode exit blocked");
+            if (SessionState.GetBool("CarExitPreview",false))
+            {
+                SessionState.SetBool("CarExitPreview",false);
+                CheckAnimatedExit(seatedCar);
+            }
+            else Require(previewInput.ExitVehicle(), "Play mode exit blocked");
             Require(rig.enabled && rig.speed == 1 && previewInput.walker.IsWalking, "Play mode walking not restored");
             File.WriteAllText(Output + "play-validation.txt", $"PASS: entered {seatedCar.name} with supplied clip in Play Mode; visible seated driver, closed door, exited, normal walking restored. Ready for E beside the driver's door.");
             SessionState.SetBool("CarEntryPreview", false);
             SessionState.SetBool("CarEntryContacts", false);
             previewInput = null;
+        }
+
+        static void CheckExitStick()
+        {
+            var input = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
+            if (!input || !input.walker || !input.walker.IsWalking || Time.timeSinceLevelLoad < .2f) return;
+            SessionState.SetBool("ExitStickPreview",false);
+            SessionState.SetBool("CarEntryPreview",false);
+            var report = new StringBuilder();
+            foreach (string model in new[]{"2107","140"})
+            {
+                var car = input.vehicles.First(v => v && v.name.Contains(model));
+                var hinge = car.GetComponent<VehicleInteractions>().panels[0];
+                var original = new Pose(hinge.localPosition,hinge.localRotation);
+                int closedEntryFrames = 0;
+                foreach (float moveAt in new[]{0f,2f,float.PositiveInfinity})
+                {
+                    var panels = car.GetComponent<VehicleInteractions>();
+                    input.walker.SetWalking(true,car.transform.TransformPoint(new Vector3(-2f,0,0)));
+                    input.walker.animator.Update(0);
+                    bool openEntry = panels.IsPanelOpen(0);
+                    Require(input.BeginEnterNearestVehicle() && input.TransitionVehicle == car,"Entry blocked");
+                    int entryFrames = 0;
+                    float lastAngle = Quaternion.Angle(original.rotation,hinge.localRotation);
+                    if (openEntry) Require(lastAngle > 50f,"Door closed on re-entry");
+                    for (; entryFrames<600 && input.IsTransitioning; entryFrames++)
+                    {
+                        input.AdvanceDoorTransition(1f/60);
+                        panels.Advance(1f/60);
+                        float angle = Quaternion.Angle(original.rotation,hinge.localRotation);
+                        if (openEntry) Require(angle <= lastAngle + .25f,"Repeated door opening");
+                        lastAngle = angle;
+                        Require(Vector3.Distance(hinge.localPosition,original.position)<.001f,"Entry hinge shifted");
+                    }
+                    if (openEntry) Require(entryFrames < closedEntryFrames && lastAngle < .1f,"Open-door entry did not skip opening and latch");
+                    else closedEntryFrames = entryFrames;
+                    Require(input.vehicle == car && input.BeginExitVehicle(),"Exit blocked");
+                    int frame = 0;
+                    while (input.IsTransitioning && frame < 240)
+                    {
+                        input.AdvanceDoorTransition(1f/60,++frame/60f >= moveAt);
+                        Require(Vector3.Distance(hinge.localPosition,original.position)<.001f,"Exit hinge shifted");
+                    }
+                    bool skipped = !float.IsInfinity(moveAt);
+                    Require(!input.IsTransitioning && input.walker.IsWalking && input.walker.controller.enabled && !input.vehicle,"Walking handoff failed");
+                    Require(skipped ? frame >= 96 && frame < 144 : frame >= 183,"Unexpected handoff frame "+frame);
+                    panels.Advance(1f);
+                    Require(panels.IsPanelOpen(0) == skipped,"Door state incorrect");
+                    if (!skipped) Require(Quaternion.Angle(hinge.localRotation,original.rotation)<.1f,"Door did not reseat");
+                    report.AppendLine($"{model}, entered in {entryFrames} frames (open={openEntry}), movement at {moveAt}s, walking at frame {frame}, door open {skipped}");
+                }
+            }
+            File.WriteAllText(Output+"exit-stick-check.txt",report.ToString());
+            EditorApplication.isPlaying=false;
+        }
+
+        static void CheckMercedesExit()
+        {
+            if (Time.timeSinceLevelLoad < 1f) return;
+            var input = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
+            if (!input || !input.walker || !input.walker.IsWalking) return;
+            SessionState.SetBool("W140ExitPreview",false);
+            SessionState.SetBool("CarEntryPreview",false);
+            var car = input.vehicles.First(v => v && v.name.Contains("140"));
+            var player = input.walker;
+            var rig = player.animator;
+            var panel = car.GetComponent<VehicleInteractions>().panels[0];
+            player.SetWalking(true,car.transform.TransformPoint(new Vector3(-2f,0f,0f)));
+            rig.Update(0);
+            Require(input.BeginEnterNearestVehicle() && input.TransitionVehicle==car,"W140 entry blocked");
+            for (int i=0;i<600 && input.IsTransitioning;i++) input.AdvanceDoorTransition(1f/30);
+            Require(input.vehicle==car && !player.IsWalking,"W140 entry did not complete");
+            var cam = Camera.main;
+            var original = new Pose(cam.transform.position,cam.transform.rotation);
+            bool ortho = cam.orthographic;
+            var closed = new Pose(panel.localPosition,panel.localRotation);
+            var hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+            var seated = hips.position;
+            var check = new BlenderEntryBake.PlaybackCheck(car.transform,panel,rig.transform,true);
+            var clip = Resources.Load<AnimationClip>("CarExitBody");
+            Directory.CreateDirectory(Output+"W140-exit-frames");
+            try
+            {
+                Require(input.BeginExitVehicle(),"W140 exit blocked");
+                Require(Vector3.Distance(seated,hips.position)<.002f,"W140 driver jumped from seat");
+                cam.orthographic=false;
+                cam.transform.position=car.transform.TransformPoint(new Vector3(-5.5f,2,-2.3f));
+                cam.transform.LookAt(car.transform.TransformPoint(new Vector3(-.65f,.9f,0)));
+                float opened=0;
+                var lastHip=hips.position;
+                for (int i=0;i<=Mathf.CeilToInt(clip.length*15)+1;i++)
+                {
+                    if (i>0) input.AdvanceDoorTransition(1f/15);
+                    if (!input.IsTransitioning) break;
+                    Require(!rig.enabled && !player.IsWalking,"W140 released walker early");
+                    Require(Vector3.Distance(closed.position,panel.localPosition)<.001f,"W140 hinge moved");
+                    opened=Mathf.Max(opened,Quaternion.Angle(closed.rotation,panel.localRotation));
+                    check.Check(Mathf.Clamp01(i/(15*clip.length)));
+                    lastHip=hips.position;
+                    Capture(cam,$"W140-exit-frames/exit-{i:D3}",player.visual.gameObject);
+                }
+                Require(!input.IsTransitioning && !input.vehicle && player.IsWalking && player.controller.enabled && rig.enabled,"W140 exit did not return control");
+                rig.Update(0);
+                float jump=Vector3.Distance(lastHip,hips.position);
+                Require(check.Samples>=Mathf.FloorToInt(clip.length*15) && opened>50 && check.AngleError<.2f && Quaternion.Angle(closed.rotation,panel.localRotation)<.1f,"W140 door timing mismatch: "+check.AngleError);
+                Require(jump<.20f,"W140 walking handoff jumped: "+jump);
+                File.WriteAllText(Output+"W140-exit-play.txt",$"{check.Samples} samples, {clip.length:F2}s, door {opened:F1} degrees, max angle error {check.AngleError:F3}, handoff {jump:F3} m.");
+            }
+            finally
+            {
+                cam.transform.SetPositionAndRotation(original.position,original.rotation);
+                cam.orthographic=ortho;
+            }
+        }
+
+        static void CheckAnimatedExit(VehicleController car)
+        {
+            var player = previewInput.walker;
+            var rig = player.animator;
+            var panel = car.GetComponent<VehicleInteractions>().panels[0];
+            var check = new BlenderEntryBake.PlaybackCheck(car.transform,panel,rig.transform,true);
+            var clip = Resources.Load<AnimationClip>("CarExitBody");
+            var cam = Camera.main;
+            var original = new Pose(cam.transform.position,cam.transform.rotation);
+            bool ortho = cam.orthographic;
+            float fov = cam.fieldOfView;
+            const int fps = 15;
+            Directory.CreateDirectory(Output+"exit-frames");
+            try
+            {
+                Require(previewInput.BeginExitVehicle(),"Exit blocked at driver's door");
+                cam.orthographic = false;
+                cam.fieldOfView = 42;
+                cam.transform.position = car.transform.TransformPoint(new Vector3(-5f,2.0f,-2.1f));
+                cam.transform.LookAt(car.transform.TransformPoint(new Vector3(-.65f,.9f,0)));
+                var pelvis = rig.GetBoneTransform(HumanBodyBones.Hips);
+                var lastHip = pelvis.position;
+                for (int i=0;i<=Mathf.CeilToInt(clip.length*fps)+1;i++)
+                {
+                    if (i>0) previewInput.AdvanceDoorTransition(1f/fps);
+                    if (!previewInput.IsTransitioning) break;
+                    Require(!rig.enabled && !player.IsWalking,"Walking took over before exit finished");
+                    check.Check(Mathf.Clamp01(i/(fps*clip.length)));
+                    lastHip = pelvis.position;
+                    Capture(cam,$"exit-frames/exit-{i:D3}",player.visual.gameObject);
+                }
+                Require(!previewInput.vehicle && !previewInput.IsTransitioning && rig.enabled && player.IsWalking && player.controller.enabled,"Exit did not hand off to walking");
+                rig.Update(0);
+                float jump = Vector3.Distance(lastHip,pelvis.position);
+                Require(check.Samples>=Mathf.FloorToInt(clip.length*fps) && check.BoneError<.002f && check.DoorError<.002f && check.AngleError<.2f,"Exit differs from Blender: "+check.BoneError+" / "+check.DoorError+" / "+check.AngleError);
+                Require(Quaternion.Angle(previewClosedDoor,panel.localRotation)<.1f,"Exit door stayed open");
+                File.WriteAllText(Output+"exit-play.txt",$"{check.Samples} samples, max bone {check.BoneError:F5} m, door {check.DoorError:F5} m / {check.AngleError:F3} degrees, handoff pelvis {jump:F3} m ({lastHip:F3} to {pelvis.position:F3}, root {player.transform.position:F3}); walking restored.");
+                Require(jump < .20f,"Pelvis jumped when walking resumed: "+jump);
+            }
+            finally
+            {
+                cam.transform.SetPositionAndRotation(original.position,original.rotation);
+                cam.orthographic=ortho;
+                cam.fieldOfView=fov;
+            }
         }
 
         static void CaptureContacts(Transform car, int stage)

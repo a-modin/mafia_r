@@ -20,11 +20,13 @@ namespace Driving
         Vector3 hinge, start, standingHip;
         Quaternion startFacing;
         float ground, approachTime, t;
+        bool enteringOpenDoor;
         public bool Seated => t >= 1.98f;
         public bool Finished => t >= 3.24f;
 
-        public void Begin(Transform carRoot, Transform driverDoor, WalkingPlayer walker, Vector3 driverSeatOffset = default)
+        public void Begin(Transform carRoot, Transform driverDoor, WalkingPlayer walker, Vector3 driverSeatOffset = default, bool doorAlreadyOpen = false)
         {
+            enteringOpenDoor = doorAlreadyOpen;
             animator = walker.animator;
             previousCulling = animator.cullingMode;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -90,9 +92,10 @@ namespace Driving
                 var rotation = Quaternion.Slerp(startFacing, walkFacing, Ease(along, 0f, .3f));
                 rotation = Quaternion.Slerp(rotation, facing, Ease(along, .6f, 1f));
                 player.SetPositionAndRotation(World(Vector3.Lerp(start, Stance, along)), car.rotation * rotation);
-                return 0f;
+                return enteringOpenDoor ? 1f : 0f;
             }
 
+            if (enteringOpenDoor) t += 1.06f;
             animator.SetFloat("Speed", 0f);
             var hip = Stance + facing * standingHip;
             // Shift weight onto the outside foot as the door swings past, then duck under the roof.

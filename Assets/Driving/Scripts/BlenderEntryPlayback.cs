@@ -16,16 +16,23 @@ namespace Driving
         readonly Pose[] arrivalPose;
         readonly Vector3 start, destination;
         readonly Quaternion startFacing, travelFacing, finalFacing;
-        readonly float turnTime, walkTime, alignTime;
-        const float SettleTime = .22f;
+        readonly float walkTime, reachStart, previousAnimatorSpeed;
+        readonly float reachBlendTime;
+        const float ApproachSpeedMultiplier = 2f;
+        const float ReachBlendTime = .18f;
+        // Frame 12 of the 30 fps take is already reaching toward the handle.
+        const float ReachClipTime = 11f / 30f;
+        readonly float clipStart;
+        readonly bool enteringOpenDoor;
         bool settling;
-        float ClipStart => turnTime + walkTime + alignTime + SettleTime;
         public bool PlayingClip { get; private set; }
         public float Progress { get; private set; }
 
         public BlenderEntryPlayback(WalkingPlayer player, Transform car, Transform door,
-            AnimationClip bodyClip, AnimationClip doorClip)
+            AnimationClip bodyClip, AnimationClip doorClip, bool doorAlreadyOpen)
         {
+            enteringOpenDoor = doorAlreadyOpen;
+            clipStart = doorAlreadyOpen ? 45f / 30f : ReachClipTime;
             this.player = player;
             this.car = car;
             this.door = door;
@@ -50,7 +57,7 @@ namespace Driving
             Vector3 walkingRight = root.InverseTransformDirection(ThighAxis());
             CapturePose();
             AlignClipRoot();
-            bodyClip.SampleAnimation(rig.gameObject, 0f);
+            bodyClip.SampleAnimation(rig.gameObject, doorAlreadyOpen ? clipStart : 0f);
             Vector3 authoredRight = car.InverseTransformDirection(ThighAxis());
             finalFacing = Quaternion.AngleAxis(Vector3.SignedAngle(
                 Vector3.ProjectOnPlane(walkingRight,Vector3.up),
@@ -64,11 +71,21 @@ namespace Driving
             Vector3 path = destination - start;
             bool walking = path.magnitude > .08f;
             travelFacing = walking ? Quaternion.LookRotation(path) : startFacing;
-            float turnRate = Mathf.Max(90f,player.turnSpeed);
-            turnTime = Quaternion.Angle(startFacing,travelFacing)/turnRate;
-            walkTime = walking ? Mathf.Max(.25f,path.magnitude / Mathf.Clamp(player.walkSpeed,.4f,1.9f)) : 0f;
-            alignTime = Mathf.Max(Quaternion.Angle(travelFacing,finalFacing)/turnRate,
-                walking ? 0f : path.magnitude/.5f);
+            float speed = Mathf.Clamp(player.walkSpeed,.4f,1.9f) * ApproachSpeedMultiplier;
+            walkTime = walking ? Mathf.Max(.125f,path.magnitude / speed) : 0f;
+            reachBlendTime = walking ? Mathf.Min(ReachBlendTime,walkTime * .5f) : ReachBlendTime;
+            reachStart = Mathf.Max(0f,walkTime - reachBlendTime);
+            previousAnimatorSpeed = rig.speed;
+            if (walking)
+            {
+                rig.speed *= ApproachSpeedMultiplier;
+                rig.SetFloat("Speed",1f);
+                if (!rig.GetCurrentAnimatorStateInfo(0).IsName("Walk"))
+                {
+                    rig.Play("Walk",0,0f);
+                    rig.Update(0f);
+                }
+            }
         }
 
         Vector3 ThighAxis() => player.animator.GetBoneTransform(HumanBodyBones.RightUpperLeg).position
@@ -91,22 +108,19 @@ namespace Driving
 
         public float Sample(float seconds)
         {
-            float walk = seconds - turnTime;
-            float align = walk - walkTime;
-            float settle = align - alignTime;
-            if (settle < 0f)
-            {
-                float along = walkTime > 0f ? Ease(walk,walkTime) : Ease(align,alignTime);
-                var facing = seconds < turnTime
-                    ? Quaternion.Slerp(startFacing,travelFacing,Ease(seconds,turnTime))
-                    : Quaternion.Slerp(travelFacing,finalFacing,Ease(align,alignTime));
-                player.transform.SetPositionAndRotation(car.TransformPoint(Vector3.Lerp(start,destination,along)),car.rotation*facing);
-                player.animator.SetFloat("Speed",walk >= 0f && align < 0f ? 1f : 0f);
-                return 0f;
-            }
             if (!settling)
             {
-                player.transform.SetPositionAndRotation(car.TransformPoint(destination),car.rotation*finalFacing);
+                float along = walkTime > 0f ? Mathf.Clamp01(Mathf.Min(seconds,reachStart)/walkTime) : 0f;
+                var facing = along < .5f
+                    ? Quaternion.Slerp(startFacing,travelFacing,Ease(along,.5f))
+                    : Quaternion.Slerp(travelFacing,finalFacing,Ease(along-.5f,.5f));
+                player.transform.SetPositionAndRotation(car.TransformPoint(Vector3.Lerp(start,destination,along)),car.rotation*facing);
+                if (seconds < reachStart)
+                {
+                    player.animator.SetFloat("Speed",1f);
+                    return enteringOpenDoor ? 1f : 0f;
+                }
+                player.animator.speed = previousAnimatorSpeed;
                 var lastHip = new Pose(hips.position,hips.rotation);
                 player.animator.SetFloat("Speed",0f);
                 player.animator.enabled = false;
@@ -116,24 +130,30 @@ namespace Driving
                 settling = true;
             }
             AlignClipRoot();
-            float time = Mathf.Clamp(seconds - ClipStart, 0f, bodyClip.length);
+            float reaching = seconds - reachStart;
+            float time = Mathf.Min(clipStart + reaching, bodyClip.length);
             bodyClip.SampleAnimation(player.animator.gameObject,time);
-            if (seconds < ClipStart)
+            if (reaching < reachBlendTime)
             {
-                float weight = Ease(settle,SettleTime);
+                float weight = Ease(reaching,reachBlendTime);
                 for (int i=0;i<bones.Length;i++)
                     bones[i].SetLocalPositionAndRotation(Vector3.Lerp(arrivalPose[i].position,bones[i].localPosition,weight),
                         Quaternion.Slerp(arrivalPose[i].rotation,bones[i].localRotation,weight));
-                return 0f;
+                return enteringOpenDoor ? 1f : 0f;
             }
             PlayingClip = true;
             Progress = time / bodyClip.length;
             doorClip.SampleAnimation(door.gameObject,time);
+            door.localPosition = closedPosition; // The prefab origin is already on the hinge.
             return Quaternion.Angle(closedRotation, door.localRotation) / 58f;
         }
 
-        public void SampleLastFrame() => Sample(ClipStart + bodyClip.length);
+        public void SampleLastFrame() => Sample(reachStart + bodyClip.length);
 
-        public void ResetDoor() => door.SetLocalPositionAndRotation(closedPosition, closedRotation);
+        public void ResetDoor()
+        {
+            player.animator.speed = previousAnimatorSpeed;
+            door.SetLocalPositionAndRotation(closedPosition, closedRotation);
+        }
     }
 }

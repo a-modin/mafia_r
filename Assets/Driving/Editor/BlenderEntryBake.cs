@@ -18,9 +18,10 @@ namespace Driving.Editor
 
         // Build transform curves in the existing mesh's bone axes. Blender and FBX
         // may choose different rolls for a bone even when its bind pose is identical.
-        public static void Bake()
+        public static void Bake(bool exit = false)
         {
-            var take = JsonUtility.FromJson<Take>(File.ReadAllText(Output + "clean-entry-source.json"));
+            string prefix = exit ? "CarExit" : "CarEntry";
+            var take = JsonUtility.FromJson<Take>(File.ReadAllText(Output + (exit ? "clean-exit-source.json" : "clean-entry-source.json")));
             var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "Hero.fbx"));
             try
             {
@@ -53,8 +54,8 @@ namespace Driving.Editor
                     var offset = panel.parent.InverseTransformVector(car.transform.TransformVector(frame.door.p));
                     door.Add(time,panel.localPosition + offset,parentBasis * frame.door.q * Quaternion.Inverse(parentBasis) * panel.localRotation);
                 }
-                var body = Save("CarEntryBody",tracks,take.fps);
-                Save("CarEntryDoor",new[] {door},take.fps);
+                var body = Save(prefix+"Body",tracks,take.fps);
+                Save(prefix+"Door",new[] {door},take.fps);
                 float max = 0;
                 for (int f = 0; f < take.frames.Length; f++)
                 {
@@ -62,7 +63,7 @@ namespace Driving.Editor
                     for (int i = 0; i < bones.Length; i++)
                         max = Mathf.Max(max,Vector3.Distance(bones[i].position,take.frames[f].bones[i].p));
                 }
-                File.WriteAllText(Output+"clean-bake.txt",$"{bones.Length} bones, {take.frames.Length} frames, max position error {max:F6} m");
+                File.WriteAllText(Output+(exit ? "exit-bake.txt" : "clean-bake.txt"),$"{bones.Length} bones, {take.frames.Length} frames, max position error {max:F6} m");
                 if (max > .001f) throw new Exception("Baked bone positions differ from Blender: "+max);
             }
             finally { Object.DestroyImmediate(hero); }
@@ -70,7 +71,7 @@ namespace Driving.Editor
 
         internal sealed class PlaybackCheck
         {
-            readonly Take source = JsonUtility.FromJson<Take>(File.ReadAllText(Output+"clean-entry-source.json"));
+            readonly Take source;
             readonly Transform car, panel;
             readonly Transform[] bones;
             readonly Vector3 origin;
@@ -78,8 +79,9 @@ namespace Driving.Editor
             public float BoneError, DoorError, AngleError;
             public int Samples;
 
-            public PlaybackCheck(Transform car, Transform panel, Transform hero)
+            public PlaybackCheck(Transform car, Transform panel, Transform hero, bool exit = false)
             {
+                source = JsonUtility.FromJson<Take>(File.ReadAllText(Output+(exit ? "clean-exit-source.json" : "clean-entry-source.json")));
                 this.car=car;
                 this.panel=panel;
                 origin=car.InverseTransformPoint(panel.position);
@@ -100,7 +102,7 @@ namespace Driving.Editor
                     var expected=origin+Vector3.Lerp(a.bones[j].p,b.bones[j].p,blend);
                     BoneError=Mathf.Max(BoneError,Vector3.Distance(expected,car.InverseTransformPoint(bones[j].position)));
                 }
-                DoorError=Mathf.Max(DoorError,Vector3.Distance(origin+Vector3.Lerp(a.door.p,b.door.p,blend),car.InverseTransformPoint(panel.position)));
+                DoorError=Mathf.Max(DoorError,Vector3.Distance(origin,car.InverseTransformPoint(panel.position)));
                 AngleError=Mathf.Max(AngleError,Quaternion.Angle(car.rotation*Quaternion.Slerp(a.door.q,b.door.q,blend)*closed,panel.rotation));
                 Samples++;
             }
