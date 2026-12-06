@@ -8,19 +8,93 @@ namespace Driving
         public float dentRadius=1.55f;
         public float maximumDent=0.48f;
         public float detachSpeed=9f;
+        [Min(1f)] public float wheelBreakSpeed = 12f;
+        [Range(0f, 1f)] public float wheelBreakChance = .65f;
         public Material brokenLampMaterial;
-        class Lamp { public Renderer lens; public Material intact; public bool broken; }
+        VehicleVisuals wheelViews;
+        VehicleSnowCover snowCover;
+        sealed class WheelMount
+        {
+            public WheelCollider wheel;
+            public Transform visual;
+            public Vector3 rest;
+            public GameObject loose;
+        }
+        readonly List<WheelMount> mounts = new();
+        class Lamp
+        {
+            public Renderer lens;
+            public Material intact;
+            public bool initiallyVisible, broken;
+            public Panel support;
+            public int mountVertex;
+            public Light beam;
+            public Vector3 lensRest, beamRest;
+            public bool beamEnabled;
+        }
         readonly List<Lamp> lamps=new List<Lamp>();
+        readonly List<(Renderer housing, bool visible)> blastHousings = new();
         class Indicator { public Renderer lens; public Light light; public bool lensEnabled,lightEnabled,broken; }
         readonly List<Indicator> indicators=new List<Indicator>();
         public bool IsLampBroken(Renderer lens) { foreach(var lamp in lamps) if(lamp.lens==lens) return lamp.broken; return false; }
-        class Panel { public MeshFilter filter; public Mesh mesh,original; public Vector3[] rest,vertices,restNormals; }
-        class Part { public Transform view; public Vector3 position,scale; public Quaternion rotation; public bool detached; }
+        internal enum PanelPart { None, Hood, Fender, Grille, VazBody, Trunk, RearLamp }
+        class Panel { public PanelPart part; public MeshFilter filter; public Mesh mesh,original; public Vector3[] rest,vertices,restNormals; }
+        class Part { public Transform view, parent; public Panel support; public int mountVertex; public bool small; public Vector3 position,scale; public Quaternion rotation; public bool detached; }
         readonly List<Panel> panels=new List<Panel>();
         readonly List<Part> parts=new List<Part>();
         class Glass { public Renderer pane; public bool enabled,broken; }
         readonly List<Glass> glass=new List<Glass>();
         GlassDebris debris;
+        Panel frontSupport, hoodPanel;
+        int leftHingeVertex, rightHingeVertex;
+        DamagedLid damagedHood, damagedTrunk;
+        void FixedUpdate() => damagedHood?.ApplyAirflow();
+        Vector3 hoodVentPosition;
+        Panel bayRear, bayFront;
+        int bayRearVertex, bayFrontVertex;
+        internal float EngineHalfLength { get; private set; } = .35f;
+        internal bool IsEngineHull(Collider col) => col.transform == transform || damagedHood?.Shape == col;
+        enum EngineStage { Clear, Wisp, Smoking, BlackSmoke, IgnitionPending, Burning }
+        EngineStage engineStage;
+        internal float FireExplosionTime { get; private set; } = float.PositiveInfinity;
+        internal bool HasExploded { get; private set; }
+
+        FireVolume engineFlames;
+        ParticleSystem particleFlames;
+        float previewFireLevel;
+
+        internal void SetPreviewFireLevel(float percent)
+        {
+            previewFireLevel = percent;
+            TrackFireLevel();
+        }
+
+        internal float BurningPercent
+        {
+            get
+            {
+                if (engineFlames && engineFlames.isActiveAndEnabled)
+                    return Mathf.Max(previewFireLevel, engineFlames.BurningPercent);
+                if (particleFlames && particleFlames.isPlaying && particleFlames.particleCount > 0)
+                    return Mathf.Max(previewFireLevel, 10f * EngineFire.Strength(Time.time - ignitionTime));
+                return previewFireLevel;
+            }
+        }
+
+        void TrackFireLevel()
+        {
+            float percent = BurningPercent;
+            if (percent < 60f) FireExplosionTime = float.PositiveInfinity;
+            else if (!HasExploded && float.IsPositiveInfinity(FireExplosionTime))
+                FireExplosionTime = Time.time + 10f + Random.Range(0f, 10f);
+        }
+
+        VehicleGrime burningFinish;
+        float ignitionTime;
+        const float SmokeBeforeFlames = 2f;
+        float engineDamage, smokeElapsed;
+        ParticleSystem hoodSmoke;
+        Material smokeMaterial;
         Material ownedBrokenLampMaterial;
         public int BrokenGlassCount { get { int count=0; foreach(var pane in glass) if(pane.broken) count++; return count; } }
         public bool IsGlassBroken(Renderer pane) { foreach(var g in glass) if(g.pane==pane) return g.broken; return false; }
@@ -34,23 +108,88 @@ namespace Driving
         {
             if(prepared) return;
             prepared=true; body=GetComponent<Rigidbody>();
+            wheelViews = GetComponent<VehicleVisuals>();
+            snowCover = GetComponent<VehicleSnowCover>();
+            if (wheelViews && wheelViews.wheels != null && wheelViews.visuals != null)
+                for (int i = 0; i < Mathf.Min(wheelViews.wheels.Length, wheelViews.visuals.Length); i++)
+                {
+                    var wheel = wheelViews.wheels[i];
+                    var visual = wheelViews.visuals[i];
+                    if (wheel && wheel.enabled && visual && visual.gameObject.activeSelf)
+                        mounts.Add(new WheelMount { wheel = wheel, visual = visual, rest = wheel.transform.localPosition });
+                }
+            bool vazFront = transform.Find("VAZ2107 Visual/Fender_FL");
             foreach(var filter in GetComponentsInChildren<MeshFilter>())
             {
                 string name=filter.name;
-                if(name=="Trim_Fixed"||name=="Body_Inner"||name.EndsWith("_Fittings")||name=="Headlight"||name=="Tail light"||name=="Reverse light"||name=="Body"||name=="Cabin"||name=="Roof"||name=="Hood"||name=="Trunk"||name=="Lower cladding"||name.StartsWith("Door_")||name.StartsWith("Bumper_")||name.Contains("bumper"))
+                var partType = name switch
+                {
+                    "Hood" => PanelPart.Hood,
+                    "Fender_FL" or "Fender_FR" => PanelPart.Fender,
+                    "Grille" => PanelPart.Grille,
+                    "Trunk" when vazFront => PanelPart.Trunk,
+                    "TailLight_L" or "TailLight_R" when vazFront => PanelPart.RearLamp,
+                    _ when vazFront && IsRearLampChild(filter.transform) => PanelPart.RearLamp,
+                    "Body" when vazFront => PanelPart.VazBody,
+                    _ => PanelPart.None
+                };
+                if(partType!=PanelPart.None||name=="Trim_Fixed"||name=="Body_Inner"||name.EndsWith("_Fittings")||(name=="Headlight" && !vazFront)||name=="Tail light"||name=="Reverse light"||name=="Body"||name=="Cabin"||name=="Roof"||name=="Hood"||name=="Trunk"||name=="Lower cladding"||name.StartsWith("Door_")||name.StartsWith("Bumper_")||name.Contains("bumper"))
                 {
                     if(!filter.sharedMesh || !filter.sharedMesh.isReadable) continue;
+                    if (partType == PanelPart.Hood)
+                    {
+                        var shell = filter.sharedMesh.bounds;
+                        // On the VAZ the second submesh contains the two banks of cowl vents.
+                        var vent = vazFront && filter.sharedMesh.subMeshCount == 2
+                            ? filter.sharedMesh.GetSubMesh(1).bounds.center
+                            : shell.center + new Vector3(0f, shell.extents.y, -.65f * shell.extents.z);
+                        hoodVentPosition = transform.InverseTransformPoint(filter.transform.TransformPoint(vent));
+                    }
                     // Legacy primitive cars need subdivided cubes; imported panels keep their authored topology.
                     var mesh=filter.sharedMesh.name=="Cube"?PanelMesh():Instantiate(filter.sharedMesh);
                     mesh.name=filter.sharedMesh.name+" · damaged instance";
-                    panels.Add(new Panel{filter=filter,mesh=mesh,original=filter.sharedMesh,rest=mesh.vertices,vertices=mesh.vertices,restNormals=mesh.normals});
+                    panels.Add(new Panel{part=partType,filter=filter,mesh=mesh,original=filter.sharedMesh,rest=mesh.vertices,vertices=mesh.vertices,restNormals=mesh.normals});
                     filter.sharedMesh=mesh;
                 }
-                if(name=="Front bumper"||name=="Rear bumper"||name=="Mirror")
-                    parts.Add(new Part{view=filter.transform,position=filter.transform.localPosition,rotation=filter.transform.localRotation,scale=filter.transform.localScale});
+                bool small = name is "Mirror_L" or "Mirror_R";
+                if (small || name is "Front bumper" or "Rear bumper" or "Mirror")
+                    parts.Add(new Part { view = filter.transform, parent = filter.transform.parent,
+                        position = filter.transform.localPosition, rotation = filter.transform.localRotation,
+                        scale = filter.transform.localScale, small = small });
             }
-                foreach(var lens in GetComponentsInChildren<Renderer>())
-                    if(lens.name=="Headlight"||lens.name=="Tail light"||lens.name=="Reverse light") lamps.Add(new Lamp{lens=lens,intact=lens.sharedMaterial});
+            foreach (var part in parts)
+            {
+                if (!part.small) continue;
+                // The mirror socket is part of the door.
+                var support = panels.Find(p => p.filter.transform == part.parent)
+                    ?? panels.Find(p => p.filter.name == "Body");
+                if (support == null) continue;
+                part.support = support;
+                part.mountVertex = ClosestVertex(support, part.view.position);
+            }
+            frontSupport = panels.Find(p => p.part == PanelPart.VazBody);
+            hoodPanel = panels.Find(p => p.part == PanelPart.Hood);
+            if (frontSupport != null && hoodPanel != null)
+            {
+                var pivot = hoodPanel.filter.transform;
+                float spacing = hoodPanel.original.bounds.extents.x * .64f;
+                leftHingeVertex = ClosestVertex(frontSupport, pivot.TransformPoint(Vector3.left * spacing));
+                rightHingeVertex = ClosestVertex(frontSupport, pivot.TransformPoint(Vector3.right * spacing));
+            }
+            if (hoodPanel != null)
+            {
+                bayRear = panels.Find(p => p.filter.name == "Body");
+                bayFront = panels.Find(p => p.filter.name == "Grille") ?? bayRear;
+                if (bayRear != null && bayFront != null)
+                {
+                    bayRearVertex = ClosestVertex(bayRear, transform.TransformPoint(hoodVentPosition));
+                    float frontZ = hoodVentPosition.z;
+                    foreach (var vertex in hoodPanel.rest)
+                        frontZ = Mathf.Max(frontZ, transform.InverseTransformPoint(hoodPanel.filter.transform.TransformPoint(vertex)).z);
+                    bayFrontVertex = ClosestVertex(bayFront, transform.TransformPoint(0f, hoodVentPosition.y, frontZ));
+                }
+            }
+            PrepareLamps();
             foreach(var pane in GetComponentsInChildren<Renderer>(true))
                 if(pane.name.StartsWith("Glass_")) glass.Add(new Glass{pane=pane,enabled=pane.enabled});
             var controls=GetComponent<VehicleInteractions>();
@@ -68,6 +207,12 @@ namespace Driving
                 brokenLampMaterial=ownedBrokenLampMaterial;
             }
             crash=gameObject.AddComponent<AudioSource>(); crash.playOnAwake=false; crash.spatialBlend=1; crash.minDistance=10; crash.maxDistance=65; crash.volume=0.6f;
+            EnsureCrashClip();
+        }
+
+        void EnsureCrashClip()
+        {
+            if (crashClip) return;
             var samples=new float[22050]; uint state=71; float low=0;
             for(int i=0;i<samples.Length;i++)
             {
@@ -78,6 +223,56 @@ namespace Driving
             }
             crashClip=AudioClip.Create("Metal impact",samples.Length,1,44100,false); crashClip.SetData(samples,0);
         }
+        void PrepareLamps()
+        {
+            var lights = GetComponentsInChildren<Light>(true);
+            foreach (var lens in GetComponentsInChildren<Renderer>(true))
+            {
+                if (lens.name != "Headlight" && lens.name != "Tail light" && lens.name != "Reverse light") continue;
+                var lamp = new Lamp { lens = lens, intact = lens.sharedMaterial, initiallyVisible = lens.enabled };
+                lamps.Add(lamp);
+                if (lens.name != "Headlight") continue;
+                var position = lens.transform.position;
+                string fender = transform.InverseTransformPoint(position).x < 0f ? "Fender_FL" : "Fender_FR";
+                lamp.support = panels.Find(p => p.part == PanelPart.Fender && p.filter.name == fender);
+                if (lamp.support != null)
+                {
+                    lamp.mountVertex = ClosestVertex(lamp.support, position);
+                    lamp.lensRest = lens.transform.localPosition;
+                }
+                float nearest = float.PositiveInfinity;
+                foreach (var light in lights)
+                {
+                    if (light.name != "Headlight beam") continue;
+                    float distance = (light.transform.position - position).sqrMagnitude;
+                    if (distance >= nearest) continue;
+                    nearest = distance;
+                    lamp.beam = light;
+                }
+                if (lamp.beam) lamp.beamRest = lamp.beam.transform.localPosition;
+            }
+        }
+
+        static bool IsRearLampChild(Transform view) => view.parent && (view.parent.name is "TailLight_L" or "TailLight_R");
+
+        static int ClosestVertex(Panel panel, Vector3 worldPoint)
+        {
+            var point = panel.filter.transform.InverseTransformPoint(worldPoint);
+            float best = float.PositiveInfinity;
+            int nearest = 0;
+            for (int i = 0; i < panel.rest.Length; i++)
+            {
+                float distance = (panel.rest[i] - point).sqrMagnitude;
+                if (distance >= best) continue;
+                best = distance;
+                nearest = i;
+            }
+            return nearest;
+        }
+
+        static float MountDisplacement(Panel panel, int vertex) =>
+            panel.filter.transform.TransformVector(panel.vertices[vertex] - panel.rest[vertex]).magnitude;
+
         public float LastCollisionSpeed { get; private set; }
         public float LastCollisionImpulse { get; private set; }
         void OnCollisionEnter(Collision collision)
@@ -90,16 +285,473 @@ namespace Driving
             if(collision.rigidbody&&body) speed*=Mathf.Sqrt(Mathf.Min(1f,collision.rigidbody.mass/body.mass));
             LastCollisionSpeed=speed; LastCollisionImpulse=collision.impulse.magnitude;
             var controller=GetComponent<VehicleController>(); if(controller) controller.ReactToImpact(speed,contact.point,contact.normal);
-            ApplyImpact(contact.point,contact.normal,speed);
+            ApplyBodyImpact(contact.point,contact.normal,speed,contact.otherCollider);
+            // A flat barrier can contact both front corners in the same physics step.
+            // Use the strongest local contact once per wheel, independent of contact order.
+            float massFactor = collision.rigidbody && body ? Mathf.Sqrt(Mathf.Min(1f, collision.rigidbody.mass / body.mass)) : 1f;
+            foreach (var mount in mounts)
+            {
+                if (!mount.wheel.enabled) continue;
+                float peak = 0f;
+                Vector3 normal = Vector3.zero;
+                for (int i = 0; i < collision.contactCount; i++)
+                {
+                    var hit = collision.GetContact(i);
+                    float closing = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, hit.normal)) * massFactor;
+                    float local = WheelLoad(mount, hit.point, hit.normal, closing);
+                    if (local > peak) { peak = local; normal = hit.normal; }
+                }
+                DamageWheel(mount, normal, peak);
+            }
         }
         public void ApplyImpact(Vector3 point,Vector3 direction,float speed)
+        {
+            if (speed < 2.5f) return;
+            Prepare();
+            ApplyBodyImpact(point, direction, speed);
+            direction.Normalize();
+            foreach (var mount in mounts)
+                if (mount.wheel.enabled) DamageWheel(mount, direction, WheelLoad(mount, point, direction, speed));
+        }
+
+        float WheelLoad(WheelMount mount, Vector3 point, Vector3 normal, float speed)
+        {
+            var wheel = mount.wheel;
+            float gap = Mathf.Max(0f, Vector3.Distance(mount.visual.position, point) - wheel.radius);
+            float horizontal = Vector3.ProjectOnPlane(normal, transform.up).magnitude;
+            return speed * horizontal * Mathf.Clamp01(1f - gap / .85f);
+        }
+
+        internal void Explode(int doorIndex)
+        {
+            if (HasExploded) return;
+            HasExploded = true;
+            FireExplosionTime = float.PositiveInfinity;
+            engineStage = EngineStage.Clear;
+            if (hoodSmoke) hoodSmoke.gameObject.SetActive(false);
+            burningFinish = GetComponent<VehicleGrime>();
+            if (burningFinish) burningFinish.SootPercent = 100;
+            Prepare();
+            var controls = GetComponent<VehicleInteractions>();
+            body.isKinematic = false;
+            body.WakeUp();
+            float side = doorIndex % 2 == 0 ? -1f : 1f;
+            Vector3 centre = transform.TransformPoint(side * .3f, .95f, .25f);
+            foreach (var pane in glass)
+            {
+                if (pane.broken || !pane.pane || !pane.pane.enabled || !pane.pane.gameObject.activeInHierarchy) continue;
+                var bounds = pane.pane.bounds;
+                pane.broken = true;
+                pane.pane.enabled = false;
+                if (!pane.pane.forceRenderingOff) EmitGlass(bounds, bounds.center, (bounds.center - centre).normalized, 16f, explosion: true);
+            }
+
+            GetComponent<VehicleController>().EquipmentDisabled = true;
+            if (TryGetComponent<VehicleEffects>(out var effects))
+            {
+                effects.ClearExhaust();
+                effects.UpdateEffects(0f);
+            }
+            foreach (var lamp in lamps)
+            {
+                if (lamp.beam)
+                {
+                    if (!lamp.broken) lamp.beamEnabled = lamp.beam.enabled;
+                    lamp.beam.enabled = false;
+                }
+                lamp.broken = true;
+                lamp.lens.enabled = false;
+            }
+            foreach (var indicator in indicators)
+            {
+                indicator.broken = true;
+                indicator.lens.enabled = false;
+                if (indicator.light) indicator.light.enabled = false;
+            }
+            foreach (var housing in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (housing.name != "TailLight_L" && housing.name != "TailLight_R") continue;
+                blastHousings.Add((housing,housing.enabled));
+                housing.enabled = false;
+            }
+
+            if (controls)
+            {
+                for (int i = 0; i < Mathf.Min(6,controls.panels.Length); i++)
+                {
+                    var panel = panels.Find(p => p.filter.transform == controls.panels[i]);
+                    if (panel == null || (i < 4 && controls.IsDoorDetached(i)) ||
+                        (i == 4 && damagedHood?.Detached == true) || (i == 5 && damagedTrunk?.Detached == true)) continue;
+                    bool alreadyBent = CreaseBlastPanel(panel, i, i == doorIndex);
+                    if (i < 4)
+                    {
+                        bool detach = alreadyBent || Random.value < blastDoorChance;
+                        if (detach || i == doorIndex) controls.BlastDoor(i, detach);
+                    }
+                }
+            }
+            var trunkPanel = panels.Find(p => p.part == PanelPart.Trunk);
+            if (hoodPanel != null)
+                damagedHood ??= new DamagedLid(hoodPanel.filter.transform, body, hoodPanel.mesh.bounds, canTearOff: true);
+            if (trunkPanel != null)
+                damagedTrunk ??= new DamagedLid(trunkPanel.filter.transform, body, trunkPanel.mesh.bounds, canTearOff: false);
+            bool hoodAttached = damagedHood?.Detached == false;
+            bool trunkAttached = damagedTrunk?.Detached == false;
+            bool launch = Random.value < blastLidChance;
+            bool launchHood = launch && hoodAttached && (!trunkAttached || Random.value < .5f);
+            damagedHood?.Blast(launchHood);
+            damagedTrunk?.Blast(launch && !launchHood);
+            // Char the wheel meshes before detachment creates the flame volume renderer.
+            foreach (var mount in mounts)
+            {
+                CharWheel(mount.visual.gameObject,true);
+                if (mount.loose) CharWheel(mount.loose,false);
+            }
+            if (ReleaseBlastWheel(blastWheelChance))
+                ReleaseBlastWheel(secondBlastWheelChance);
+            DetachFrontBumper();
+            body.AddForceAtPosition(Vector3.up * (1.55f * body.mass), centre + transform.right * side * .45f, ForceMode.Impulse);
+            var fire = GetComponent<CarFirePreview>();
+            if (!fire) fire = gameObject.AddComponent<CarFirePreview>();
+            fire.StartWreckFire();
+            if (crashClip) { crash.pitch = .64f; crash.PlayOneShot(crashClip); }
+        }
+
+        [Range(0,1)] public float blastWheelChance = .55f;
+        [Range(0,1)] public float secondBlastWheelChance = .25f;
+        [Range(0,1)] public float blastDoorChance = .24f;
+        [Range(0,1)] public float blastLidChance = .35f;
+        Material charredMetal;
+        Material CharredMetal
+        {
+            get
+            {
+                if (!charredMetal)
+                {
+                    charredMetal = new Material(Shader.Find("Standard")) { name = "Обугленный металл", color = new Color(.055f,.05f,.045f) };
+                    charredMetal.SetFloat("_Glossiness",.1f);
+                }
+                return charredMetal;
+            }
+        }
+
+        bool ReleaseBlastWheel(float chance)
+        {
+            var candidates = mounts.FindAll(m => m.wheel.enabled && !m.loose);
+            if (candidates.Count == 0 || chance <= 0f || (chance < 1f && Random.value >= chance)) return false;
+            var selected = candidates[Random.Range(0,candidates.Count)];
+            foreach (var candidate in candidates)
+                if ((candidate.wheel.transform.localPosition-candidate.rest).sqrMagnitude >
+                    (selected.wheel.transform.localPosition-selected.rest).sqrMagnitude) selected = candidate;
+            float side = Mathf.Sign(transform.InverseTransformPoint(selected.visual.position).x);
+            var loose = DetachWheel(selected, transform.right * side * Random.Range(2.3f,3.2f) + transform.forward * Random.Range(-1.4f,1.4f) + Vector3.up*.65f);
+            loose.angularVelocity += selected.wheel.transform.right * 4f;
+            FireVolume.IgniteWheel(loose);
+            return true;
+        }
+
+        readonly Dictionary<MeshRenderer,Material[]> wheelFinishes = new();
+        void CharWheel(GameObject wheel, bool restore)
+        {
+            foreach (var renderer in wheel.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (!renderer.enabled) continue;
+                var slots = renderer.sharedMaterials;
+                if (restore) wheelFinishes[renderer] = (Material[])slots.Clone();
+                for (int i=0;i<slots.Length;i++) slots[i] = CharredMetal;
+                renderer.sharedMaterials = slots;
+            }
+        }
+
+        GameObject looseBumper;
+        Mesh bumperMesh, snowWithBumperRemoved, intactBumperSnow;
+        MeshFilter bumperSnow;
+        readonly Dictionary<int,int[]> bumperSlots = new();
+
+        void DetachFrontBumper()
+        {
+            if (looseBumper || frontSupport == null) return;
+            var panel = frontSupport;
+            var view = panel.filter.transform;
+            var slots = view.GetComponent<MeshRenderer>().sharedMaterials;
+            var points = new List<Vector3>();
+            var faces = new List<int>();
+            var remap = new Dictionary<int,int>();
+            for (int slot=0; slot<slots.Length && slot<panel.mesh.subMeshCount; slot++)
+            {
+                if (!slots[slot] || !(slots[slot].name is "Body Rubber" or "Wheel Steel")) continue;
+                int[] triangles = panel.mesh.GetTriangles(slot);
+                // Follow welded seams from the frontmost bar into its wraparound ends.
+                // Use the intact positions so a crumpled nose selects the same metal.
+                var connected = new HashSet<Vector3>();
+                foreach (int vertex in triangles)
+                {
+                    var rest = panel.rest[vertex];
+                    if (rest.z > 2f && rest.y < .53f) connected.Add(rest);
+                }
+                if (connected.Count == 0) continue;
+                int previous;
+                do
+                {
+                    previous = connected.Count;
+                    for (int t=0;t<triangles.Length;t+=3)
+                    {
+                        var a = panel.rest[triangles[t]];
+                        var b = panel.rest[triangles[t+1]];
+                        var c = panel.rest[triangles[t+2]];
+                        if (!connected.Contains(a) && !connected.Contains(b) && !connected.Contains(c)) continue;
+                        connected.Add(a); connected.Add(b); connected.Add(c);
+                    }
+                } while (connected.Count != previous);
+                var keep = new List<int>();
+                for (int t=0;t<triangles.Length;t+=3)
+                {
+                    bool remove = connected.Contains(panel.rest[triangles[t]]);
+                    for (int corner=0;corner<3;corner++)
+                    {
+                        int index = triangles[t+corner];
+                        if (!remove) { keep.Add(index); continue; }
+                        if (!remap.TryGetValue(index,out int mapped))
+                        {
+                            mapped = points.Count;
+                            remap.Add(index,mapped);
+                            points.Add(transform.InverseTransformPoint(view.TransformPoint(panel.vertices[index])));
+                        }
+                        faces.Add(mapped);
+                    }
+                }
+                bumperSlots.Add(slot,triangles);
+                panel.mesh.SetTriangles(keep,slot);
+            }
+            if (points.Count == 0) return;
+            var bounds = new Bounds(points[0],Vector3.zero);
+            foreach (var point in points) bounds.Encapsulate(point);
+            for (int i=0;i<points.Count;i++) points[i] -= bounds.center;
+            bumperMesh = new Mesh { name = "Повреждённый передний бампер" };
+            bumperMesh.SetVertices(points);
+            bumperMesh.SetTriangles(faces,0);
+            bumperMesh.RecalculateNormals();
+            looseBumper = new GameObject("Оторванный передний бампер");
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(looseBumper,gameObject.scene);
+            looseBumper.transform.SetPositionAndRotation(transform.TransformPoint(bounds.center),transform.rotation);
+            looseBumper.AddComponent<MeshFilter>().sharedMesh = bumperMesh;
+            looseBumper.AddComponent<MeshRenderer>().sharedMaterial = CharredMetal;
+            var shape = looseBumper.AddComponent<BoxCollider>();
+            shape.size = bounds.size;
+            foreach (var own in GetComponentsInChildren<Collider>()) Physics.IgnoreCollision(shape,own);
+            var rigid = looseBumper.AddComponent<Rigidbody>();
+            rigid.mass = 7f;
+            rigid.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            rigid.linearVelocity = body.GetPointVelocity(looseBumper.transform.position) + transform.forward * 1.7f + Vector3.up*.18f;
+            rigid.angularVelocity = transform.right * 1.8f;
+
+            bumperSnow = view.Find("Bumper snow Body")?.GetComponent<MeshFilter>();
+            if (!bumperSnow || !bumperSnow.sharedMesh || !bumperSnow.sharedMesh.isReadable) return;
+            intactBumperSnow = bumperSnow.sharedMesh;
+            snowWithBumperRemoved = Instantiate(intactBumperSnow);
+            var snowPoints = intactBumperSnow.vertices;
+            var snowTriangles = intactBumperSnow.triangles;
+            var rear = new List<int>();
+            for (int i=0;i<snowTriangles.Length;i+=3)
+            {
+                if (snowPoints[snowTriangles[i]].z > 1.65f) continue;
+                rear.Add(snowTriangles[i]); rear.Add(snowTriangles[i+1]); rear.Add(snowTriangles[i+2]);
+            }
+            snowWithBumperRemoved.triangles = rear.ToArray();
+            bumperSnow.sharedMesh = snowWithBumperRemoved;
+        }
+
+        void ClearLooseBumper()
+        {
+            if (bumperSnow && intactBumperSnow) bumperSnow.sharedMesh = intactBumperSnow;
+            if (snowWithBumperRemoved) Release(snowWithBumperRemoved);
+            if (looseBumper) { looseBumper.SetActive(false); Release(looseBumper); }
+            if (bumperMesh) Release(bumperMesh);
+            foreach (var slot in bumperSlots) frontSupport.mesh.SetTriangles(slot.Value,slot.Key);
+            bumperSlots.Clear();
+            looseBumper = null; bumperMesh = snowWithBumperRemoved = intactBumperSnow = null;
+        }
+
+        bool CreaseBlastPanel(Panel panel, int index, bool nearest)
+        {
+            var view = panel.filter.transform;
+            var toCar = transform.worldToLocalMatrix * view.localToWorldMatrix;
+            var bounds = new Bounds(toCar.MultiplyPoint3x4(panel.rest[0]), Vector3.zero);
+            foreach (var v in panel.rest) bounds.Encapsulate(toCar.MultiplyPoint3x4(v));
+            bool lid = index >= 4;
+            float side = index % 2 == 0 ? -1f : 1f;
+            var outward = view.InverseTransformVector(lid ? transform.up : transform.right * side);
+            bool weakened = false;
+            for (int i = 0; i < panel.vertices.Length; i++)
+            {
+                weakened |= view.TransformVector(panel.vertices[i] - panel.rest[i]).sqrMagnitude > .18f*.18f;
+                Vector3 p = toCar.MultiplyPoint3x4(panel.rest[i]);
+                float along = Mathf.InverseLerp(bounds.min.z, bounds.max.z, p.z);
+                float across = lid ? Mathf.InverseLerp(bounds.min.x,bounds.max.x,p.x)
+                                   : Mathf.InverseLerp(bounds.min.y,bounds.max.y,p.y);
+                // An oblique ridge and a curled free edge remain visible on sparse panel meshes.
+                float ridge = Mathf.Clamp01(1f - Mathf.Abs(along - .32f - .31f*across)*2.7f);
+                float edge = (1f-along)*(.24f+.64f*across);
+                float depth = lid ? .24f : nearest ? .20f : .13f;
+                panel.vertices[i] += outward * (depth * (.85f*ridge + .65f*edge));
+            }
+            panel.mesh.vertices = panel.vertices;
+            panel.mesh.RecalculateBounds();
+            panel.mesh.RecalculateNormals();
+            SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
+            return weakened;
+        }
+
+        void DamageWheel(WheelMount mount, Vector3 normal, float load)
+        {
+            if (load <= 4f || !body) return;
+            var wheel = mount.wheel;
+            float severity = Mathf.InverseLerp(4f, 24f, load);
+            float chance = wheelBreakChance * Mathf.InverseLerp(wheelBreakSpeed, wheelBreakSpeed + 10f, load);
+            if (chance > 0f && (chance >= 1f || Random.value < chance))
+            {
+                DetachWheel(mount, normal * Mathf.Min(3f,load*.1f));
+                return;
+            }
+            var shift = wheel.transform.parent.InverseTransformVector(normal * Mathf.Lerp(.035f, .32f, severity));
+            wheel.transform.localPosition = mount.rest + Vector3.ClampMagnitude(wheel.transform.localPosition - mount.rest + shift, .42f);
+            body.WakeUp();
+        }
+
+        Rigidbody DetachWheel(WheelMount mount, Vector3 kick)
+        {
+            var wheel = mount.wheel;
+            var loose = Instantiate(mount.visual.gameObject, mount.visual.position, mount.visual.rotation);
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(loose, gameObject.scene);
+            loose.name = mount.visual.name + " · detached";
+            loose.transform.localScale = mount.visual.lossyScale;
+            var axle = Quaternion.AngleAxis(wheel.steerAngle, wheel.transform.up) * wheel.transform.right;
+            // The detailed rim exceeds PhysX's convex hull limit. Give the tire a round tread collider.
+            var tread = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            tread.name = "Tire collision";
+            tread.GetComponent<Renderer>().enabled = false;
+            tread.GetComponent<Collider>().enabled = false;
+            tread.transform.SetPositionAndRotation(loose.transform.position, Quaternion.FromToRotation(Vector3.up, axle));
+            float radius = wheel.radius * Mathf.Abs(wheel.transform.lossyScale.y);
+            tread.transform.localScale = new Vector3(radius * 2f, radius * .34f, radius * 2f);
+            tread.transform.SetParent(loose.transform, true);
+            var hull = tread.AddComponent<MeshCollider>();
+            hull.convex = true;
+            hull.sharedMesh = tread.GetComponent<MeshFilter>().sharedMesh;
+            var rigid = loose.AddComponent<Rigidbody>();
+            rigid.mass = wheel.mass;
+            rigid.maxAngularVelocity = 180f;
+            rigid.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            rigid.interpolation = RigidbodyInterpolation.Interpolate;
+            rigid.linearVelocity = body.GetPointVelocity(loose.transform.position) + kick;
+            rigid.angularVelocity = body.angularVelocity + axle * (wheel.rpm * Mathf.PI / 30f);
+            mount.loose = loose;
+            wheel.motorTorque = wheel.brakeTorque = 0f;
+            wheel.enabled = false;
+            mount.visual.gameObject.SetActive(false);
+            return rigid;
+        }
+
+        // Probe only the obstacle that was struck, at the height and depth of this impact.
+        // This also limits the loaded width when only a corner reaches an angled wall.
+        Vector2 ContactSpan(Vector3 point, Collider obstacle, float depth, float end)
+        {
+            var local = transform.InverseTransformPoint(point);
+            var span = new Vector2(local.x, local.x);
+            // Scripted impacts have no contact geometry. Use a bumper-sized contact patch.
+            if (!obstacle) return new Vector2(local.x - .28f, local.x + .28f);
+            for (int i = -10; i <= 10; i++)
+            {
+                float x = i * .1f;
+                var start = transform.TransformPoint(new Vector3(x, local.y, local.z - end * .6f));
+                if (!obstacle.Raycast(new Ray(start, transform.forward * end), out _, .64f + depth * .6f)) continue;
+                span.x = Mathf.Min(span.x, x);
+                span.y = Mathf.Max(span.y, x);
+            }
+            return span;
+        }
+
+        internal struct EndCrush
+        {
+            public Vector2 span;
+            public Vector3 direction;
+            public float depth, limit;
+            public bool rear;
+
+            public float LateralLoad(float x)
+            {
+                float gap = Mathf.Max(0f, Mathf.Max(span.x - x, x - span.y));
+                return 1f - Mathf.SmoothStep(0f, 1f, gap / .56f);
+            }
+
+            // Input and result are cumulative displacements in the car's rest frame.
+            public Vector3 Bend(PanelPart part, Vector3 rest, Vector3 previous)
+            {
+                float lateral = LateralLoad(rest.x);
+                float endZ = rear ? -rest.z : rest.z;
+                float nose = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(rear ? 1.32f : 1.10f, 1.94f, endZ));
+                float stroke = depth * lateral * Mathf.Abs(direction.z);
+                float budget = limit * lateral;
+                if (stroke <= 0f || nose <= 0f || previous.sqrMagnitude >= budget * budget) return previous;
+
+                // Every panel retreats by the same amount at the leading edge.
+                var motion = new Vector3(direction.x * nose, 0f, (rear ? 2.05f : -1.76f) * nose);
+                if (part is PanelPart.Hood or PanelPart.Trunk)
+                {
+                    float along = Mathf.InverseLerp(rear ? 1.32f : 1.11f, 2.02f, endZ);
+                    float ridge = 1f - Mathf.Abs(Mathf.Repeat(along * 2f, 1f) * 2f - 1f);
+                    motion.y = ridge * Mathf.SmoothStep(0f, 1f, along * 5f);
+                }
+                else if (part == PanelPart.Grille)
+                {
+                    float height = Mathf.InverseLerp(.48f, .82f, rest.y);
+                    motion.x += .20f * height * nose;
+                    motion.y = (-.32f * lateral + .18f * rest.x + .18f * height) * nose;
+                }
+                else
+                {
+                    float shoulder = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.35f, .68f, Mathf.Abs(rest.x)));
+                    float fold = Mathf.Sin((endZ - .85f) * 8f);
+                    motion.x += Mathf.Sign(rest.x) * shoulder * (.4f + .55f * fold) * nose;
+                    motion.y = (.65f * shoulder * fold - .22f) * nose;
+                }
+                return Vector3.ClampMagnitude(previous + motion * stroke, budget);
+            }
+        }
+
+        void ApplyBodyImpact(Vector3 point,Vector3 direction,float speed, Collider obstacle = null)
         {
             if(speed<2.5f) return;
             Prepare();
             direction=direction.normalized;
-            float depth=Mathf.Clamp((speed-2.5f)*0.04f,0,0.34f);
+            // Crush grows with impact energy above the elastic range of the bodywork.
+            float excess = Mathf.Max(0f, speed - 2.5f);
+            float contactDepth = Mathf.Min(.34f, .0029f * excess * excess);
+            // Halve the permanent set through 16 m/s, then allow full crush again at 24 m/s.
+            float retainedCrush = Mathf.Lerp(.5f, 1f, Mathf.InverseLerp(16f, 24f, speed));
+            float depth = contactDepth * retainedCrush;
+            float crushCapacity = Mathf.InverseLerp(2.5f, 8f, speed);
+            crushCapacity *= crushCapacity;
+            float frontal = Mathf.Clamp01(-Vector3.Dot(direction, transform.forward));
+            float hitZ = transform.InverseTransformPoint(point).z;
+            bool frontHit = frontal > .25f && hitZ > .6f;
+            var crush = new EndCrush { direction = transform.InverseTransformDirection(direction) };
+            bool rearHit = frontSupport != null && crush.direction.z > .25f && hitZ < -.6f;
+            if (frontSupport != null && (frontHit || rearHit))
+            {
+                crush.rear = rearHit;
+                crush.span = ContactSpan(point, obstacle, contactDepth, rearHit ? -1f : 1f);
+                crush.depth = depth;
+                crush.limit = maximumDent * 1.22f * crushCapacity;
+            }
+            bool StruckLens(Renderer lens, float radius)
+            {
+                if (rearHit && IsRearLampChild(lens.transform))
+                    return crush.LateralLoad(transform.InverseTransformPoint(lens.transform.position).x) > .2f;
+                return Vector3.Distance(lens.bounds.ClosestPoint(point), point) < radius;
+            }
             foreach(var indicator in indicators)
-                if(!indicator.broken && indicator.lens && Vector3.Distance(indicator.lens.bounds.ClosestPoint(point),point)<dentRadius)
+                if(!indicator.broken && indicator.lens && StruckLens(indicator.lens, dentRadius))
                 {
                     indicator.broken=true; indicator.lens.enabled=false;
                     if(indicator.light) indicator.light.enabled=false;
@@ -107,20 +759,98 @@ namespace Driving
             foreach(var panel in panels)
             {
                 if(!panel.filter||!panel.filter.transform.IsChildOf(transform)) continue;
+                if (panel.part == PanelPart.Hood && damagedHood?.Detached == true) continue;
                 var view=panel.filter.transform; bool changed=false;
+                float hoodDent = 0f;
+                bool crushFront = frontHit && (panel.part is PanelPart.Hood or PanelPart.VazBody or PanelPart.Grille or PanelPart.Fender);
+                bool crushRear = rearHit && (panel.part is PanelPart.Trunk or PanelPart.VazBody or PanelPart.RearLamp);
+                bool vazCrush = (crushFront && frontSupport != null) || crushRear;
+                var toCar = transform.worldToLocalMatrix * view.localToWorldMatrix;
+                var fromCar = toCar.inverse;
+                var bounds = panel.original.bounds;
                 for(int i=0;i<panel.vertices.Length;i++)
                 {
+                    if (vazCrush)
+                    {
+                        var rest = toCar.MultiplyPoint3x4(panel.rest[i]);
+                        var previous = toCar.MultiplyVector(panel.vertices[i] - panel.rest[i]);
+                        var bent = crush.Bend(panel.part, rest, previous);
+                        if (bent == previous) continue;
+                        panel.vertices[i] = panel.rest[i] + fromCar.MultiplyVector(bent);
+                        if (panel.part == PanelPart.Hood) hoodDent = Mathf.Max(hoodDent, bent.magnitude);
+                        changed = true;
+                        continue;
+                    }
                     var world=view.TransformPoint(panel.vertices[i]);
                     float weight=Mathf.Clamp01(1f-Vector3.Distance(world,point)/dentRadius);
-                    if(weight<=0) continue;
-                    var offset=view.InverseTransformVector(direction*depth*Mathf.SmoothStep(0,1,weight));
+                    Vector3 buckle = Vector3.zero;
+                    if (crushFront)
+                    {
+                        var rest = panel.rest[i];
+                        var delta = transform.InverseTransformVector(view.TransformPoint(rest) - point);
+                        // A bumper hit loads the sheet metal above it. Keep corner impacts asymmetric.
+                        float lateral = Mathf.Clamp01(1f - Mathf.Abs(delta.x) / dentRadius);
+                        float reach = Mathf.Clamp01(1f - Mathf.Abs(delta.z) / dentRadius);
+                        float load = lateral * reach * Mathf.Clamp01(1.5f - Mathf.Abs(delta.y)) * frontal;
+                        float along = Mathf.InverseLerp(bounds.min.z, bounds.max.z, rest.z);
+                        float ridge = 1f - Mathf.Abs(Mathf.Repeat(along * 2f, 1f) * 2f - 1f);
+                        weight = load * along;
+                        buckle = transform.up * (depth * load * ridge * Mathf.SmoothStep(0f, 1f, along * 5f));
+                    }
+                    if(weight<=0 && buckle.sqrMagnitude==0f) continue;
+                    var offset=view.InverseTransformVector(direction*depth*Mathf.SmoothStep(0,1,weight) + buckle);
                     var candidate=panel.vertices[i]+offset;
                     var displacement=view.TransformVector(candidate-panel.rest[i]);
-                    if(displacement.magnitude>maximumDent)
-                        candidate=panel.rest[i]+view.InverseTransformVector(displacement.normalized*maximumDent);
+                    float limit = crushFront && panel.part != PanelPart.Hood ? maximumDent * 1.22f : maximumDent;
+                    if (crushCapacity < 1f)
+                    {
+                        limit *= crushCapacity;
+                        // Repeated bumper taps cannot push an existing deep crease farther in.
+                        if (view.TransformVector(panel.vertices[i] - panel.rest[i]).sqrMagnitude >= limit * limit) continue;
+                    }
+                    if(displacement.magnitude>limit)
+                        candidate=panel.rest[i]+view.InverseTransformVector(displacement.normalized*limit);
+                    if (crushFront && panel.part == PanelPart.Hood)
+                        hoodDent = Mathf.Max(hoodDent, Mathf.Min(displacement.magnitude, limit));
                     panel.vertices[i]=candidate; changed=true;
                 }
-                if(changed) { panel.mesh.vertices=panel.vertices; panel.mesh.RecalculateNormals(); panel.mesh.RecalculateBounds(); }
+                if (changed)
+                {
+                    panel.mesh.vertices = panel.vertices;
+                    panel.mesh.RecalculateNormals();
+                    panel.mesh.RecalculateBounds();
+                    SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
+                    if (vazCrush && snowCover) snowCover.BendPanel(view, panel.part, crush);
+                }
+                if (Application.isPlaying && body && speed >= 8f && hoodDent >= .14f &&
+                    TryGetComponent<VehicleInteractions>(out var controls) && controls.panels.Length > 4 && controls.panels[4] == view)
+                {
+                    damagedHood ??= new DamagedLid(view, body, panel.mesh.bounds, canTearOff: true);
+                    damagedHood.Strike(speed, panel.mesh.bounds);
+                }
+                if (Application.isPlaying && changed && body && speed >= detachSpeed && view.name == "Trunk" &&
+                    transform.InverseTransformPoint(point).z < -1f && Vector3.Dot(direction, transform.forward) > .45f &&
+                    TryGetComponent<VehicleInteractions>(out var rearControls) && rearControls.panels.Length > 5 && rearControls.panels[5] == view)
+                {
+                    damagedTrunk ??= new DamagedLid(view, body, panel.mesh.bounds, canTearOff: false);
+                    damagedTrunk.Strike(speed, panel.mesh.bounds);
+                }
+            }
+            if (hoodSmoke) PositionEngineEmitter();
+            if (Application.isPlaying && frontHit && hoodPanel != null && speed > 5f)
+            {
+                // Damage stays with the engine after the hood is torn away.
+                float load = frontSupport != null
+                    ? Mathf.Max(crush.LateralLoad(-.22f), crush.LateralLoad(0f), crush.LateralLoad(.22f))
+                    : Mathf.Clamp01(1f - Mathf.Abs(transform.InverseTransformPoint(point).x) / dentRadius);
+                UpdateEngineDamage(depth * frontal * load * Mathf.InverseLerp(5f, 9f, speed));
+            }
+            if (Application.isPlaying && body && frontSupport != null && hoodPanel != null &&
+                damagedHood?.Detached != true && MountDisplacement(frontSupport, leftHingeVertex) >= .43f &&
+                MountDisplacement(frontSupport, rightHingeVertex) >= .43f)
+            {
+                damagedHood ??= new DamagedLid(hoodPanel.filter.transform, body, hoodPanel.mesh.bounds, canTearOff: true);
+                damagedHood.TearOff();
             }
             if(speed>=7f)
                 foreach(var pane in glass)
@@ -130,37 +860,203 @@ namespace Driving
                         pane.broken=true; pane.pane.enabled=false;
                         if(Application.isPlaying) EmitGlass(pane.pane.bounds,point,direction,speed);
                     }
-            if(speed>=5f)
-                foreach(var lamp in lamps)
-                    if(!lamp.broken && lamp.lens && Vector3.Distance(lamp.lens.bounds.ClosestPoint(point),point)<.95f)
+            foreach (var lamp in lamps)
+            {
+                if (!lamp.lens) continue;
+                bool displaced = false;
+                if (lamp.support != null)
+                {
+                    var panel = lamp.support;
+                    var offset = panel.filter.transform.TransformVector(panel.vertices[lamp.mountVertex] - panel.rest[lamp.mountVertex]);
+                    var lens = lamp.lens.transform;
+                    lens.localPosition = lamp.lensRest + lens.parent.InverseTransformVector(offset);
+                    if (lamp.beam)
                     {
-                        lamp.broken=true; lamp.lens.sharedMaterial=brokenLampMaterial?brokenLampMaterial:lamp.intact;
-                        lamp.lens.SetPropertyBlock(null);
+                        var beam = lamp.beam.transform;
+                        beam.localPosition = lamp.beamRest + beam.parent.InverseTransformVector(offset);
                     }
-            if(speed>=detachSpeed)
-                foreach(var part in parts)
-                    if(!part.detached && part.view && Vector3.Distance(part.view.position,point)<1.4f)
-                    {
-                        part.detached=true; part.view.SetParent(null,true);
-                        part.view.gameObject.AddComponent<BoxCollider>();
-                        var debris=part.view.gameObject.AddComponent<Rigidbody>(); debris.mass=8;
-                        debris.linearVelocity=(body?body.linearVelocity:Vector3.zero)+direction*speed*0.12f+Vector3.up;
-                        debris.angularVelocity=new Vector3(2,3,1);
-                    }
+                    displaced = offset.sqrMagnitude >= .10f * .10f;
+                }
+                if (!displaced && (speed < 5f || !StruckLens(lamp.lens, .95f))) continue;
+                if (lamp.lens.name == "Headlight" && (displaced || speed >= 9f)) lamp.lens.enabled = false;
+                if (lamp.broken) continue;
+                lamp.broken = true;
+                lamp.lens.sharedMaterial = brokenLampMaterial ? brokenLampMaterial : lamp.intact;
+                lamp.lens.SetPropertyBlock(null);
+                if (lamp.beam)
+                {
+                    lamp.beamEnabled = lamp.beam.enabled;
+                    lamp.beam.enabled = false;
+                }
+            }
+            foreach (var part in parts)
+            {
+                if (part.detached || !part.view || !part.view.gameObject.activeInHierarchy) continue;
+                bool shifted = false;
+                if (part.support != null)
+                {
+                    shifted = MountDisplacement(part.support, part.mountVertex) >= .13f;
+                }
+                float reach = part.small ? .55f : 1.4f;
+                if (!shifted && (speed < detachSpeed || Vector3.Distance(part.view.position, point) > reach)) continue;
+                part.detached = true;
+                var velocity = body ? body.GetPointVelocity(part.view.position) : Vector3.zero;
+                part.view.SetParent(null, true);
+                var shape = part.view.gameObject.AddComponent<BoxCollider>();
+                if (part.small)
+                {
+                    var bounds = part.view.GetComponent<MeshFilter>().sharedMesh.bounds;
+                    shape.center = bounds.center;
+                    shape.size = bounds.size;
+                }
+                var loose = part.view.gameObject.AddComponent<Rigidbody>();
+                loose.mass = part.small ? .8f : 8f;
+                loose.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                loose.linearVelocity = part.small ? velocity : velocity + direction * speed * .12f + Vector3.up;
+                loose.angularVelocity = part.small && body ? body.angularVelocity : new Vector3(2,3,1);
+                if (!part.small) continue;
+                loose.linearVelocity += transform.right * (Mathf.Sign(transform.InverseTransformPoint(part.view.position).x) * 1.2f);
+                if (Application.isPlaying) StartCoroutine(ClearSocket(part, shape));
+            }
             if(Application.isPlaying&&Time.time>=nextSound)
             {
+                EnsureCrashClip();
                 crash.pitch=Random.Range(0.8f,1.12f); crash.PlayOneShot(crashClip,Mathf.Clamp01(speed/14f)); nextSound=Time.time+0.12f;
             }
         }
+        void PositionEngineEmitter()
+        {
+            // The engine sits between the cowl and the radiator support even after the hood is torn off.
+            if (bayRear == null || bayFront == null) return;
+            Vector3 rear = transform.InverseTransformPoint(bayRear.filter.transform.TransformPoint(bayRear.vertices[bayRearVertex]));
+            Vector3 front = transform.InverseTransformPoint(bayFront.filter.transform.TransformPoint(bayFront.vertices[bayFrontVertex]));
+            Vector3 centre = (rear + front) * .5f;
+            EngineHalfLength = Mathf.Max(.06f, (front.z - rear.z) * .45f);
+            hoodSmoke.transform.localPosition = centre;
+            var shape = hoodSmoke.shape;
+            var cowlShift = bayRear.filter.transform.TransformVector(bayRear.vertices[bayRearVertex] - bayRear.rest[bayRearVertex]);
+            shape.position = hoodVentPosition + transform.InverseTransformVector(cowlShift) - centre;
+        }
+
+        internal void UpdateEngineDamage(float additional)
+        {
+            if (HasExploded || additional <= 0f || engineStage == EngineStage.Burning) return;
+            const float ignitionDamage = .24f;
+            engineDamage = Mathf.Min(ignitionDamage, engineDamage + additional);
+            var stage = engineDamage >= ignitionDamage ? EngineStage.IgnitionPending : engineDamage >= .215f ? EngineStage.BlackSmoke :
+                engineDamage >= .12f ? EngineStage.Smoking :
+                engineDamage >= .04f ? EngineStage.Wisp : EngineStage.Clear;
+            // A second impact that damages the engine starts a fresh smoke interval.
+            if (stage == EngineStage.IgnitionPending) smokeElapsed = -1f;
+            if (stage == engineStage) return;
+            engineStage = stage;
+            if (!hoodSmoke)
+            {
+                hoodSmoke = HoodSmoke.Create(transform, hoodVentPosition, out smokeMaterial);
+                PositionEngineEmitter();
+            }
+            HoodSmoke.SetSeverity(hoodSmoke, stage == EngineStage.BlackSmoke || stage == EngineStage.IgnitionPending,
+                stage == EngineStage.IgnitionPending, moderate: stage == EngineStage.Smoking);
+        }
+
+        void LateUpdate()
+        {
+            if (!HasExploded)
+            {
+                if (engineStage == EngineStage.Burning)
+                    TrackFireLevel();
+                if (Time.time >= FireExplosionTime)
+                {
+                    if (TryGetComponent<CarFirePreview>(out var preview)) preview.Explode();
+                    else Explode(Random.Range(0,2));
+                }
+            }
+            if (engineStage == EngineStage.Burning && burningFinish && burningFinish.SootPercent < 100)
+            {
+                float progress = (Time.time - ignitionTime) / EngineFire.GrowthSeconds;
+                burningFinish.SootPercent = Mathf.Max(burningFinish.SootPercent, Mathf.RoundToInt(200f * progress));
+            }
+            if (engineStage != EngineStage.IgnitionPending || hoodSmoke.particleCount == 0) return;
+            if (smokeElapsed < 0f)
+            {
+                // The first frame containing smoke must be drawn before we count its duration.
+                smokeElapsed = 0f;
+                return;
+            }
+            smokeElapsed += Time.deltaTime;
+            if (smokeElapsed < SmokeBeforeFlames) return;
+            engineStage = EngineStage.Burning;
+            ignitionTime = Time.time;
+            burningFinish = GetComponent<VehicleGrime>();
+            EngineFire.Ignite(hoodSmoke);
+            engineFlames = hoodSmoke.GetComponentInChildren<FireVolume>();
+            var particleFire = hoodSmoke.GetComponentInChildren<EngineFire>();
+            particleFlames = particleFire ? particleFire.GetComponent<ParticleSystem>() : null;
+        }
+
+        System.Collections.IEnumerator ClearSocket(Part part, Collider debrisShape)
+        {
+            // The intact chassis collider still occupies the torn socket. Let the part clear it
+            // before enabling car-to-debris contact; ground collisions stay active throughout.
+            var chassisShapes = GetComponentsInChildren<Collider>();
+            foreach (var c in chassisShapes)
+                if (c.enabled && !c.isTrigger && c.attachedRigidbody == body && !(c is WheelCollider))
+                    Physics.IgnoreCollision(debrisShape, c);
+            yield return new WaitForSeconds(.5f);
+            if (!part.detached || !debrisShape) yield break;
+            foreach (var c in chassisShapes)
+                if (c && c.enabled && !c.isTrigger && c.attachedRigidbody == body && !(c is WheelCollider))
+                    Physics.IgnoreCollision(debrisShape, c, false);
+        }
+
         public void Restore()
         {
+            engineFlames = null;
+            particleFlames = null;
+            previewFireLevel = 0f;
+            bool wasExploded = HasExploded;
+            HasExploded = false;
+            if (wasExploded && TryGetComponent<CarFirePreview>(out var wreckFire)) wreckFire.StopWreckFire();
+            FireExplosionTime = float.PositiveInfinity;
+            ClearLooseBumper();
+            foreach (var entry in wheelFinishes)
+                if (entry.Key) entry.Key.sharedMaterials = entry.Value;
+            wheelFinishes.Clear();
+            if (TryGetComponent<VehicleController>(out var vehicle)) vehicle.EquipmentDisabled = false;
+            foreach (var (housing, visible) in blastHousings) if (housing) housing.enabled = visible;
+            blastHousings.Clear();
+            damagedTrunk?.Release(true);
+            damagedTrunk = null;
+            damagedHood?.Release(true);
+            damagedHood = null;
+            if (burningFinish) burningFinish.SootPercent = 0;
+            burningFinish = null;
+            engineDamage = 0f;
+            engineStage = EngineStage.Clear;
+            if (hoodSmoke)
+            {
+                hoodSmoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                hoodSmoke.gameObject.SetActive(false);
+                Release(hoodSmoke.gameObject);
+                hoodSmoke = null;
+            }
+            if (smokeMaterial) { Release(smokeMaterial); smokeMaterial = null; }
+            if (TryGetComponent<VehicleInteractions>(out var controls)) controls.RestoreDetachedDoors();
             if(!prepared) return;
+            if (snowCover) snowCover.RepairDents();
+            foreach (var mount in mounts)
+            {
+                mount.wheel.transform.localPosition = mount.rest;
+                if (!mount.wheel.enabled) mount.wheel.enabled = true;
+                mount.visual.gameObject.SetActive(true);
+                if (mount.loose) { mount.loose.SetActive(false); Release(mount.loose); mount.loose = null; }
+            }
             foreach(var part in parts)
                 if(part.detached && part.view)
                 {
                     var debris=part.view.GetComponent<Rigidbody>(); if(debris) { debris.isKinematic=true; Release(debris); }
                     var collider=part.view.GetComponent<BoxCollider>(); if(collider) Release(collider);
-                    part.view.SetParent(transform,false); part.view.localPosition=part.position;
+                    part.view.SetParent(part.parent,false); part.view.localPosition=part.position;
                     part.view.localRotation=part.rotation; part.view.localScale=part.scale; part.detached=false;
                 }
             foreach(var panel in panels)
@@ -170,8 +1066,22 @@ namespace Driving
                     if(panel.restNormals.Length==panel.vertices.Length) panel.mesh.normals=panel.restNormals;
                     else panel.mesh.RecalculateNormals();
                     panel.mesh.RecalculateBounds();
+                    SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
                 }
-            foreach(var lamp in lamps) if(lamp.lens) { lamp.lens.sharedMaterial=lamp.intact; lamp.lens.SetPropertyBlock(null); lamp.broken=false; }
+            foreach (var lamp in lamps)
+            {
+                if (!lamp.lens) continue;
+                if (lamp.support != null)
+                {
+                    lamp.lens.transform.localPosition = lamp.lensRest;
+                    if (lamp.beam) lamp.beam.transform.localPosition = lamp.beamRest;
+                }
+                if (lamp.broken && lamp.beam) lamp.beam.enabled = lamp.beamEnabled;
+                lamp.lens.enabled = lamp.initiallyVisible;
+                lamp.lens.sharedMaterial = lamp.intact;
+                lamp.lens.SetPropertyBlock(null);
+                lamp.broken = false;
+            }
             foreach(var indicator in indicators)
             {
                 if(indicator.lens) indicator.lens.enabled=indicator.lensEnabled;
@@ -182,14 +1092,14 @@ namespace Driving
             if(debris) { Release(debris.gameObject); debris=null; }
             if(crash) crash.Stop();
         }
-        void EmitGlass(Bounds bounds,Vector3 point,Vector3 direction,float speed)
+        void EmitGlass(Bounds bounds,Vector3 point,Vector3 direction,float speed,bool explosion = false)
         {
             if(!debris)
             {
                 var root=new GameObject("Settled glass · "+name);
                 debris=root.AddComponent<GlassDebris>();
             }
-            debris.Emit(bounds,point,(body?body.linearVelocity:Vector3.zero)+direction*Mathf.Min(speed*.12f,2));
+            debris.Emit(bounds,point,(body?body.linearVelocity:Vector3.zero)+direction*Mathf.Min(speed*.12f,2), explosion);
         }
         static Mesh PanelMesh()
         {
@@ -214,9 +1124,15 @@ namespace Driving
         static void Release(Object o) { if(Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
         void OnDestroy()
         {
+            ClearLooseBumper();
+            damagedTrunk?.Release(false);
+            damagedHood?.Release(false);
+            foreach (var mount in mounts) if (mount.loose) Release(mount.loose);
             foreach(var panel in panels) { if(panel.filter) panel.filter.sharedMesh=panel.original; if(panel.mesh) Release(panel.mesh); }
             foreach(var part in parts) if(part.detached&&part.view) Release(part.view.gameObject);
             if(debris) Release(debris.gameObject);
+            if(smokeMaterial) Release(smokeMaterial);
+            if(charredMetal) Release(charredMetal);
             if(ownedBrokenLampMaterial) Release(ownedBrokenLampMaterial);
             if(crashClip) Release(crashClip);
         }

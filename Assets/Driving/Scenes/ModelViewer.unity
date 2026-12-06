@@ -154,6 +154,10 @@ MonoBehaviour:
     prefab: {fileID: 2191748584112223738, guid: f6446b5f692d54a4a9ff3c427affad88, type: 3}
     animations: []
   - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: "Mercedes W140 \u00b7 \u043d\u043e\u0432\u044b\u0439 \u043a\u0443\u0437\u043e\u0432"
+    prefab: {fileID: 6297813628270449518, guid: 8f27f937623034a019e6fa763d7c3fca, type: 3}
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
     label: "\u0412\u0410\u0417-2107"
     prefab: {fileID: 3641322965416499633, guid: 540b787cbdb65443fb68f9803ccc544d, type: 3}
     animations: []
@@ -166,6 +170,11 @@ MonoBehaviour:
   - category: "\u041E\u043A\u0440\u0443\u0436\u0435\u043D\u0438\u0435"
     label: "\u041A\u0438\u0440\u043F\u0438\u0447\u043D\u0430\u044F \u0445\u0440\u0443\u0449\u0451\u0432\u043A\u0430"
     prefab: {fileID: 5270128807582784686, guid: 6c59a563bc6594f56b32036474547b8f, type: 3}
+    animations: []
+  - category: "Окружение"
+    label: "Песочница"
+    supportsSandboxDamage: 1
+    prefab: {fileID: 919132149155446097, guid: a4ac87ee906646838e4f65af93a9fa22, type: 3}
     animations: []
   - category: "\u0414\u0435\u0440\u0435\u0432\u044C\u044F"
     label: "\u0417\u0438\u043C\u043D\u044F\u044F \u0431\u0435\u0440\u0451\u0437\u0430

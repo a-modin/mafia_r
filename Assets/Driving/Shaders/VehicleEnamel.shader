@@ -2,6 +2,7 @@ Shader "Driving/Vehicle enamel"
 {
     Properties {
         [HideInInspector] _RoadGrime ("Road grime", Range(0,1)) = 0
+        [HideInInspector] _BodySoot ("Body soot", Range(0,1)) = 0
         _WetMudColor ("Wet road mud", Color) = (.285,.19,.132,1)
         _DryMudColor ("Dry road dust", Color) = (.465,.335,.24,1)
         _Color ("Enamel colour", Color) = (.8,.8,.8,1)
@@ -15,7 +16,7 @@ Shader "Driving/Vehicle enamel"
         fixed4 _Color;
         half _Glossiness;
         float4x4 _GrimePanelToCar;
-        half _RoadGrime;
+        half _RoadGrime, _BodySoot;
         fixed4 _WetMudColor, _DryMudColor;
         struct Input { float3 car; float3 panel; float upward; float finishMask; };
         void vert(inout appdata_full v, out Input o) {
@@ -79,6 +80,17 @@ Shader "Driving/Vehicle enamel"
                 float3 mud = lerp(_WetMudColor.rgb, _DryMudColor.rgb, deposit);
                 o.Albedo = lerp(o.Albedo,mud,coverage);
                 o.Smoothness = lerp(o.Smoothness,.18,coverage);
+            }
+            if (_BodySoot > 0) {
+                float2 surface = IN.car.xz + IN.car.y * float2(.43,.72);
+                float mottling = enamelGrain(surface*3.1)*.7 + enamelGrain(surface*17)*.3;
+                // The soot front travels from the engine towards the boot in car space.
+                float distanceFromEngine = saturate((2.1-IN.car.z)/4.2);
+                float threshold = .61*distanceFromEngine + .17*mottling;
+                float coverage = smoothstep(threshold,threshold+.21,_BodySoot);
+                o.Albedo = lerp(o.Albedo, lerp(.009,.025,mottling), coverage);
+                o.Specular = lerp(o.Specular,.014,coverage);
+                o.Smoothness = lerp(o.Smoothness,.12,coverage);
             }
             o.Occlusion=1; o.Alpha=1;
         }

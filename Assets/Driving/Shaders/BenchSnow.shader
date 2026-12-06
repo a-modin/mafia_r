@@ -2,6 +2,7 @@ Shader "Driving/Bench Snow"
 {
     Properties { _SnowBrightness ("Snow brightness", Range(0,2)) = 1
         [HideInInspector] _PanelSpace ("Panel space", Float) = 0
+        [HideInInspector] _RearSnowSeed ("Rear pane drift seed", Float) = 0
         [HideInInspector] _SnowLost ("Snow loss", Range(0,1)) = 0
         [HideInInspector] _SideSnowRemaining ("Side window coverage", Range(0,1)) = 1
         [HideInInspector] _WiperContactMap ("Wiper first contact", 2D) = "white" {}
@@ -17,6 +18,7 @@ Shader "Driving/Bench Snow"
         #include "BenchFinish.cginc"
         half _SnowBrightness, _PanelSpace, _SnowLost, _SideSnowRemaining;
         float3 _GlassMaskOffset;
+        float _RearSnowSeed;
         sampler2D _WiperContactMap;
         float4 _WiperU, _WiperV;
         float4 _WipeProgress;
@@ -43,6 +45,14 @@ Shader "Driving/Bench Snow"
             float3 p = IN.worldPos;
             if (_PanelSpace > .5) p = IN.snowPosition;
             float3 maskPos = p + _GlassMaskOffset;
+            if (_RearSnowSeed > 0)
+            {
+                // Both layers share the same wind-scoured patches as the cap settles.
+                float3 q = p + benchOffset(_RearSnowSeed);
+                float drift = .64 * benchNoise(q * 3.2) + .26 * benchNoise(q * 8.7)
+                            + .10 * benchNoise(q * 26);
+                clip(drift + .08 * p.x - .40);
+            }
             float lumps = benchNoise(p * 24);
             if (_SnowLost > 0)
             {

@@ -1,0 +1,254 @@
+#pragma kernel Clear
+#pragma kernel Voxelize
+#pragma kernel Transport
+#pragma kernel Divergence
+#pragma kernel Pressure
+#pragma kernel Project
+
+// Grid velocities are in metres/second. Gas stores heat, soot and unburned fuel.
+Texture3D<float4> Velocity, Gas;
+SamplerState samplerVelocity, samplerGas;
+RWTexture3D<float4> NextVelocity, NextGas;
+Texture3D<float> Solid, Divergences, Pressures;
+RWTexture3D<float> NextSolid, NextDivergence, NextPressure;
+int3 Grid;
+float Cell, Dt, Clock;
+float3 GridMin, GridShift;
+int ObstacleCount;
+float4x4 SourceToCar;
+float4 Windshield, RearGlass;
+float3 CarUp, CarForward;
+float RoofHalfWidth, SourceStrength, EngineHalfLength, PreviewLevel, CabinPulse, WheelFire, DamageFire;
+
+float roofHeight(float z)
+{
+    float front = saturate((Windshield.x-z)/(Windshield.x-Windshield.y));
+    float rear = saturate((z-RearGlass.x)/(RearGlass.y-RearGlass.x));
+    return min(lerp(Windshield.z,Windshield.w,front),lerp(RearGlass.z,RearGlass.w,rear));
+}
+float flowHeight(float z)
+{
+    // Connect the lowered engine bed to the base of the windscreen on a crushed nose.
+    float3 origin = mul(SourceToCar,float4(0,0,0,1)).xyz;
+    float toBay = saturate((z-Windshield.x)/max(Cell,origin.z-Windshield.x));
+    float lip = .08 * saturate((origin.z-z)/max(Cell,origin.z-Windshield.y));
+    return lerp(roofHeight(z) + lip, min(origin.y,Windshield.z), toBay);
+}
+// Box: unit axes and half-extents in w. Capsule/sphere: axis and half segment in A, radius in B.
+float4 Centres[32], AxesA[32], AxesB[32], AxesC[32];
+
+[numthreads(4,4,4)]
+void Clear(uint3 id : SV_DispatchThreadID)
+{
+    NextVelocity[id] = 0;
+    NextGas[id] = 0;
+    NextPressure[id] = 0;
+}
+
+[numthreads(4,4,4)]
+void Voxelize(uint3 id : SV_DispatchThreadID)
+{
+    float3 pos = GridMin + (id + .5) * Cell;
+    float3 carPos = mul(SourceToCar,float4(pos,1)).xyz;
+    bool openCabin = PreviewLevel > 10 && carPos.z > RearGlass.y && carPos.z < Windshield.y;
+    float occupied = 0;
+    for (int i = 0; i < ObstacleCount; ++i)
+    {
+        float3 p = pos - Centres[i].xyz;
+        float4 a = AxesA[i], b = AxesB[i], c = AxesC[i];
+        // The chassis and loose hood use solid physics boxes that fill the hollow engine bay.
+        // Leave their burning pocket open. Independent obstacles still block the same cells.
+        if (Centres[i].w > 1.5 && openCabin && carPos.y > .55) continue;
+        if (Centres[i].w > 1.5 && dot(pos,CarUp) > -.09 &&
+            abs(dot(pos,CarForward)) < EngineHalfLength + Cell &&
+            abs(dot(pos,cross(CarUp,CarForward))) < .24 + Cell) continue;
+        if (Centres[i].w != 1)
+        {
+            float3 d = abs(float3(dot(p,a.xyz), dot(p,b.xyz), dot(p,c.xyz))) - float3(a.w,b.w,c.w);
+            occupied = max(occupied, max(d.x, max(d.y, d.z)) <= Cell*.18 ? 1.0 : 0.0);
+        }
+        else
+        {
+            float3 onAxis = clamp(dot(p, a.xyz), -a.w, a.w) * a.xyz;
+            occupied = max(occupied, length(p-onAxis) <= b.w + Cell*.18 ? 1.0 : 0.0);
+        }
+    }
+    if (RoofHalfWidth > 0)
+    {
+        float3 p = mul(SourceToCar,float4(pos,1)).xyz;
+        if (abs(p.x) < RoofHalfWidth && p.z < Windshield.x && p.z > RearGlass.x &&
+            p.y > min(Windshield.z,RearGlass.z)-.6 && p.y < roofHeight(p.z)+.35*Cell)
+        {
+            bool shell = p.y >= roofHeight(p.z)-.08 || p.y < .55 ||
+                         (abs(p.x) > RoofHalfWidth-.14 && (p.y < .96 || abs(p.z+.15)<.065));
+            if (!openCabin || shell) occupied = 1;
+        }
+    }
+    NextSolid[id] = occupied;
+}
+
+bool blocked(int3 p) { return Solid[clamp(p, 0, Grid-1)] > .5; }
+
+[numthreads(4,4,4)]
+void Transport(uint3 id : SV_DispatchThreadID)
+{
+    if (blocked(id)) { NextVelocity[id] = 0; NextGas[id] = 0; return; }
+    float3 gridPos = id + .5, pos = GridMin + gridPos * Cell;
+    float3 previous = (gridPos + GridShift) / Grid;
+    float3 localVelocity = all(previous >= 0) && all(previous <= 1) ? Velocity.SampleLevel(samplerVelocity, previous, 0).xyz : 0;
+    float3 departure = gridPos - localVelocity * (Dt / Cell);
+    // The midpoint check also catches thin obstacles at the highest plume velocities.
+    if (blocked(int3(lerp(gridPos, departure, .5))) || blocked(int3(departure)))
+        departure = gridPos;
+    // Sample the previous world position when a moving engine shifts the grid.
+    float3 upstream = departure + GridShift;
+    if (RoofHalfWidth > 0 && dot(GridShift,CarForward) > 0)
+    {
+        // Trace the near-body air backwards along the windscreen and roof contour.
+        // Higher smoke and air outside the sides remain free to drift.
+        float3 p = mul(SourceToCar,float4(pos,1)).xyz;
+        float3 travel = (upstream-gridPos)*Cell;
+        float height = flowHeight(p.z);
+        float layer = (1-smoothstep(.45,1.35,p.y-height)) *
+                      (1-smoothstep(RoofHalfWidth,RoofHalfWidth+.22,abs(p.x)));
+        float rise = height - flowHeight(p.z + dot(travel,CarForward));
+        upstream -= CarUp*(rise*layer/Cell);
+    }
+    float3 uvw = upstream / Grid;
+    bool inside = all(uvw >= 0) && all(uvw <= 1);
+    float3 v = Velocity.SampleLevel(samplerVelocity, uvw, 0).xyz * exp(-.65*Dt);
+    float3 gas = inside ? Gas.SampleLevel(samplerGas, uvw, 0).xyz : 0;
+    if (!inside) v = 0;
+    float t = Clock;
+    float tongues = .54 + .21*sin(14*pos.x + 9*pos.z + 4.1*t)
+                        + .15*sin(19*pos.z - 6*pos.x - 5.7*t) + .10*sin(23*pos.x - 3.2*t);
+    tongues = .16 + 1.18*smoothstep(.29,.82,tongues);
+    float bedHeight = saturate(1.0 - abs(pos.y-.076)/.092);
+    float2 bedCoords = pos.xz;
+    float bedHalfWidth = lerp(.49,.17,WheelFire), bedHalfLength = lerp(.48,.19,WheelFire);
+    float airflow = 0;
+    if (EngineHalfLength > 0)
+    {
+        // Flames emerge through gaps across the depth of the crumpled engine bay.
+        // A single thin source layer can be entirely buried inside the bent hood collider.
+        // Keep the narrow burning strip across the engine aligned with the car as it turns.
+        bedCoords = float2(dot(pos,cross(CarUp,CarForward)), dot(pos,CarForward));
+        bedHalfWidth = .24 * lerp(.55,1.0,SourceStrength);
+        bedHalfLength = EngineHalfLength;
+        airflow = saturate(dot(GridShift,CarForward)*Cell/(3.0*Dt));
+        bedHeight = saturate(1.0 - abs(dot(pos,CarUp)-.025)/lerp(.14,.21,airflow));
+    }
+    float flameBed = saturate(1.0 - pow(abs(bedCoords.x)/bedHalfWidth, 5.0) - pow(abs(bedCoords.y)/bedHalfLength, 5.0));
+    float source = flameBed * bedHeight * tongues * sqrt(SourceStrength);
+    // In moving air the shorter exposed bed must still supply the burning engine's fuel flux.
+    source *= lerp(1.0, min(3.0,.48/bedHalfLength),airflow);
+    if (PreviewLevel >= 0 && (DamageFire == 0 || PreviewLevel > 10))
+    {
+        float3 p = mul(SourceToCar,float4(pos,1)).xyz;
+        float spread = saturate((PreviewLevel-10)/90);
+        float rearEdge = lerp(1.1,-2.26,spread);
+        float along = smoothstep(rearEdge,rearEdge+.2,p.z) * (1-smoothstep(1.91,2.10,p.z));
+        // Local hot spots pulse independently. The solid roof turns the hot gases toward the side windows.
+        float side = p.x < 0 ? -1 : 1;
+        float phase = t * (side < 0 ? 2.1 : 1.63) + side*1.8;
+        float frontSeat = 1-smoothstep(.10,.47,abs(p.z-.31-.08*sin(phase)));
+        float rearSeat = 1-smoothstep(.08,.39,abs(p.z+.60+.06*cos(phase*.79)));
+        float pulse = frontSeat*(.96+.49*sin(phase)) + rearSeat*(.87+.54*sin(phase*1.37+2));
+        float interior = (1-smoothstep(.38,.68,abs(abs(p.x)-.34))) *
+                         saturate(1-abs(p.y-.94)/.30);
+        float cabin = along * pulse * interior * smoothstep(0,.17,spread);
+        float vent = smoothstep(.18,.68,abs(p.x)) * saturate(1-abs(p.y-1.18)/.27);
+        v += cross(CarUp,CarForward)*side*Dt*vent*pulse*along*gas.x*9;
+        float hood = smoothstep(1.04,1.33,p.z)*(1-smoothstep(1.88,2.1,p.z)) *
+                     (1-smoothstep(.2,.68,abs(p.x-.16))) * lerp(1,.55,spread);
+        float trunk = (1-smoothstep(.14,.50,abs(p.z+1.69))) *
+                      (1-smoothstep(.14,.58,abs(p.x+.20))) * .48;
+        float ends = along*(hood+trunk)*saturate(1-abs(p.y-1.05)/.22);
+        if (DamageFire > 0)
+            source += (along*trunk*saturate(1-abs(p.y-1.05)/.22) + 2.6*cabin)*tongues*sqrt(SourceStrength);
+        else
+            source = (ends + 2.6*cabin)*tongues*sqrt(SourceStrength);
+        if (CabinPulse > 0)
+        {
+            float opening = (1-smoothstep(.68,1.04,abs(p.x))) *
+                            (1-smoothstep(.54,.96,abs(p.z+.12))) *
+                            (1-smoothstep(.14,.37,abs(p.y-1.17)));
+            float pulse = CabinPulse * opening;
+            source += 7*pulse*tongues;
+            v += Dt*pulse*(side*cross(CarUp,CarForward)*33 + CarUp*12);
+        }
+    }
+    gas.z = min(1.8, gas.z + source * 24 * Dt);
+    // Air sweeping over the engine mixes fuel and cool air more quickly.
+    // Burn the fuel near the vent and let the spent gases trail over the roof.
+    // At peak involvement the hot cores retain heat as they rise out of the windows.
+    float tallTongues = smoothstep(65,100,PreviewLevel) * smoothstep(.25,.95,gas.x);
+    float reacted = gas.z * (1-exp(-lerp(3.0,15.0,airflow)*Dt));
+    gas.z -= reacted;
+    gas.x = min(2.2, gas.x*exp(-lerp(2.9-1.35*tallTongues,9.0,airflow)*Dt) + lerp(1.55,2.4,airflow)*reacted + source * 3.2*Dt);
+    float smokeLoad = smoothstep(10,90,PreviewLevel);
+    float sootYield = lerp(.83,3.6,smokeLoad);
+    gas.y = min(lerp(1.5,4.8,smokeLoad), gas.y*exp(-lerp(.43,.21,smokeLoad)*Dt) + reacted*sootYield);
+    // Each component of this stirring field is independent of its own axis.
+    // Small rising curls break the symmetry of the burner and entrain cool air.
+    float h = pos.y - 1.42*t;
+    float3 eddies = float3(sin(7*h + 5*pos.z) + .46*sin(12*pos.z-7*t),
+                           .52*sin(10*pos.x - 7*pos.z + 4*t),
+                           cos(8*h - 6*pos.x) + .54*sin(10*pos.x + 5*t));
+    float buoyant = gas.x + .40*min(gas.y,1.5);
+    // Entrained smoke rolls into broader curls as the plumes from the windows meet.
+    float plume = smokeLoad*smoothstep(.65,2.8,pos.y)*saturate(gas.y);
+    v.xz += Dt*plume*(float2(-.65,.18) + 1.4*eddies.xz);
+    v += Dt * (float3(.25, (6.6+2.8*tallTongues)*buoyant + 6*source, .075) + eddies * min(3.8,4.6*buoyant));
+    NextVelocity[id] = float4(clamp(v,-3.5,3.5),0);
+    NextGas[id] = float4(gas,0);
+}
+
+static const int3 X = int3(1,0,0), Y = int3(0,1,0), Z = int3(0,0,1);
+
+float3 neighbourVelocity(int3 p, float3 mirrored)
+{
+    if (blocked(p)) return mirrored;
+    return Velocity[clamp(p,0,Grid-1)].xyz;
+}
+
+[numthreads(4,4,4)]
+void Divergence(uint3 id : SV_DispatchThreadID)
+{
+    int3 p = id;
+    float3 mirror = -Velocity[p].xyz;
+    float d = neighbourVelocity(p+X,mirror).x - neighbourVelocity(p-X,mirror).x
+            + neighbourVelocity(p+Y,mirror).y - neighbourVelocity(p-Y,mirror).y
+            + neighbourVelocity(p+Z,mirror).z - neighbourVelocity(p-Z,mirror).z;
+    NextDivergence[p] = blocked(p) ? 0 : .5*d;
+}
+
+float pressureAt(int3 p, float centre)
+{
+    if (any(p<0) || any(p>=Grid)) return 0;
+    return blocked(p) ? centre : Pressures[p];
+}
+
+[numthreads(4,4,4)]
+void Pressure(uint3 id : SV_DispatchThreadID)
+{
+    int3 p = id;
+    float c = Pressures[p];
+    float sum = pressureAt(p+X,c) + pressureAt(p-X,c) + pressureAt(p+Y,c)
+              + pressureAt(p-Y,c) + pressureAt(p+Z,c) + pressureAt(p-Z,c);
+    NextPressure[p] = blocked(p) ? 0 : (sum - Divergences[p])/6;
+}
+
+[numthreads(4,4,4)]
+void Project(uint3 id : SV_DispatchThreadID)
+{
+    int3 p = id;
+    float c = Pressures[p];
+    float3 grad = float3(pressureAt(p+X,c)-pressureAt(p-X,c), pressureAt(p+Y,c)-pressureAt(p-Y,c),
+                         pressureAt(p+Z,c)-pressureAt(p-Z,c));
+    float3 v = Velocity[p].xyz - .5*grad;
+    if (blocked(p+X) && v.x>0 || blocked(p-X) && v.x<0) v.x = 0;
+    if (blocked(p+Y) && v.y>0 || blocked(p-Y) && v.y<0) v.y = 0;
+    if (blocked(p+Z) && v.z>0 || blocked(p-Z) && v.z<0) v.z = 0;
+    NextVelocity[p] = blocked(p) ? float4(0,0,0,0) : float4(v,0);
+}

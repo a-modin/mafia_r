@@ -8,6 +8,33 @@ namespace Driving
         [SerializeField, Range(0, 100), InspectorName("Грязь (%)")]
         int percent = 100;
 
+        [SerializeField, Range(0, 100), InspectorName("Копоть (%)")]
+        int sootPercent;
+        static readonly int Soot = Shader.PropertyToID("_BodySoot");
+        int appliedSoot;
+
+        public int SootPercent
+        {
+            get => sootPercent;
+            set
+            {
+                sootPercent = Mathf.Clamp(value, 0, 100);
+                if (isActiveAndEnabled && appliedSoot != sootPercent) ApplySoot(sootPercent);
+            }
+        }
+
+        void ApplySoot(int value)
+        {
+            appliedSoot = value;
+            foreach (var panel in panels)
+            {
+                if (!panel) continue;
+                panel.GetPropertyBlock(block);
+                block.SetFloat(Soot, value * .01f);
+                panel.SetPropertyBlock(block);
+            }
+        }
+
         static readonly int Amount = Shader.PropertyToID("_RoadGrime");
         static readonly int PanelToCar = Shader.PropertyToID("_GrimePanelToCar");
         readonly System.Collections.Generic.List<MeshRenderer> panels = new();
@@ -48,14 +75,33 @@ namespace Driving
                 }
             }
             Apply(percent);
+            ApplySoot(sootPercent);
+        }
+
+        internal void BindPhysicalPanel(Transform source, Transform copy)
+        {
+            var original = source.GetComponentsInChildren<MeshRenderer>(true);
+            var copies = copy.GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < original.Length; i++)
+            {
+                original[i].GetPropertyBlock(block);
+                copies[i].SetPropertyBlock(block);
+                if (panels.Contains(original[i])) panels.Add(copies[i]);
+            }
+        }
+
+        internal void UnbindPhysicalPanel(Transform copy)
+        {
+            foreach (var panel in copy.GetComponentsInChildren<MeshRenderer>(true)) panels.Remove(panel);
         }
 
         void Update()
         {
             if (applied != percent) Apply(percent);
+            if (appliedSoot != sootPercent) ApplySoot(sootPercent);
         }
 
-        void OnDisable() => Apply(0);
+        void OnDisable() { Apply(0); ApplySoot(0); }
 
         void Apply(int value)
         {

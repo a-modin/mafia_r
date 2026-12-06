@@ -7,11 +7,12 @@ namespace Driving
     {
         class Piece { public Transform view; public Vector3 velocity,spin; public bool settled; }
         readonly List<Piece> pieces=new List<Piece>();
+        readonly RaycastHit[] groundHits = new RaycastHit[24];
         Mesh mesh;
         Material material;
         public int FragmentCount=>pieces.Count;
         public int SettledCount { get { int n=0; foreach(var p in pieces) if(p.settled) n++; return n; } }
-        public void Emit(Bounds pane,Vector3 impact,Vector3 velocity)
+        public void Emit(Bounds pane,Vector3 impact,Vector3 velocity,bool explosion = false)
         {
             if(!mesh)
             {
@@ -21,12 +22,19 @@ namespace Driving
                 material=new Material(Shader.Find("Standard")){color=new Color(.27f,.46f,.48f),enableInstancing=true};
                 material.SetFloat("_Glossiness",.7f);
             }
-            for(int i=0;i<12 && pieces.Count<128;i++)
+            int count = explosion ? 60 : 12;
+            int limit = explosion ? 640 : 128;
+            for(int i=0;i<count && pieces.Count<limit;i++)
             {
                 var go=new GameObject("Glass shard"); go.transform.SetParent(transform,false);
                 go.transform.position=pane.ClosestPoint(impact+Random.insideUnitSphere*.45f);
                 go.transform.rotation=Random.rotation;
-                go.transform.localScale=Vector3.one*Random.Range(.045f,.11f);
+                if (explosion)
+                {
+                    float size = Mathf.Lerp(.012f,.19f,Mathf.Pow(Random.value,2.6f));
+                    go.transform.localScale = new Vector3(size*Random.Range(.35f,1f),.025f,size);
+                }
+                else go.transform.localScale = Vector3.one*Random.Range(.045f,.11f);
                 go.AddComponent<MeshFilter>().sharedMesh=mesh; go.AddComponent<MeshRenderer>().sharedMaterial=material;
                 pieces.Add(new Piece{view=go.transform,velocity=velocity+Random.insideUnitSphere*2+Vector3.up,spin=Random.insideUnitSphere*400});
             }
@@ -42,11 +50,14 @@ namespace Driving
                 p.velocity+=Physics.gravity*dt;
                 var next=p.view.position+p.velocity*dt;
                 float ground=float.NegativeInfinity;
-                foreach(var hit in Physics.RaycastAll(next+Vector3.up*2,Vector3.down,1000,~0,QueryTriggerInteraction.Ignore))
+                int hits = Physics.RaycastNonAlloc(new Vector3(next.x,Mathf.Max(next.y,p.view.position.y)+.12f,next.z),Vector3.down,groundHits,5f,~0,QueryTriggerInteraction.Ignore);
+                for (int i=0;i<hits;i++)
                 {
-                    if(hit.normal.y<.6f||hit.collider.GetComponentInParent<VehicleController>()||hit.collider.GetComponentInParent<WalkingPlayer>()) continue;
+                    var hit = groundHits[i];
+                    if(hit.rigidbody || hit.normal.y<.6f||hit.collider.GetComponentInParent<VehicleController>()||hit.collider.GetComponentInParent<WalkingPlayer>()) continue;
                     float y=hit.point.y;
-                    if(DeformableSnow.Active&&DeformableSnow.Covers(hit.point)) y+=DeformableSnow.Active.SnowHeight;
+                    if(DeformableSnow.Active && DeformableSnow.Covers(hit.point))
+                        y=Mathf.Max(y,DeformableSnow.Active.SnowSurfaceY(new Vector2(next.x,next.z)));
                     ground=Mathf.Max(ground,y+.006f);
                 }
                 if(next.y<=ground && p.velocity.y<0)

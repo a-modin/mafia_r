@@ -22,7 +22,8 @@ namespace Driving.Editor
             {
                 try
                 {
-                    if (SessionState.GetBool("ExitStickPreview",false)) CheckExitStick();
+                    if (SessionState.GetBool("DoorPhysicsPreview",false)) CheckDoorPhysics();
+                    else if (SessionState.GetBool("ExitStickPreview",false)) CheckExitStick();
                     else if (SessionState.GetBool("W140ExitPreview",false)) CheckMercedesExit();
                     else AdvancePreview();
                 }
@@ -46,6 +47,7 @@ namespace Driving.Editor
                     testMode = TestMode.EditMode,
                     testNames = new[] { "Driving.Tests.MixamoCarEntryTests", "Driving.Tests.SedanEntryTests", "Driving.Tests.EntryTimelineTests", "Driving.Tests.DeepMotionAnimationTests", "Driving.Tests.HeroAnimationTests", "Driving.Tests.VehicleInteractionsTests", "Driving.Tests.CameraControlsTests" }
                 }));
+                if (command == "door-physics-check") { SessionState.SetBool("DoorPhysicsPreview",true); Preview(); }
                 if (command == "exit-stick-check") { SessionState.SetBool("ExitStickPreview",true); Preview(); }
                 if (command == "w140-exit-preview") { SessionState.SetBool("W140ExitPreview",true); Preview(); }
                 if (command == "exit-preview") { SessionState.SetBool("CarExitPreview", true); Preview(); }
@@ -379,6 +381,57 @@ namespace Driving.Editor
             previewInput = null;
         }
 
+        static void CheckDoorPhysics()
+        {
+            var input = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
+            if (!input || !input.walker || Time.timeSinceLevelLoad < .2f) return;
+            SessionState.SetBool("DoorPhysicsPreview",false);
+            SessionState.SetBool("CarEntryPreview",false);
+            var report = new StringBuilder();
+            foreach (string model in new[]{"2107","140"})
+            {
+                var car = input.vehicles.First(v => v && v.name.Contains(model));
+                var panels = car.GetComponent<VehicleInteractions>();
+                var door = panels.panels[0];
+                var closed = door.localRotation;
+                car.body.linearVelocity = Vector3.zero;
+                panels.SetPanelOpen(0,true);
+                panels.Advance(1f);
+                var shape = door.GetComponents<BoxCollider>().First(c=>c.enabled && c.isTrigger);
+                var center = door.TransformPoint(shape.center);
+                var outward = Vector3.Cross(car.transform.up,center-door.position).normalized;
+                var walker = input.walker;
+                var foot = center + outward*.55f;
+                foot.y = car.transform.position.y;
+                walker.SetWalking(true,foot);
+                Physics.SyncTransforms();
+                for (int i=0;i<160 && panels.IsPanelOpen(0);i++)
+                {
+                    var push = -Vector3.Cross(car.transform.up,door.TransformPoint(shape.center)-door.position).normalized;
+                    walker.MoveWithStick(new Vector2(push.x,push.z),Quaternion.identity,.02f);
+                    panels.StepDoorPhysics(.02f);
+                    Physics.SyncTransforms();
+                }
+                Require(!panels.IsPanelOpen(0) && Quaternion.Angle(closed,door.localRotation)<.1f,model+" walking contact failed");
+                panels.SetPanelOpen(0,true);
+                panels.Advance(1f);
+                var opened = door.localRotation;
+                for (int i=1;i<=20;i++)
+                {
+                    car.body.linearVelocity = car.transform.forward*(i*.15f);
+                    panels.StepDoorPhysics(.02f);
+                }
+                float swing = Quaternion.Angle(opened,door.localRotation);
+                Require(swing>3f,model+" door did not respond to acceleration");
+                panels.CloseAll();
+                panels.Advance(1f);
+                Require(!shape.enabled && Quaternion.Angle(closed,door.localRotation)<.1f,model+" door failed to latch");
+                report.AppendLine($"{model}: walking latched door, swing under acceleration {swing:F1} degrees");
+            }
+            File.WriteAllText(Output+"door-physics-check.txt",report.ToString());
+            EditorApplication.isPlaying=false;
+        }
+
         static void CheckExitStick()
         {
             var input = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
@@ -417,13 +470,20 @@ namespace Driving.Editor
                     int frame = 0;
                     while (input.IsTransitioning && frame < 240)
                     {
-                        input.AdvanceDoorTransition(1f/60,++frame/60f >= moveAt);
+                        bool held = ++frame/60f >= moveAt;
+                        input.AdvanceBoardingInput(1f/60,new GamepadControls.Frame { Move = held ? Vector2.left : Vector2.zero });
                         Require(Vector3.Distance(hinge.localPosition,original.position)<.001f,"Exit hinge shifted");
                     }
                     bool skipped = !float.IsInfinity(moveAt);
                     Require(!input.IsTransitioning && input.walker.IsWalking && input.walker.controller.enabled && !input.vehicle,"Walking handoff failed");
                     Require(skipped ? frame >= 96 && frame < 144 : frame >= 183,"Unexpected handoff frame "+frame);
-                    panels.Advance(1f);
+                    for (int step=0;step<120;step++)
+                    {
+                        panels.Advance(1f/60);
+                        if (skipped) input.walker.MoveWithStick(Vector2.left,car.transform.rotation,1f/60);
+                        panels.StepDoorPhysics(1f/60);
+                        Physics.SyncTransforms();
+                    }
                     Require(panels.IsPanelOpen(0) == skipped,"Door state incorrect");
                     if (!skipped) Require(Quaternion.Angle(hinge.localRotation,original.rotation)<.1f,"Door did not reseat");
                     report.AppendLine($"{model}, entered in {entryFrames} frames (open={openEntry}), movement at {moveAt}s, walking at frame {frame}, door open {skipped}");

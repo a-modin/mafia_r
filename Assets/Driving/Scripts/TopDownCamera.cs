@@ -23,6 +23,7 @@ namespace Driving
         internal bool Boarding {get;set;}
         bool WalkingTopDown=>target && (!targetBody || Boarding) && !OrbitMode;
         float heightScale=>WalkingTopDown?walkingHeightScale:vehicleHeightScale;
+        public bool startInThirdPerson;
         public float orbitDistance=9f;
         public float orbitSensitivity=3f;
         public bool OrbitMode {get;private set;}
@@ -65,6 +66,7 @@ namespace Driving
             UpdateProjection();
             if(Application.isPlaying) EnableRenderScale();
             Place();
+            if (startInThirdPerson) SetThirdPersonMode(true);
             Debug.Log($"Top-down camera started {transform.position.y-focus.y:F1} m above focus.");
         }
         void Update()
@@ -76,6 +78,7 @@ namespace Driving
                 Mathf.Abs(pad.Throttle)>.02f || pad.Handbrake;
             if(Input.GetKeyDown(KeyCode.F)) SetFreeMode(!FreeMode);
             if(FreeMode) { UpdateFreeCamera(pad); return; }
+            if(SceneModeSwitch.IsPaused) { ReleaseCursor(); return; }
             if(pad.OrbitPressed) SetOrbitMode(!OrbitMode);
             if(!target) { ReleaseCursor(); return; }
             RotateOrbit(pad.Look*(120f*Time.deltaTime/Mathf.Max(.01f,orbitSensitivity)));
@@ -90,6 +93,7 @@ namespace Driving
         void LateUpdate()
         {
             if(FreeMode || !target) { idleTarget=null; return; }
+            if(SceneModeSwitch.IsPaused) return;
             float dt=Time.deltaTime;
             FollowStep(dt);
             ApplyIdleSway(dt);
@@ -170,7 +174,7 @@ namespace Driving
                 dragging=true; Cursor.lockState=CursorLockMode.Locked; Cursor.visible=false;
             }
             if(dragging && !Input.GetMouseButton(1)) ReleaseCursor();
-            Vector2 look=pad.Look*120f*Time.deltaTime;
+            Vector2 look=pad.Look*120f*Time.unscaledDeltaTime;
             if(dragging) look+=new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y"))*orbitSensitivity;
             freeYaw+=look.x; freePitch=Mathf.Clamp(freePitch-look.y,-85f,85f);
             transform.rotation=Quaternion.Euler(freePitch,freeYaw,0);
@@ -178,7 +182,7 @@ namespace Driving
             float z=(Input.GetKey(KeyCode.W)?1f:0f)-(Input.GetKey(KeyCode.S)?1f:0f)+pad.Move.y;
             float y=(Input.GetKey(KeyCode.E)?1f:0f)-(Input.GetKey(KeyCode.Q)?1f:0f)+pad.Throttle;
             Vector3 movement=transform.right*x+transform.forward*z+Vector3.up*y;
-            transform.position+=Vector3.ClampMagnitude(movement,1f)*(Input.GetKey(KeyCode.LeftShift)?35f:12f)*Time.deltaTime;
+            transform.position+=Vector3.ClampMagnitude(movement,1f)*(Input.GetKey(KeyCode.LeftShift)?35f:12f)*Time.unscaledDeltaTime;
         }
         public void SetTopDownPerspective(bool enabled)
         {
@@ -327,12 +331,6 @@ namespace Driving
                 var pivot=focus+Vector3.up*(CloseView?1.1f:.85f);
                 var direction=-(angle*Vector3.forward);
                 float distance=CloseView?ThirdPersonDistance:orbitDistance*(.5f+.5f*heightScale);
-                // Ignore our own vehicle/hero, but pull in before buildings, trees and other cars.
-                foreach(var hit in Physics.SphereCastAll(pivot,.22f,direction,distance,~0,QueryTriggerInteraction.Ignore))
-                {
-                    if(target && hit.collider.transform.IsChildOf(target)) continue;
-                    distance=Mathf.Min(distance,Mathf.Max(.3f,hit.distance-.08f));
-                }
                 transform.SetPositionAndRotation(pivot+direction*distance,angle);
             }
             else

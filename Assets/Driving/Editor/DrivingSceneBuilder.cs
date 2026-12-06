@@ -121,7 +121,10 @@ namespace Driving.Editor
             }
             CreateCrashWall();
             driver.vehicles=cars.ToArray();
-            driver.walker=CreateWalker(ParkingPlayerStart(car));
+            driver.walker=CreateWalker(car.transform.TransformPoint(new Vector3(-1.7f, 0f, .4f)));
+            var cube = Box("Burning parking cube", new Vector3(-72.85f, .5f, -134.4f), Vector3.one,
+                AssetDatabase.LoadAssetAtPath<Material>("Assets/Driving/Materials/Bench wood.mat"), true);
+            cube.AddComponent<ParkingFire>();
             var pedestrian = Object.Instantiate(driver.walker, new Vector3(5.5f, .08f, -45f), Quaternion.identity);
             pedestrian.name = "Courtyard pedestrian";
             pedestrian.stationaryPedestrian = true;
@@ -179,9 +182,6 @@ namespace Driving.Editor
             controls.FindProperty("startEngineOff").boolValue=snow.covered;
             controls.ApplyModifiedPropertiesWithoutUndo();
         }
-
-        internal static Vector3 ParkingPlayerStart(VehicleController firstCar) =>
-            firstCar.transform.position + new Vector3(-1.7f,0,.4f);
 
         internal static void CreateCrashWall()
         {

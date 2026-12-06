@@ -28,9 +28,12 @@ namespace Driving.Editor
             var viewer = new GameObject("Model Viewer").AddComponent<ModelViewer>();
             var list = new List<ModelViewer.Entry>();
             Add(list,"Автомобили","Mercedes W140","Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
+            Add(list,"Автомобили","Mercedes W140 · новый кузов","Assets/Driving/Models/MercedesW140/MercedesW140 Clean.prefab");
             Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
             Add(list,"Персонажи","Герой","Assets/Driving/Models/TripoHero/Hero.fbx", "Assets/Driving/Models/TripoHero/Hero_WalkSource.fbx", "Assets/Driving/Models/TripoHero/Fast Run.fbx");
             Add(list,"Окружение","Кирпичная хрущёвка","Assets/Driving/Models/BrickKhrushchevka/Brick Khrushchevka.prefab");
+            var sandbox = Add(list,"Окружение","Песочница","Assets/Driving/Models/CourtyardSandbox/CourtyardSandbox.fbx");
+            if (sandbox != null) sandbox.supportsSandboxDamage = true;
             for(int i=0;i<3;i++) Add(list,"Деревья","Зимняя берёза " + (i+1),"Assets/Driving/Models/WinterBirch/Winter Birch " + i + ".prefab");
             viewer.entries = list.ToArray();
             viewer.sedanColours = System.Array.ConvertAll(
@@ -44,7 +47,7 @@ namespace Driving.Editor
             if (previous.IsValid() && previous.isLoaded) { SceneManager.SetActiveScene(previous); EditorSceneManager.CloseScene(scene, true); }
             Debug.Log("Model viewer saved to " + ScenePath);
         }
-        static void Add(List<ModelViewer.Entry> list, string category, string label, string path, params string[] animationPaths)
+        static ModelViewer.Entry Add(List<ModelViewer.Entry> list, string category, string label, string path, params string[] animationPaths)
         {
             foreach (var dependency in AssetDatabase.GetDependencies(path))
             {
@@ -52,7 +55,7 @@ namespace Driving.Editor
                 { importer.isReadable = true; importer.SaveAndReimport(); }
             }
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            if (!prefab) { Debug.LogWarning("Model viewer: missing " + path); return; }
+            if (!prefab) { Debug.LogWarning("Model viewer: missing " + path); return null; }
             var clips = new List<AnimationClip>();
             if (category == "Персонажи") {
                 foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
@@ -61,7 +64,9 @@ namespace Driving.Editor
                     foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(animationPath))
                         if (asset is AnimationClip clip && !clip.name.StartsWith("__preview__")) clips.Add(clip);
             }
-            list.Add(new ModelViewer.Entry { category = category, label = label, prefab = prefab, animations = clips.ToArray() });
+            var entry = new ModelViewer.Entry { category = category, label = label, prefab = prefab, animations = clips.ToArray() };
+            list.Add(entry);
+            return entry;
         }
     }
 }

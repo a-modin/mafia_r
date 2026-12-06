@@ -23,14 +23,15 @@ namespace Driving
         // Frame 12 of the 30 fps take is already reaching toward the handle.
         const float ReachClipTime = 11f / 30f;
         readonly float clipStart;
-        readonly bool enteringOpenDoor;
+        readonly bool enteringOpenDoor, doorMissing;
         bool settling;
         public bool PlayingClip { get; private set; }
         public float Progress { get; private set; }
 
         public BlenderEntryPlayback(WalkingPlayer player, Transform car, Transform door,
-            AnimationClip bodyClip, AnimationClip doorClip, bool doorAlreadyOpen)
+            AnimationClip bodyClip, AnimationClip doorClip, bool doorAlreadyOpen, bool doorMissing = false)
         {
+            this.doorMissing = doorMissing;
             enteringOpenDoor = doorAlreadyOpen;
             clipStart = doorAlreadyOpen ? 45f / 30f : ReachClipTime;
             this.player = player;
@@ -143,6 +144,7 @@ namespace Driving
             }
             PlayingClip = true;
             Progress = time / bodyClip.length;
+            if (doorMissing) return 1f;
             doorClip.SampleAnimation(door.gameObject,time);
             door.localPosition = closedPosition; // The prefab origin is already on the hinge.
             return Quaternion.Angle(closedRotation, door.localRotation) / 58f;
@@ -153,7 +155,7 @@ namespace Driving
         public void ResetDoor()
         {
             player.animator.speed = previousAnimatorSpeed;
-            door.SetLocalPositionAndRotation(closedPosition, closedRotation);
+            if (!doorMissing) door.SetLocalPositionAndRotation(closedPosition, closedRotation);
         }
     }
 }

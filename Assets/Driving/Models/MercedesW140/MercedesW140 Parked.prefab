@@ -1116,8 +1116,8 @@ MonoBehaviour:
   tireSlip: {fileID: 7309689123061672972}
   brakeFriction: {fileID: 4504578117684325479}
   engineVolume: 0.38
-  tireVolume: 0.28
-  brakeVolume: 0.12
+  tireVolume: 0
+  brakeVolume: 0
   slipThreshold: 0.18
 --- !u!114 &8761968496136495922
 MonoBehaviour:

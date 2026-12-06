@@ -41,12 +41,14 @@ namespace Driving
         public float ClutchEngagement => 1f - Mathf.SmoothStep(0f, 1f, shiftTime / ShiftDuration);
         public bool HandbrakeApplied => handbrake;
         public float BrakeAmount { get; private set; }
-        public bool EngineRunning { get; private set; } = true;
+        bool engineRunning = true;
+        public bool EquipmentDisabled { get; internal set; }
+        public bool EngineRunning => engineRunning && !EquipmentDisabled;
         public float EngineLoad => EngineRunning ? Mathf.Abs(throttle) : 0f;
         public void SetEngineRunning(bool running)
         {
-            if (EngineRunning == running) return;
-            EngineRunning = running;
+            if (EquipmentDisabled || engineRunning == running) return;
+            engineRunning = running;
             ResetTransmission();
         }
         void ResetTransmission()
@@ -61,8 +63,11 @@ namespace Driving
             int axle = frontWheelDrive ? 0 : 2;
             var left = wheels[axle];
             var right = wheels[axle + 1];
-            float wheelRpm = (Mathf.Abs(left.rpm) + Mathf.Abs(right.rpm)) * .5f;
-            DrivenWheelSpeedKph = (Mathf.Abs(left.rpm) * left.radius + Mathf.Abs(right.rpm) * right.radius) * Mathf.PI * .06f;
+            float leftRpm = left.enabled ? Mathf.Abs(left.rpm) : 0f;
+            float rightRpm = right.enabled ? Mathf.Abs(right.rpm) : 0f;
+            int count = Mathf.Max(1, (left.enabled ? 1 : 0) + (right.enabled ? 1 : 0));
+            float wheelRpm = (leftRpm + rightRpm) / count;
+            DrivenWheelSpeedKph = (leftRpm * left.radius + rightRpm * right.radius) * Mathf.PI * .12f / count;
             if (!EngineRunning) return 0f;
 
             if (drive < 0f) Gear = -1;
@@ -104,6 +109,89 @@ namespace Driving
             impactRecovery=Mathf.Max(impactRecovery,Mathf.Clamp(normalSpeed*.07f,.35f,1.1f));
             if(body) body.WakeUp();
         }
+        int contactBodyId;
+        Vector3 barrierNormal;
+        float reboundWindow;
+
+        void PreventSecondaryRebound()
+        {
+            if (reboundWindow <= 0f || !body) return;
+            // An intentional pedal input away from the barrier ends impact recovery.
+            if (Vector3.Dot(transform.forward * throttleDemand, barrierNormal) > .05f)
+            {
+                reboundWindow = 0f;
+                return;
+            }
+            float outward = Vector3.Dot(body.linearVelocity, barrierNormal);
+            if (outward > 0f) body.linearVelocity -= barrierNormal * outward;
+        }
+        void OnCollisionStay(Collision _) => PreventSecondaryRebound();
+        void OnCollisionExit(Collision _) => PreventSecondaryRebound();
+
+        void OnEnable()
+        {
+            var chassis = GetComponent<Rigidbody>();
+            contactBodyId = chassis.GetInstanceID();
+            foreach (var shape in GetComponentsInChildren<Collider>(true))
+                if (shape.attachedRigidbody == chassis && !(shape is WheelCollider) && !shape.isTrigger)
+                    shape.hasModifiableContacts = true;
+            Physics.ContactModifyEvent += RemoveRestitution;
+            Physics.ContactModifyEventCCD += RemoveRestitution;
+        }
+
+        void OnDisable()
+        {
+            Physics.ContactModifyEvent -= RemoveRestitution;
+            Physics.ContactModifyEventCCD -= RemoveRestitution;
+        }
+
+        void RemoveRestitution(PhysicsScene scene, Unity.Collections.NativeArray<ModifiableContactPair> pairs)
+        {
+            // PhysX calls this on its worker threads, before applying contact impulses.
+            foreach (var pair in pairs)
+            {
+                if (pair.bodyInstanceID != contactBodyId && pair.otherBodyInstanceID != contactBodyId) continue;
+                for (int i = 0; i < pair.contactCount; i++) pair.SetBounciness(i, 0f);
+            }
+        }
+
+        // Remove solver restitution along the obstacle normal after a chassis impact.
+        // For two dynamic bodies the equal and opposite correction conserves momentum.
+        void OnCollisionEnter(Collision impact)
+        {
+            if (!body || body.isKinematic) return;
+            Vector3 normal = Vector3.zero;
+            float strongest = .5f;
+            for (int i = 0; i < impact.contactCount; i++)
+            {
+                var n = impact.GetContact(i).normal;
+                if (Mathf.Abs(n.y) > .65f) continue;
+                var horizontal = Vector3.ProjectOnPlane(n, Vector3.up).normalized;
+                float speed = Mathf.Abs(Vector3.Dot(impact.relativeVelocity, horizontal));
+                if (speed > strongest) { strongest = speed; normal = horizontal; }
+            }
+            PreventSecondaryRebound();
+            if (normal == Vector3.zero) return;
+            if (!impact.rigidbody && strongest >= 2f)
+            {
+                // A bent hood, loose parts and suspension can push back on the next solver steps.
+                barrierNormal = normal;
+                reboundWindow = .4f;
+            }
+            var other = impact.rigidbody;
+            Vector3 obstacleVelocity = other ? other.linearVelocity : Vector3.zero;
+            float separating = Vector3.Dot(body.linearVelocity - obstacleVelocity, normal);
+            if (separating <= 0f) return;
+            if (!other || other.isKinematic)
+            {
+                body.linearVelocity -= normal * separating;
+                return;
+            }
+            float share = other.mass / (body.mass + other.mass);
+            body.linearVelocity -= normal * (separating * share);
+            other.linearVelocity += normal * (separating * (1f - share));
+        }
+
         Vector3 spawnPosition;
         Quaternion spawnRotation;
         bool initialized;
@@ -148,6 +236,8 @@ namespace Driving
             if (wheels == null || wheels.Length != 4 || !body) return;
             for(int i=0;i<4;i++) if(!wheels[i]) return;
             float dt=Time.fixedDeltaTime;
+            PreventSecondaryRebound();
+            reboundWindow = Mathf.Max(0f, reboundWindow - dt);
             impactRecovery=Mathf.Max(0,impactRecovery-dt);
             float collisionGrip=Mathf.Lerp(1f,.65f,Mathf.Clamp01(impactRecovery/.35f));
             float steerRate = steeringResponse;
@@ -179,6 +269,7 @@ namespace Driving
             for(int i=0;i<4;i++)
             {
                 var wheel=wheels[i];
+                if (!wheel.enabled) continue;
                 bool rear=i>=2;
                 if(!holdSteering) wheel.steerAngle=rear ? 0 : steerAngle;
                 bool driven = frontWheelDrive ? !rear : rear;
@@ -229,6 +320,7 @@ namespace Driving
         }
         void ApplyAntiRoll(WheelCollider left, WheelCollider right)
         {
+            if (!left.enabled || !right.enabled) return;
             bool onLeft=left.GetGroundHit(out WheelHit leftHit);
             bool onRight=right.GetGroundHit(out WheelHit rightHit);
             float a=onLeft ? (-left.transform.InverseTransformPoint(leftHit.point).y-left.radius)/left.suspensionDistance : 1f;
@@ -240,10 +332,11 @@ namespace Driving
         public void ResetVehicle()
         {
             if(!body) return;
+            reboundWindow = 0f;
             body.position=spawnPosition; body.rotation=spawnRotation;
             body.linearVelocity=Vector3.zero; body.angularVelocity=Vector3.zero;
             throttleDemand=steeringDemand=throttle=steering=rearGripBlend=0f; handbrake=false; holdSteering=false;
-            foreach(var wheel in wheels) if(wheel)
+            foreach(var wheel in wheels) if(wheel && wheel.enabled)
             { wheel.motorTorque=0; wheel.brakeTorque=0; wheel.steerAngle=0; }
             DrivenWheelSpeedKph = 0f;
             ResetTransmission();

@@ -34,7 +34,7 @@ namespace Driving
         public void UpdateEffects(float deltaTime)
         {
             if(!vehicle) return;
-            glow=Mathf.MoveTowards(glow,vehicle.BrakeAmount,deltaTime*14f);
+            glow=vehicle.EquipmentDisabled ? 0f : Mathf.MoveTowards(glow,vehicle.BrakeAmount,deltaTime*14f);
             if(block==null) block=new MaterialPropertyBlock();
             if(!damage) damage=GetComponent<VehicleDamage>();
             var controls=GetComponent<VehicleInteractions>();
@@ -56,7 +56,7 @@ namespace Driving
             if(brakeLenses!=null) foreach(var lens in brakeLenses) if(lens) { if(damage&&damage.IsLampBroken(lens)) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
             if(brakeLights!=null) for(int i=0;i<brakeLights.Length;i++) if(brakeLights[i])
                 brakeLights[i].intensity=(damage&&brakeLenses!=null&&i<brakeLenses.Length&&damage.IsLampBroken(brakeLenses[i]))?0f:Mathf.Lerp(running*0.48f,2.8f,glow);
-            float reverse=vehicle.ForwardSpeed < -0.15f ? 1f : 0f;
+            float reverse=!vehicle.EquipmentDisabled && vehicle.ForwardSpeed < -0.15f ? 1f : 0f;
             block.SetColor(Emission,Color.white*reverse*.85f);
             block.SetColor(Tint,Color.Lerp(new Color(0.48f,0.5f,0.52f),Color.white,reverse));
             if(reverseLenses!=null) foreach(var lens in reverseLenses) if(lens)

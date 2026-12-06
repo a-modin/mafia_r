@@ -50,7 +50,7 @@ namespace Driving
             for(int i=0;i<Mathf.Min(4,vehicle.wheels.Length);i++)
             {
                 var wheel=vehicle.wheels[i];
-                if(!wheel || !wheel.GetGroundHit(out var hit)) { connected[i]=false; continue; }
+                if(!wheel || !wheel.enabled || !wheel.GetGroundHit(out var hit)) { connected[i]=false; continue; }
                 bool onSnowMap = DeformableSnow.Covers(hit.point);
                 bool freshSnow = onSnowMap && !snow.OnSnowRoad(hit.point);
                 var motion=Vector3.ProjectOnPlane(vehicle.body.GetPointVelocity(hit.point),hit.normal);
@@ -133,6 +133,7 @@ namespace Driving
         static Vector2 GroundPoint(Vector3 point) => new Vector2(point.x,point.z);
         static float WheelBottom(WheelCollider wheel)
         {
+            if (!wheel.enabled) return wheel.transform.position.y - wheel.radius;
             if(wheel.GetGroundHit(out var hit)) return hit.point.y;
             wheel.GetWorldPose(out var centre,out _);
             return centre.y-wheel.radius*Mathf.Abs(wheel.transform.lossyScale.y);

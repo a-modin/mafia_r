@@ -18,7 +18,7 @@ namespace Driving
         [SerializeField] Transform wiperRig;
         [SerializeField] AnimationClip wiperSweep;
         [SerializeField] bool wipersEnabled = true;
-        public bool WipersEnabled => wipersEnabled;
+        public bool WipersEnabled => wipersEnabled && !Car.EquipmentDisabled;
         const float WiperStrokeSeconds = 1.1f;
         const float WiperPauseSeconds = 2f;
         const float WiperStartDelay = 1f;
@@ -38,7 +38,7 @@ namespace Driving
 
         public void SetWipersEnabled(bool value)
         {
-            if (wipersEnabled == value) return;
+            if (Car.EquipmentDisabled || wipersEnabled == value) return;
             wipersEnabled = value;
             if (wiperClock >= WiperStrokeSeconds) { wipePass = Mathf.Min(2, wipePass + 1); wiperClock = 0f; }
         }
@@ -98,7 +98,7 @@ namespace Driving
         public bool WindowsOpen {get;private set;}
         public bool VentsOpen {get;private set;}
         public bool HazardsEnabled {get;private set;}
-        public bool HazardLit=>HazardsEnabled && signalTime%1f<.5f;
+        public bool HazardLit=>!Car.EquipmentDisabled && HazardsEnabled && signalTime%1f<.5f;
         public bool EngineRunning=>Car.EngineRunning;
         VehicleController car;
         VehicleController Car {get { if(!car) car=GetComponent<VehicleController>(); return car; } }
@@ -107,6 +107,331 @@ namespace Driving
         bool[] open;
         float[] progress;
         bool[] controlledPanels;
+        SwingingDoor[] swingingDoors;
+        [SerializeField, Min(.1f)] float doorBreakSpeed = 8f;
+        Collider[] doorHits = new Collider[32];
+        Collider[] doorOverlaps = new Collider[16];
+        RaycastHit[] doorSweeps = new RaycastHit[16];
+        const float OpenAngle = 58f;
+
+        [System.Serializable]
+        sealed class SwingingDoor
+        {
+            public BoxCollider contact;
+            public float angle, speed;
+            public bool rebound;
+            public Vector3 previousVelocity;
+            public WalkingPlayer departingWalker;
+            public GameObject debris;
+        }
+
+        void StopSwing(int i)
+        {
+            if (i < swingingDoors.Length && swingingDoors[i]?.contact is BoxCollider contact && contact)
+                contact.enabled = false;
+        }
+
+        internal void StartSwing(int i)
+        {
+            if (!Car.body || Car.body.isKinematic || !Car.body.detectCollisions) return;
+            var door = panels[i];
+            var swing = swingingDoors[i] ??= new SwingingDoor();
+            if (swing.debris) return;
+            EnsureDoorCollider(door,swing);
+            if (!swing.contact) return;
+            swing.angle = Quaternion.Angle(closedPanels[i],door.localRotation);
+            swing.speed = 0;
+            swing.rebound = false;
+            swing.previousVelocity = Car.body.GetPointVelocity(door.position);
+            swing.contact.enabled = true;
+        }
+
+        internal void BlastDoor(int index, bool detach)
+        {
+            Initialize();
+            if (index >= swingingDoors.Length || !panels[index] || IsDoorDetached(index)) return;
+            controlledPanels[index] = false;
+            StartSwing(index);
+            var swing = swingingDoors[index];
+            if (swing == null || !swing.contact) return;
+            float side = index % 2 == 0 ? -1f : 1f;
+            if (detach)
+                DetachDoor(index, swing, panels[index].position, transform.right * (side * 6f) + Vector3.up,
+                    transform.up * -side, 3f);
+            else
+            {
+                open[index] = true;
+                swing.speed = 300f;
+                swing.rebound = true;
+            }
+        }
+
+        static void EnsureDoorCollider(Transform door, SwingingDoor swing)
+        {
+            if (!swing.contact)
+            {
+                // Enclose the metal leaf in its own local coordinates, including child meshes.
+                var bounds = new Bounds(Vector3.zero,Vector3.zero);
+                foreach (var mesh in door.GetComponentsInChildren<MeshFilter>())
+                {
+                    if (!mesh.sharedMesh) continue;
+                    var local = mesh.sharedMesh.bounds;
+                    var toDoor = door.worldToLocalMatrix * mesh.transform.localToWorldMatrix;
+                    for (int corner=0; corner<8; corner++)
+                    {
+                        var signs = new Vector3((corner&1)==0?-1:1,(corner&2)==0?-1:1,(corner&4)==0?-1:1);
+                        bounds.Encapsulate(toDoor.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents,signs)));
+                    }
+                }
+                if (bounds.size.sqrMagnitude < .001f) return;
+                foreach (var existing in door.GetComponents<BoxCollider>())
+                {
+                    if (!existing.isTrigger || (existing.center - bounds.center).sqrMagnitude > .0001f ||
+                        (existing.size - Vector3.Max(bounds.size,Vector3.one*.04f)).sqrMagnitude > .0001f) continue;
+                    swing.contact = existing;
+                    return;
+                }
+                swing.contact = door.gameObject.AddComponent<BoxCollider>();
+                swing.contact.enabled = false;
+                swing.contact.isTrigger = true;
+                swing.contact.center = bounds.center;
+                swing.contact.size = Vector3.Max(bounds.size,Vector3.one*.04f);
+            }
+        }
+
+        internal void IgnoreExitContact(int index, WalkingPlayer walker)
+        {
+            Initialize();
+            if (index < 0 || index >= swingingDoors.Length) return;
+            (swingingDoors[index] ??= new SwingingDoor()).departingWalker = walker;
+        }
+
+        internal bool PushDoor(Collider shape, Vector3 point, Vector3 step, WalkingPlayer walker)
+        {
+            if (swingingDoors == null) return false;
+            for (int i=0;i<swingingDoors.Length;i++)
+            {
+                var swing = swingingDoors[i];
+                if (swing == null || swing.contact != shape || !shape.enabled) continue;
+                if (swing.departingWalker == walker) return false;
+                var axis = transform.up * (i%2==0 ? 1f : -1f);
+                var arm = Vector3.ProjectOnPlane(point-panels[i].position,axis);
+                // Capsule casts starting in contact can report a normal opposite the stride,
+                // even when the walker is leaving. A hand/body can push, never pull the leaf.
+                var leafNormal = Vector3.Cross(axis, shape.bounds.center - panels[i].position).normalized;
+                var walkerCenter = walker.controller ? walker.controller.bounds.center : walker.transform.position;
+                if (Vector3.Dot(walkerCenter - shape.bounds.center, leafNormal) * Vector3.Dot(step, leafNormal) >= 0f)
+                    return false;
+                swing.speed += Mathf.Rad2Deg * Vector3.Dot(axis,Vector3.Cross(arm,step)) * 30f;
+                return true;
+            }
+            return false;
+        }
+
+        void FixedUpdate() => StepDoorPhysics(Time.fixedDeltaTime);
+
+        internal void StepDoorPhysics(float dt)
+        {
+            if (swingingDoors == null || dt<=0f) return;
+            for (int i=0;i<swingingDoors.Length;i++)
+            {
+                var door = panels[i];
+                if (!door || !door.gameObject.activeSelf || !Car.body || !Car.body.detectCollisions) continue;
+                float angle = Quaternion.Angle(closedPanels[i],door.localRotation);
+                if (angle > 3f && !controlledPanels[i])
+                {
+                    var sensor = swingingDoors[i] ??= new SwingingDoor();
+                    EnsureDoorCollider(door,sensor);
+                    if (sensor.contact && HitByVehicle(i, sensor, angle, dt)) continue;
+                }
+                var swing = swingingDoors[i];
+                if (swing == null || !swing.contact || !swing.contact.enabled) continue;
+                var departing = swing.departingWalker;
+                if (departing && departing.controller)
+                {
+                    var center = departing.controller.bounds.center;
+                    float radius = departing.controller.bounds.extents.x + departing.controller.skinWidth + .12f;
+                    if (!departing.IsWalking || Vector3.Distance(center,swing.contact.ClosestPoint(center)) > radius)
+                        swing.departingWalker = null;
+                }
+                var axis = transform.up * (i%2==0 ? 1f : -1f);
+                var arm = Vector3.ProjectOnPlane(door.TransformPoint(swing.contact.center)-door.position,axis);
+                var velocity = Car.body.GetPointVelocity(door.position);
+                var acceleration = Vector3.ClampMagnitude((velocity-swing.previousVelocity)/dt,35f);
+                swing.previousVelocity = velocity;
+                // A plate about its front edge has I/m = 4r²/3, where r is the distance to its centre.
+                var tangent = Vector3.Cross(axis,arm);
+                float airSpeed = Vector3.Dot(velocity,tangent.normalized);
+                var force = Physics.gravity - acceleration - tangent.normalized*(.035f*airSpeed*Mathf.Abs(airSpeed));
+                float torque = Vector3.Dot(tangent,force) / Mathf.Max(.08f,4f/3f*arm.sqrMagnitude);
+                // Hinge friction holds a parked door against small suspension and slope forces.
+                if (Mathf.Abs(swing.speed) < .1f && Mathf.Abs(torque) < .8f) { swing.speed = 0; continue; }
+                swing.speed = Mathf.Clamp((swing.speed + torque*Mathf.Rad2Deg*dt)*Mathf.Exp(-2f*dt),-320f,320f);
+                swing.angle += swing.speed*dt;
+                if (swing.angle <= 1.5f && swing.speed < 0)
+                {
+                    StopSwing(i);
+                    open[i] = false;
+                    ApplyPanel(i,0);
+                    continue;
+                }
+                if (swing.angle >= 74f)
+                {
+                    swing.angle = 74f;
+                    swing.speed = swing.rebound ? -.48f * Mathf.Abs(swing.speed) : 0f;
+                    swing.rebound = false;
+                }
+                float signedAngle = i%2==0 ? swing.angle : -swing.angle;
+                door.localRotation = closedPanels[i]*Quaternion.AngleAxis(signedAngle,panelAxes[i]);
+                RecordPanelProgress(i,Mathf.Clamp01(swing.angle/OpenAngle));
+            }
+        }
+        bool HitByVehicle(int index, SwingingDoor swing, float angle, float dt)
+        {
+            var shape = swing.contact;
+            var door = panels[index];
+            var center = door.TransformPoint(shape.center);
+            var halfSize = Vector3.Scale(shape.size * .5f, door.lossyScale);
+            halfSize.Set(Mathf.Abs(halfSize.x), Mathf.Abs(halfSize.y), Mathf.Abs(halfSize.z));
+            // Include approaching bodies within one physics step at highway closing speed.
+            // The broad query only supplies candidates; a swept box confirms actual contact.
+            float reach = (60f + Car.body.linearVelocity.magnitude) * dt;
+            int count;
+            while ((count = Physics.OverlapSphereNonAlloc(center, halfSize.magnitude + reach, doorHits,
+                       ~0, QueryTriggerInteraction.Ignore)) == doorHits.Length)
+                System.Array.Resize(ref doorHits, doorHits.Length * 2);
+            var axis = transform.up * (index % 2 == 0 ? 1f : -1f);
+            if (count == 0) return false;
+            int overlaps;
+            while ((overlaps = Physics.OverlapBoxNonAlloc(center, halfSize, doorOverlaps, door.rotation,
+                       ~0, QueryTriggerInteraction.Ignore)) == doorOverlaps.Length)
+                System.Array.Resize(ref doorOverlaps, doorOverlaps.Length * 2);
+            float strongest = 0f;
+            Rigidbody pushingBody = null;
+            Vector3 pushPoint = default, pushNormal = default;
+            for (int j = 0; j < count; j++)
+            {
+                var hit = doorHits[j];
+                var other = hit.attachedRigidbody;
+                if (!other || other == Car.body || !other.GetComponent<VehicleController>() || hit is WheelCollider) continue;
+                var point = hit.ClosestPoint(center);
+                var relative = other.GetPointVelocity(point) - Car.body.GetPointVelocity(point);
+                if (relative.sqrMagnitude < .01f) continue;
+                if (System.Array.IndexOf(doorOverlaps, hit, 0, overlaps) < 0)
+                {
+                    var direction = -relative.normalized;
+                    int hits;
+                    while ((hits = Physics.BoxCastNonAlloc(center, halfSize, direction, doorSweeps, door.rotation,
+                               relative.magnitude * dt, ~0, QueryTriggerInteraction.Ignore)) == doorSweeps.Length)
+                        System.Array.Resize(ref doorSweeps, doorSweeps.Length * 2);
+                    int match = 0;
+                    while (match < hits && doorSweeps[match].collider != hit) match++;
+                    if (match == hits) continue;
+                    point = doorSweeps[match].point - direction * doorSweeps[match].distance;
+                }
+                // The tangential component opens or closes the hinge. A glancing hit
+                // next to the hinge has less leverage than the same hit at the latch.
+                var arm = Vector3.ProjectOnPlane(point - door.position, axis);
+                var tangent = Vector3.Cross(axis, arm);
+                float radius = Mathf.Max(.18f, Vector3.Distance(center, door.position));
+                float drive = Vector3.Dot(relative, tangent) / radius;
+                if (Mathf.Abs(drive) < .12f) continue;
+                if (drive >= doorBreakSpeed && Vector3.Dot(relative, transform.forward) > 0f)
+                {
+                    DetachDoor(index, swing, point, relative, axis, drive / radius);
+                    return true;
+                }
+                if (Mathf.Abs(drive) > Mathf.Abs(strongest))
+                {
+                    strongest = drive;
+                    pushingBody = other;
+                    pushPoint = point;
+                    pushNormal = tangent.normalized;
+                }
+            }
+            if (strongest != 0f)
+            {
+                float radius = Mathf.Max(.18f, Vector3.Distance(center, door.position));
+                if (!shape.enabled)
+                {
+                    swing.angle = angle;
+                    swing.speed = 0f;
+                    swing.previousVelocity = Car.body.GetPointVelocity(door.position);
+                    shape.enabled = true;
+                }
+                if (strongest > 0 && angle >= 73f)
+                {
+                    // At the mechanical stop a surviving hinge transfers load to both cars.
+                    float inverseMass = (pushingBody.isKinematic ? 0f : 1f / pushingBody.mass)
+                                      + (Car.body.isKinematic ? 0f : 1f / Car.body.mass);
+                    if (inverseMass > 0f)
+                    {
+                        float approach = Vector3.Dot(pushingBody.GetPointVelocity(pushPoint) -
+                            Car.body.GetPointVelocity(pushPoint), pushNormal);
+                        var impulse = pushNormal * (Mathf.Max(0f, approach) * .5f / inverseMass);
+                        if (!pushingBody.isKinematic) pushingBody.AddForceAtPosition(-impulse, pushPoint, ForceMode.Impulse);
+                        if (!Car.body.isKinematic) Car.body.AddForceAtPosition(impulse, pushPoint, ForceMode.Impulse);
+                    }
+                }
+                float target = Mathf.Clamp(strongest / radius * Mathf.Rad2Deg, -320f, 320f);
+                swing.speed = target < 0f ? Mathf.Min(swing.speed, target) : Mathf.Max(swing.speed, target);
+            }
+            return false;
+        }
+
+        void DetachDoor(int index, SwingingDoor swing, Vector3 point, Vector3 relative, Vector3 axis, float spin)
+        {
+            var door = panels[index];
+            // Retain the original hierarchy so a repair restores windows and their references.
+            var loose = Instantiate(door.gameObject, door.position, door.rotation);
+            loose.transform.localScale = door.lossyScale;
+            if (TryGetComponent<VehicleGrime>(out var finish) && finish.isActiveAndEnabled)
+            {
+                finish.BindPhysicalPanel(door, loose.transform);
+                finish.UnbindPhysicalPanel(loose.transform);
+            }
+            var shape = loose.GetComponent<BoxCollider>();
+            shape.isTrigger = false;
+            shape.enabled = true;
+            var debris = loose.AddComponent<Rigidbody>();
+            debris.mass = 24f;
+            debris.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            debris.interpolation = RigidbodyInterpolation.Interpolate;
+            debris.linearVelocity = Car.body.GetPointVelocity(point) + relative * .45f;
+            debris.angularVelocity = Car.body.angularVelocity + axis * Mathf.Min(spin, 9f);
+            swing.debris = loose;
+            StopSwing(index);
+            door.gameObject.SetActive(false);
+            open[index] = controlledPanels[index] = false;
+            progress[index] = 0f;
+        }
+
+        internal void RestoreDetachedDoors()
+        {
+            if (swingingDoors == null) return;
+            for (int i=0; i<swingingDoors.Length; i++)
+            {
+                var swing = swingingDoors[i];
+                if (swing == null || !swing.debris) continue;
+                swing.debris.SetActive(false);
+                if (Application.isPlaying) Destroy(swing.debris); else DestroyImmediate(swing.debris);
+                swing.debris = null;
+                panels[i].localRotation = closedPanels[i];
+                panels[i].gameObject.SetActive(true);
+                open[i] = controlledPanels[i] = false;
+                progress[i] = swing.speed = 0f;
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (swingingDoors == null) return;
+            foreach (var swing in swingingDoors)
+                if (swing != null && swing.debris)
+                {
+                    if (Application.isPlaying) Destroy(swing.debris); else DestroyImmediate(swing.debris);
+                }
+        }
         float windowProgress,ventProgress,signalTime;
         MaterialPropertyBlock signalBlock;
         void Update()=>Advance(Time.deltaTime);
@@ -114,6 +439,9 @@ namespace Driving
         {
             // Unity restores the panel arrays after a script reload, but not this native object.
             signalBlock ??= new MaterialPropertyBlock();
+            int doorCount = Mathf.Min(4, panels.Length);
+            if (swingingDoors == null || swingingDoors.Length != doorCount)
+                System.Array.Resize(ref swingingDoors, doorCount);
             if(closedPanels!=null && closedPanels.Length==panels.Length && windowPositions.Length==windows.Length && closedVents.Length==vents.Length) return;
             wiperSnow = GetComponent<VehicleSnowCover>();
             closedPanels=new Quaternion[panels.Length]; panelAxes=new Vector3[panels.Length]; open=new bool[panels.Length]; progress=new float[panels.Length]; controlledPanels=new bool[panels.Length];
@@ -133,10 +461,11 @@ namespace Driving
         }
         internal Quaternion ClosedPanelRotation(int index) => closedPanels[index];
         public bool IsPanelOpen(int index) { Initialize(); return index>=0 && index<open.Length && open[index]; }
-        public void SetPanelOpen(int index,bool value) { Initialize(); if(index>=0 && index<open.Length) open[index]=value; }
+        public void SetPanelOpen(int index,bool value) { Initialize(); if(index>=0 && index<open.Length && !IsDoorDetached(index)) { StopSwing(index); open[index]=value; } }
         public void SetPanelProgress(int index,float value)
         {
-            Initialize(); if(index<0||index>=progress.Length||!panels[index]) return;
+            Initialize(); if(index<0||index>=progress.Length||!panels[index]||IsDoorDetached(index)) return;
+            StopSwing(index);
             controlledPanels[index]=true; open[index]=value>0;
             ApplyPanel(index,Mathf.Clamp01(value));
         }
@@ -151,6 +480,8 @@ namespace Driving
 
         internal void TrackAnimatedPanel(int i, float next)
         {
+            if (IsDoorDetached(i)) return;
+            StopSwing(i);
             controlledPanels[i]=true;
             open[i]=next>0;
             RecordPanelProgress(i,next);
@@ -163,19 +494,24 @@ namespace Driving
             if(latched && TryGetComponent<VehicleSnowCover>(out var snow) && snow.isActiveAndEnabled)
                 snow.OnDoorLatched(panels[i]);
         }
+        // Detaching hides the mounted leaf. Its loose physics copy can disappear independently.
+        public bool IsDoorDetached(int index) =>
+            index >= 0 && index < 4 && index < panels.Length && panels[index] && !panels[index].gameObject.activeSelf;
+
         public int AccessDoor(Vector3 position)=>transform.InverseTransformPoint(position).x<=0?0:1;
         public void SetWindowsOpen(bool value) { Initialize(); WindowsOpen=value; }
         public void SetVentsOpen(bool value) { Initialize(); VentsOpen=value; }
         public void CloseAll()
         {
-            Initialize(); for(int i=0;i<open.Length;i++) open[i]=false;
+            Initialize(); for(int i=0;i<open.Length;i++) SetPanelOpen(i,false);
             WindowsOpen=false; VentsOpen=false;
         }
-        public void CycleHeadlights()=>Headlights=(HeadlightMode)(((int)Headlights+1)%3);
-        public bool ResolveHeadlights(bool automatic)=>Headlights==HeadlightMode.Auto?automatic:Headlights==HeadlightMode.On;
+        public void CycleHeadlights() { if (!Car.EquipmentDisabled) Headlights=(HeadlightMode)(((int)Headlights+1)%3); }
+        public bool ResolveHeadlights(bool automatic)=>!Car.EquipmentDisabled && (Headlights==HeadlightMode.Auto?automatic:Headlights==HeadlightMode.On);
         public void SetHazards(bool value) { HazardsEnabled=value; signalTime=0; }
         public void StartEngineWithHeadlights()
         {
+            if (Car.EquipmentDisabled) return;
             Car.SetEngineRunning(true);
             Headlights = HeadlightMode.On;
         }
@@ -185,8 +521,10 @@ namespace Driving
             Initialize();
             for(int i=0;i<panels.Length;i++) if(panels[i])
             {
-                if(controlledPanels[i]) continue;
+                if(controlledPanels[i] || !panels[i].gameObject.activeSelf) continue;
+                if (i<swingingDoors.Length && swingingDoors[i]?.contact is BoxCollider contact && contact && contact.enabled) continue;
                 ApplyPanel(i,Mathf.MoveTowards(progress[i],open[i]?1:0,deltaTime/.35f));
+                if (Application.isPlaying && i<swingingDoors.Length && open[i] && progress[i]>=1f) StartSwing(i);
             }
             windowProgress=Mathf.MoveTowards(windowProgress,WindowsOpen?1:0,deltaTime/.6f);
             for(int i=0;i<windows.Length;i++) if(windows[i]) windows[i].localPosition=windowPositions[i]+windowTravel[i]*Mathf.SmoothStep(0,1,windowProgress);

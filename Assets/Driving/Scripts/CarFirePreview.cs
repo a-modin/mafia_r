@@ -1,0 +1,226 @@
+using UnityEngine;
+
+namespace Driving
+{
+    public sealed class CarFirePreview : MonoBehaviour
+    {
+        internal float Level { get; private set; }
+        internal float Spread => Mathf.InverseLerp(10f,100f,Level);
+        VehicleGrime finish;
+        GroundAsh groundAsh;
+        Transform viewer;
+        VehicleDamage damage;
+        float flameBurstStarted = float.NegativeInfinity;
+        const float WreckFlameSeconds = 20f;
+        float wreckStarted;
+        bool wreckBurning;
+        ParticleSystem wreckSmoke;
+        Material wreckSmokeMaterial;
+        Vector3 parkedPosition;
+        Quaternion parkedRotation;
+        GameObject burner;
+        Light[] firelights;
+        ParticleSystem fallbackSmoke;
+        Material smokeMaterial;
+        Renderer[] windowSurfaces;
+        bool[] originalWindowVisibility;
+        void Awake()
+        {
+            parkedPosition = transform.position;
+            parkedRotation = transform.rotation;
+            damage = GetComponent<VehicleDamage>();
+            finish = GetComponent<VehicleGrime>();
+            windowSurfaces = System.Array.FindAll(GetComponentsInChildren<Renderer>(true), r =>
+                r.name.Contains("Glass_F") || r.name.Contains("Glass_RL") || r.name.Contains("Glass_RR"));
+            originalWindowVisibility = System.Array.ConvertAll(windowSurfaces, r => r.forceRenderingOff);
+        }
+        internal bool PlayerNearby => viewer && (viewer.position-transform.position).sqrMagnitude <= 225f;
+
+        internal static Vector3 Place(VehicleController[] cars, VehicleController first, WalkingPlayer walker, out CarFirePreview preview)
+        {
+            preview = null;
+            foreach (var candidate in cars)
+            {
+                if (!candidate || candidate == first || !candidate.transform.Find("VAZ2107 Visual") ||
+                    !candidate.GetComponent<ParkedVehicle>()) continue;
+                var car = Instantiate(candidate, first.transform.position + new Vector3(-30f,0,10f), Quaternion.identity);
+                car.name = "ВАЗ-2107 · испытание огня";
+                car.GetComponent<Rigidbody>().isKinematic = true;
+                preview = car.gameObject.AddComponent<CarFirePreview>();
+                preview.viewer = walker.transform;
+                var world = Object.FindFirstObjectByType<WorldAtmosphere>();
+                if (world) world.RegisterVehicle(car);
+                var spawn = car.transform.TransformPoint(-3.8f,0,1.2f);
+                walker.transform.rotation = Quaternion.LookRotation(car.transform.position - spawn);
+                return spawn;
+            }
+            return walker.transform.position;
+        }
+
+        internal void DrawControl()
+        {
+            GUI.Label(new Rect(15,52,310,26), $"Огонь на машине   {Level:0} / 100");
+            float value = GUI.HorizontalSlider(new Rect(15,89,310,20),Level,0,100);
+            if (!damage.HasExploded && value != Level) SetLevel(value);
+            if (finish) DrivingHUD.DrawSootControl(finish, 116);
+            if (GUI.Button(new Rect(15,150,152,28), damage.HasExploded ? "Восстановить" : "Взорвать"))
+            {
+                if (damage.HasExploded) ResetExplosion();
+                else Explode();
+            }
+        }
+
+        internal void Explode()
+        {
+            if (damage.HasExploded) return;
+            var controls = GetComponent<VehicleInteractions>();
+            int door = viewer && controls ? controls.AccessDoor(viewer.position) : 0;
+            damage.Explode(door);
+        }
+
+        internal void StartWreckFire()
+        {
+            wreckStarted = Time.time;
+            wreckBurning = true;
+            flameBurstStarted = Time.unscaledTime;
+            SetLevel(100f);
+            var volume = burner.GetComponentInChildren<FireVolume>();
+            if (volume) volume.PulseCabin();
+        }
+
+        void Update()
+        {
+            if (!wreckBurning) return;
+            float age = Time.time - wreckStarted;
+            float level = 100f * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, WreckFlameSeconds, age)));
+            if (Level != level) SetLevel(level);
+            if (age >= WreckFlameSeconds + 5f)
+            {
+                StopWreckFire();
+                return;
+            }
+            if (age < WreckFlameSeconds - 2f) return;
+            if (!wreckSmoke)
+            {
+                wreckSmoke = HoodSmoke.Create(transform, Vector3.up * 1.1f, out wreckSmokeMaterial);
+                HoodSmoke.SetSeverity(wreckSmoke, false, false, moderate: true);
+            }
+            var emission = wreckSmoke.emission;
+            emission.rateOverTime = 13f * (1f - Mathf.InverseLerp(0f, 3.2f, age - WreckFlameSeconds));
+        }
+
+        internal void StopWreckFire()
+        {
+            wreckBurning = false;
+            SetLevel(0f);
+            if (wreckSmoke)
+            {
+                wreckSmoke.gameObject.SetActive(false);
+                Destroy(wreckSmoke.gameObject);
+            }
+            if (wreckSmokeMaterial) Destroy(wreckSmokeMaterial);
+        }
+
+        internal void ResetExplosion()
+        {
+            if (!damage.HasExploded) return;
+            flameBurstStarted = float.NegativeInfinity;
+            damage.Restore();
+            GetComponent<VehicleInteractions>().CloseAll();
+            var chassis = GetComponent<Rigidbody>();
+            chassis.linearVelocity = chassis.angularVelocity = Vector3.zero;
+            chassis.isKinematic = true;
+            chassis.position = parkedPosition;
+            chassis.rotation = parkedRotation;
+            SetLevel(0f);
+        }
+
+        Light AddFirelight(Vector3 position, bool shadows)
+        {
+            var lamp = new GameObject("Отсвет пламени").AddComponent<Light>();
+            lamp.transform.SetParent(burner.transform,false);
+            lamp.transform.localPosition = position;
+            lamp.color = new Color(1f,.48f,.17f);
+            lamp.renderMode = LightRenderMode.ForcePixel;
+            lamp.shadows = shadows ? LightShadows.Soft : LightShadows.None;
+            return lamp;
+        }
+
+        void LateUpdate()
+        {
+            if (firelights == null) return;
+            for (int i = 0; i < firelights.Length; i++)
+            {
+                float weight = i == 0 ? Mathf.Clamp01(Level/10f) : Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(i==3 ? .5f : 0f, i==3 ? 1f : .65f,Spread));
+                var lamp = firelights[i];
+                lamp.enabled = weight > 0f;
+                float flicker = .90f + .20f*Mathf.PerlinNoise(Time.time*5f,i*1.7f);
+                lamp.range = Mathf.Lerp(4f,9.5f,Spread);
+                float burstAge = Time.unscaledTime - flameBurstStarted;
+                float burst = (i == 1 || i == 2) ? 1f - Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.22f,1.35f,burstAge)) : 0f;
+                lamp.range += 4f*burst;
+                var position = lamp.transform.localPosition;
+                position.y = (i == 0 ? .86f : i == 3 ? .67f : .54f) + .45f * Spread;
+                lamp.transform.localPosition = position;
+                lamp.intensity = weight * (Mathf.Lerp(1.3f,2.1f,Spread) + 7.5f*burst) * flicker;
+            }
+        }
+
+        void OnDestroy() { if (wreckSmokeMaterial) Destroy(wreckSmokeMaterial); if (smokeMaterial) Destroy(smokeMaterial); }
+
+        internal void SetLevel(float value)
+        {
+            Level = Mathf.Clamp(value,0,100);
+            if (finish) finish.SootPercent = damage.HasExploded ? 100 : Mathf.RoundToInt(Level * 2f);
+            if (!groundAsh && Level > 0f) groundAsh = gameObject.AddComponent<GroundAsh>();
+            if (groundAsh)
+            {
+                groundAsh.strength = Mathf.Clamp01(Level / 10f) * Mathf.Lerp(.25f, 1f, Spread);
+                groundAsh.localSource = Vector3.forward * Mathf.Lerp(1.45f, 0f, Spread);
+            }
+            for (int i=0;i<windowSurfaces.Length;i++)
+            {
+                bool front = windowSurfaces[i].name.Contains("Glass_F");
+                windowSurfaces[i].forceRenderingOff = originalWindowVisibility[i] || damage.HasExploded || Level >= (front ? 26f : 53f);
+            }
+            if (Level == 0)
+            {
+                damage.SetPreviewFireLevel(0f);
+                if (burner) { burner.SetActive(false); Destroy(burner); burner = null; }
+                firelights = null;
+                fallbackSmoke = null;
+                if (smokeMaterial) Destroy(smokeMaterial);
+                smokeMaterial = null;
+                return;
+            }
+            if (!burner)
+            {
+                burner = new GameObject("Очаг испытательной машины");
+                burner.transform.SetParent(transform,false);
+                burner.transform.localPosition = Vector3.up*.6f;
+                // Place the fill just outside the burning panels so the shell cannot hide it from the snow.
+                firelights = new[] {
+                    AddFirelight(new Vector3(0,.86f,1.65f),true),
+                    AddFirelight(new Vector3(-.97f,.54f,.1f),false),
+                    AddFirelight(new Vector3(.97f,.54f,.1f),false),
+                    AddFirelight(new Vector3(0,.67f,-1.86f),false)
+                };
+                if (!FireVolume.TryIgniteEngine(burner.transform,this))
+                {
+                    fallbackSmoke = HoodSmoke.Create(burner.transform,Vector3.up*.75f,out smokeMaterial);
+                    HoodSmoke.SetSeverity(fallbackSmoke,true,false);
+                }
+            }
+            damage.SetPreviewFireLevel(fallbackSmoke ? 0f : Level);
+            LateUpdate();
+            if (!fallbackSmoke) return;
+            fallbackSmoke.transform.localPosition = new Vector3(0,.75f,Mathf.Lerp(1.5f,-.1f,Spread));
+            var smokeEmission = fallbackSmoke.emission;
+            smokeEmission.rateOverTime = Mathf.Lerp(8f,68f,Spread)*Mathf.Clamp01(Level/10f);
+            var smokeMain = fallbackSmoke.main;
+            smokeMain.maxParticles = 420;
+            smokeMain.startSize = new ParticleSystem.MinMaxCurve(.32f+.4f*Spread,.48f+.55f*Spread);
+            smokeMain.startLifetime = new ParticleSystem.MinMaxCurve(2f+Spread,3f+2f*Spread);
+        }
+    }
+}

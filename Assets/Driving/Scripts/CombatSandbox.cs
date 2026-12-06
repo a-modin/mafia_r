@@ -140,6 +140,7 @@ namespace Driving
         }
         void Update()
         {
+            if(SceneModeSwitch.IsPaused) return;
             if(!view || !controller) return;
             panel=showPanel?new Rect(12,112,Mathf.Min(500,Screen.width-24),254):new Rect(12,112,190,28);
             if(Input.GetKeyDown(KeyCode.Tab)) showPanel=!showPanel;
@@ -260,6 +261,8 @@ namespace Driving
                 return;
             }
             GUI.Box(panel,GUIContent.none);
+            bool controlsEnabled=GUI.enabled;
+            GUI.enabled=controlsEnabled&&!SceneModeSwitch.IsPaused;
             GUILayout.BeginArea(new Rect(panel.x+12,panel.y+8,panel.width-24,panel.height-16));
             GUILayout.Label("ПЕРЕСТРЕЛКА · Tab скрывает панель",title);
             int choice=GUILayout.Toolbar((int)mode,ModeNames,GUILayout.Height(30));
@@ -273,6 +276,7 @@ namespace Driving
             GUILayout.EndHorizontal();
             GUILayout.Label("WASD — ходьба · Shift — бег · мышь — цель\nЛКМ — огонь · ПКМ — точнее · R — перезарядка",text);
             GUILayout.EndArea();
+            GUI.enabled=controlsEnabled;
 
             if(damageFlash>Time.time) { var old=GUI.color; GUI.color=new Color(1,.1f,.1f,.35f); GUI.DrawTexture(new Rect(0,Screen.height-12,Screen.width,12),Texture2D.whiteTexture); GUI.color=old; }
             DrawCrosshair();

@@ -5,6 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Driving
 {
+    [DefaultExecutionOrder(-1000)]
     public sealed class SceneModeSwitch : MonoBehaviour
     {
         public const string GamePath = "Assets/Driving/Scenes/DrivingPlayground.unity";
@@ -16,10 +17,12 @@ namespace Driving
         public const string CombatPath = "Assets/Driving/Scenes/CombatSandbox.unity";
 
         public const string RagdollPath = "Assets/Driving/Scenes/RagdollPlayground.unity";
+        public const string DamagePath = "Assets/Driving/Scenes/DamagePlayground.unity";
 
         public static bool InterfaceVisible { get; private set; } = true;
-        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath };
-        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон" };
+        public static bool IsPaused { get; private set; }
+        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath };
+        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -28,6 +31,8 @@ namespace Driving
         int frameCount;
         internal float DisplayFPS { get; private set; }
         bool showFPS;
+        bool ownsPause, previousAudioPause;
+        float previousTimeScale;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
@@ -39,7 +44,29 @@ namespace Driving
         }
 
         void OnEnable() => SceneManager.sceneLoaded += OnSceneLoaded;
-        void OnDisable() => SceneManager.sceneLoaded -= OnSceneLoaded;
+        void OnDisable()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            SetPaused(false);
+        }
+
+        public void SetPaused(bool paused)
+        {
+            if (paused == ownsPause || (paused && IsPaused)) return;
+            if (paused)
+            {
+                previousTimeScale = Time.timeScale;
+                previousAudioPause = AudioListener.pause;
+                Time.timeScale = 0f;
+                AudioListener.pause = true;
+            }
+            else
+            {
+                Time.timeScale = previousTimeScale;
+                AudioListener.pause = previousAudioPause;
+            }
+            ownsPause = IsPaused = paused;
+        }
 
         internal static Rect ToolbarArea
         {
@@ -62,6 +89,8 @@ namespace Driving
             if (!InterfaceVisible) return;
             showFPS=GUI.Toggle(new Rect(12,12,80,28),showFPS,"FPS");
             var toggleRect = new Rect((Screen.width - 160f) / 2f, 72f, 160f, 28f);
+            if (loadingPath == null && GUI.Button(new Rect(toggleRect.x - 155, 72, 150, 28), IsPaused ? "Продолжить · P" : "Пауза · P"))
+                SetPaused(!IsPaused);
             if (GUI.Button(toggleRect, "Скрыть интерфейс · H"))
             {
                 InterfaceVisible = false;
@@ -110,6 +139,7 @@ namespace Driving
             string destination = requestedPath;
             requestedPath = null;
             if (loadingPath != null) return;
+            if (Input.GetKeyDown(KeyCode.P)) SetPaused(!IsPaused);
             if (Input.GetKeyDown(KeyCode.F5)) { RestartGame(); return; }
             if (destination == null && (Input.GetKeyDown(KeyCode.F2) ||
                 (pad != null && pad.selectButton.wasPressedThisFrame)))
@@ -123,6 +153,7 @@ namespace Driving
 
         void RestartGame()
         {
+            SetPaused(false);
             requestedPath = null;
             if (SceneManager.GetActiveScene().path == RagdollPath)
             {
@@ -133,8 +164,8 @@ namespace Driving
             }
             parkedRoots.Clear();
             InterfaceVisible = true;
-            loadingPath = GamePath;
-            SceneManager.LoadSceneAsync(GamePath, LoadSceneMode.Single);
+            loadingPath = SceneManager.GetActiveScene().path == DamagePath ? DamagePath : GamePath;
+            SceneManager.LoadSceneAsync(loadingPath, LoadSceneMode.Single);
         }
 
         internal void SwitchTo(string destination)
@@ -143,6 +174,7 @@ namespace Driving
             var next = SceneManager.GetSceneByPath(destination);
             if (next.isLoaded)
             {
+                SetPaused(false);
                 Activate(next);
                 return;
             }
@@ -153,6 +185,7 @@ namespace Driving
                 return;
             }
             loadingPath = destination;
+            SetPaused(false);
             SceneManager.LoadSceneAsync(destination, LoadSceneMode.Additive);
         }
 

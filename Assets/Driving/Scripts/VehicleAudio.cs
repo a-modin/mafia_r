@@ -14,8 +14,8 @@ namespace Driving
         public AudioSource tireSlip;
         public AudioSource brakeFriction;
         [Range(0,1)] public float engineVolume=0.38f;
-        [Range(0,1)] public float tireVolume=0.28f;
-        [Range(0,1)] public float brakeVolume=0.12f;
+        [Range(0,1)] public float tireVolume=0f;
+        [Range(0,1)] public float brakeVolume=0f;
         [Min(0)] public float slipThreshold=0.18f;
         void OnEnable()
         {
@@ -55,6 +55,7 @@ namespace Driving
         }
         void Update()
         {
+            if(SceneModeSwitch.IsPaused) return;
             if(!vehicle) return;
             float speed=vehicle.SpeedKph;
             float load=vehicle.EngineLoad*(1f-vehicle.BrakeAmount);
@@ -76,7 +77,7 @@ namespace Driving
             float slip=0;
             if(vehicle.wheels!=null)
                 foreach(var wheel in vehicle.wheels)
-                    if(wheel && wheel.GetGroundHit(out WheelHit hit))
+                    if(wheel && wheel.enabled && wheel.GetGroundHit(out WheelHit hit))
                         slip=Mathf.Max(slip,Mathf.Max(Mathf.Abs(hit.sidewaysSlip),Mathf.Abs(hit.forwardSlip)));
             float moving=Mathf.InverseLerp(2,12,Mathf.Max(speed,vehicle.DrivenWheelSpeedKph));
             float sliding=Mathf.InverseLerp(slipThreshold,0.8f,slip)*moving;

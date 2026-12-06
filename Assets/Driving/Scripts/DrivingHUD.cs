@@ -20,12 +20,29 @@ namespace Driving
         }
 
         GUIStyle title,small,speed,label;
+        float FirePercentInView()
+        {
+            if (vehicle) return vehicle.TryGetComponent<VehicleDamage>(out var current) ? current.BurningPercent : 0f;
+            if (!driver || !driver.walker || driver.vehicles == null) return 0f;
+            float nearest = 30f * 30f, percent = 0f;
+            foreach (var car in driver.vehicles)
+            {
+                if (!car || !car.gameObject.activeInHierarchy) continue;
+                float distance = (car.transform.position - driver.walker.transform.position).sqrMagnitude;
+                if (distance >= nearest || !car.TryGetComponent<VehicleDamage>(out var damage) || damage.BurningPercent <= 0f) continue;
+                percent = damage.BurningPercent;
+                nearest = distance;
+            }
+            return percent;
+        }
+
         void OnGUI()
         {
             if (driver) vehicle = driver.vehicle;
             bool showControls = SceneModeSwitch.InterfaceVisible;
             bool drawSpeedometer = vehicle && showSpeedometer;
-            if (!drawSpeedometer && !showControls) return;
+            float burning = FirePercentInView();
+            if (!drawSpeedometer && !showControls && burning <= 0f) return;
             if(!vehicle&&!driver) return;
             var previousMatrix=GUI.matrix; var previousColor=GUI.color;
             float scale=Mathf.Max(0.6f,Screen.height/900f);
@@ -38,6 +55,11 @@ namespace Driving
                 small=new GUIStyle(GUI.skin.label){fontSize=14}; small.normal.textColor=new Color(0.65f,0.75f,0.8f);
                 speed=new GUIStyle(title){fontSize=66,alignment=TextAnchor.MiddleRight};
                 label=new GUIStyle(small){alignment=TextAnchor.MiddleRight};
+            }
+            if (burning > 0f)
+            {
+                var rect = new Rect(w-210, h-(drawSpeedometer ? 203 : 50), 186, 32);
+                GUI.Label(rect, $"Огонь  {Mathf.Max(1, Mathf.FloorToInt(burning))}%", label);
             }
             if (drawSpeedometer)
             {
@@ -82,14 +104,19 @@ namespace Driving
         static readonly string[] DoorLabels={"Передняя Л","Передняя П","Задняя Л","Задняя П","Капот","Багажник"};
         internal void DrawVehicleControls()
         {
+            if (driver && driver.firePreview && driver.firePreview.PlayerNearby && !driver.vehicle)
+            {
+                driver.firePreview.DrawControl();
+                return;
+            }
             var controls=ControlTarget();
             if(!controls) { GUI.Label(new Rect(15,55,310,30),"Подойди к машине для управления"); return; }
             var panel=new Rect(0,44,340,212);
             GUI.Label(new Rect(panel.x+15,panel.y+8,310,24),driver.vehicle&&controls.gameObject==driver.vehicle.gameObject?"Управление машиной":"Управление машиной рядом");
+            bool enabled=GUI.enabled; GUI.enabled=enabled&&!driver.IsTransitioning&&!SceneModeSwitch.IsPaused;
             if (controls.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 0 &&
                 GUI.Button(new Rect(184,49,141,24), paint.ColourName + "  ›"))
                 paint.Apply(paint.colourIndex + 1);
-            bool enabled=GUI.enabled; GUI.enabled=enabled&&!driver.IsTransitioning;
             for(int i=0;i<6;i++)
             {
                 bool open=controls.IsPanelOpen(i);
@@ -106,9 +133,16 @@ namespace Driving
             {
                 GUI.Label(new Rect(15,278,105,22), $"Грязь {grime.Percent}%");
                 grime.Percent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(123,285,202,15), grime.Percent, 0, 100));
+                DrawSootControl(grime, 302);
             }
             GUI.enabled=enabled;
         }
+        internal static void DrawSootControl(VehicleGrime finish, float y)
+        {
+            GUI.Label(new Rect(15,y,105,22), $"Копоть {finish.SootPercent}%");
+            finish.SootPercent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(123,y+7,202,15), finish.SootPercent, 0, 100));
+        }
+
         static Rect Button(Rect panel,int column,int row)=>new Rect(panel.x+15+column*160,panel.y+34+row*28,150,24);
     }
 }

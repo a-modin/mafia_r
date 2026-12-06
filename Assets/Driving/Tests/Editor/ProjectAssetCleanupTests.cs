@@ -18,7 +18,7 @@ namespace Driving.Tests
             var viewer = Object.FindFirstObjectByType<ModelViewer>();
             Assert.That(viewer, Is.Not.Null);
             Assert.That(viewer.entries.Select(entry => entry.label), Is.EquivalentTo(new[] {
-                "ВАЗ-2107", "Mercedes W140", "Герой", "Кирпичная хрущёвка",
+                "ВАЗ-2107", "Mercedes W140", "Mercedes W140 · новый кузов", "Герой", "Кирпичная хрущёвка",
                 "Зимняя берёза 1", "Зимняя берёза 2", "Зимняя берёза 3"
             }));
             Assert.That(viewer.entries.All(entry => entry.prefab), Is.True);
@@ -36,6 +36,7 @@ namespace Driving.Tests
 
         [TestCase("VAZ2107/VAZ2107 Parked.prefab")]
         [TestCase("MercedesW140/MercedesW140 Parked.prefab")]
+        [TestCase("MercedesW140/MercedesW140 Clean.prefab")]
         public void CurrentVehiclesKeepAllRendererMaterials(string path)
         {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/" + path);

@@ -6,6 +6,7 @@ namespace Driving
         public VehicleController vehicle;
         public VehicleController[] vehicles;
         public WalkingPlayer walker;
+        internal CarFirePreview firePreview;
         public bool startOnFoot;
         [Tooltip("Try the supplied Mixamo car entry; disable to compare with the previous motion.")]
         public bool useImportedCarEntry = true;
@@ -18,12 +19,12 @@ namespace Driving
         VehicleController accessCar;
         VehicleInteractions accessPanels;
         int accessDoor,accessPhase;
-        bool accessEntering, enteringOpenDoor;
+        bool accessEntering, enteringOpenDoor, accessDoorMissing;
         float accessTime;
         bool DriverAtSeat => accessEntering && accessPhase == 1;
         VehicleController ControlledCar => vehicle ? vehicle : (DriverAtSeat ? accessCar : null);
         bool animatedEntry, accessTrafficWasEnabled, entryControllerWasEnabled;
-        Vector3 entryOriginalPosition;
+        Vector3 entryOriginalPosition, exitLandingLocal;
         Quaternion entryOriginalRotation;
         const float EntryPlaybackSpeed=6f;
         float entryFrameRate, entryDuration, previousAnimatorSpeed;
@@ -39,13 +40,24 @@ namespace Driving
             var firstCar = vehicle;
             firstCar.ParkWithCurrentSteering();
             vehicle = null;
-            walker.SetWalking(true, walker.transform.position);
+            var spawn = walker.transform.position;
+            if (gameObject.scene.path == SceneModeSwitch.GamePath)
+            {
+                spawn = CarFirePreview.Place(vehicles, firstCar, walker, out firePreview);
+                if (firePreview)
+                {
+                    System.Array.Resize(ref vehicles, vehicles.Length + 1);
+                    vehicles[vehicles.Length - 1] = firePreview.GetComponent<VehicleController>();
+                }
+            }
+            walker.SetWalking(true, spawn);
             SetView(walker.transform, null);
             UpdateAudio();
         }
 
         void Update()
         {
+            if(SceneModeSwitch.IsPaused) return;
             if(IsTransitioning)
             {
                 AdvanceBoardingInput(Time.deltaTime, GamepadControls.Current);
@@ -168,7 +180,12 @@ namespace Driving
         {
             if(IsTransitioning || !FindExitPosition(out var position)) return false;
             var panels=vehicle.GetComponent<VehicleInteractions>();
-            if(!panels) return ExitVehicle();
+            if (!panels)
+            {
+                CompleteExit(position);
+                return true;
+            }
+            exitLandingLocal = vehicle.transform.InverseTransformPoint(position);
             BeginAccess(vehicle,panels,false,position); return true;
         }
         public bool BeginEnterNearestVehicle()
@@ -185,7 +202,8 @@ namespace Driving
         {
             accessCar=car; accessPanels=panels; accessEntering=entering;
             accessDoor=panels.AccessDoor(position); accessTime=0; accessPhase=0;
-            enteringOpenDoor = entering && panels.IsPanelOpen(accessDoor);
+            accessDoorMissing = panels.IsDoorDetached(accessDoor);
+            enteringOpenDoor = entering && (panels.IsPanelOpen(accessDoor) || accessDoorMissing);
             if (enteringOpenDoor && panels.panels[accessDoor])
             {
                 // Hand targets and clip offsets are authored relative to the closed hinge.
@@ -199,6 +217,13 @@ namespace Driving
             else animatedEntry=entering && StartAnimatedEntry(car,panels);
             if (!entering && accessDoor == 0 && (panels.useZhiguliDrivingPose || panels.useSedanEntryMotion) && walker.animator && walker.animator.isHuman)
                 exitPlayback = BlenderExitPlayback.Begin(walker,car.transform,panels);
+            if (!animatedEntry && exitPlayback == null && accessDoorMissing)
+            {
+                if (entering) { PressDriverSeat(car); Enter(car); }
+                else CompleteExit(position);
+                CancelAccess();
+                return;
+            }
             if(!animatedEntry && exitPlayback == null) panels.SetPanelOpen(accessDoor,true);
             car.ParkWithCurrentSteering();
             Hint=enteringOpenDoor ? "Садимся…" : entering ? "Открываем дверь…" : "Выходим из машины…";
@@ -226,7 +251,7 @@ namespace Driving
                 importedEntry=walker.animator.GetComponent<MixamoCarEntry>();
                 if(!importedEntry) importedEntry=walker.animator.gameObject.AddComponent<MixamoCarEntry>();
                 if(!importedEntry.Begin(car.transform,panels.panels[accessDoor],walker,panels.driverSeatOffset,
-                    panels.useZhiguliDrivingPose, enteringOpenDoor))
+                    panels.useZhiguliDrivingPose, enteringOpenDoor, accessDoorMissing))
                 {
                     importedEntry=null;
                     animatedEntry=true;
@@ -288,14 +313,14 @@ namespace Driving
                 if (importedEntry.DirectPlayback) accessPanels.TrackAnimatedPanel(accessDoor, opening);
                 else if (!enteringOpenDoor || opening < 1f || importedEntry.Seated) accessPanels.SetPanelProgress(accessDoor,opening);
                 if(accessPhase==0 && importedEntry.Seated) { PressDriverSeat(accessCar); accessPhase=1; }
-                if(importedEntry.Finished) FinishAnimatedEntry();
+                if(importedEntry.Finished || (accessDoorMissing && importedEntry.Seated)) FinishAnimatedEntry();
                 return;
             }
             if(sedanEntry)
             {
                 accessPanels.SetPanelProgress(accessDoor,sedanEntry.Sample(accessTime));
                 if(accessPhase==0 && sedanEntry.Seated) { PressDriverSeat(accessCar); accessPhase=1; }
-                if(sedanEntry.Finished) FinishAnimatedEntry();
+                if(sedanEntry.Finished || (accessDoorMissing && sedanEntry.Seated)) FinishAnimatedEntry();
                 return;
             }
             float frame=accessTime*entryFrameRate;
@@ -310,7 +335,7 @@ namespace Driving
             var facing=Quaternion.Slerp(entryFacingLocal,Quaternion.identity,EntryTimeline.Turn(frame));
             PlaceWalker(accessCar.transform.TransformPoint(local),accessCar.transform.rotation*facing);
             accessPanels.SetPanelProgress(accessDoor,EntryTimeline.Door(frame));
-            if(accessTime>=entryDuration)
+            if(accessTime>=entryDuration || (accessDoorMissing && EntryTimeline.Seat(frame)>=1f))
                 FinishAnimatedEntry();
         }
         void FinishAnimatedEntry()
@@ -340,7 +365,8 @@ namespace Driving
                 if (finished || skipClosing)
                 {
                     var hip = exitPlayback.HipPosition;
-                    if (FindGroundAtExit(hip, out var landing))
+                    if (FindGroundAtExit(hip, out var landing) ||
+                        ((skipClosing || accessDoorMissing) && FindGroundAtExit(accessCar.transform.TransformPoint(exitLandingLocal),out landing)))
                     {
                         var facing = exitPlayback.Facing;
                         exitPlayback = null;
@@ -403,7 +429,12 @@ namespace Driving
             if(importedEntry) { importedEntry.StopMotion(); importedEntry=null; }
             if(sedanEntry) { sedanEntry.StopMotion(); sedanEntry=null; }
             if(entryFootLift) entryFootLift.Weight=0f;
-            if(accessPanels) { accessPanels.SetPanelOpen(accessDoor,leaveDoorOpen); accessPanels.ReleasePanel(accessDoor); }
+            if(accessPanels)
+            {
+                accessPanels.SetPanelOpen(accessDoor,leaveDoorOpen);
+                accessPanels.ReleasePanel(accessDoor);
+                if (leaveDoorOpen) accessPanels.IgnoreExitContact(accessDoor,walker);
+            }
             if(animatedEntry)
             {
                 if(walker)
@@ -428,6 +459,7 @@ namespace Driving
         {
             if(vehicle) { vehicle.ParkWithCurrentSteering(); var old=vehicle.GetComponent<TrafficDriver>(); if(old) old.enabled=true; }
             vehicle=next;
+            if (firePreview && firePreview.gameObject == next.gameObject) next.body.isKinematic = false;
             var traffic=vehicle.GetComponent<TrafficDriver>(); if(traffic) traffic.enabled=false;
             Throttle = 0f;
             if (walker) walker.SitIn(vehicle, sedanEntry, importedEntry);

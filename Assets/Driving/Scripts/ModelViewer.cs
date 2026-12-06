@@ -8,7 +8,7 @@ namespace Driving
 {
     public sealed class ModelViewer : MonoBehaviour
     {
-        [Serializable] public class Entry { public string category, label; public GameObject prefab; public AnimationClip[] animations; }
+        [Serializable] public class Entry { public string category, label; public GameObject prefab; public bool supportsSandboxDamage; public AnimationClip[] animations; }
         public Entry[] entries;
         public Material heroMaterial;
         public Shader wireShader;
@@ -26,6 +26,8 @@ namespace Driving
         VehicleInteractions interactions;
         public Material[] sedanColours;
         VehiclePaint paint;
+        SandboxDamage sandboxDamage;
+        int sandboxDamagePercent;
         VehicleGrime grime;
         VehicleSnowCover snow;
         Animator animator;
@@ -59,6 +61,7 @@ namespace Driving
             if (current) Destroy(current);
             selected = index; animationIndex = -1; headlights = false;
             var entry = entries[index];
+            sandboxDamage = null;
             if (!entry.prefab) return;
             current = Instantiate(entry.prefab);
             current.name = entry.label;
@@ -68,16 +71,24 @@ namespace Driving
             foreach (var body in current.GetComponentsInChildren<Rigidbody>(true)) { body.isKinematic = true; body.detectCollisions = false; }
             foreach (var collider in current.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
             foreach (var particle in current.GetComponentsInChildren<ParticleSystem>(true)) particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (entry.supportsSandboxDamage)
+            {
+                sandboxDamage = current.AddComponent<SandboxDamage>();
+                sandboxDamage.Initialize(sandboxDamagePercent);
+            }
             grime = current.GetComponent<VehicleGrime>();
             snow = current.GetComponent<VehicleSnowCover>();
             paint = null;
-            if (sedanColours != null && sedanColours.Length > 0 &&
-                Array.Exists(current.GetComponentsInChildren<MeshRenderer>(true),
-                    panel => Array.Exists(panel.sharedMaterials, material => material && Array.IndexOf(sedanColours, material) >= 0)))
+            var bodyRenderer = Array.Find(current.GetComponentsInChildren<MeshRenderer>(true), panel => panel.name == "Body");
+            if (bodyRenderer && sedanColours != null)
             {
-                paint = current.AddComponent<VehiclePaint>();
-                paint.palette = sedanColours;
-                paint.colourIndex = Mathf.Max(0, Array.FindIndex(sedanColours, m => m && m.name.Contains("180 ")));
+                int colour = Array.FindIndex(sedanColours, material => material && Array.IndexOf(bodyRenderer.sharedMaterials, material) >= 0);
+                if (colour >= 0)
+                {
+                    paint = current.AddComponent<VehiclePaint>();
+                    paint.palette = sedanColours;
+                    paint.colourIndex = colour;
+                }
             }
             interactions = current.GetComponentInChildren<VehicleInteractions>();
             animator = current.GetComponentInChildren<Animator>();
@@ -260,6 +271,12 @@ namespace Driving
             if (GUILayout.Button("Серый без сетки", displayMode == DisplayMode.Solid ? selectedButton : button)) { displayMode = DisplayMode.Solid; ApplyDisplayMode(); }
             if (GUILayout.Button("Материалы + сетка", displayMode == DisplayMode.Wire ? selectedButton : button)) { displayMode = DisplayMode.Wire; ApplyDisplayMode(); }
             if (GUILayout.Button("Серый + сетка", displayMode == DisplayMode.ClayWire ? selectedButton : button)) { displayMode = DisplayMode.ClayWire; ApplyDisplayMode(); }
+            if (sandboxDamage)
+            {
+                GUILayout.Label($"Разрушение {sandboxDamagePercent}%", small);
+                sandboxDamagePercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(sandboxDamagePercent, 0, 100));
+                sandboxDamage.SetPercent(sandboxDamagePercent);
+            }
             if (grime)
             {
                 if (paint && GUILayout.Button("Цвет: " + paint.ColourName + "  ›", button))
@@ -272,6 +289,8 @@ namespace Driving
                 }
                 GUILayout.Label($"Грязь {grime.Percent}%", small);
                 grime.Percent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.Percent, 0, 100));
+                GUILayout.Label($"Копоть {grime.SootPercent}%", small);
+                grime.SootPercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.SootPercent, 0, 100));
             }
             if (snow && GUILayout.Button(snow.covered ? "Снежная шапка · вкл" : "Снежная шапка · выкл", button))
                 snow.covered = !snow.covered;

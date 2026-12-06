@@ -19,7 +19,7 @@ namespace Driving
         {
             if(wheels==null||visuals==null) return;
             for(int i=0;i<Mathf.Min(wheels.Length,visuals.Length);i++)
-                if(wheels[i] && visuals[i])
+                if(wheels[i] && wheels[i].enabled && visuals[i])
                 { wheels[i].GetWorldPose(out Vector3 position,out Quaternion rotation); visuals[i].SetPositionAndRotation(position,rotationOffsets == null || i >= rotationOffsets.Length ? rotation : rotation * rotationOffsets[i]); }
         }
     }

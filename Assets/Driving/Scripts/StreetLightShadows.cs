@@ -34,6 +34,26 @@ namespace Driving
         {
             if(!atmosphere) atmosphere=GetComponent<WorldAtmosphere>();
             if(!atmosphere || atmosphere.streetLights==null) return;
+            // Spend the extra shadow texels on at most two lamps near the camera.
+            // Reuse the existing refresh interval; no sorting or per-frame allocations.
+            Light nearest=null, secondNearest=null;
+            float nearestDistance=float.PositiveInfinity, secondDistance=float.PositiveInfinity;
+            if(atmosphere.follow)
+            {
+                Vector3 cameraPosition=atmosphere.follow.transform.position;
+                foreach(var light in atmosphere.streetLights)
+                {
+                    if(!light || !shadowsEnabled || !light.isActiveAndEnabled || light.intensity<=.01f) continue;
+                    float distance=(light.transform.position-cameraPosition).sqrMagnitude;
+                    if(distance<nearestDistance)
+                    {
+                        secondNearest=nearest; secondDistance=nearestDistance;
+                        nearest=light; nearestDistance=distance;
+                    }
+                    else if(distance<secondDistance && light!=nearest)
+                    { secondNearest=light; secondDistance=distance; }
+                }
+            }
             ActiveLights=0;
             foreach(var light in atmosphere.streetLights)
             {
@@ -42,7 +62,8 @@ namespace Driving
                 light.shadows=active?LightShadows.Soft:LightShadows.None;
                 if(active)
                 {
-                    light.shadowCustomResolution=256;
+                    int resolution=light==nearest || light==secondNearest ? 512 : 256;
+                    if(light.shadowCustomResolution!=resolution) light.shadowCustomResolution=resolution;
                     light.shadowBias=.03f; light.shadowNormalBias=.2f;
                     light.shadowNearPlane=.1f; light.shadowStrength=1f;
                     ActiveLights++;

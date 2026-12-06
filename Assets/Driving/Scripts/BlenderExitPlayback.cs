@@ -11,13 +11,16 @@ namespace Driving
         readonly Pose seatedRoot, closedDoor;
         readonly Transform[] bones;
         readonly Pose[] seatedPose;
-        readonly bool fitToSeat;
+        readonly bool fitToSeat, doorMissing;
+        readonly Vector3 seatedHipPosition;
+        const float DoorlessStart = 45f / 60f;
+        const float ClearOfSill = 96f / 60f;
         readonly Quaternion seatedHipRotation, clipClosedRotation;
         readonly Vector3 doorAxis;
         const float SeatBlendSeconds = .18f;
 
         // CarExitBody at 60 fps: the driver clears the sill, then turns to shut the door.
-        public bool CanLeaveDoorOpen(float elapsed) => elapsed >= 96f / 60f && elapsed < 144f / 60f;
+        public bool CanLeaveDoorOpen(float elapsed) => !doorMissing && elapsed >= ClearOfSill && elapsed < 144f / 60f;
 
         public Vector3 HipPosition => hips.position;
         public Quaternion Facing => Quaternion.LookRotation(Vector3.Cross(rightThigh.position-leftThigh.position,Vector3.up),Vector3.up);
@@ -37,6 +40,7 @@ namespace Driving
             bodyClip = body;
             this.doorClip = doorClip;
             door = panels.panels[0];
+            doorMissing = panels.IsDoorDetached(0);
             panels.SetPanelProgress(0,0);
             closedDoor = new Pose(door.localPosition,door.localRotation);
             var root = player.transform;
@@ -57,7 +61,11 @@ namespace Driving
             {
                 body.SampleAnimation(rig.gameObject,0);
                 root.position += seatedHip.position - hips.position;
-                seatedHipRotation = Quaternion.Inverse(hips.parent.rotation) * seatedHip.rotation;
+            }
+            seatedHipPosition = hips.parent.InverseTransformPoint(seatedHip.position);
+            seatedHipRotation = Quaternion.Inverse(hips.parent.rotation) * seatedHip.rotation;
+            if (fitToSeat && !doorMissing)
+            {
                 doorAxis = door.InverseTransformDirection(car.up).normalized;
                 doorClip.SampleAnimation(door.gameObject,0);
                 clipClosedRotation = door.localRotation;
@@ -67,33 +75,38 @@ namespace Driving
 
         public bool Sample(float elapsed)
         {
-            float time = Mathf.Clamp(elapsed,0,bodyClip.length);
+            float time = doorMissing ? Mathf.Clamp(DoorlessStart + elapsed, DoorlessStart, ClearOfSill)
+                                     : Mathf.Clamp(elapsed,0,bodyClip.length);
             bodyClip.SampleAnimation(player.animator.gameObject,time);
-            doorClip.SampleAnimation(door.gameObject,time);
-            door.localPosition = closedDoor.position;
-            if (fitToSeat)
+            if (!doorMissing)
             {
-                // Use the authored opening angle about this car's own hinge.
-                float angle = Quaternion.Angle(clipClosedRotation,door.localRotation);
-                door.localRotation = closedDoor.rotation * Quaternion.AngleAxis(angle,doorAxis);
-                if (time < SeatBlendSeconds)
+                doorClip.SampleAnimation(door.gameObject,time);
+                door.localPosition = closedDoor.position;
+                if (fitToSeat)
                 {
-                    float blend = Mathf.SmoothStep(0f,1f,time/SeatBlendSeconds);
-                    for (int i=0;i<bones.Length;i++)
-                    {
-                        var bone = bones[i];
-                        bone.localRotation = Quaternion.Slerp(bone == hips ? seatedHipRotation : seatedPose[i].rotation,
-                            bone.localRotation,blend);
-                    }
+                    float angle = Quaternion.Angle(clipClosedRotation,door.localRotation);
+                    door.localRotation = closedDoor.rotation * Quaternion.AngleAxis(angle,doorAxis);
+                }
+                panels.TrackAnimatedPanel(0,Mathf.Clamp01(Quaternion.Angle(closedDoor.rotation,door.localRotation)/58f));
+            }
+            if ((fitToSeat || doorMissing) && elapsed < SeatBlendSeconds)
+            {
+                float blend = Mathf.SmoothStep(0f,1f,elapsed/SeatBlendSeconds);
+                if (doorMissing) hips.localPosition = Vector3.Lerp(seatedHipPosition,hips.localPosition,blend);
+                for (int i=0;i<bones.Length;i++)
+                {
+                    var bone = bones[i];
+                    bone.localRotation = Quaternion.Slerp(bone == hips ? seatedHipRotation : seatedPose[i].rotation,
+                        bone.localRotation,blend);
                 }
             }
-            panels.TrackAnimatedPanel(0,Mathf.Clamp01(Quaternion.Angle(closedDoor.rotation,door.localRotation)/58f));
+            if (doorMissing) return time >= ClearOfSill;
             return elapsed >= bodyClip.length;
         }
 
         public void RestoreSeat()
         {
-            if (door) door.SetLocalPositionAndRotation(closedDoor.position,closedDoor.rotation);
+            if (door && !doorMissing) door.SetLocalPositionAndRotation(closedDoor.position,closedDoor.rotation);
             if (!player) return;
             player.transform.SetLocalPositionAndRotation(seatedRoot.position,seatedRoot.rotation);
             for (int i=0;i<bones.Length;i++)

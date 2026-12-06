@@ -129,6 +129,7 @@ namespace Driving
 
         void Update()
         {
+            if (SceneModeSwitch.IsPaused) return;
             if (!IsWalking) return;
             if (patrolOffset != Vector2.zero) return;
             if (stationaryPedestrian)
@@ -234,7 +235,7 @@ namespace Driving
             float clearance = controller.skinWidth + Physics.defaultContactOffset;
             int count;
             while ((count = Physics.CapsuleCastNonAlloc(bounds.center - halfAxis, bounds.center + halfAxis,
-                radius, direction, walkingObstacles, length + clearance, ~0, QueryTriggerInteraction.Ignore)) == walkingObstacles.Length)
+                radius, direction, walkingObstacles, length + clearance, ~0, QueryTriggerInteraction.Collide)) == walkingObstacles.Length)
                 System.Array.Resize(ref walkingObstacles, walkingObstacles.Length * 2);
 
             // Stop the inward part of the stride before the character capsule pushes the chassis.
@@ -245,6 +246,8 @@ namespace Driving
                 var normal = Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
                 float approach = -Vector3.Dot(direction, normal);
                 if (approach <= 0f) continue;
+                if (hit.collider.isTrigger && (!hit.rigidbody.TryGetComponent<VehicleInteractions>(out var panels) ||
+                    !panels.PushDoor(hit.collider,hit.point,direction*length,this))) continue;
                 float allowed = Mathf.Max(0f, hit.distance * approach - clearance);
                 step += normal * Mathf.Max(0f, -Vector3.Dot(step, normal) - allowed);
             }

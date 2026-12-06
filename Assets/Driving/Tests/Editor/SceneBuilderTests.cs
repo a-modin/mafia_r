@@ -62,7 +62,11 @@ namespace Driving.Tests
             Assert.That(cars.Count(c=>c.GetComponent<VehicleSnowCover>().covered),Is.EqualTo(7));
             foreach(var car in cars)
                 Assert.That(SnowRoadNetwork.PracticeLot.Contains(new Vector2(car.transform.position.x,car.transform.position.z)),Is.True);
-            Assert.That(Vector3.Distance(driver.walker.transform.position,driver.vehicle.transform.position),Is.LessThan(3f));
+            var fire = Object.FindFirstObjectByType<ParkingFire>();
+            Assert.That(fire, Is.Not.Null);
+            Assert.That(fire.GetComponent<BoxCollider>().bounds.size, Is.EqualTo(Vector3.one));
+            Assert.That(Vector3.Distance(driver.walker.transform.position, driver.vehicle.transform.position), Is.InRange(1.4f, 2.1f));
+            Assert.That(cars.Min(c => Vector3.Distance(c.transform.position, fire.transform.position)), Is.GreaterThan(30f));
             var wall=GameObject.Find("Practice lot brick crash wall").GetComponent<BoxCollider>();
             Assert.That(wall.isTrigger,Is.False);
             var first=driver.vehicle;

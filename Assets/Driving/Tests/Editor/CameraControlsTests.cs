@@ -72,12 +72,6 @@ namespace Driving.Tests
             Assert.That(Mathf.DeltaAngle(85,view.transform.eulerAngles.y),Is.EqualTo(75).Within(.01f));
             var pivot=walker.position+Vector3.up*1.1f;
             Assert.That(Vector3.Distance(pivot,view.transform.position),Is.EqualTo(2.5f).Within(.01f));
-            var wall=GameObject.CreatePrimitive(PrimitiveType.Cube);
-            wall.transform.position=Vector3.Lerp(pivot,view.transform.position,.6f);
-            Physics.SyncTransforms();
-            Step(1);
-            Assert.That(Vector3.Distance(pivot,view.transform.position),Is.LessThan(2f));
-            Object.DestroyImmediate(wall);
             follow.target=car.transform;
             follow.targetBody=car;
             Step(1);
@@ -211,20 +205,34 @@ namespace Driving.Tests
             Assert.That(center.y,Is.EqualTo(.5f).Within(.01f));
             Assert.That(view.orthographic,Is.False);
         }
-        [Test] public void OrbitAvoidsWallWithoutCollidingWithOwnCar()
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void ObstacleBetweenCameraAndTargetKeepsSelectedPose(bool orbit, bool onFoot)
         {
-            car.gameObject.AddComponent<BoxCollider>().size=new Vector3(2,2,4);
-            Invoke("SetOrbitMode",true); Physics.SyncTransforms(); Step();
-            var pivot=car.transform.position+Vector3.up*.85f;
-            var clearPosition=view.transform.position;
-            float clearDistance=Vector3.Distance(clearPosition,pivot);
-            Assert.That(clearDistance,Is.GreaterThan(6),"Own car must not push the camera inward");
-            var wall=GameObject.CreatePrimitive(PrimitiveType.Cube);
-            wall.transform.position=Vector3.Lerp(pivot,clearPosition,.55f); wall.transform.localScale=new Vector3(8,5,.5f);
-            Physics.SyncTransforms(); Step();
-            Assert.That(Vector3.Distance(view.transform.position,pivot),Is.LessThan(clearDistance*.7f));
-            Object.DestroyImmediate(wall); Physics.SyncTransforms(); Step();
-            Assert.That(Vector3.Distance(view.transform.position,pivot),Is.EqualTo(clearDistance).Within(.05f));
+            if (onFoot) follow.targetBody = null;
+            else car.gameObject.AddComponent<BoxCollider>().size = new Vector3(2, 2, 4);
+            if (orbit) follow.SetOrbitMode(true);
+            else follow.SetThirdPersonMode(true);
+            follow.RotateOrbit(new Vector2(12f, -3f));
+            Step();
+
+            var pivot = follow.target.position + Vector3.up * (orbit ? .85f : 1.1f);
+            var position = view.transform.position;
+            var rotation = view.transform.rotation;
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.transform.position = Vector3.Lerp(pivot, position, .6f);
+            Physics.SyncTransforms();
+            for (int i = 0; i < 30; i++)
+            {
+                Step(1);
+                Assert.That(Vector3.Distance(view.transform.position, position), Is.LessThan(.001f));
+                Assert.That(Quaternion.Angle(view.transform.rotation, rotation), Is.LessThan(.01f));
+            }
+            Object.DestroyImmediate(wall);
+            Step(1);
+            Assert.That(Vector3.Distance(view.transform.position, position), Is.LessThan(.001f));
         }
     }
 }

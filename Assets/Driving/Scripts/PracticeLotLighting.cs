@@ -10,7 +10,28 @@ namespace Driving
         internal static void Install(WorldAtmosphere world)
         {
             var template = world.transform.Find("Street light");
-            if (!template || world.transform.Find("Practice lot perimeter lights")) return;
+            if (!template) return;
+            // The imported lamp is a visual mesh. Give every original post a solid shaft;
+            // perimeter and ring-road copies inherit it from the template.
+            foreach (Transform post in world.transform)
+            {
+                if (post.name != "Street light" || post.TryGetComponent<Collider>(out _)) continue;
+                if (post.Find("Imported lamp visual"))
+                {
+                    // Cross-section of the imported shaft at bumper height.
+                    var shaft = post.gameObject.AddComponent<CapsuleCollider>();
+                    shaft.radius = .165f;
+                    shaft.height = 6.6f;
+                    shaft.center = new Vector3(-.01f, 3.3f, .0065f);
+                }
+                else
+                {
+                    var shaft = post.gameObject.AddComponent<BoxCollider>();
+                    shaft.size = new Vector3(.13f, 6.8f, .13f);
+                    shaft.center = Vector3.up * 3.4f;
+                }
+            }
+            if (world.transform.Find("Practice lot perimeter lights")) return;
 
             var lot = SnowRoadNetwork.PracticeLot;
             var perimeter = new GameObject("Practice lot perimeter lights").transform;
@@ -45,12 +66,6 @@ namespace Driving
                 post.name = "Perimeter street light";
                 post.SetPositionAndRotation(new Vector3(x, 0f, z),
                     Quaternion.LookRotation(Vector3.Cross(inward, Vector3.up)));
-                if (!post.TryGetComponent<BoxCollider>(out var pole))
-                {
-                    pole = post.gameObject.AddComponent<BoxCollider>();
-                    pole.center = Vector3.up * 3.3f;
-                    pole.size = new Vector3(.2f, 6.6f, .2f);
-                }
             }
 
             int columns = Mathf.CeilToInt(lot.width / Spacing);

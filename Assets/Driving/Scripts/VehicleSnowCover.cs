@@ -42,6 +42,8 @@ namespace Driving
             readonly Vector3[] start, startNormals, current, normals;
             readonly List<Vector3> surface = new(), surfaceNormals = new();
             public Vector3[] Points => current;
+            Vector3[] dents;
+            float thicknessLoss;
 
             public SettlingMesh(MeshFilter filter)
             {
@@ -60,15 +62,39 @@ namespace Driving
 
             public void SetThicknessLoss(float t)
             {
+                thicknessLoss = t;
+                bool hasSurface = surface.Count == start.Length && surfaceNormals.Count == start.Length;
                 for (int i = 0; i < current.Length; i++)
                 {
-                    current[i] = Vector3.LerpUnclamped(start[i], surface[i], t);
-                    normals[i] = Vector3.LerpUnclamped(startNormals[i], surfaceNormals[i], t).normalized;
+                    current[i] = hasSurface ? Vector3.LerpUnclamped(start[i], surface[i], t) : start[i];
+                    normals[i] = hasSurface ? Vector3.LerpUnclamped(startNormals[i], surfaceNormals[i], t).normalized : startNormals[i];
+                    if (dents != null) current[i] += dents[i];
                 }
                 instance.vertices = current;
-                instance.normals = normals;
+                if (dents != null) instance.RecalculateNormals();
+                else instance.normals = normals;
                 instance.RecalculateBounds();
                 SceneMeshView.RefreshVertices(instance, current);
+            }
+
+            public void Bend(Matrix4x4 toCar, VehicleDamage.PanelPart part, VehicleDamage.EndCrush impact)
+            {
+                dents ??= new Vector3[start.Length];
+                var fromCar = toCar.inverse;
+                for (int i = 0; i < dents.Length; i++)
+                {
+                    var foot = surface.Count == start.Length ? surface[i] : start[i];
+                    var bent = impact.Bend(part, toCar.MultiplyPoint3x4(foot), toCar.MultiplyVector(dents[i]));
+                    dents[i] = fromCar.MultiplyVector(bent);
+                }
+                SetThicknessLoss(thicknessLoss);
+            }
+
+            public void Repair()
+            {
+                if (dents == null) return;
+                dents = null;
+                SetThicknessLoss(thicknessLoss);
             }
 
             public void Release()
@@ -129,6 +155,7 @@ namespace Driving
             body = GetComponent<Rigidbody>();
             finish ??= new MaterialPropertyBlock();
             var patternRandom = new System.Random(GetInstanceID());
+            float rearSnowSeed = 1f + Mathf.Repeat(GetInstanceID() * .137f, 61f);
             for (int i = 0; i < caps.Length; i++)
             {
                 var cap = caps[i];
@@ -167,6 +194,7 @@ namespace Driving
                 if (layers[i] == Layer.GlassFilm && panelName == "Glass_Rear")
                     patchThreshold[i] = Mathf.Max(0f, patchThreshold[i] - .04f);
                 if (layers[i] == Layer.SideGlass) finish.SetFloat(SideSnowRemaining, 1f - sideSnowLost[i]);
+                if (panelName == "Glass_Rear") finish.SetFloat("_RearSnowSeed", rearSnowSeed);
                 finish.SetFloat("_PanelSpace", 1f);
                 finish.SetFloat(SnowLost, LossFor(i));
                 if (panelName == "Glass_Windshield" && wiperContactMap)
@@ -387,6 +415,27 @@ namespace Driving
         {
             if (Application.IsPlaying(gameObject) && covered && !traffic && body && !body.isKinematic && glassWear < 1f)
                 ShedSnow(body.linearVelocity, Time.fixedDeltaTime);
+        }
+
+        internal void BendPanel(Transform panel, VehicleDamage.PanelPart part, VehicleDamage.EndCrush impact)
+        {
+            if (!covered || traffic || caps == null) return;
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap || cap.transform.parent != panel) continue;
+                // The main Body cap sits on the roof. Only its bumper strip follows a bumper dent.
+                if (part != VehicleDamage.PanelPart.Hood && part != VehicleDamage.PanelPart.Trunk && !cap.name.StartsWith("Bumper snow ", System.StringComparison.Ordinal)) continue;
+                settling ??= new SettlingMesh[caps.Length];
+                settling[i] ??= new SettlingMesh(cap.GetComponent<MeshFilter>());
+                settling[i].Bend(transform.worldToLocalMatrix * cap.transform.localToWorldMatrix, part, impact);
+            }
+        }
+
+        internal void RepairDents()
+        {
+            if (settling != null)
+                foreach (var mesh in settling) mesh?.Repair();
         }
 
         void ShedSnow(Vector3 velocity, float dt)

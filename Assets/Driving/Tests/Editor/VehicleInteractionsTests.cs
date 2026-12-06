@@ -40,6 +40,19 @@ namespace Driving.Tests
             Call("CloseAll"); Call("Advance",1f);
             foreach(var panel in panels) Assert.That(Quaternion.Angle(Quaternion.identity,panel.localRotation),Is.LessThan(.001f));
         }
+        [Test] public void MissingSwingStateAfterReloadPreservesClosedDoorPose()
+        {
+            AddInteractions();
+            var controls = (VehicleInteractions)interactions;
+            controls.SetPanelOpen(0, true);
+            controls.Advance(.18f);
+            typeof(VehicleInteractions).GetField("swingingDoors", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(controls, null);
+            controls.Advance(.02f);
+            controls.SetPanelOpen(0, false);
+            controls.Advance(.5f);
+            Assert.That(Quaternion.Angle(controls.panels[0].localRotation, Quaternion.identity), Is.LessThan(.01f));
+        }
         [Test] public void HeadlightsOfferAutoOnOffAndHazardsBlinkWithEngineOff()
         {
             AddInteractions();
@@ -88,6 +101,185 @@ namespace Driving.Tests
             step.Invoke(driver,new object[]{.3f}); Call("Advance",.4f); step.Invoke(driver,new object[]{.4f});
             Assert.That(Call("IsPanelOpen",0),Is.False);
         }
+        [TestCase(0, -2f, false)]
+        [TestCase(1, -18f, false)]
+        [TestCase(2, 2f, false)]
+        [TestCase(3, 18f, true)]
+        [TestCase(0, 36f, true, true)]
+        [TestCase(1, 36f, false, true, true)]
+        public void PassingVehicleActsOnOpenDoor(int index, float passSpeed, bool tearsOff, bool approaching = false, bool misses = false)
+        {
+            AddInteractions();
+            var controls = (VehicleInteractions)interactions;
+            var door = controls.panels[index];
+            var leaf = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            UnityEngine.Object.DestroyImmediate(leaf.GetComponent<Collider>());
+            leaf.transform.SetParent(door, false);
+            leaf.transform.localPosition = Vector3.back * .45f;
+            leaf.transform.localScale = new Vector3(.08f, .8f, .9f);
+            controls.SetPanelProgress(index, 1f);
+            controls.ReleasePanel(index);
+            float before = Quaternion.Angle(Quaternion.identity, door.localRotation);
+
+            var passing = new GameObject("Passing vehicle").AddComponent<VehicleController>();
+            passing.body = passing.GetComponent<Rigidbody>();
+            passing.body.useGravity = false;
+            passing.gameObject.AddComponent<BoxCollider>().size = Vector3.one * .25f;
+            passing.transform.position = door.TransformPoint(Vector3.back * .65f);
+            if (approaching) passing.transform.position -= Vector3.forward * .55f;
+            if (misses) passing.transform.position += Vector3.up * .85f;
+            passing.body.linearVelocity = Vector3.forward * passSpeed;
+            Physics.SyncTransforms();
+            controls.StepDoorPhysics(.02f);
+
+            Assert.That(door.gameObject.activeSelf, Is.EqualTo(!tearsOff));
+            if (misses)
+            {
+                Assert.That(Quaternion.Angle(Quaternion.identity, door.localRotation), Is.EqualTo(before).Within(.01f));
+                return;
+            }
+            if (tearsOff)
+            {
+                Assert.That(controls.IsDoorDetached(index), Is.True);
+                var loose = GameObject.Find(door.name + "(Clone)");
+                Assert.That(loose.transform.parent, Is.Null);
+                Assert.That(loose.GetComponent<Rigidbody>().useGravity, Is.True);
+                Assert.That(loose.GetComponent<BoxCollider>().isTrigger, Is.False);
+                passing.gameObject.SetActive(false);
+                var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                ground.transform.position = Vector3.down * 1.5f;
+                ground.transform.localScale = new Vector3(100, 1, 100);
+                Physics.SyncTransforms();
+                var previousMode = Physics.simulationMode;
+                try
+                {
+                    Physics.simulationMode = SimulationMode.Script;
+                    for (int step = 0; step < 250; step++) Physics.Simulate(.02f);
+                    Assert.That(loose.GetComponent<BoxCollider>().bounds.min.y, Is.EqualTo(-1f).Within(.04f));
+                    Assert.That(loose.GetComponent<Rigidbody>().linearVelocity.magnitude, Is.LessThan(.1f));
+                }
+                finally { Physics.simulationMode = previousMode; }
+                controls.RestoreDetachedDoors();
+                Assert.That(controls.IsDoorDetached(index), Is.False);
+                Assert.That(door.gameObject.activeSelf, Is.True);
+                Assert.That(Quaternion.Angle(Quaternion.identity, door.localRotation), Is.LessThan(.01f));
+            }
+            else
+            {
+                float after = Quaternion.Angle(Quaternion.identity, door.localRotation);
+                Assert.That((after-before)*Mathf.Sign(passSpeed), Is.GreaterThan(.1f));
+                if (passSpeed < -10f)
+                {
+                    passing.gameObject.SetActive(false);
+                    for (int step = 0; step < 100; step++) controls.StepDoorPhysics(.02f);
+                    Assert.That(controls.IsPanelOpen(index), Is.False);
+                    Assert.That(Quaternion.Angle(Quaternion.identity, door.localRotation), Is.LessThan(.01f));
+                }
+            }
+        }
+
+        [Test] public void WalkingAwayAfterPushingDoorToStopDoesNotPullItShut()
+        {
+            AddInteractions();
+            var controls = (VehicleInteractions)interactions;
+            var door = controls.panels[0];
+            var leaf = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            UnityEngine.Object.DestroyImmediate(leaf.GetComponent<Collider>());
+            leaf.transform.SetParent(door, false);
+            leaf.transform.localScale = new Vector3(.08f,.8f,.9f);
+            leaf.transform.localPosition = Vector3.back * .45f;
+            controls.SetPanelProgress(0, 1f);
+            controls.ReleasePanel(0);
+            controls.StartSwing(0);
+            var shape = door.GetComponent<BoxCollider>();
+            var walker = new GameObject("Walker").AddComponent<WalkingPlayer>();
+            for (int i=0; i<80; i++)
+            {
+                Physics.SyncTransforms();
+                var normal = Vector3.Cross(Vector3.up, shape.bounds.center-door.position).normalized;
+                walker.transform.position = shape.bounds.center-normal*.35f;
+                controls.PushDoor(shape,shape.bounds.center,normal*.05f,walker);
+                controls.StepDoorPhysics(.02f);
+            }
+            Physics.SyncTransforms();
+            var away = (walker.transform.position-shape.bounds.center).normalized;
+            Assert.That(controls.PushDoor(shape,shape.bounds.center,away*.06f,walker), Is.False);
+            for (int i=0; i<150; i++) controls.StepDoorPhysics(.02f);
+            Assert.That(Quaternion.Angle(Quaternion.identity,door.localRotation),Is.EqualTo(74f).Within(.1f));
+        }
+
+        [Test] public void MissingDoorWithoutCharacterRigTransfersImmediately()
+        {
+            AddInteractions();
+            var controls = (VehicleInteractions)interactions;
+            controls.panels[0].gameObject.SetActive(false);
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            ground.transform.position = Vector3.down * .5f;
+            ground.transform.localScale = new Vector3(40, 1, 40);
+            var input = new GameObject("Driver").AddComponent<VehicleInput>();
+            input.vehicles = new[] { car };
+            input.walker = new GameObject("Hero").AddComponent<WalkingPlayer>();
+            input.walker.SetWalking(true, Vector3.left * 1.8f);
+            Physics.SyncTransforms();
+            Assert.That(input.BeginEnterNearestVehicle(), Is.True);
+            Assert.That(input.vehicle, Is.SameAs(car));
+            Assert.That(input.IsTransitioning, Is.False);
+            Assert.That(input.BeginExitVehicle(), Is.True);
+            Assert.That(input.walker.IsWalking, Is.True);
+            Assert.That(input.IsTransitioning, Is.False);
+            controls.panels[0].gameObject.SetActive(true);
+            controls.panels[2].gameObject.SetActive(false);
+            Assert.That(input.BeginEnterNearestVehicle(), Is.True);
+            Assert.That(input.IsTransitioning, Is.True);
+        }
+
+        [Test] public void DetachedDriverDoorKeepsBodyMotionOnEntryAndExit()
+        {
+            AddInteractions();
+            var panels = (VehicleInteractions)interactions;
+            panels.useZhiguliDrivingPose = true;
+            var hinge = panels.panels[0];
+            hinge.localPosition = new Vector3(-.73f,.68f,.92f);
+            panels.SetPanelProgress(0,.8f);
+            var detachedRotation = hinge.localRotation;
+            hinge.gameObject.SetActive(false);
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.transform.position = Vector3.down * .5f;
+            floor.transform.localScale = new Vector3(40,1,40);
+            var input = new GameObject("Driver").AddComponent<VehicleInput>();
+            input.vehicles = new[] { car };
+            var walker = new GameObject("Walker").AddComponent<WalkingPlayer>();
+            input.walker = walker;
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            var hero = UnityEngine.Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(folder+"Hero.fbx"),walker.transform);
+            hero.transform.localScale = Vector3.one * 1.8f;
+            walker.visual = hero.transform;
+            walker.animator = hero.GetComponent<Animator>();
+            walker.animator.runtimeAnimatorController = UnityEditor.AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder+"Hero.controller");
+            walker.SetWalking(true,Vector3.left * 1.8f);
+            walker.animator.Rebind();
+            walker.animator.Update(0);
+            Physics.SyncTransforms();
+            var hips = walker.animator.GetBoneTransform(HumanBodyBones.Hips);
+            Assert.That(input.BeginEnterNearestVehicle(),Is.True);
+            Assert.That(input.IsTransitioning,Is.True);
+            var standing = hips.position;
+            for (int i=0;i<90 && input.IsTransitioning;i++) input.AdvanceDoorTransition(1f/30);
+            Assert.That(input.vehicle,Is.SameAs(car));
+            Assert.That(input.IsTransitioning,Is.False);
+            Assert.That(Vector3.Distance(standing,hips.position),Is.GreaterThan(.2f));
+            Assert.That(input.BeginExitVehicle(),Is.True);
+            var seated = hips.position;
+            input.AdvanceDoorTransition(.45f);
+            Assert.That(input.IsTransitioning,Is.True);
+            Assert.That(Vector3.Distance(seated,hips.position),Is.GreaterThan(.1f));
+            input.AdvanceDoorTransition(.45f);
+            Assert.That(input.IsTransitioning,Is.False);
+            Assert.That(input.vehicle,Is.Null);
+            Assert.That(walker.IsWalking,Is.True);
+            Assert.That(Quaternion.Angle(hinge.localRotation,detachedRotation),Is.LessThan(.01f));
+        }
+
         [Test] public void SideWindowsLowerAndRestoreTheirOriginalPosition()
         {
             AddInteractions(); var pane=new GameObject("Window").transform; pane.SetParent(root.transform); pane.localPosition=Vector3.up*1.2f;

@@ -54,7 +54,7 @@ namespace Driving
         public bool Seated => progress >= .6f;
         public bool Finished { get; private set; }
 
-        public bool Begin(Transform vehicle, Transform door, WalkingPlayer player, Vector3 seatOffset, bool useBlender = false, bool doorAlreadyOpen = false)
+        public bool Begin(Transform vehicle, Transform door, WalkingPlayer player, Vector3 seatOffset, bool useBlender = false, bool doorAlreadyOpen = false, bool doorMissing = false)
         {
             enteringOpenDoor = doorAlreadyOpen;
             animator = player.animator;
@@ -78,7 +78,7 @@ namespace Driving
             if (useBlender)
             {
                 if (animator.TryGetComponent<EntryFootLift>(out var lift)) lift.Weight = 0;
-                blender = new BlenderEntryPlayback(walker, car, door, clip, doorClip, doorAlreadyOpen);
+                blender = new BlenderEntryPlayback(walker, car, door, clip, doorClip, doorAlreadyOpen, doorMissing);
                 Sample(0);
                 return true;
             }

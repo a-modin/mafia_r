@@ -54,6 +54,79 @@ namespace Driving.Tests
             Assert.That(lens.sharedMaterial,Is.Not.SameAs(intact),"Broken glass must replace the intact lens.");
             car.ResetVehicle(); Assert.That(lens.sharedMaterial,Is.SameAs(intact));
         }
+        [Test] public void FrontLampAndBeamFollowTheirMountUntilItFails()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = Object.Instantiate(prefab);
+            var damage = car.GetComponent<VehicleDamage>();
+            var lenses = car.GetComponentsInChildren<Renderer>().Where(r => r.name == "Headlight")
+                .OrderBy(r => r.transform.position.x).ToArray();
+            var beam = car.GetComponentsInChildren<Light>().Where(l => l.name == "Headlight beam")
+                .OrderBy(l => l.transform.position.x).First();
+            var mount = lenses[0].transform.position;
+            var beamRest = beam.transform.position;
+            beam.enabled = true;
+            var contact = mount + Vector3.down*.49f + Vector3.forward*.12f;
+            damage.ApplyImpact(contact, Vector3.back, 4.8f);
+            var shift = lenses[0].transform.position - mount;
+            Assert.That(shift.z, Is.LessThan(-.001f), "The intact headlight should follow its fender");
+            Assert.That(Vector3.Distance(beam.transform.position, beamRest + shift), Is.LessThan(.001f));
+            Assert.That(beam.enabled && !damage.IsLampBroken(lenses[0]));
+            damage.ApplyImpact(contact, Vector3.back, 17f);
+            Assert.That(damage.IsLampBroken(lenses[0]) && !beam.enabled && !lenses[0].enabled);
+            Assert.That(lenses[1].enabled && !damage.IsLampBroken(lenses[1]));
+            damage.Restore();
+            Assert.That(beam.enabled && lenses[0].enabled && !damage.IsLampBroken(lenses[0]));
+            Assert.That(Vector3.Distance(lenses[0].transform.position, mount), Is.LessThan(.001f));
+            Assert.That(Vector3.Distance(beam.transform.position, beamRest), Is.LessThan(.001f));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void WheelImpactMovesOrReleasesOnlyTheStruckWheelAndCanBeRepaired(bool detach)
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = Object.Instantiate(prefab).GetComponent<VehicleController>();
+            var damage = car.GetComponent<VehicleDamage>();
+            var visuals = car.GetComponent<VehicleVisuals>().visuals;
+            var mount = car.wheels[0];
+            var rest = mount.transform.localPosition;
+            var otherRest = car.wheels[1].transform.localPosition;
+            damage.wheelBreakChance = detach ? 1f : 0f;
+            Physics.SyncTransforms();
+            car.body.linearVelocity = Vector3.forward * 8f;
+            damage.ApplyImpact(visuals[0].position, Vector3.back, 30f);
+            Assert.That(car.wheels[1].transform.localPosition, Is.EqualTo(otherRest));
+            Assert.That(car.wheels[1].enabled);
+            Assert.That(mount.enabled, Is.EqualTo(!detach));
+            Assert.That(visuals[0].gameObject.activeSelf, Is.EqualTo(!detach));
+            var loose = GameObject.Find(visuals[0].name + " · detached");
+            if (detach)
+            {
+                Assert.That(loose, Is.Not.Null);
+                Assert.That(loose.GetComponentInChildren<MeshCollider>().convex);
+                var rigid = loose.GetComponent<Rigidbody>();
+                Assert.That(rigid.isKinematic, Is.False);
+                Assert.That(Vector3.Dot(rigid.linearVelocity, Vector3.forward), Is.GreaterThan(0f));
+                var position = rigid.position;
+                var simulation = Physics.simulationMode;
+                try
+                {
+                    Physics.simulationMode = SimulationMode.Script;
+                    for (int i = 0; i < 8; i++) Physics.Simulate(.02f);
+                    Assert.That(Vector3.Distance(rigid.position, position), Is.GreaterThan(.05f));
+                }
+                finally { Physics.simulationMode = simulation; }
+            }
+            else Assert.That(mount.transform.localPosition.z, Is.LessThan(rest.z - .1f));
+            damage.Restore();
+            Assert.That(mount.enabled && visuals[0].gameObject.activeSelf);
+            Assert.That(mount.transform.localPosition, Is.EqualTo(rest));
+            Assert.That(loose == null);
+        }
+
         [Test] public void ConesMoveUnderImpulse()
         {
             DrivingSceneBuilder.Build();

@@ -382,7 +382,7 @@ namespace Driving
             float width=Screen.width/scale;
             // Move below scene navigation when there isn't room beside it.
             float top=width<1060 ? 180 : 24;
-            return new Rect(Mathf.Max(0,width-356),top,340,300);
+            return new Rect(Mathf.Max(0,width-356),top,340,328);
         }
 
         void OnGUI()
