@@ -4,6 +4,10 @@ namespace Driving
 {
     internal static class CourtyardHouseLayout
     {
+        internal const string PlaygroundName = "Courtyard playground";
+        internal const int DefaultHouseCount = 5;
+        internal static readonly Vector3 PlaygroundCenter = new(-20, 0, 38);
+
         internal static Vector3 BenchPosition(float doorX) => new Vector3(doorX + 3.2f, 0, -7.2f);
 
         internal readonly struct House
@@ -24,7 +28,6 @@ namespace Driving
         {
             new House(-20, -30, 90),
             new House(23, -26, 90, 5.5f),
-            new House(-20, 38, 90),
             new House(23, 42, 90, 5.5f),
             new House(-125, -55, -90, -90),
             new House(125, 0, 90, 90),

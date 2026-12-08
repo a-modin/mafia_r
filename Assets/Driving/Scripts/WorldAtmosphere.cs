@@ -36,6 +36,16 @@ namespace Driving
             var glow=transform.Find("Street lamp glow");
             if(glow && glow.TryGetComponent<StreetLampHalos>(out var halos)) halos.Initialize(streetLights);
         }
+        bool copiedLampsPending;
+        internal void RegisterCopiedLamp(GameObject root)
+        {
+            var lamp = root.GetComponentInChildren<Light>(true);
+            if (!lamp) return;
+            System.Array.Resize(ref streetLights, (streetLights?.Length ?? 0) + 1);
+            streetLights[^1] = lamp;
+            copiedLampsPending = true;
+        }
+
         DrivingHUD hud;
         DeformableSnow groundSnow;
         public float SnowfallRate => currentSnowfallRate;
@@ -55,9 +65,13 @@ namespace Driving
         public Material sky;
         float appliedHour=-100,nextReflection,nextEnvironmentUpdate;
         int reflectionId=-1;
-        KhrushchevkaWorkshop[] houses=new KhrushchevkaWorkshop[8];
-        int houseCount=6;
+        KhrushchevkaWorkshop[] houses=new KhrushchevkaWorkshop[CourtyardHouseLayout.Houses.Length];
+        int houseCount=CourtyardHouseLayout.DefaultHouseCount;
         float houseSnowAmount=1f;
+        internal float HouseSnowAmount => houseSnowAmount;
+        internal event System.Action<float> HouseSnowChanged;
+        internal event System.Action HouseObjectsChanged;
+        internal void NotifyHouseObjectsChanged() => HouseObjectsChanged?.Invoke();
         internal int ConfiguredHouseCount => houseCount;
         MaterialPropertyBlock emission;
         void OnEnable()
@@ -140,7 +154,7 @@ namespace Driving
             int index=0;
             foreach(var house in district.GetComponentsInChildren<KhrushchevkaWorkshop>(true))
                 if(index<houses.Length) houses[index++]=house;
-            if(index>=2) { houseSnowAmount=houses[0].snowAmount; SetHouseCount(houseCount); if(lampSnow) lampSnow.SetAmount(houseSnowAmount); }
+            if(index>=2) { SetHouseSnowAmount(houses[0].snowAmount); SetHouseCount(houseCount); }
         }
         public void SetHouseCount(int count)
         {
@@ -150,7 +164,8 @@ namespace Driving
             {
                 if(i>=2 && i<houseCount && !houses[i])
                 {
-                    var houseObject=new GameObject("Courtyard House "+(16+(i-2)*2));
+                    int houseNumber = 18 + (i - 2) * 2;
+                    var houseObject=new GameObject("Courtyard House "+houseNumber);
                     houseObject.SetActive(false);
                     houseObject.transform.SetParent(houses[0].transform.parent,false);
                     var layout=CourtyardHouseLayout.Houses[i];
@@ -161,27 +176,34 @@ namespace Driving
                     house.courtyardBenchPrefab=houses[0].courtyardBenchPrefab;
                     house.placedInWorld=true;
                     house.snowAmount=houseSnowAmount;
-                    house.houseNumber=16+(i-2)*2;
-                    house.seed=449+i;
+                    house.houseNumber=houseNumber;
+                    house.seed=450+i;
                     houses[i]=house;
                 }
-                if(houses[i]) houses[i].gameObject.SetActive(i<houseCount);
+                if(houses[i]) houses[i].gameObject.SetActive(i<houseCount && !houses[i].RemovedFromLayout);
             }
+            NotifyHouseObjectsChanged();
         }
         public void SetHouseSnowAmount(float amount)
         {
             if(float.IsNaN(amount)||float.IsInfinity(amount)) return;
             houseSnowAmount=Mathf.Clamp01(amount);
+            HouseSnowChanged?.Invoke(houseSnowAmount);
             if(lampSnow) lampSnow.SetAmount(houseSnowAmount);
             foreach(var house in houses)
             {
-                if(!house) continue;
+                if(!house || house.RemovedFromLayout) continue;
                 house.snowAmount=houseSnowAmount;
                 house.RefreshRuntime();
             }
         }
         void Update()
         {
+            if (copiedLampsPending)
+            {
+                copiedLampsPending = false;
+                ConfigureLampOptics();
+            }
             if (snowEnabled && currentSnowfallRate > 0f)
             {
                 glassSnowClock += Time.deltaTime * currentSnowfallRate / DefaultSnowfallRate;
@@ -357,7 +379,7 @@ namespace Driving
                 // Nearby cars cast shadows; distant lights still illuminate without shadow maps.
                 bool nearTarget=!follow || !follow.target ||
                     (lamp.transform.position-follow.target.position).sqrMagnitude<=40f*40f;
-                lamp.shadows=nearTarget && lightsOn && !broken ? LightShadows.Soft : LightShadows.None;
+                lamp.shadows=nearTarget && lightsOn && !broken && (!damage || damage.BurningPercent <= 0f) ? LightShadows.Soft : LightShadows.None;
                 lamp.color=HalogenColour;
                 if(lens&&!broken) SetGlow(lens,HalogenColour*(lightsOn?0.9f:0));
             }
@@ -388,6 +410,7 @@ namespace Driving
         void OnGUI()
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
+            if (follow && follow.TryGetComponent<CourtyardObjectEditor>(out var editor) && editor.MenuOpen) return;
             if ((!groundSnow || !houses[0]) && Event.current.type == EventType.Layout) BindSettings();
             float scale=SettingsScale;
             var previous=GUI.matrix;
@@ -430,13 +453,26 @@ namespace Driving
             GUI.matrix=previous;
         }
 
+        static readonly string[] EffectQualityNames = { "Минимум", "Низкое", "Среднее", "Высокое", "Ультра" };
+
         void DrawQualitySettings()
         {
             GUI.Label(new Rect(15,52,310,24),"Качество графики");
             int current=QualitySettings.GetQualityLevel();
-            int selected=GUI.SelectionGrid(new Rect(15,82,310,120),current,QualitySettings.names,2);
+            int selected=GUI.SelectionGrid(new Rect(15,74,310,60),current,QualitySettings.names,2);
             if(selected!=current) QualitySettings.SetQualityLevel(selected,true);
+            int fire = EffectDetail(136, "Огонь", FireGraphicsQuality.Fire);
+            int smoke = EffectDetail(159, "Дым", FireGraphicsQuality.Smoke);
+            int explosion = EffectDetail(182, "Взрыв", FireGraphicsQuality.Explosion);
+            if (fire != FireGraphicsQuality.Fire || smoke != FireGraphicsQuality.Smoke || explosion != FireGraphicsQuality.Explosion)
+                FireGraphicsQuality.Set(fire, smoke, explosion);
             if(streetShadows) streetShadows.DrawSettings();
+        }
+
+        static int EffectDetail(float y, string effect, int level)
+        {
+            GUI.Label(new Rect(15,y,142,22), effect + " · " + EffectQualityNames[level]);
+            return Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(162,y+6,163,17), level, 0, 4));
         }
 
         static void DrawHandlingSettings(VehicleController car)
@@ -469,7 +505,7 @@ namespace Driving
                     Mathf.Log(DeformableSnow.MaxSnowHeight/DeformableSnow.MinSnowHeight));
                 groundSnow.SetSnowHeight(Mathf.Round(DeformableSnow.MinSnowHeight*Mathf.Exp(log)*1000)*.001f);
             }
-            GUI.Label(new Rect(15,122,310,24),"Снег на зданиях · "+Mathf.RoundToInt(houseSnowAmount*100)+"%");
+            GUI.Label(new Rect(15,122,310,24),"Снег на зданиях и объектах · "+Mathf.RoundToInt(houseSnowAmount*100)+"%");
             float amount=Mathf.Round(GUI.HorizontalSlider(new Rect(15,144,310,18),houseSnowAmount,0,1)*100)/100;
             if(!Mathf.Approximately(amount,houseSnowAmount)) SetHouseSnowAmount(amount);
             bool enabled=GUI.Toggle(new Rect(15,161,310,24),snowEnabled,"Снегопад");

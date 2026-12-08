@@ -11,6 +11,10 @@ namespace Driving
         public bool stationaryPedestrian;
         [Tooltip("Horizontal offset from spawn to each end of the patrol route, in metres.")]
         public Vector2 patrolOffset;
+        [Tooltip("Optional world-space patrol points. Two or more points replace the offset patrol.")]
+        public Vector3[] patrolWaypoints = System.Array.Empty<Vector3>();
+        int patrolWaypoint;
+        bool HasPatrol => patrolOffset != Vector2.zero || patrolWaypoints is { Length: >= 2 };
         bool walkingOutbound;
         float blockedTime;
         public float walkSpeed=3.3f;
@@ -90,7 +94,7 @@ namespace Driving
 
         void Start()
         {
-            if (!IsWalking && !seated) SetWalking(stationaryPedestrian || patrolOffset != Vector2.zero, transform.position);
+            if (!IsWalking && !seated) SetWalking(stationaryPedestrian || HasPatrol, transform.position);
         }
         public void SetWalking(bool walking,Vector3 position)
         {
@@ -117,21 +121,55 @@ namespace Driving
             footprints=GetComponent<SnowFootprints>(); if(footprints) footprints.ResetStride();
             controller.enabled=false; transform.position=position; falling=0; IsWalking=walking;
             GroundVelocity=Vector3.zero;
+            blastVelocity=Vector3.zero;
             MovementAmount=0;
             ResetRun();
             ControlsLocked=false;
             if(visual) visual.gameObject.SetActive(walking);
             if(animator && walking) { animator.SetFloat("Speed",0); animator.SetBool("Running",false); }
-            if(walking) { safePosition=position; walkingOutbound=true; blockedTime=0; }
+            if(walking) { safePosition=position; walkingOutbound=true; patrolWaypoint=0; blockedTime=0; }
             controller.enabled=walking;
         }
+        Vector3 blastVelocity;
+
+        internal void ApplyBlast(Vector3 velocity)
+        {
+            if (!IsWalking) return;
+            if (IsFallen)
+            {
+                ragdoll.Pelvis.GetComponent<Rigidbody>().AddForce(velocity, ForceMode.VelocityChange);
+                return;
+            }
+            if (WalkerRagdoll.HasSkeleton(animator))
+            {
+                getUp = null;
+                recoverOnPlayground = animator.isHuman;
+                settledTime = 0f;
+                SetControlsLocked(true);
+                GroundVelocity = Vector3.zero;
+                var contact = controller.bounds.center;
+                controller.enabled = false;
+                animator.enabled = false;
+                ragdoll = new WalkerRagdoll(this, velocity, contact, .25f);
+                fallCamera = Object.FindFirstObjectByType<TopDownCamera>();
+                if (fallCamera && fallCamera.target == transform) fallCamera.target = ragdoll.Pelvis;
+                return;
+            }
+            blastVelocity += velocity;
+        }
+
         internal static Vector2 KeyboardMovement => new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
 
         void Update()
         {
             if (SceneModeSwitch.IsPaused) return;
             if (!IsWalking) return;
-            if (patrolOffset != Vector2.zero) return;
+            if (blastVelocity.sqrMagnitude > .01f && controller.enabled)
+            {
+                controller.Move(blastVelocity * Time.deltaTime);
+                blastVelocity = Vector3.MoveTowards(blastVelocity, Vector3.zero, 5f * Time.deltaTime);
+            }
+            if (HasPatrol) return;
             if (stationaryPedestrian)
             {
                 if (!IsFallen && !controller.isGrounded) Move(Vector2.zero, Time.deltaTime);
@@ -150,11 +188,14 @@ namespace Driving
         void WalkPatrol(float dt)
         {
             var offset = new Vector3(patrolOffset.x, 0, patrolOffset.y);
-            var delta = safePosition + (walkingOutbound ? offset : -offset) - transform.position;
+            bool hasWaypoints = patrolWaypoints is { Length: >= 2 };
+            var target = hasWaypoints ? patrolWaypoints[patrolWaypoint] : safePosition + (walkingOutbound ? offset : -offset);
+            var delta = target - transform.position;
             delta.y = 0;
             if (delta.magnitude < .15f || blockedTime > .6f)
             {
-                walkingOutbound = !walkingOutbound;
+                if (hasWaypoints) patrolWaypoint = (patrolWaypoint + 1) % patrolWaypoints.Length;
+                else walkingOutbound = !walkingOutbound;
                 blockedTime = 0;
                 return;
             }
@@ -320,7 +361,7 @@ namespace Driving
                     if (impactSpeed < velocity.magnitude * .45f) continue;
                 }
                 if (impactSpeed < threshold || closingSpeed < threshold || distance > radius + reachAhead) continue;
-                if (!(animator && animator.isHuman) && !(visual && visual.Find("Torso") && visual.Find("Head")
+                if (!WalkerRagdoll.HasSkeleton(animator) && !(visual && visual.Find("Torso") && visual.Find("Head")
                     && legs != null && arms != null)) continue;
                 getUp = null;
                 recoverOnPlayground = animator && animator.isHuman && GetComponentInParent<PlaygroundPopulation>();
@@ -355,7 +396,7 @@ namespace Driving
                 if (fallCamera && fallCamera.target == transform) fallCamera.target = ragdoll.Pelvis;
                 return;
             }
-            if (getUp == null && patrolOffset != Vector2.zero) WalkPatrol(Time.fixedDeltaTime);
+            if (getUp == null && HasPatrol) WalkPatrol(Time.fixedDeltaTime);
         }
 
         void TryStartGetUp()

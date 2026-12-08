@@ -2647,7 +2647,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleDamage
   dentRadius: 1.55
-  maximumDent: 0.48
+  maximumDent: 0.3
   detachSpeed: 9
   brokenLampMaterial: {fileID: 0}
 --- !u!114 &8961002537017880042

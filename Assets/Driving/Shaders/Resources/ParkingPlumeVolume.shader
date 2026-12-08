@@ -14,9 +14,10 @@ Shader "Driving/Parking Plume Volume"
             #include "UnityCG.cginc"
 
             sampler3D _Gas, _Noise;
+            float _DrivingFireReduction, _DrivingSmokeReduction, _BlastReduction, _BlastSampling;
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
             float3 _Extent, _SkyLight;
-            float _Clock;
+            float _Clock, _VehicleFire, _Visibility;
             struct Varyings { float4 pos : SV_POSITION; float4 screen : TEXCOORD0; float3 world : TEXCOORD1; };
             Varyings vert(float4 vertex : POSITION)
             {
@@ -61,7 +62,8 @@ Shader "Driving/Parking Plume Volume"
                 {
                     float3 uv = o+d*t;
                     float3 g = tex3Dlod(_Gas,float4(uv,0)).xyz;
-                    stride = g.x > .3 ? .017 : .046;
+                    stride = g.x > .3 ? .017 * (1 + .55 * lerp(_DrivingFireReduction, _BlastReduction, _BlastSampling))
+                                      : .046 * (1 + .5 * _DrivingSmokeReduction * saturate(g.y * 8));
                     if (g.x + g.y < .012) continue;
                     float3 p = uv*_Extent;
                     // Distort vertically stretched mixing layers as they rise. The thin hot
@@ -79,11 +81,13 @@ Shader "Driving/Parking Plume Volume"
                     float sheet = 1-smoothstep(.030,.178,abs(mixture - (.22-.19*saturate(g.z))));
                     float burn = hot*(.15+1.25*sheet)*fade;
                     float soot = max(0,g.y*(1+1.85*mixture)-.022)*fade*(1-.72*hot);
+                    burn *= lerp(1, .5, _VehicleFire);
                     float absorption = soot*3.8 + burn*8.8;
                     float opacity = 1-exp(-absorption*stride);
                     float glow = smoothstep(.48,1.28,heat) * (.54+.46*sheet);
                     float3 fire = lerp(float3(1.18,.067,.002),float3(2.8,.61,.016),smoothstep(.04,.54,glow));
                     fire = lerp(fire,float3(3.6,1.98,.54),smoothstep(.52,1,glow));
+                    fire = lerp(fire, float3(4.5, 3.3, 1.65), _VehicleFire * smoothstep(.62,.96,glow));
                     float3 smoke = float3(.009,.011,.014);
                     if (soot > .025)
                     {
@@ -103,7 +107,7 @@ Shader "Driving/Parking Plume Volume"
                 #if defined(UNITY_COLORSPACE_GAMMA)
                     rgb = LinearToGammaSpace(rgb/max(alpha,.0001))*alpha;
                 #endif
-                return float4(rgb,alpha);
+                return float4(rgb,alpha) * _Visibility;
             }
             ENDCG
         }

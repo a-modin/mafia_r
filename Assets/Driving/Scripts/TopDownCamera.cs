@@ -35,6 +35,7 @@ namespace Driving
         public bool FreeMode {get;private set;}
         public static bool FreeCameraActive {get;private set;}
         float freeYaw,freePitch;
+        CourtyardObjectEditor objectEditor;
         public bool PerspectiveTopDown {get;private set;} = true;
         public float HeightScale=>heightScale;
         Vector3 focus,velocity;
@@ -90,13 +91,35 @@ namespace Driving
             if(dragging && !Input.GetMouseButton(1)) ReleaseCursor();
             if(dragging) RotateOrbit(new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y")));
         }
+        const float ShakeDuration = .52f;
+        float shakeStart, shakeStrength;
+
+        internal void ShakeFromExplosion(Vector3 position)
+        {
+            var listener = target && !FreeMode ? target.position : transform.position;
+            float strength = 1f - Mathf.SmoothStep(0f, 1f, Vector3.Distance(listener, position) / 40f);
+            if (strength <= 0f) return;
+            shakeStrength = Mathf.Max(strength, shakeStrength * Mathf.Clamp01(1f - (Time.time - shakeStart) / ShakeDuration));
+            shakeStart = Time.time;
+        }
+
+        void ApplyBlastShake()
+        {
+            float t = Time.time - shakeStart;
+            float fade = Mathf.Clamp01(1f - t / ShakeDuration);
+            float kick = shakeStrength * fade * fade;
+            if (kick <= 0f) return;
+            transform.rotation *= Quaternion.Euler(kick * new Vector3(3.1f * Mathf.Cos(48f*t), 2f * Mathf.Sin(61f*t), 2.3f * Mathf.Cos(37f*t)));
+        }
+
         void LateUpdate()
         {
-            if(FreeMode || !target) { idleTarget=null; return; }
+            if(FreeMode || !target) { idleTarget=null; if (FreeMode) ApplyBlastShake(); return; }
             if(SceneModeSwitch.IsPaused) return;
             float dt=Time.deltaTime;
             FollowStep(dt);
             ApplyIdleSway(dt);
+            ApplyBlastShake();
         }
         void ApplyIdleSway(float dt)
         {
@@ -182,7 +205,9 @@ namespace Driving
             float z=(Input.GetKey(KeyCode.W)?1f:0f)-(Input.GetKey(KeyCode.S)?1f:0f)+pad.Move.y;
             float y=(Input.GetKey(KeyCode.E)?1f:0f)-(Input.GetKey(KeyCode.Q)?1f:0f)+pad.Throttle;
             Vector3 movement=transform.right*x+transform.forward*z+Vector3.up*y;
-            transform.position+=Vector3.ClampMagnitude(movement,1f)*(Input.GetKey(KeyCode.LeftShift)?35f:12f)*Time.unscaledDeltaTime;
+            const float speed = 12f;
+            bool boost = pad.RunHeld || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            transform.position += Vector3.ClampMagnitude(movement, 1f) * (speed * (boost ? 5f : 1f)) * Time.unscaledDeltaTime;
         }
         public void SetTopDownPerspective(bool enabled)
         {
@@ -344,7 +369,9 @@ namespace Driving
             if(!SceneModeSwitch.InterfaceVisible) return false;
             float scale=WorldAtmosphere.SettingsScale;
             var pointer=new Vector2(Input.mousePosition.x/scale,(Screen.height-Input.mousePosition.y)/scale);
-            return WorldAtmosphere.SettingsRect(scale).Contains(pointer);
+            if (!objectEditor) TryGetComponent(out objectEditor);
+            return ((!objectEditor || !objectEditor.MenuOpen) && WorldAtmosphere.SettingsRect(scale).Contains(pointer)) ||
+                (objectEditor && objectEditor.PointerOverMenu(pointer * scale));
         }
         void ReleaseCursor()
         {
@@ -391,7 +418,7 @@ namespace Driving
             if(FreeMode)
             {
                 GUI.Label(new Rect(freePanel.x+10,freePanel.y+34,280,22),"WASD — полёт · Q/E — высота");
-                GUI.Label(new Rect(freePanel.x+10,freePanel.y+55,280,22),"ПКМ — обзор · Shift — быстрее");
+                GUI.Label(new Rect(freePanel.x+10,freePanel.y+55,280,22),"ПКМ — обзор · Shift / ✕ — скорость ×5");
             }
         }
     }

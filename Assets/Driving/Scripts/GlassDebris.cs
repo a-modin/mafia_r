@@ -9,7 +9,33 @@ namespace Driving
         readonly List<Piece> pieces=new List<Piece>();
         readonly RaycastHit[] groundHits = new RaycastHit[24];
         Mesh mesh;
-        Material material;
+        Material material, scrapMaterial;
+        internal static int BlastScrapCount => Mathf.RoundToInt(180 * FireGraphicsQuality.ExplosionDebrisScale);
+        internal static int BlastGlassCount => Mathf.RoundToInt(60 * FireGraphicsQuality.ExplosionDebrisScale);
+
+        internal void ScatterScrap(Transform car, Vector3 inheritedVelocity)
+        {
+            var chipMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+            scrapMaterial = new Material(Shader.Find("Standard")) { color = new Color(.21f,.19f,.17f), enableInstancing = true };
+            scrapMaterial.SetFloat("_Metallic", .35f);
+            scrapMaterial.SetFloat("_Glossiness", .22f);
+            for (int i = 0; i < BlastScrapCount; i++)
+            {
+                float angle = Random.Range(0f, Mathf.PI * 2f);
+                var radial = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                var chip = new GameObject("Обломок обшивки");
+                chip.transform.SetParent(transform, false);
+                chip.transform.position = car.TransformPoint(radial.x * .75f, Random.Range(.6f,1.15f), radial.z * 1.7f);
+                chip.transform.rotation = Random.rotation;
+                float length = Mathf.Lerp(.04f,.21f,Random.value * Random.value);
+                chip.transform.localScale = new Vector3(length * Random.Range(.25f,.85f), Random.Range(.008f,.023f), length);
+                chip.AddComponent<MeshFilter>().sharedMesh = chipMesh;
+                chip.AddComponent<MeshRenderer>().sharedMaterial = scrapMaterial;
+                pieces.Add(new Piece { view = chip.transform, spin = Random.insideUnitSphere * 520f,
+                    velocity = inheritedVelocity + car.TransformDirection(radial) * Random.Range(2f,7f) + Vector3.up * Random.Range(1.3f,4.8f) });
+            }
+            enabled = true;
+        }
         public int FragmentCount=>pieces.Count;
         public int SettledCount { get { int n=0; foreach(var p in pieces) if(p.settled) n++; return n; } }
         public void Emit(Bounds pane,Vector3 impact,Vector3 velocity,bool explosion = false)
@@ -22,8 +48,8 @@ namespace Driving
                 material=new Material(Shader.Find("Standard")){color=new Color(.27f,.46f,.48f),enableInstancing=true};
                 material.SetFloat("_Glossiness",.7f);
             }
-            int count = explosion ? 60 : 12;
-            int limit = explosion ? 640 : 128;
+            int count = explosion ? BlastGlassCount : 12;
+            int limit = explosion ? Mathf.Max(128, Mathf.RoundToInt(640 * FireGraphicsQuality.ExplosionDebrisScale)) : 128;
             for(int i=0;i<count && pieces.Count<limit;i++)
             {
                 var go=new GameObject("Glass shard"); go.transform.SetParent(transform,false);
@@ -40,6 +66,19 @@ namespace Driving
             }
             enabled=true;
         }
+        internal void PushFromBlast(Vector3 centre)
+        {
+            foreach (var piece in pieces)
+            {
+                if (!piece.view) continue;
+                Vector3 kick = VehicleDamage.BlastKick(centre, piece.view.position, 4f);
+                if (kick == Vector3.zero) continue;
+                piece.velocity += kick;
+                piece.settled = false;
+                enabled = true;
+            }
+        }
+
         void Update()=>Advance(Time.deltaTime);
         public void Advance(float deltaTime)
         {
@@ -74,6 +113,7 @@ namespace Driving
         void OnDestroy()
         {
             if(mesh) { if(Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh); }
+            if(scrapMaterial) { if(Application.isPlaying) Destroy(scrapMaterial); else DestroyImmediate(scrapMaterial); }
             if(material) { if(Application.isPlaying) Destroy(material); else DestroyImmediate(material); }
         }
     }

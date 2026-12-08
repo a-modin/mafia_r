@@ -74,6 +74,7 @@ namespace Driving.Editor
             Label("DRIVE / 01",new Vector3(36,0.04f,8),2f,cyan);
             Label("CRASH TEST",new Vector3(4.5f,0.04f,49),1.4f,paint);
             ApartmentBlockBuilder.Create();
+            CourtyardPlaygroundBuilder.Create();
             CourtyardTreesBuilder.Create();
             DistrictBuilder.Create();
             var sedanPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
@@ -103,17 +104,17 @@ namespace Driving.Editor
             var car=cars[0];
             Object.DestroyImmediate(car.GetComponent<ParkedVehicle>());
             var driver=car.gameObject.AddComponent<VehicleInput>(); driver.vehicle=car; driver.startOnFoot=true;
-            var route=DistrictBuilder.TrafficRoute();
             var seeds=new TrafficDriver[4];
             for(int i=0;i<seeds.Length;i++)
             {
+                var route=RingRoad.TrafficRoute(i%2==1);
                 int start=i*route.Length/seeds.Length;
                 var sedan=Sedan(route[start]+Vector3.up*.08f,colours[10+i],"traffic");
                 Object.DestroyImmediate(sedan.GetComponent<ParkedVehicle>());
                 sedan.transform.rotation=Quaternion.LookRotation(route[(start+1)%route.Length]-route[start]);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(sedan.transform);
                 var traffic=sedan.gameObject.AddComponent<TrafficDriver>(); traffic.vehicle=sedan;
-                traffic.waypoints=route; traffic.cruisingSpeed=50+i*10;
+                traffic.waypoints=route; traffic.cruisingSpeed=54+(i%3)*3;
                 seeds[i]=traffic;
                 sedan.gameObject.SetActive(false);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(sedan.gameObject);
@@ -144,10 +145,11 @@ namespace Driving.Editor
             camera.transform.rotation=Quaternion.Euler(60,TopDownCamera.StartingOnFootYaw,0);
             camera.transform.position=driver.walker.transform.position-camera.transform.forward*32;
             var follow=camera.gameObject.AddComponent<TopDownCamera>(); follow.target=car.transform; follow.targetBody=car.body;
+            CourtyardPlaygroundBuilder.InstallObjectEditor(camera);
             AtmosphereBuilder.Create(sun,follow,driver.vehicles);
             var population=new GameObject("Traffic population").AddComponent<TrafficPopulation>(); population.driver=driver;
             population.world=Object.FindFirstObjectByType<WorldAtmosphere>(); population.world.traffic=population;
-            population.seeds=seeds; population.desiredCount=0;
+            population.seeds=seeds; population.desiredCount=20; population.useRingTraffic=true;
             var hud=new GameObject("Driving HUD").AddComponent<DrivingHUD>(); hud.vehicle=car; hud.driver=driver;
             PlayerSettings.companyName="Driving Lab"; PlayerSettings.productName="Drive 01";
             PlayerSettings.defaultScreenWidth=1440; PlayerSettings.defaultScreenHeight=900;
@@ -156,6 +158,8 @@ namespace Driving.Editor
             var input=serialized.FindProperty("activeInputHandler");
             if(input!=null) { input.intValue=2; serialized.ApplyModifiedPropertiesWithoutUndo(); }
             SnowPrototypeTools.Install();
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(WinterWomanInstaller.PrefabPath))
+                WinterWomanInstaller.PlaceInScene();
             EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(),ScenePath);
             var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
             scenes.RemoveAll(scene => scene.path == SceneModeSwitch.RagdollPath || scene.path == ScenePath || scene.path == SceneModeSwitch.ViewerPath ||
@@ -172,15 +176,62 @@ namespace Driving.Editor
         internal static void ParkOnLot(VehicleController car,int space)
         {
             var lot=SnowRoadNetwork.PracticeLot;
-            var position=new Vector3(lot.center.x+105f+space*4.2f,.08f,lot.yMin+6f);
-            car.transform.SetPositionAndRotation(position,Quaternion.identity);
+            Vector3 position;
+            Quaternion rotation;
+            if(space<5)
+            {
+                position=new Vector3(lot.center.x+105f+space*4.2f,.08f,lot.yMin+6f);
+                rotation=Quaternion.identity;
+            }
+            else if(space<10)
+            {
+                position=new Vector3(10.5f,.08f,-48f+(space-5)*12f);
+                rotation=Quaternion.identity;
+            }
+            else
+            {
+                position=new Vector3(-31.5f,.08f,-45f+(space-10)*11f);
+                rotation=Quaternion.Euler(0f,180f,0f);
+            }
+            car.transform.SetPositionAndRotation(position,rotation);
             PrefabUtility.RecordPrefabInstancePropertyModifications(car.transform);
             var snow=car.GetComponent<VehicleSnowCover>();
             snow.covered=space%2==0;
             PrefabUtility.RecordPrefabInstancePropertyModifications(snow);
             var controls=new SerializedObject(car.GetComponent<VehicleInteractions>());
-            controls.FindProperty("startEngineOff").boolValue=snow.covered;
+            controls.FindProperty("startEngineOff").boolValue=true;
             controls.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        [MenuItem("Driving/Arrange parked cars")]
+        public static void ArrangeParkedCars()
+        {
+            if(EditorApplication.isPlayingOrWillChangePlaymode) return;
+            EditorSceneManager.OpenScene(ScenePath);
+            var driver=Object.FindFirstObjectByType<VehicleInput>();
+            if(!driver || driver.vehicles==null || driver.vehicles.Length<14)
+                throw new System.InvalidOperationException("The driving scene has no parked fleet.");
+            for(int i=0;i<14;i++) ParkOnLot(driver.vehicles[i],i);
+            var population=Object.FindFirstObjectByType<TrafficPopulation>();
+            if(population)
+            {
+                population.desiredCount=20;
+                population.useRingTraffic=true;
+                for(int i=0;i<population.seeds.Length;i++)
+                {
+                    var ai=population.seeds[i];
+                    ai.waypoints=RingRoad.TrafficRoute(i%2==1);
+                    var index=i*ai.waypoints.Length/population.seeds.Length;
+                    ai.transform.SetPositionAndRotation(ai.waypoints[index]+Vector3.up*.08f,
+                        Quaternion.LookRotation(ai.waypoints[(index+1)%ai.waypoints.Length]-ai.waypoints[index]));
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(ai.transform);
+                }
+            }
+            driver.walker.transform.position=driver.vehicles[0].transform.TransformPoint(-1.7f,0f,.4f);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(driver.walker.transform);
+            EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+            AssetDatabase.SaveAssets();
+            Debug.Log("PARKED_CARS_ARRANGED");
         }
 
         internal static void CreateCrashWall()

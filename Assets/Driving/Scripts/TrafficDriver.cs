@@ -9,6 +9,7 @@ namespace Driving
         public TrafficStopLine[] stopLines;
         public float cruisingSpeed=60f;
         public int CompletedLaps {get;private set;}
+        internal bool FollowRingLane { get; set; }
         int waypoint;
         bool initialized;
         VehicleInput player;
@@ -23,29 +24,46 @@ namespace Driving
             if(player&&player.TransitionVehicle==vehicle) { vehicle.ParkWithCurrentSteering(); return; }
             if(!vehicle) vehicle=GetComponent<VehicleController>();
             if(!vehicle||waypoints==null||waypoints.Length<2) return;
-            if(!initialized)
+            Vector3 goal;
+            float lateralError = 0f;
+            float routeDistance;
+            if (FollowRingLane)
             {
-                float closest=float.MaxValue;
-                for(int i=0;i<waypoints.Length;i++)
+                goal = RingGoal(out lateralError, out routeDistance);
+            }
+            else
+            {
+                if (!initialized)
                 {
-                    float d=(waypoints[i]-transform.position).sqrMagnitude;
-                    if(d<closest) { closest=d; waypoint=(i+1)%waypoints.Length; }
+                    float closest = float.PositiveInfinity;
+                    for (int i = 0; i < waypoints.Length; i++)
+                    {
+                        float distance = (waypoints[i] - transform.position).sqrMagnitude;
+                        if (distance >= closest) continue;
+                        closest = distance;
+                        waypoint = (i + 1) % waypoints.Length;
+                    }
+                    initialized = true;
                 }
-                initialized=true;
+                goal = waypoints[waypoint];
+                goal.y = transform.position.y;
+                if (Vector3.Distance(transform.position, goal) < 4.5f)
+                {
+                    waypoint = (waypoint + 1) % waypoints.Length;
+                    if (waypoint == 0) CompletedLaps++;
+                    goal = waypoints[waypoint];
+                }
+                routeDistance = Vector3.Distance(transform.position, goal);
             }
-            var goal=waypoints[waypoint]; goal.y=transform.position.y;
-            if(Vector3.Distance(transform.position,goal)<4.5f)
-            {
-                waypoint=(waypoint+1)%waypoints.Length; if(waypoint==0) CompletedLaps++;
-                goal=waypoints[waypoint]; goal.y=transform.position.y;
-            }
+            goal.y = transform.position.y;
             var local=transform.InverseTransformPoint(goal);
             float wheelbase=2.5f;
             float angle=Mathf.Atan2(2f*wheelbase*local.x,Mathf.Max(1f,local.x*local.x+local.z*local.z))*Mathf.Rad2Deg;
             float steerLimit=Mathf.Lerp(vehicle.lowSpeedSteer,vehicle.highSpeedSteer,vehicle.SpeedKph/90f);
             float steering=Mathf.Clamp(angle/steerLimit,-1,1);
             if(local.z<0) steering=local.x<0?-1f:1f;
-            float target=local.z<0?8f:CornerSpeed();
+            float target=local.z<0?8f:CornerSpeed(routeDistance);
+            if(lateralError>2f) target=Mathf.Min(target,Mathf.Lerp(28f,12f,Mathf.InverseLerp(2f,7f,lateralError)));
             float speed=vehicle.SpeedKph/3.6f;
             if(committedAmber)
             {
@@ -71,12 +89,54 @@ namespace Driving
                     target=Mathf.Min(target,Mathf.Sqrt(8f*Mathf.Max(0,obstacles[i].distance-3f))*3.6f);
             }
             float demand=Mathf.Clamp((target-vehicle.SpeedKph)*0.15f,-1f,1f);
+            // A negative pedal request applies reverse gear when the car is already rolling backward.
+            // Traffic has no reverse maneuver here, so use the forward pedal to brake that roll.
+            if (demand < 0f && vehicle.ForwardSpeed <= .5f)
+                demand = vehicle.ForwardSpeed < -.5f ? -demand : 0f;
             vehicle.SetInput(demand,steering,target<0.1f&&vehicle.SpeedKph<1f);
         }
-        float CornerSpeed()
+        Vector3 RingGoal(out float lateralError, out float routeDistance)
+        {
+            var position = transform.position;
+            position.y = 0f;
+            float nearest = float.PositiveInfinity;
+            int end = waypoint;
+            Vector3 projection = default;
+            for (int i = 0; i < waypoints.Length; i++)
+            {
+                int next = (i + 1) % waypoints.Length;
+                var from = waypoints[i];
+                var segment = waypoints[next] - from;
+                float fraction = Mathf.Clamp01(Vector3.Dot(position - from, segment) / segment.sqrMagnitude);
+                var point = from + segment * fraction;
+                float distance = (position - point).sqrMagnitude;
+                if (distance >= nearest) continue;
+                nearest = distance;
+                projection = point;
+                end = next;
+            }
+            if (initialized && waypoint == waypoints.Length - 1 && end <= 1) CompletedLaps++;
+            initialized = true;
+            waypoint = end;
+            lateralError = Mathf.Sqrt(nearest);
+            routeDistance = Vector3.Distance(projection, waypoints[end]);
+
+            float lookAhead = Mathf.Lerp(5f, 8f, Mathf.Clamp01(vehicle.SpeedKph / 55f));
+            var goal = projection;
+            for (int step = 0; step < waypoints.Length; step++)
+            {
+                var next = waypoints[(end + step) % waypoints.Length];
+                float length = Vector3.Distance(goal, next);
+                if (length >= lookAhead) return Vector3.MoveTowards(goal, next, lookAhead);
+                goal = next;
+                lookAhead -= length;
+            }
+            return goal;
+        }
+
+        float CornerSpeed(float distance)
         {
             float limit=cruisingSpeed;
-            float distance=Vector3.Distance(transform.position,new Vector3(waypoints[waypoint].x,transform.position.y,waypoints[waypoint].z));
             // Preview braking distance along the route, including corners beyond the next target.
             for(int step=0;step<waypoints.Length&&distance<130f;step++)
             {
@@ -87,7 +147,7 @@ namespace Driving
                 float curvature=denominator>0.01f?2f*Vector3.Cross(a,b).magnitude/denominator:0f;
                 if(curvature>0.001f)
                 {
-                    float cornerSpeed=Mathf.Sqrt(3.2f/curvature);
+                    float cornerSpeed=Mathf.Sqrt((FollowRingLane ? 1.6f : 3.2f)/curvature);
                     // Four metres of margin lets the chassis settle before steering in.
                     float brakingSpace=Mathf.Max(0,distance-4f);
                     limit=Mathf.Min(limit,Mathf.Sqrt(cornerSpeed*cornerSpeed+8f*brakingSpace)*3.6f);

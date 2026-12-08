@@ -1,0 +1,216 @@
+using System;
+using System.IO;
+using UnityEngine;
+
+namespace Driving
+{
+    public sealed partial class CourtyardObjectEditor
+    {
+        const string LayoutFormat = "DrivingPlayground.Layout";
+        const string FileName = "courtyard-layout.json";
+
+        [Serializable]
+        sealed class BenchSettings
+        {
+            public int seed, missing, broken;
+            public float wear, chips, rust;
+            public Color tint;
+
+            public static BenchSettings Capture(BenchMetalWear bench)
+            {
+                int missing = 0;
+                foreach (var board in bench.Boards)
+                    if (!board.enabled) missing++;
+                return new BenchSettings
+                {
+                    seed = bench.variantSeed, missing = missing, broken = bench.BrokenBoardCount,
+                    wear = bench.paintWear, chips = bench.chips, rust = bench.rust, tint = bench.woodTint
+                };
+            }
+
+            public bool Matches(BenchSettings other) =>
+                seed == other.seed && missing == other.missing && broken == other.broken &&
+                wear == other.wear && chips == other.chips && rust == other.rust && tint == other.tint;
+
+            public void Apply(BenchMetalWear bench)
+            {
+                bench.variantSeed = seed;
+                bench.paintWear = Mathf.Clamp01(wear);
+                bench.chips = Mathf.Clamp01(chips);
+                bench.rust = Mathf.Clamp01(rust);
+                bench.woodTint = tint;
+                bench.Apply();
+                bench.SetMissingBoards(missing);
+                bench.SetBrokenBoards(broken);
+            }
+        }
+
+        BenchMetalWear seedBench;
+        string benchSeedText;
+        int benchSeedValue;
+
+        void DrawBenchSettings(BenchMetalWear bench)
+        {
+            var original = BenchSettings.Capture(bench);
+            var settings = BenchSettings.Capture(bench);
+            settings.wear = Setting("Износ краски", settings.wear);
+            settings.chips = Setting("Сколы", settings.chips);
+            settings.rust = Setting("Ржавчина", settings.rust);
+            GUILayout.Label($"Отсутствующие доски · {settings.missing}");
+            settings.missing = Mathf.RoundToInt(GUILayout.HorizontalSlider(settings.missing, 0, bench.Boards.Length));
+            int seats = 0;
+            foreach (var board in bench.Boards)
+                if (board.enabled && BenchMetalWear.IsSeatBoard(board)) seats++;
+            GUILayout.Label($"Надломы сиденья · {settings.broken}");
+            settings.broken = seats > 0 ? Mathf.RoundToInt(GUILayout.HorizontalSlider(settings.broken, 0, seats)) : 0;
+            if (seedBench != bench || benchSeedValue != bench.variantSeed)
+                benchSeedText = bench.variantSeed.ToString();
+            seedBench = bench;
+            GUILayout.Label("Seed износа и повреждений");
+            GUI.SetNextControlName("Bench seed");
+            benchSeedText = GUILayout.TextField(benchSeedText, 11);
+            if (int.TryParse(benchSeedText, out int seed)) settings.seed = seed;
+            if (GUILayout.Button("Новый вариант износа"))
+            {
+                settings.seed = Guid.NewGuid().GetHashCode();
+                benchSeedText = settings.seed.ToString();
+            }
+            benchSeedValue = settings.seed;
+            settings.tint.r = Setting("Красный оттенок краски", settings.tint.r);
+            settings.tint.g = Setting("Зелёный оттенок краски", settings.tint.g);
+            settings.tint.b = Setting("Синий оттенок краски", settings.tint.b);
+            if (settings.Matches(original)) return;
+
+            settings.Apply(bench);
+            selected.item.bench = BenchSettings.Capture(bench);
+            selected.item.damage = Mathf.RoundToInt(100f * (selected.item.bench.missing + selected.item.bench.broken)
+                / Mathf.Max(1, bench.Boards.Length));
+            savePending = true;
+        }
+
+        static float Setting(string label, float amount)
+        {
+            GUILayout.Label($"{label} · {Mathf.RoundToInt(amount * 100f)}%");
+            return GUILayout.HorizontalSlider(amount, 0, 1);
+        }
+
+        void HandleClipboardKeys()
+        {
+            var evt = Event.current;
+            if (GUI.GetNameOfFocusedControl() is "House seed" or "Bench seed") return;
+            bool shortcut = evt.type == EventType.KeyDown && (evt.command || evt.control);
+            bool copying = shortcut && evt.keyCode == KeyCode.C || evt.commandName == "Copy";
+            bool pasting = shortcut && evt.keyCode == KeyCode.V || evt.commandName == "Paste";
+            if ((!copying || selected == null || !selected.root) && (!pasting || clipboard == null)) return;
+            if (evt.type == EventType.ValidateCommand) { evt.Use(); return; }
+            if (!shortcut && evt.type != EventType.ExecuteCommand) return;
+            if (copying) CopySelected();
+            else if (pasting)
+            {
+                EndGrab(cancel: false);
+                tool = Tool.Paste;
+                status = $"Вставить {ModelNames[clipboard.model].ToLowerInvariant()} · кликни по земле";
+            }
+            evt.Use();
+        }
+
+        void CopySelected()
+        {
+            if (!SafeToEdit(selected))
+            {
+                status = "Выйди из машины, чтобы скопировать её";
+                return;
+            }
+            var item = selected.item;
+            clipboard = new Item
+            {
+                model = item.model, damage = item.damage,
+                yaw = selected.root.transform.eulerAngles.y,
+                source = item.source ?? item.original
+            };
+            if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
+                clipboard.house = house.CaptureSettings();
+            if (selected.root.TryGetComponent<BenchMetalWear>(out var bench))
+                clipboard.bench = BenchSettings.Capture(bench);
+            if (selected.root.TryGetComponent<VehiclePaint>(out var paint))
+            {
+                clipboard.hasPaint = true;
+                clipboard.paintIndex = paint.colourIndex;
+            }
+            status = "Скопировано. Нажми ⌘V, чтобы поставить копию";
+        }
+
+        bool PasteAt(Vector3 position)
+        {
+            if (clipboard == null || !CanSpawn(clipboard))
+            {
+                status = "Модель недоступна для вставки";
+                return false;
+            }
+            var item = JsonUtility.FromJson<Item>(JsonUtility.ToJson(clipboard));
+            item.copyId = Guid.NewGuid().ToString("N");
+            item.position = position;
+            selected = Spawn(item);
+            return true;
+        }
+
+        static string DefaultPath => Path.Combine(Application.persistentDataPath, FileName);
+
+        void ExportLayout()
+        {
+            var path = DefaultPath;
+#if UNITY_EDITOR
+            path = UnityEditor.EditorUtility.SaveFilePanel("Сохранить расстановку", Application.persistentDataPath, FileName, "json");
+#endif
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                EndGrab(cancel: false);
+                WriteLayout(path);
+                status = "Сохранено · " + Path.GetFileName(path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+            {
+                status = "Не удалось сохранить файл";
+                Debug.LogWarning(e.Message);
+            }
+        }
+
+        void WriteLayout(string path) => File.WriteAllText(path, JsonUtility.ToJson(CaptureLayout(), true));
+
+        static Layout ReadLayout(string path)
+        {
+            var layout = JsonUtility.FromJson<Layout>(File.ReadAllText(path));
+            if (layout == null || layout.format != LayoutFormat || layout.version != 2 || layout.items == null ||
+                layout.items.Exists(item => item == null || item.model < 0 || item.model >= ModelNames.Length))
+                throw new InvalidDataException("Unsupported playground layout.");
+            return layout;
+        }
+
+        void ImportLayout()
+        {
+            var path = DefaultPath;
+#if UNITY_EDITOR
+            path = UnityEditor.EditorUtility.OpenFilePanel("Открыть расстановку и перезапустить сцену", Application.persistentDataPath, "json");
+#endif
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                var layout = ReadLayout(path);
+                var scenes = FindFirstObjectByType<SceneModeSwitch>();
+                if (!scenes) { status = "Сцена недоступна для перезапуска"; return; }
+                EndGrab(cancel: false);
+                WriteLayout(Path.Combine(Application.persistentDataPath, "courtyard-layout-before-import.json"));
+                savePending = false;
+                PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(layout));
+                PlayerPrefs.Save();
+                scenes.RestartGame();
+            }
+            catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is ArgumentException)
+            {
+                status = "Не удалось открыть файл расстановки";
+                Debug.LogWarning(e.Message);
+            }
+        }
+    }
+}

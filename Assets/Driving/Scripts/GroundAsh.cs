@@ -30,14 +30,24 @@ namespace Driving
                 floor = hit;
             }
             if (float.IsInfinity(distance)) return;
-            if (!current || (current.centre - floor.point).sqrMagnitude > 2.25f)
+            Vector3 surface = SurfacePoint(floor.point);
+            if (!current || (current.centre - surface).sqrMagnitude > 2.25f)
             {
                 if (patches.Count >= 24) Destroy(patches.Dequeue().gameObject);
                 current = new GameObject("Осевшая зола").AddComponent<GroundAshPatch>();
-                current.Place(floor.point, floor.normal);
+                current.Place(surface, surface.y > floor.point.y + .03f ? Vector3.up : floor.normal);
                 patches.Enqueue(current);
             }
             current.Deposit(strength);
+        }
+
+        internal static Vector3 SurfacePoint(Vector3 point)
+        {
+            var snow = DeformableSnow.Active;
+            var basePoint = new Vector3(point.x, DeformableSnow.BaseHeight(point.x, point.z), point.z);
+            if (snow && DeformableSnow.Covers(basePoint))
+                point.y = Mathf.Max(point.y, snow.SnowSurfaceY(new Vector2(point.x, point.z)));
+            return point;
         }
     }
 
@@ -55,18 +65,16 @@ namespace Driving
             projection = gameObject.AddComponent<Projector>();
             projection.orthographic = true;
             projection.aspectRatio = 1.1f;
-            float surfaceLayer = DeformableSnow.Active && DeformableSnow.Covers(point) ? DeformableSnow.Active.SnowHeight : 0f;
-            projection.nearClipPlane = Mathf.Max(.05f, 1.96f - surfaceLayer);
-            projection.farClipPlane = 2.15f;
+            projection.nearClipPlane = 1.55f;
+            projection.farClipPlane = 2.4f;
             ash = new Material(Resources.Load<Shader>("GroundAsh"));
             ash.SetVector("_Plane", new Vector4(normal.x, normal.y, normal.z, -Vector3.Dot(normal, point)));
-            ash.SetFloat("_SurfaceLayer", surfaceLayer);
             projection.material = ash;
         }
 
         internal void Deposit(float amount)
         {
-            density = Mathf.Min(1f, density + .055f * Mathf.Clamp01(amount));
+            density = Mathf.Min(.62f, density + .022f * Mathf.Clamp01(amount));
             projection.orthographicSize = Mathf.Lerp(.85f, 3.6f, Mathf.Sqrt(density));
             ash.SetFloat("_Density", density);
         }

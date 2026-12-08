@@ -123,13 +123,24 @@ namespace Driving
         [SerializeField] Vector3 glassThresholds = new(.555f, .557f, .51f); // windscreen, rear, side
         const float GlassClearSeconds = 720f;
         float glassWear;
+        const float MeltSeconds = 2.5f;
+        float heatTime;
+        float[] heatDelay;
+        VehicleDamage damage;
+        static readonly int GlassMelt = Shader.PropertyToID("_GlassMelt");
+        readonly List<(MeshRenderer pane, int slot, int cap)> heatedGlass = new();
+        readonly List<(MeshRenderer copy, int cap)> physicalCaps = new();
+
+        float MeltFor(int i) => Mathf.Clamp01((heatTime - heatDelay[i]) / MeltSeconds);
+
         float LossFor(int i)
         {
-            if (layers[i] == Layer.SideGlass) return 0f;
+            float melt = MeltFor(i);
+            if (layers[i] == Layer.SideGlass) return melt;
             float cleared = Mathf.InverseLerp(ThinLayerAt, 1f, lost);
-            return layers[i] == Layer.GlassFilm
+            return Mathf.Max(melt, layers[i] == Layer.GlassFilm
                 ? Mathf.Lerp(cleared * patchThreshold[i], 1f, glassWear * glassWear)
-                : cleared;
+                : cleared);
         }
 
         Rigidbody body;
@@ -148,6 +159,9 @@ namespace Driving
         {
             if (caps == null) return;
             traffic = IsTrafficVehicle;
+            damage = GetComponent<VehicleDamage>();
+            heatDelay = new float[caps.Length];
+            heatedGlass.Clear();
             panels = new MeshRenderer[caps.Length];
             patchThreshold = new float[caps.Length];
             layers = new Layer[caps.Length];
@@ -162,6 +176,8 @@ namespace Driving
                 if (!cap) continue;
                 panels[i] = cap.transform.parent.GetComponent<MeshRenderer>();
                 string panelName = cap.transform.parent.name;
+                float frontToRear = Mathf.InverseLerp(1.4f, -1.5f, transform.InverseTransformPoint(cap.bounds.center).z);
+                heatDelay[i] = MeltSeconds * frontToRear;
                 bool endGlass = panelName == "Glass_Windshield" || panelName == "Glass_Rear";
                 layers[i] = cap.name.StartsWith("Contact snow ", System.StringComparison.Ordinal) ? Layer.GlassFilm
                     : endGlass ? Layer.GlassDrift
@@ -207,14 +223,14 @@ namespace Driving
                 }
                 cap.SetPropertyBlock(finish);
                 if (panels[i] && (layers[i] == Layer.SideGlass || layers[i] == Layer.GlassFilm))
-                    BindGlassPowder(panels[i], layers[i] == Layer.SideGlass);
+                    BindGlassPowder(panels[i], layers[i] == Layer.SideGlass, i);
                 if (Application.isPlaying && cap == windshieldFilm && panels[i] && wiperContactMap)
                     BindGlassWipeTimes(panels[i]);
             }
             UpdateVisibility();
         }
 
-        void BindGlassPowder(MeshRenderer pane, bool side)
+        void BindGlassPowder(MeshRenderer pane, bool side, int cap)
         {
             var toCar = transform.worldToLocalMatrix * pane.transform.localToWorldMatrix;
             Vector4 u = toCar.GetRow(side ? 2 : 0);
@@ -246,6 +262,8 @@ namespace Driving
             {
                 if (!materials[slot] || !materials[slot].HasProperty(PowderU)) continue;
                 pane.GetPropertyBlock(finish, slot);
+                heatedGlass.Add((pane, slot, cap));
+                finish.SetFloat(GlassMelt, MeltFor(cap));
                 finish.SetVector(PowderU, u);
                 finish.SetVector(PowderV, v);
                 finish.SetVector(PowderBounds, new Vector4(minimum.x, minimum.y, maximum.x, maximum.y));
@@ -345,7 +363,8 @@ namespace Driving
                 if (layers[i] != Layer.SideGlass || !cap || !panels[i] || !panels[i].enabled ||
                     !cap.gameObject.activeInHierarchy || !cap.transform.IsChildOf(door)) continue;
                 float before = 1f - sideSnowLost[i];
-                if (before == 0f) continue;
+                float remaining = before * (1f - MeltFor(i));
+                if (remaining <= 0f) continue;
                 float after = before * .5f;
                 if (after < .01f) after = 0f;
                 sideSnowLost[i] = 1f - after;
@@ -353,7 +372,7 @@ namespace Driving
                 finish.SetFloat(SideSnowRemaining, after);
                 cap.SetPropertyBlock(finish);
                 cap.enabled = after > 0f;
-                if (powderMaterial) DropWindowSnow(cap, before);
+                if (powderMaterial) DropWindowSnow(cap, remaining);
             }
         }
 
@@ -413,7 +432,7 @@ namespace Driving
 
         void FixedUpdate()
         {
-            if (Application.IsPlaying(gameObject) && covered && !traffic && body && !body.isKinematic && glassWear < 1f)
+            if (Application.IsPlaying(gameObject) && covered && !traffic && body && !body.isKinematic && heatTime < 2f * MeltSeconds && glassWear < 1f)
                 ShedSnow(body.linearVelocity, Time.fixedDeltaTime);
         }
 
@@ -434,6 +453,7 @@ namespace Driving
 
         internal void RepairDents()
         {
+            physicalCaps.Clear();
             if (settling != null)
                 foreach (var mesh in settling) mesh?.Repair();
         }
@@ -594,7 +614,61 @@ namespace Driving
             gustPhase += phaseStep;
         }
 
-        void LateUpdate() => UpdateVisibility();
+        internal void BindPhysicalSnow(Transform source, Transform copy)
+        {
+            if (caps == null || !isActiveAndEnabled) return;
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap || cap.transform.parent != source) continue;
+                var child = copy.Find(cap.name);
+                if (!child || !child.TryGetComponent<MeshRenderer>(out var renderer)) continue;
+                cap.GetPropertyBlock(finish);
+                renderer.SetPropertyBlock(finish);
+                renderer.enabled = cap.enabled;
+                physicalCaps.Add((renderer, i));
+            }
+        }
+
+        void MeltSnow(float percent, float dt)
+        {
+            if (percent <= 0f || heatTime >= 2f * MeltSeconds) return;
+            heatTime = Mathf.Min(2f * MeltSeconds, heatTime + dt * Mathf.Lerp(.85f, 1.5f, percent / 100f));
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap) continue;
+                cap.GetPropertyBlock(finish);
+                finish.SetFloat(SnowLost, LossFor(i));
+                cap.SetPropertyBlock(finish);
+            }
+            foreach (var (pane, slot, cap) in heatedGlass)
+            {
+                pane.GetPropertyBlock(finish, slot);
+                finish.SetFloat(GlassMelt, MeltFor(cap));
+                pane.SetPropertyBlock(finish, slot);
+            }
+            for (int i = physicalCaps.Count - 1; i >= 0; i--)
+            {
+                var (copy, cap) = physicalCaps[i];
+                if (!copy || (copy.transform.position - caps[cap].transform.position).sqrMagnitude > 9f)
+                {
+                    physicalCaps.RemoveAt(i);
+                    continue;
+                }
+                copy.GetPropertyBlock(finish);
+                finish.SetFloat(SnowLost, LossFor(cap));
+                copy.SetPropertyBlock(finish);
+                if (MeltFor(cap) >= 1f) copy.enabled = false;
+            }
+        }
+
+        void LateUpdate()
+        {
+            if (Application.IsPlaying(gameObject) && covered && !traffic && panels != null && damage)
+                MeltSnow(damage.BurningPercent, Time.deltaTime);
+            UpdateVisibility();
+        }
 
         void UpdateVisibility()
         {
@@ -609,7 +683,7 @@ namespace Driving
                     Layer.GlassFilm => (lost >= ThinLayerAt || (caps[i] == windshieldFilm && wipeProgress.x > 0f)) && LossFor(i) < 1f,
                     _ => LossFor(i) < 1f
                 };
-                bool visible = covered && !traffic && layerVisible && panels[i] && panels[i].enabled;
+                bool visible = covered && !traffic && MeltFor(i) < 1f && layerVisible && panels[i] && panels[i].enabled;
                 if (caps[i] && caps[i].enabled != visible) caps[i].enabled = visible;
             }
         }

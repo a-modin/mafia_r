@@ -43,6 +43,9 @@ namespace Driving.Tests
                 foreach(var wheel in car.wheels) Assert.That(wheel,Is.Not.Null);
             }
             var traffic=Object.FindFirstObjectByType<TrafficPopulation>().seeds;
+            var population=Object.FindFirstObjectByType<TrafficPopulation>();
+            Assert.That(population.desiredCount,Is.EqualTo(20));
+            Assert.That(population.useRingTraffic,Is.True);
             var colours=new System.Collections.Generic.HashSet<Material>();
             foreach(var ai in traffic)
             {
@@ -51,6 +54,10 @@ namespace Driving.Tests
                 colours.Add(paint.palette[paint.colourIndex]);
                 foreach(var other in traffic) if(other!=ai) Assert.That(Vector3.Distance(ai.transform.position,other.transform.position),Is.GreaterThan(25f));
             }
+            var clockwise=RingRoad.TrafficRoute(true);
+            var counterClockwise=RingRoad.TrafficRoute(false);
+            Assert.That(traffic.Count(ai=>ai.waypoints.SequenceEqual(clockwise)),Is.EqualTo(2));
+            Assert.That(traffic.Count(ai=>ai.waypoints.SequenceEqual(counterClockwise)),Is.EqualTo(2));
             Assert.That(colours.Count,Is.EqualTo(4));
             var inputs=Object.FindObjectsByType<VehicleInput>(FindObjectsSortMode.None);
             Assert.That(inputs.Length,Is.EqualTo(1));
@@ -60,8 +67,14 @@ namespace Driving.Tests
             foreach(var paint in rowPaints)
                 Assert.That(paint.GetComponentsInChildren<MeshRenderer>().Any(r=>r.sharedMaterials.Contains(paint.palette[paint.colourIndex])),Is.True);
             Assert.That(cars.Count(c=>c.GetComponent<VehicleSnowCover>().covered),Is.EqualTo(7));
-            foreach(var car in cars)
-                Assert.That(SnowRoadNetwork.PracticeLot.Contains(new Vector2(car.transform.position.x,car.transform.position.z)),Is.True);
+            var parkedFleet=driver.vehicles.Take(14).ToArray();
+            foreach(var parked in parkedFleet)
+                Assert.That(new SerializedObject(parked.GetComponent<VehicleInteractions>())
+                    .FindProperty("startEngineOff").boolValue,Is.True);
+            Assert.That(parkedFleet.Count(c=>SnowRoadNetwork.PracticeLot.Contains(
+                new Vector2(c.transform.position.x,c.transform.position.z))),Is.EqualTo(5));
+            Assert.That(parkedFleet.Count(c=>Mathf.Abs(c.transform.position.x-10.5f)<.1f),Is.EqualTo(5));
+            Assert.That(parkedFleet.Count(c=>Mathf.Abs(c.transform.position.x+31.5f)<.1f),Is.EqualTo(4));
             var fire = Object.FindFirstObjectByType<ParkingFire>();
             Assert.That(fire, Is.Not.Null);
             Assert.That(fire.GetComponent<BoxCollider>().bounds.size, Is.EqualTo(Vector3.one));

@@ -15,7 +15,7 @@ Shader "Driving/Ground Ash"
             #pragma fragment frag
             #include "UnityCG.cginc"
             float4x4 unity_Projector;
-            float _Density, _SurfaceLayer;
+            float _Density;
             float4 _Plane;
             struct v2f { float4 pos : SV_POSITION; float4 proj : TEXCOORD0; float3 world : TEXCOORD1; float up : TEXCOORD2; };
             v2f vert(appdata_base v)
@@ -38,7 +38,7 @@ Shader "Driving/Ground Ash"
             fixed4 frag(v2f i) : SV_Target
             {
                 float height = dot(_Plane, float4(i.world,1));
-                clip(min(height + .15, _SurfaceLayer + .04 - height));
+                clip(.35 - abs(height));
                 float2 p = i.world.xz;
                 float radius = length(2*i.proj.xy/i.proj.w-1);
                 float irregular = .32*(noise(p*1.2)-.5) + .12*(noise(p*4)-.5);

@@ -5,6 +5,9 @@ namespace Driving
     public sealed class CarFirePreview : MonoBehaviour
     {
         internal float Level { get; private set; }
+        internal float BlastSmokeProduction => wreckBurning
+            ? Mathf.Lerp(.5f, 1f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.8f, 1.5f, Time.time - wreckStarted)))
+            : 1f;
         internal float Spread => Mathf.InverseLerp(10f,100f,Level);
         VehicleGrime finish;
         GroundAsh groundAsh;
@@ -22,23 +25,20 @@ namespace Driving
         Light[] firelights;
         ParticleSystem fallbackSmoke;
         Material smokeMaterial;
-        Renderer[] windowSurfaces;
-        bool[] originalWindowVisibility;
         void Awake()
         {
             parkedPosition = transform.position;
             parkedRotation = transform.rotation;
             damage = GetComponent<VehicleDamage>();
             finish = GetComponent<VehicleGrime>();
-            windowSurfaces = System.Array.FindAll(GetComponentsInChildren<Renderer>(true), r =>
-                r.name.Contains("Glass_F") || r.name.Contains("Glass_RL") || r.name.Contains("Glass_RR"));
-            originalWindowVisibility = System.Array.ConvertAll(windowSurfaces, r => r.forceRenderingOff);
+
         }
         internal bool PlayerNearby => viewer && (viewer.position-transform.position).sqrMagnitude <= 225f;
 
-        internal static Vector3 Place(VehicleController[] cars, VehicleController first, WalkingPlayer walker, out CarFirePreview preview)
+        internal static Vector3 Place(VehicleController[] cars, VehicleController first, WalkingPlayer walker, out CarFirePreview preview, out VehicleController neighbour)
         {
             preview = null;
+            neighbour = null;
             foreach (var candidate in cars)
             {
                 if (!candidate || candidate == first || !candidate.transform.Find("VAZ2107 Visual") ||
@@ -49,7 +49,13 @@ namespace Driving
                 preview = car.gameObject.AddComponent<CarFirePreview>();
                 preview.viewer = walker.transform;
                 var world = Object.FindFirstObjectByType<WorldAtmosphere>();
-                if (world) world.RegisterVehicle(car);
+                neighbour = Instantiate(candidate, car.transform.TransformPoint(2.5f, 0f, 0f), car.transform.rotation);
+                neighbour.name = "ВАЗ-2107 · соседняя машина";
+                if (world)
+                {
+                    world.RegisterVehicle(car);
+                    world.RegisterVehicle(neighbour);
+                }
                 var spawn = car.transform.TransformPoint(-3.8f,0,1.2f);
                 walker.transform.rotation = Quaternion.LookRotation(car.transform.position - spawn);
                 return spawn;
@@ -63,6 +69,7 @@ namespace Driving
             float value = GUI.HorizontalSlider(new Rect(15,89,310,20),Level,0,100);
             if (!damage.HasExploded && value != Level) SetLevel(value);
             if (finish) DrivingHUD.DrawSootControl(finish, 116);
+            DrivingHUD.DrawIgnitionButton(new Rect(174,150,151,28), damage);
             if (GUI.Button(new Rect(15,150,152,28), damage.HasExploded ? "Восстановить" : "Взорвать"))
             {
                 if (damage.HasExploded) ResetExplosion();
@@ -135,14 +142,14 @@ namespace Driving
             SetLevel(0f);
         }
 
-        Light AddFirelight(Vector3 position, bool shadows)
+        Light AddFirelight(Vector3 position)
         {
             var lamp = new GameObject("Отсвет пламени").AddComponent<Light>();
             lamp.transform.SetParent(burner.transform,false);
             lamp.transform.localPosition = position;
             lamp.color = new Color(1f,.48f,.17f);
             lamp.renderMode = LightRenderMode.ForcePixel;
-            lamp.shadows = shadows ? LightShadows.Soft : LightShadows.None;
+            lamp.shadows = LightShadows.None;
             return lamp;
         }
 
@@ -155,14 +162,14 @@ namespace Driving
                 var lamp = firelights[i];
                 lamp.enabled = weight > 0f;
                 float flicker = .90f + .20f*Mathf.PerlinNoise(Time.time*5f,i*1.7f);
-                lamp.range = Mathf.Lerp(4f,9.5f,Spread);
+                lamp.range = Mathf.Lerp(5.5f,12f,Spread);
                 float burstAge = Time.unscaledTime - flameBurstStarted;
                 float burst = (i == 1 || i == 2) ? 1f - Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.22f,1.35f,burstAge)) : 0f;
                 lamp.range += 4f*burst;
                 var position = lamp.transform.localPosition;
                 position.y = (i == 0 ? .86f : i == 3 ? .67f : .54f) + .45f * Spread;
                 lamp.transform.localPosition = position;
-                lamp.intensity = weight * (Mathf.Lerp(1.3f,2.1f,Spread) + 7.5f*burst) * flicker;
+                lamp.intensity = weight * .5f * (Mathf.Lerp(1.9f,3.15f,Spread) + 7.5f*burst) * flicker;
             }
         }
 
@@ -171,17 +178,12 @@ namespace Driving
         internal void SetLevel(float value)
         {
             Level = Mathf.Clamp(value,0,100);
-            if (finish) finish.SootPercent = damage.HasExploded ? 100 : Mathf.RoundToInt(Level * 2f);
+            if (finish) finish.SootPercent = damage.HasExploded ? 100 : Mathf.RoundToInt(Level);
             if (!groundAsh && Level > 0f) groundAsh = gameObject.AddComponent<GroundAsh>();
             if (groundAsh)
             {
                 groundAsh.strength = Mathf.Clamp01(Level / 10f) * Mathf.Lerp(.25f, 1f, Spread);
                 groundAsh.localSource = Vector3.forward * Mathf.Lerp(1.45f, 0f, Spread);
-            }
-            for (int i=0;i<windowSurfaces.Length;i++)
-            {
-                bool front = windowSurfaces[i].name.Contains("Glass_F");
-                windowSurfaces[i].forceRenderingOff = originalWindowVisibility[i] || damage.HasExploded || Level >= (front ? 26f : 53f);
             }
             if (Level == 0)
             {
@@ -200,13 +202,14 @@ namespace Driving
                 burner.transform.localPosition = Vector3.up*.6f;
                 // Place the fill just outside the burning panels so the shell cannot hide it from the snow.
                 firelights = new[] {
-                    AddFirelight(new Vector3(0,.86f,1.65f),true),
-                    AddFirelight(new Vector3(-.97f,.54f,.1f),false),
-                    AddFirelight(new Vector3(.97f,.54f,.1f),false),
-                    AddFirelight(new Vector3(0,.67f,-1.86f),false)
+                    AddFirelight(new Vector3(0,.86f,1.65f)),
+                    AddFirelight(new Vector3(-.97f,.54f,.1f)),
+                    AddFirelight(new Vector3(.97f,.54f,.1f)),
+                    AddFirelight(new Vector3(0,.67f,-1.86f))
                 };
                 if (!FireVolume.TryIgniteEngine(burner.transform,this))
                 {
+                    EngineFire.Create(burner.transform, Vector3.up * .4f, "Огонь машины", onVehicle: true);
                     fallbackSmoke = HoodSmoke.Create(burner.transform,Vector3.up*.75f,out smokeMaterial);
                     HoodSmoke.SetSeverity(fallbackSmoke,true,false);
                 }
@@ -216,7 +219,7 @@ namespace Driving
             if (!fallbackSmoke) return;
             fallbackSmoke.transform.localPosition = new Vector3(0,.75f,Mathf.Lerp(1.5f,-.1f,Spread));
             var smokeEmission = fallbackSmoke.emission;
-            smokeEmission.rateOverTime = Mathf.Lerp(8f,68f,Spread)*Mathf.Clamp01(Level/10f);
+            smokeEmission.rateOverTime = Mathf.Lerp(8f, wreckBurning ? 34f : 68f, Spread) * Mathf.Clamp01(Level / 10f) * BlastSmokeProduction;
             var smokeMain = fallbackSmoke.main;
             smokeMain.maxParticles = 420;
             smokeMain.startSize = new ParticleSystem.MinMaxCurve(.32f+.4f*Spread,.48f+.55f*Spread);

@@ -9,6 +9,30 @@ namespace Driving.Tests
     public class EngineFireTests
     {
         [UnityTest]
+        public IEnumerator ManualIgnitionGoesFromWispsToBlackSmokeThenFire()
+        {
+            yield return new EnterPlayMode();
+            yield return SceneManager.LoadSceneAsync(SceneModeSwitch.DamagePath);
+            var car = Object.FindFirstObjectByType<DamagePlayground>().driver.vehicle;
+            var damage = car.GetComponent<VehicleDamage>();
+            damage.StartFire();
+            var smoke = car.transform.Find("Smoke from damaged hood").GetComponent<ParticleSystem>();
+            Assert.That(smoke.emission.rateOverTime.constant, Is.InRange(1f, 6f));
+            Assert.That(damage.CanStartFire, Is.False);
+            damage.StartFire();
+            for (float until = Time.time + 3.5f; Time.time < until;) yield return null;
+            Assert.That(smoke.emission.rateOverTime.constant, Is.GreaterThan(25f));
+            Assert.That(smoke.transform.Find("Engine bay flames"), Is.Null);
+            for (float until = Time.time + 4f; Time.time < until && !smoke.transform.Find("Engine bay flames");)
+                yield return null;
+            Assert.That(smoke.transform.Find("Engine bay flames"), Is.Not.Null);
+            Assert.That(smoke.isEmitting);
+            damage.Restore();
+            Assert.That(damage.CanStartFire);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator MovingEngineFireFlowsOverTheRoofWithBrokenGlass()
         {
             if (!FireVolume.Supported || !SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires GPU volume readback");
@@ -71,20 +95,28 @@ namespace Driving.Tests
             var smoke = car.transform.Find("Smoke from damaged hood").GetComponent<ParticleSystem>();
             Assert.That(smoke.emission.rateOverTime.constant, Is.InRange(1f,6f));
             damage.ApplyImpact(nose, push, 12);
-            Assert.That(smoke.emission.rateOverTime.constant, Is.GreaterThan(25f));
+            Assert.That(smoke.emission.rateOverTime.constant, Is.EqualTo(13f));
             Assert.IsNull(smoke.transform.Find("Engine bay flames"));
-            damage.ApplyImpact(nose, push, 10);
+            damage.ApplyImpact(nose, push, 24);
+            Assert.That(smoke.emission.rateOverTime.constant, Is.GreaterThan(25f));
             Assert.IsTrue(smoke.isEmitting);
-            Assert.That(smoke.particleCount, Is.Positive, "Critical smoke should be present on the impact frame");
+            Assert.That(smoke.emission.rateOverTime.constant, Is.GreaterThan(25f), "Critical smoke emission starts on the impact frame");
             Assert.IsNull(smoke.transform.Find("Engine bay flames"));
             for (float until = Time.time + 1.4f; Time.time < until;) yield return null;
             Assert.IsNull(smoke.transform.Find("Engine bay flames"));
             damage.ApplyImpact(car.transform.TransformPoint(0,.7f,2), -car.transform.forward, 10);
+            Assert.IsNull(smoke.transform.Find("Engine bay flames"));
+            damage.ApplyImpact(nose, push, 24);
             for (float until = Time.time + .8f; Time.time < until;) yield return null;
             Assert.IsNull(smoke.transform.Find("Engine bay flames"), "The latest engine impact must get a full smoke interval");
-            for (float until = Time.time + 1.45f; Time.time < until;) yield return null;
+            for (float until = Time.time + 1.6f; !smoke.transform.Find("Engine bay flames") && Time.time < until;)
+            {
+                Assert.That(smoke.isEmitting && smoke.particleCount > 0);
+                yield return null;
+            }
             var fire = smoke.transform.Find("Engine bay flames");
             Assert.That(fire, Is.Not.Null);
+            Assert.That(smoke.isEmitting && smoke.particleCount > 0, "Smoke must overlap the first flame frame");
             var firelight = fire.GetComponentInChildren<Light>();
             Assert.That(firelight.enabled);
             float initialLight = firelight.intensity;
@@ -95,7 +127,7 @@ namespace Driving.Tests
             {
                 var volume = fire.GetComponent<FireVolume>();
                 Assert.That(volume && volume.Gas.IsCreated());
-                Assert.IsFalse(smoke.isEmitting);
+                Assert.That(smoke.isEmitting && smoke.particleCount > 0);
                 if (SystemInfo.supportsAsyncGPUReadback)
                 {
                     for (int i = 0; i < 23; i++) volume.Step();
@@ -121,14 +153,9 @@ namespace Driving.Tests
             damage.Restore();
             yield return null;
             Assert.That(smoke == null && fire == null);
-            var clip = typeof(VehicleDamage).GetField("crashClip",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Object.Destroy((AudioClip)clip.GetValue(damage));
-            yield return null;
             for (int i = 0; i < 3; ++i)
                 damage.ApplyImpact(car.transform.TransformPoint(0,.7f,2), -car.transform.forward, 24f);
             Assert.IsNotNull(car.transform.Find("Smoke from damaged hood"));
-            Assert.IsTrue((AudioClip)clip.GetValue(damage), "An impact recreates a lost runtime clip");
             damage.Restore();
             for (float until = Time.time + 2.2f; Time.time < until;) yield return null;
             Assert.IsNull(car.transform.Find("Smoke from damaged hood"));

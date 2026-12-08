@@ -7,6 +7,39 @@ namespace Driving
     // Unit-scale physics bodies allow imported bones to keep their original scale and hierarchy.
     internal sealed class WalkerRagdoll
     {
+        static readonly HumanBodyBones[] requiredBones = {
+            Hips, Spine, Head,
+            LeftUpperLeg, LeftLowerLeg, LeftFoot, RightUpperLeg, RightLowerLeg, RightFoot,
+            LeftUpperArm, LeftLowerArm, LeftHand, RightUpperArm, RightLowerArm, RightHand
+        };
+        static readonly string[] genericBoneNames = {
+            "Hips", "Spine", "Head",
+            "Left_UpperLeg", "Left_LowerLeg", "Left_Foot", "Right_UpperLeg", "Right_LowerLeg", "Right_Foot",
+            "Left_UpperArm", "Left_LowerArm", "Left_Hand", "Right_UpperArm", "Right_LowerArm", "Right_Hand"
+        };
+
+        internal static bool HasSkeleton(Animator animator) => TryBindSkeleton(animator, out _);
+
+        static bool TryBindSkeleton(Animator animator, out Transform[] bones)
+        {
+            bones = null;
+            if (!animator) return false;
+            var mapped = new Transform[(int)LastBone];
+            var hierarchy = animator.isHuman ? null : animator.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < requiredBones.Length; i++)
+            {
+                Transform bone = null;
+                if (animator.isHuman) bone = animator.GetBoneTransform(requiredBones[i]);
+                else
+                    foreach (var candidate in hierarchy)
+                        if (candidate.name == genericBoneNames[i]) { bone = candidate; break; }
+                if (!bone) return false;
+                mapped[(int)requiredBones[i]] = bone;
+            }
+            bones = mapped;
+            return true;
+        }
+
         static PhysicsMaterial slidingMaterial;
         float slideUntil;
         float bumperTime;
@@ -23,6 +56,8 @@ namespace Driving
             public Rigidbody body;
             public CapsuleCollider collider;
             public Quaternion rotationOffset, localRotation;
+            public Vector3 previousSnowContact;
+            public bool snowContact;
             public Vector3 localPosition;
         }
 
@@ -34,9 +69,9 @@ namespace Driving
             root = new GameObject("Fallen player");
             root.transform.SetParent(walker.transform, false);
             var animator = walker.animator;
-            if (animator && animator.isHuman)
+            if (TryBindSkeleton(animator, out var bones))
             {
-                Transform Bone(HumanBodyBones id) => animator.GetBoneTransform(id);
+                Transform Bone(HumanBodyBones id) => bones[(int)id];
                 var hips = Bone(Hips);
                 var spine = Bone(Spine);
                 var head = Bone(Head);
@@ -181,6 +216,7 @@ namespace Driving
 
         public void AdvanceBumperContact(float dt)
         {
+            PressSnow();
             if (initialContactTime > 0f)
             {
                 initialContactTime -= dt;
@@ -195,6 +231,39 @@ namespace Driving
             bumperTime -= dt;
             if (bumperTime <= 0)
                 foreach (var part in parts) part.collider.sharedMaterial = bodyMaterial;
+        }
+
+        void PressSnow()
+        {
+            var snow = DeformableSnow.Active;
+            if (!snow) return;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                var bounds = part.collider.bounds;
+                var centre = bounds.center;
+                var ground = new Vector3(centre.x, DeformableSnow.BaseHeight(centre.x, centre.z), centre.z);
+                bool covered = DeformableSnow.Covers(ground);
+                float surface = covered ? snow.SnowSurfaceY(new Vector2(centre.x, centre.z)) : ground.y;
+                bool touching = covered && bounds.min.y <= surface + .12f && bounds.max.y >= surface - .25f;
+                if (touching)
+                {
+                    float travel = Vector3.Distance(part.previousSnowContact, ground);
+                    if (!part.snowContact || travel >= .04f)
+                    {
+                        var start = part.snowContact && travel < 1f ? part.previousSnowContact : ground;
+                        float width = Mathf.Clamp(part.collider.radius * 3.2f, .22f, .52f);
+                        var pressed = new Vector3(centre.x, bounds.min.y, centre.z);
+                        var previous = part.snowContact && travel < 1f ?
+                            new Vector3(start.x, bounds.min.y, start.z) : pressed;
+                        snow.PressLegPath(previous, pressed, Mathf.Max(.85f, bounds.size.y * .5f),
+                            width * .5f, .004f, .012f, .004f);
+                        part.previousSnowContact = ground;
+                    }
+                }
+                part.snowContact = touching;
+                parts[i] = part;
+            }
         }
 
         public bool IsSettled()

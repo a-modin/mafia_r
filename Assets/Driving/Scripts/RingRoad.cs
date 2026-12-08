@@ -11,6 +11,22 @@ namespace Driving
         internal static float LotExitZ => SnowRoadNetwork.PracticeLot.center.y;
         internal static readonly Vector2[] Centreline = BuildCentreline();
 
+        internal static Vector3[] TrafficRoute(bool clockwise)
+        {
+            var centre = Centreline;
+            var route = new Vector3[centre.Length];
+            for (int i = 0; i < centre.Length; i++)
+            {
+                int index = clockwise ? centre.Length - 1 - i : i;
+                var tangent = (centre[(index + (clockwise ? centre.Length - 1 : 1)) % centre.Length] -
+                    centre[(index + (clockwise ? 1 : centre.Length - 1)) % centre.Length]).normalized;
+                var right = new Vector2(tangent.y, -tangent.x);
+                var point = centre[index] + right * StreetHalfWidth;
+                route[i] = new Vector3(point.x, 0f, point.y);
+            }
+            return route;
+        }
+
         static Vector2[] BuildCentreline()
         {
             float x = HalfWidth - TurnRadius, z = HalfLength - TurnRadius;

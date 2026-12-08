@@ -27,8 +27,8 @@ namespace Driving
 
         public static BlenderExitPlayback Begin(WalkingPlayer player, Transform car, VehicleInteractions panels)
         {
-            var body = Resources.Load<AnimationClip>("CarExitBody");
-            var door = Resources.Load<AnimationClip>("CarExitDoor");
+            var body = CarAccessClips.ExitBody;
+            var door = CarAccessClips.ExitDoor;
             if (!body || !door || panels.panels.Length == 0 || !panels.panels[0]) return null;
             return new BlenderExitPlayback(player,car,panels,body,door);
         }

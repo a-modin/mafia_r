@@ -63,8 +63,8 @@ namespace Driving
             AnimationClip clip = null;
             if (useBlender)
             {
-                clip = Resources.Load<AnimationClip>("CarEntryBody");
-                doorClip = Resources.Load<AnimationClip>("CarEntryDoor");
+                clip = CarAccessClips.EntryBody;
+                doorClip = CarAccessClips.EntryDoor;
                 if (!doorClip) return false;
             }
             else foreach (var candidate in animator.runtimeAnimatorController.animationClips)

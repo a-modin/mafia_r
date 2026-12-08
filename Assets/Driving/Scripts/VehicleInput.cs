@@ -8,6 +8,8 @@ namespace Driving
         public WalkingPlayer walker;
         internal CarFirePreview firePreview;
         public bool startOnFoot;
+        [Tooltip("Keep the walking player's saved scene position instead of starting beside the fire-preview car.")]
+        public bool useSceneWalkingSpawn;
         [Tooltip("Try the supplied Mixamo car entry; disable to compare with the previous motion.")]
         public bool useImportedCarEntry = true;
         public float Throttle {get;private set;}
@@ -41,18 +43,27 @@ namespace Driving
             firstCar.ParkWithCurrentSteering();
             vehicle = null;
             var spawn = walker.transform.position;
+            var facing = walker.transform.rotation;
             if (gameObject.scene.path == SceneModeSwitch.GamePath)
             {
-                spawn = CarFirePreview.Place(vehicles, firstCar, walker, out firePreview);
+                var previewSpawn = CarFirePreview.Place(vehicles, firstCar, walker, out firePreview, out var neighbour);
+                if (useSceneWalkingSpawn) walker.transform.rotation = facing;
+                else spawn = previewSpawn;
                 if (firePreview)
                 {
-                    System.Array.Resize(ref vehicles, vehicles.Length + 1);
-                    vehicles[vehicles.Length - 1] = firePreview.GetComponent<VehicleController>();
+                    System.Array.Resize(ref vehicles, vehicles.Length + 2);
+                    vehicles[vehicles.Length - 2] = firePreview.GetComponent<VehicleController>();
+                    vehicles[vehicles.Length - 1] = neighbour;
                 }
             }
             walker.SetWalking(true, spawn);
             SetView(walker.transform, null);
             UpdateAudio();
+        }
+
+        void Start()
+        {
+            if (walker && walker.animator && walker.animator.isHuman) CarAccessClips.Preload();
         }
 
         void Update()
@@ -164,13 +175,16 @@ namespace Driving
             if(!nearest) { Hint="Подойди к остановившейся машине и нажми E"; return false; }
             Enter(nearest); return true;
         }
+        static bool UnsafeToBoard(VehicleController car) =>
+            car.TryGetComponent<VehicleDamage>(out var damage) && (damage.HasExploded || damage.BurningPercent > 0f);
+
         VehicleController NearestVehicle()
         {
             if(!walker||walker.IsFallen||vehicles==null) return null;
             VehicleController nearest=null; float distance=3.2f;
             foreach(var car in vehicles)
             {
-                if(!car||!car.gameObject.activeInHierarchy||car.SpeedKph>5f) continue;
+                if(!car||!car.gameObject.activeInHierarchy||car.SpeedKph>5f||UnsafeToBoard(car)) continue;
                 float d=Vector3.Distance(car.transform.position,walker.transform.position);
                 if(d<distance) { nearest=car; distance=d; }
             }
@@ -352,6 +366,12 @@ namespace Driving
         internal void AdvanceDoorTransition(float deltaTime, bool wantsToWalk)
         {
             if(!accessCar || !accessPanels || (walker && walker.IsFallen)) { CancelAccess(); return; }
+            if (accessEntering && vehicle != accessCar && UnsafeToBoard(accessCar))
+            {
+                Hint = "В горящую или сгоревшую машину сесть нельзя";
+                CancelAccess();
+                return;
+            }
             if (!DriverAtSeat || !accessCar.EngineRunning)
             {
                 accessCar.ParkWithCurrentSteering();
@@ -500,7 +520,7 @@ namespace Driving
             for(int offset=1;offset<vehicles.Length;offset++)
             {
                 var next=vehicles[(current+offset)%vehicles.Length];
-                if(next&&next.gameObject.activeInHierarchy) { Enter(next); return; }
+                if(next&&next.gameObject.activeInHierarchy&&!UnsafeToBoard(next)) { Enter(next); return; }
             }
         }
         void OnDisable() { if(ControlledCar) ControlledCar.SetInput(0,0,true); CancelAccess(); }

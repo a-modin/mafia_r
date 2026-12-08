@@ -20,6 +20,21 @@ float4 Windshield, RearGlass;
 float3 CarUp, CarForward;
 float RoofHalfWidth, SourceStrength, EngineHalfLength, PreviewLevel, CabinPulse, WheelFire, DamageFire;
 
+float SmokeProduction, SmokeBoundaryDissipation;
+int WindowCount, OpenWindows;
+float4 WindowCentres[12], WindowNormals[12];
+
+// Express the sample in the plane of the individual pane. Width follows the
+// sill, height follows the sloping glass, and depth points out of the car.
+float3 windowCoords(float3 p, int i)
+{
+    float3 n = WindowNormals[i].xyz;
+    float3 sill = abs(n.z) > .01 ? float3(sign(n.z),0,0) : float3(0,0,-sign(n.x));
+    float3 delta = p - WindowCentres[i].xyz;
+    return float3(dot(delta,sill)/max(Cell,WindowCentres[i].w),
+                  dot(delta,cross(n,sill))/max(Cell,WindowNormals[i].w), dot(delta,n));
+}
+
 float roofHeight(float z)
 {
     float front = saturate((Windshield.x-z)/(Windshield.x-Windshield.y));
@@ -50,7 +65,7 @@ void Voxelize(uint3 id : SV_DispatchThreadID)
 {
     float3 pos = GridMin + (id + .5) * Cell;
     float3 carPos = mul(SourceToCar,float4(pos,1)).xyz;
-    bool openCabin = PreviewLevel > 10 && carPos.z > RearGlass.y && carPos.z < Windshield.y;
+    bool openCabin = PreviewLevel > 3 && carPos.z > RearGlass.x && carPos.z < Windshield.x;
     float occupied = 0;
     for (int i = 0; i < ObstacleCount; ++i)
     {
@@ -79,9 +94,29 @@ void Voxelize(uint3 id : SV_DispatchThreadID)
         if (abs(p.x) < RoofHalfWidth && p.z < Windshield.x && p.z > RearGlass.x &&
             p.y > min(Windshield.z,RearGlass.z)-.6 && p.y < roofHeight(p.z)+.35*Cell)
         {
-            bool shell = p.y >= roofHeight(p.z)-.08 || p.y < .55 ||
-                         (abs(p.x) > RoofHalfWidth-.14 && (p.y < .96 || abs(p.z+.15)<.065));
-            if (!openCabin || shell) occupied = 1;
+            bool shell = p.y >= roofHeight(p.z)-.08 || p.y < .55 || abs(p.x) > RoofHalfWidth-.12;
+            bool opening = false;
+            if (shell && p.y > .85)
+            {
+                for (int w=0; w<WindowCount; w++)
+                {
+                    if ((OpenWindows & (1 << w)) == 0) continue;
+                    float3 q = windowCoords(p,w);
+                    if (max(abs(q.x),abs(q.y)) < 1 && abs(q.z) < .22) opening = true;
+                }
+            }
+            bool engineAirflow = DamageFire > 0 && PreviewLevel <= 10 &&
+                                 dot(GridShift,CarForward)*Cell > Dt;
+            if (((!openCabin || shell) && !opening) || engineAirflow) occupied = 1;
+        }
+    }
+    if (WindowCount > 0 && carPos.y > .7 && carPos.y < 1.8 && abs(carPos.x) < 1.4)
+    {
+        for (int w=0; w<WindowCount; w++)
+        {
+            float3 q = windowCoords(carPos,w);
+            if (max(abs(q.x),abs(q.y)) > 1 || abs(q.z) > .9*Cell) continue;
+            if ((OpenWindows & (1 << w)) == 0) occupied = 1;
         }
     }
     NextSolid[id] = occupied;
@@ -158,7 +193,8 @@ void Transport(uint3 id : SV_DispatchThreadID)
                          saturate(1-abs(p.y-.94)/.30);
         float cabin = along * pulse * interior * smoothstep(0,.17,spread);
         float vent = smoothstep(.18,.68,abs(p.x)) * saturate(1-abs(p.y-1.18)/.27);
-        v += cross(CarUp,CarForward)*side*Dt*vent*pulse*along*gas.x*9;
+        // Hot gases circulate inside until a particular pane opens.
+        v += CarUp * Dt * vent * pulse * along * gas.x * 3;
         float hood = smoothstep(1.04,1.33,p.z)*(1-smoothstep(1.88,2.1,p.z)) *
                      (1-smoothstep(.2,.68,abs(p.x-.16))) * lerp(1,.55,spread);
         float trunk = (1-smoothstep(.14,.50,abs(p.z+1.69))) *
@@ -170,12 +206,40 @@ void Transport(uint3 id : SV_DispatchThreadID)
             source = (ends + 2.6*cabin)*tongues*sqrt(SourceStrength);
         if (CabinPulse > 0)
         {
-            float opening = (1-smoothstep(.68,1.04,abs(p.x))) *
-                            (1-smoothstep(.54,.96,abs(p.z+.12))) *
-                            (1-smoothstep(.14,.37,abs(p.y-1.17)));
+            float opening = (1-smoothstep(.76,1.22,abs(p.x))) *
+                            (1-smoothstep(.74,1.22,abs(p.z+.12))) *
+                            (1-smoothstep(.22,.52,abs(p.y-1.21)));
             float pulse = CabinPulse * opening;
-            source += 7*pulse*tongues;
+            source += 10*pulse*tongues;
             v += Dt*pulse*(side*cross(CarUp,CarForward)*33 + CarUp*12);
+        }
+    }
+    if (WindowCount > 0 && PreviewLevel > 0)
+    {
+        float3 p = mul(SourceToCar,float4(pos,1)).xyz;
+        if (p.y > .7 && p.y < 2.0 && abs(p.x) < 1.7)
+        {
+            float edge = lerp(1.1,-2.26,saturate((PreviewLevel-10)/90));
+            for (int w=0; w<WindowCount; w++)
+            {
+                float3 q = windowCoords(p,w);
+                if (abs(q.x) > 1 || abs(q.y) > 1 || abs(q.z) > .4) continue;
+                float3 n = WindowNormals[w].xyz;
+                float heat = n.z > .2 ? smoothstep(3,8,PreviewLevel)
+                    : smoothstep(edge-.24,edge+.02,WindowCentres[w].z)*smoothstep(10,17,PreviewLevel);
+                bool open = (OpenWindows & (1 << w)) != 0;
+                float jet = heat * saturate(1-q.x*q.x) * saturate(1-q.y*q.y)
+                    * saturate(1-abs(q.z-(open ? .14 : -.18))/(open ? .21 : .11));
+                // Air sweeping up the windscreen cools this jet before it reaches the roof.
+                float cooling = n.z > .2 ? lerp(1,.55,airflow) : 1;
+                source += jet*tongues*1.8*cooling;
+                if (open)
+                {
+                    float3 normal = cross(CarUp,CarForward)*n.x + CarUp*n.y + CarForward*n.z;
+                    v += Dt*jet*(normal*13 + CarUp*6);
+                    gas.y += jet*Dt*.9*SmokeProduction;
+                }
+            }
         }
     }
     gas.z = min(1.8, gas.z + source * 24 * Dt);
@@ -187,8 +251,14 @@ void Transport(uint3 id : SV_DispatchThreadID)
     gas.z -= reacted;
     gas.x = min(2.2, gas.x*exp(-lerp(2.9-1.35*tallTongues,9.0,airflow)*Dt) + lerp(1.55,2.4,airflow)*reacted + source * 3.2*Dt);
     float smokeLoad = smoothstep(10,90,PreviewLevel);
-    float sootYield = lerp(.83,3.6,smokeLoad);
+    float sootYield = lerp(.83,3.6,smokeLoad) * SmokeProduction;
     gas.y = min(lerp(1.5,4.8,smokeLoad), gas.y*exp(-lerp(.43,.21,smokeLoad)*Dt) + reacted*sootYield);
+    // Mix soot out gradually where the finite grid meets the surrounding air.
+    // Heat, fuel, and solid obstacles use their existing simulation.
+    float3 cellUV = gridPos / Grid;
+    float clearance = min(min(cellUV.x, 1-cellUV.x), min(min(cellUV.z, 1-cellUV.z), 1-cellUV.y));
+    float outerAir = 1-smoothstep(0, .20, clearance);
+    gas.y *= exp(-SmokeBoundaryDissipation * outerAir * outerAir * Dt);
     // Each component of this stirring field is independent of its own axis.
     // Small rising curls break the symmetry of the burner and entrain cool air.
     float h = pos.y - 1.42*t;

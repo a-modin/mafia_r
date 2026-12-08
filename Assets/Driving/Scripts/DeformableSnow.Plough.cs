@@ -11,7 +11,7 @@ namespace Driving
         readonly Dictionary<Vector2Int,float> offsets = new();
         readonly Dictionary<Tile,Mesh> cutMeshes = new();
         readonly HashSet<Tile> dirtyCuts = new();
-        readonly List<BankSupport> bankSupports = new();
+        readonly Dictionary<Vector2Int, BankSupport> bankSupports = new();
         static readonly int[] cutIndices = BuildCutIndices();
 
         // A shallow packed shoulder supports a tyre. A deeper bank collapses under it.
@@ -31,6 +31,15 @@ namespace Driving
                 vertices=mesh.vertices;
                 layers=System.Array.ConvertAll(vertices,v=>v.y);
             }
+            public void Release()
+            {
+                if (collider)
+                {
+                    collider.enabled = false;
+                    DeformableSnow.Release(collider.gameObject);
+                }
+                DeformableSnow.Release(mesh);
+            }
             public void Update(float depth)
             {
                 for(int i=0;i<vertices.Length;i++) vertices[i].y=PackedSupport(depth*layers[i]);
@@ -41,7 +50,7 @@ namespace Driving
         }
         void UpdateBankSupport()
         {
-            foreach(var bank in bankSupports) bank.Update(MaximumDepth);
+            foreach(var bank in bankSupports.Values) bank.Update(MaximumDepth);
         }
         public float UndisturbedDepthAt(float x,float z) =>
             network==null ? snowHeight : Residual+MaximumDepth*network.LayerAt(x,z);
@@ -191,7 +200,7 @@ namespace Driving
             }
         }
         [SerializeField] Material snowClodMaterial;
-        ParticleSystem impactSnow,impactClods,tyreDirt,tyreSnow;
+        ParticleSystem impactSnow,impactClods,tyreDirt,tyreSnow,wheelPowder;
         struct Landing
         {
             public Vector3 point,rotation;
@@ -236,6 +245,7 @@ namespace Driving
             tyreSnowDeposits.Clear();
             if(tyreDirt) tyreDirt.Clear();
             if(tyreSnow) tyreSnow.Clear();
+            if(wheelPowder) wheelPowder.Clear();
         }
         Mesh clodMesh;
         float sprayRemainder,clodRemainder;
@@ -373,9 +383,27 @@ namespace Driving
             },1);
         }
 
-        internal void ThrowWheelSpray(Vector3 origin,Vector3 velocity,bool dirt,int count)
+        internal void ThrowWheelSpray(Vector3 origin,Vector3 velocity,bool dirt,int count,float jet = 0f)
         {
             if(!WheelSprayEnabled || count<=0) return;
+            if (jet > 0f)
+            {
+                if (!EnsureSnowPowder(ref wheelPowder, "Wheelspin powder", 512)) return;
+                count = Mathf.Min(count, wheelPowder.main.maxParticles - wheelPowder.particleCount);
+                for (int i = 0; i < count; i++)
+                {
+                    float rise = Random.Range(1.9f, 3.3f) * Mathf.Sqrt(jet);
+                    var spread = Random.insideUnitCircle * .55f;
+                    wheelPowder.Emit(new ParticleSystem.EmitParams {
+                        position = origin + Vector3.up * .04f,
+                        velocity = velocity * Random.Range(.35f, .68f) + new Vector3(spread.x, rise, spread.y),
+                        startSize = Random.Range(.045f, .14f),
+                        startColor = dirt ? RoadDirt : new Color32(245, 248, 255, 225),
+                        startLifetime = 2f * rise / (9.81f * PowderGravity)
+                    }, 1);
+                }
+                return;
+            }
             ref var flying=ref (dirt ? ref tyreDirt : ref tyreSnow);
             if(!flying)
             {
@@ -383,10 +411,10 @@ namespace Driving
                 if(dirt) TintRoadDirt(flying);
             }
             count=Mathf.Min(count,flying.main.maxParticles-flying.particleCount);
-            origin.y=SnowSurfaceY(new Vector2(origin.x,origin.z))+.025f;
+            origin.y = SnowSurfaceY(new Vector2(origin.x,origin.z)) + .025f;
             for(int i=0;i<count;i++)
             {
-                float rise=Random.Range(.65f,1.7f);
+                float rise = Random.Range(.65f,1.7f);
                 var particle=new ParticleSystem.EmitParams {
                     position=origin,velocity=velocity*Random.Range(.7f,1.2f)+
                         new Vector3(Random.Range(-.6f,.6f),rise,Random.Range(-.6f,.6f)),
@@ -494,6 +522,7 @@ namespace Driving
                 deposits.settled=null;
             }
             if(tyreSnow) Release(tyreSnow.gameObject);
+            if(wheelPowder) Release(wheelPowder.gameObject);
             if(tyreDirt) Release(tyreDirt.gameObject);
             if(impactClods) Release(impactClods.gameObject);
             if(impactSnow) Release(impactSnow.gameObject);

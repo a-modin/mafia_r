@@ -60,6 +60,23 @@ namespace Driving.Tests
             Settle(); Assert.That(car.SpeedKph,Is.LessThan(1f));
             Assert.That(car.body.position.y,Is.InRange(0.25f,1.2f));
         }
+        [Test] public void FrontImpactBrieflyRaisesTheRearWithoutGroundRebound()
+        {
+            Settle();
+            var front=car.transform.TransformPoint(0f,0f,2f);
+            var rear=car.transform.TransformPoint(0f,0f,-2f);
+            float initialPitch=rear.y-front.y;
+            car.ReactToImpact(12f,front,-car.transform.forward);
+            float raised=0f;
+            for(int i=0;i<35;i++)
+            {
+                Step(1);
+                raised=Mathf.Max(raised,car.transform.TransformPoint(0f,0f,-2f).y-
+                    car.transform.TransformPoint(0f,0f,2f).y-initialPitch);
+            }
+            TestContext.WriteLine($"Rear lift after frontal impact: {raised:F2} m");
+            Assert.That(raised,Is.InRange(.25f,.6f));
+        }
         [Test] public void ThrottleAcceleratesAndOppositePedalBrakes()
         {
             Settle(); car.SetInput(1,0,false); Step(100);

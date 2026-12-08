@@ -95,7 +95,8 @@ namespace Driving
                     .5f*(widths[i-1]+widths[i]));
             }
         }
-        internal float PressLegPath(Vector3 from,Vector3 to,float waist,float radius=.06f)
+        internal float PressLegPath(Vector3 from,Vector3 to,float waist,float radius=.06f,
+            float floorAboveGround=.027f,float minLayer=.05f,float contactClearance=.025f)
         {
             var a=new Vector2(from.x,from.z);var b=new Vector2(to.x,to.z);var delta=b-a;
             float length2=delta.sqrMagnitude;
@@ -125,8 +126,8 @@ namespace Driving
                 float surface=InterpolateSurface(corners,grid.x-cx,grid.y-cz);
                 float ground=VisualBaseHeight(point.x,point.y);
                 float feet=Mathf.Lerp(from.y,to.y,t);
-                if(surface-ground<.05f || surface>ground+waist) continue;
-                float floor=Mathf.Max(ground+.027f,feet+.025f);
+                if(surface-ground<minLayer || surface>ground+waist) continue;
+                float floor=Mathf.Max(ground+floorAboveGround,feet+contactClearance);
                 if(surface<=floor) continue;
                 var key=new Vector2Int(x,z);
                 walkingGrooves.TryGetValue(key,out float old);

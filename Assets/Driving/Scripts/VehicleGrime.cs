@@ -12,6 +12,7 @@ namespace Driving
         int sootPercent;
         static readonly int Soot = Shader.PropertyToID("_BodySoot");
         int appliedSoot;
+        readonly System.Collections.Generic.List<(MeshRenderer renderer, int slot, Color color)> interior = new();
 
         public int SootPercent
         {
@@ -32,6 +33,14 @@ namespace Driving
                 panel.GetPropertyBlock(block);
                 block.SetFloat(Soot, value * .01f);
                 panel.SetPropertyBlock(block);
+            }
+            float charAmount = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(value / 70f));
+            foreach (var (renderer, slot, color) in interior)
+            {
+                if (!renderer) continue;
+                renderer.GetPropertyBlock(block, slot);
+                block.SetColor("_Color", Color.Lerp(color, new Color(.035f, .034f, .033f, color.a), charAmount));
+                renderer.SetPropertyBlock(block, slot);
             }
         }
 
@@ -58,11 +67,17 @@ namespace Driving
             block = new MaterialPropertyBlock();
             panels.Clear();
             windows.Clear();
+            interior.Clear();
             foreach (var panel in GetComponentsInChildren<MeshRenderer>(true))
             {
                 var materials = panel.sharedMaterials;
                 for (int i = 0; i < materials.Length; i++)
+                {
                     if (materials[i] && materials[i].HasProperty(WindowAmount)) windows.Add((panel, i));
+                    if (materials[i] && (materials[i].name == "Interior" || materials[i].name == "Car interior")
+                        && materials[i].HasProperty("_Color"))
+                        interior.Add((panel, i, materials[i].GetColor("_Color")));
+                }
                 foreach (var material in materials)
                 {
                     if (!material || !material.HasProperty(Amount)) continue;
@@ -87,12 +102,23 @@ namespace Driving
                 original[i].GetPropertyBlock(block);
                 copies[i].SetPropertyBlock(block);
                 if (panels.Contains(original[i])) panels.Add(copies[i]);
+                foreach (var (renderer, slot, color) in interior.ToArray())
+                    if (renderer == original[i])
+                    {
+                        original[i].GetPropertyBlock(block, slot);
+                        copies[i].SetPropertyBlock(block, slot);
+                        interior.Add((copies[i], slot, color));
+                    }
             }
         }
 
         internal void UnbindPhysicalPanel(Transform copy)
         {
-            foreach (var panel in copy.GetComponentsInChildren<MeshRenderer>(true)) panels.Remove(panel);
+            foreach (var panel in copy.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                panels.Remove(panel);
+                interior.RemoveAll(entry => entry.renderer == panel);
+            }
         }
 
         void Update()

@@ -56,8 +56,6 @@ namespace Driving
                 var motion=Vector3.ProjectOnPlane(vehicle.body.GetPointVelocity(hit.point),hit.normal);
                 float speed=motion.magnitude;
                 if (speed > .08f) UpdateTreadSnow(i, freshSnow, speed * Time.fixedDeltaTime);
-                if (!onSnowMap) { connected[i]=false; continue; }
-                grounded=true;
                 var side=hit.sidewaysDir.normalized;
                 float lateral=Vector3.Dot(motion,side);
                 // Use the steered tyre's contact frame, including the motion from body yaw.
@@ -74,10 +72,11 @@ namespace Driving
                     braking=brake*Mathf.InverseLerp(.1f,1f,speed)*Mathf.Lerp(.35f,1f,lockup);
                 }
                 float spin=wheel.motorTorque!=0f ? Wheelspin(wheel,hit,motion) : 0f;
-                if(snow.WheelSprayEnabled)
+                float jet = spin * (1f - Mathf.InverseLerp(.5f, 2f, speed));
+                if(snow.WheelSprayEnabled && (onSnowMap || jet > 0f))
                 {
                     float slip=Mathf.Max(spin,slide);
-                    sprayCarry[i]+=(Mathf.Min(speed,15f)*1.5f+slip*48f)*Time.fixedDeltaTime;
+                    sprayCarry[i]+=(Mathf.Min(speed,15f)*1.5f+slip*48f + jet*16f)*Time.fixedDeltaTime;
                     int count=Mathf.FloorToInt(sprayCarry[i]);
                     sprayCarry[i]-=count;
                     if(count>0)
@@ -85,9 +84,11 @@ namespace Driving
                         var outward=i%2==0 ? -side : side;
                         var kick=motion*.5f+outward*(1f+slip)+side*lateral*.3f
                             -hit.forwardDir*(Mathf.Sign(wheel.motorTorque)*spin*5f);
-                        snow.ThrowWheelSpray(hit.point,new Vector3(kick.x,0,kick.z),snow.OnSnowRoad(hit.point),count);
+                        snow.ThrowWheelSpray(hit.point,new Vector3(kick.x,0,kick.z),!freshSnow,count,jet);
                     }
                 }
+                if (!onSnowMap) { connected[i]=false; continue; }
+                grounded=true;
                 float distance=Vector3.Distance(previous[i],hit.point);
                 // Reject resets/pooling teleports, not ordinary high-speed FixedUpdate segments.
                 float maximum=Mathf.Max(1.5f,vehicle.SpeedKph/3.6f*Time.fixedDeltaTime*3f);
@@ -111,7 +112,7 @@ namespace Driving
             var tyre = tyres[index];
             if (!tyre) return;
             float amount = Mathf.MoveTowards(treadSnow[index], freshSnow ? 1f : 0f,
-                metres / (freshSnow ? 3f : 9f));
+                metres / (freshSnow ? 3f : 36f));
             if (amount == treadSnow[index]) return;
             treadSnow[index] = amount;
             tyre.GetPropertyBlock(treadBlock);

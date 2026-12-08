@@ -5,7 +5,7 @@ namespace Driving
 {
     // R stores distance to the nearest street centre. GB stores its tangent for tread detail.
     // A shared field lets intersecting strips form one surface even as wheel stamps replace tiles.
-    internal sealed class SnowRoadNetwork
+    internal sealed partial class SnowRoadNetwork
     {
         // Cleared parking surface, connected to the south end of the courtyard street.
         internal static readonly Rect PracticeLot = new Rect(-299, -157, 600, 50);
@@ -44,7 +44,7 @@ namespace Driving
             return drift[i+1,j+1]*(a+b-1)+drift[i+1,j]*(1-b)+drift[i,j+1]*(1-a);
         }
 
-        public SnowRoadNetwork()
+        public SnowRoadNetwork(IReadOnlyList<GroundEdit> edits = null, float snowDepth = DeformableSnow.DefaultSnowHeight - DeformableSnow.Residual)
         {
             for(int z=0;z<=DriftRows;z++) for(int x=0;x<=DriftColumns;x++)
             {
@@ -120,7 +120,7 @@ namespace Driving
                 }
             }
             var atmosphere=Object.FindFirstObjectByType<WorldAtmosphere>();
-            ClearEntranceWalkways(atmosphere ? atmosphere.ConfiguredHouseCount : 6);
+            ClearEntranceWalkways(atmosphere ? atmosphere.ConfiguredHouseCount : CourtyardHouseLayout.DefaultHouseCount);
             // Alpha is the common height field for both the rendered surface and wheel suspension.
             for(int z=0;z<Height;z++) for(int x=0;x<Width;x++)
             {
@@ -151,6 +151,8 @@ namespace Driving
                 if (pixels[i].a == 0) height = Mathf.Max(height, 3f / 64f);
                 pixels[i].a=(byte)Mathf.Clamp(Mathf.RoundToInt(height*64),0,255);
             }
+            var playground = GameObject.Find(CourtyardHouseLayout.PlaygroundName);
+            if (playground) PackPlaygroundSnow(playground.transform.position);
             var lo=south; var hi=south;
             foreach(var run in passes) foreach(var point in run.path)
             {
@@ -169,9 +171,12 @@ namespace Driving
                 {name="Past wheel paths",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
             oldTracks.SetPixelData(wear,0); oldTracks.Apply(true,true); wear=null;
             ringTracks=RingRoad.BuildTrafficTracks();
+            // These channels are reserved for authored asphalt and snow overrides.
+            for (int i = 0; i < pixels.Length; i++) { pixels[i].g = 0; pixels[i].b = 0; }
+            ApplyEdits(edits, snowDepth: snowDepth);
             field=new Texture2D(Width,Height,TextureFormat.RGBA32,false,true)
                 {name="Courtyard and traffic road distances",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
-            field.SetPixels32(pixels); field.Apply(false,true);
+            field.SetPixels32(pixels); field.Apply(false,false);
         }
 
         void RoundedLoop(float left,float right,float bottom,float top,float r)
@@ -280,6 +285,7 @@ namespace Driving
             var delta=b-a;
             float length=delta.magnitude;
             if(length<.001f) return;
+            roadSegments.Add(new RoadSegment(a, b, halfWidth));
             var tangent=delta/length;
             float extra=halfWidth-RingRoad.StreetHalfWidth;
             var margin=Vector2.one*(Reach+extra);
@@ -296,6 +302,30 @@ namespace Driving
                 pixels[index]=new Color32((byte)encoded,(byte)Mathf.RoundToInt((tangent.x+1)*127.5f),
                     (byte)Mathf.RoundToInt((tangent.y+1)*127.5f),255);
                 roadTiles.Add(new Vector2Int(Mathf.FloorToInt(world.x/TileSize),Mathf.FloorToInt(world.y/TileSize)));
+            }
+        }
+
+        void PackPlaygroundSnow(Vector3 center)
+        {
+            // The well-trodden area under the props keeps only a dusting of snow.
+            const float feather = 2f;
+            var halfSize = new Vector2(4f, 7.5f);
+            var extent = halfSize + Vector2.one * feather;
+            for (int z = Row(center.z - extent.y); z <= Row(center.z + extent.y); z++)
+            for (int x = Column(center.x - extent.x); x <= Column(center.x + extent.x); x++)
+            {
+                float wx = (x + .5f) * Texel - HalfWidth;
+                float wz = (z + .5f) * Texel - HalfHeight;
+                float edge = Mathf.Max(Mathf.Abs(wx - center.x) - halfSize.x, Mathf.Abs(wz - center.z) - halfSize.y);
+                float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(edge / feather));
+                int index = z * Width + x;
+                byte depth = pixels[index].a;
+                pixels[index].a = (byte)Mathf.RoundToInt(Mathf.Lerp(Mathf.Min(depth, 2), depth, blend));
+
+                const float margin = 2f * Texel;
+                for (int tz = Mathf.FloorToInt((wz - margin) / TileSize); tz <= Mathf.FloorToInt((wz + margin) / TileSize); tz++)
+                for (int tx = Mathf.FloorToInt((wx - margin) / TileSize); tx <= Mathf.FloorToInt((wx + margin) / TileSize); tx++)
+                    surfaceTiles.Add(new Vector2Int(tx, tz));
             }
         }
 
@@ -355,21 +385,33 @@ namespace Driving
             return (uint)col<Width && (uint)row<Height && pixels[row*Width+col].r*(Reach/255f)<4.65f;
         }
 
-        public float LayerAt(float x,float z) => HeightAt(x,z,false)*DriftAt(x,z);
-        public float SupportAt(float x,float z) => HeightAt(x,z,true)*DriftAt(x,z);
+        public float LayerAt(float x,float z) => HeightAt(x,z,false);
+        public float SupportAt(float x,float z) => HeightAt(x,z,true);
         float HeightAt(float x,float z,bool collision)
         {
             float u=(x+HalfWidth)/Texel-.5f,v=(z+HalfHeight)/Texel-.5f;
             int ix=Mathf.Clamp(Mathf.FloorToInt(u),0,Width-2),iz=Mathf.Clamp(Mathf.FloorToInt(v),0,Height-2);
             int i=iz*Width+ix;
-            float Sample(Color32 p) => collision ? Support(p) : p.a/64f;
-            float a=Sample(pixels[i]),b=Sample(pixels[i+1]);
-            float c=Sample(pixels[i+Width]),d=Sample(pixels[i+Width+1]);
+            float drift = DriftAt(x,z);
+            float Sample(int index)
+            {
+                float graded = gradedHeights == null ? 0f : gradedHeights[index];
+                if (graded > 0f)
+                {
+                    float layer = (graded - 1f - DeformableSnow.Residual) / snowDepthMetres;
+                    return collision ? Mathf.Max(0f, layer) : layer;
+                }
+                Color32 p = pixels[index];
+                return (collision ? Support(p) : p.a / 64f) * drift;
+            }
+            float a=Sample(i),b=Sample(i+1);
+            float c=Sample(i+Width),d=Sample(i+Width+1);
             return Mathf.Lerp(Mathf.Lerp(a,b,u-ix),Mathf.Lerp(c,d,u-ix),v-iz);
         }
 
         // Outside the bank, blend back down to the district's original collision plane.
-        static float Support(Color32 p)=>p.a/64f*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,7,p.r*Reach/255)));
+        static float Support(Color32 p) => p.a / 64f * Mathf.Max(p.b / 255f,
+            1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(6, 7, p.r * Reach / 255)));
 
         public Mesh MakeShoulder(int tx,int tz)
         {

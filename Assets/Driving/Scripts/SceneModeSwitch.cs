@@ -30,7 +30,7 @@ namespace Driving
         float frameSeconds;
         int frameCount;
         internal float DisplayFPS { get; private set; }
-        bool showFPS;
+        bool showFPS = true;
         bool ownsPause, previousAudioPause;
         float previousTimeScale;
 
@@ -79,15 +79,15 @@ namespace Driving
 
         void OnGUI()
         {
-            if (showFPS && InterfaceVisible)
+            if (showFPS)
             {
                 fpsStyle ??=new GUIStyle(GUI.skin.label) { fontSize=28,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter };
-                var fpsRect=new Rect(Mathf.Max(0,Screen.width-184),8,172,48);
+                var fpsRect=new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-54), 138,42);
                 GUI.Box(fpsRect,GUIContent.none);
-                GUI.Label(fpsRect,DisplayFPS>0 ? $"{DisplayFPS:0} FPS" : "FPS …",fpsStyle);
+                if (GUI.Button(fpsRect, DisplayFPS > 0 ? $"{DisplayFPS:0} FPS" : "FPS …", fpsStyle)) showFPS = false;
             }
             if (!InterfaceVisible) return;
-            showFPS=GUI.Toggle(new Rect(12,12,80,28),showFPS,"FPS");
+            if (!showFPS && GUI.Button(new Rect(12,12,80,28),"FPS")) showFPS = true;
             var toggleRect = new Rect((Screen.width - 160f) / 2f, 72f, 160f, 28f);
             if (loadingPath == null && GUI.Button(new Rect(toggleRect.x - 155, 72, 150, 28), IsPaused ? "Продолжить · P" : "Пауза · P"))
                 SetPaused(!IsPaused);
@@ -151,7 +151,7 @@ namespace Driving
             if (destination != null) SwitchTo(destination);
         }
 
-        void RestartGame()
+        internal void RestartGame()
         {
             SetPaused(false);
             requestedPath = null;

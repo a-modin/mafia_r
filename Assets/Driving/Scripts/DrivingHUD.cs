@@ -56,14 +56,15 @@ namespace Driving
                 speed=new GUIStyle(title){fontSize=66,alignment=TextAnchor.MiddleRight};
                 label=new GUIStyle(small){alignment=TextAnchor.MiddleRight};
             }
+            float gaugesBottom = h - 54f / scale;
             if (burning > 0f)
             {
-                var rect = new Rect(w-210, h-(drawSpeedometer ? 203 : 50), 186, 32);
+                var rect = new Rect(w-210, gaugesBottom-(drawSpeedometer ? 203 : 50), 186, 32);
                 GUI.Label(rect, $"Огонь  {Mathf.Max(1, Mathf.FloorToInt(burning))}%", label);
             }
             if (drawSpeedometer)
             {
-                var panel = new Rect(w-246, h-169, 222, 145);
+                var panel = new Rect(w-246, gaugesBottom-169, 222, 145);
                 GUI.color = new Color(.03f, .06f, .09f, .93f);
                 GUI.DrawTexture(panel, Texture2D.whiteTexture);
                 GUI.color = Color.white;
@@ -104,12 +105,13 @@ namespace Driving
         static readonly string[] DoorLabels={"Передняя Л","Передняя П","Задняя Л","Задняя П","Капот","Багажник"};
         internal void DrawVehicleControls()
         {
-            if (driver && driver.firePreview && driver.firePreview.PlayerNearby && !driver.vehicle)
+            var controls = ControlTarget();
+            if (driver && driver.firePreview && driver.firePreview.PlayerNearby && !driver.vehicle &&
+                (!controls || controls.gameObject == driver.firePreview.gameObject))
             {
                 driver.firePreview.DrawControl();
                 return;
             }
-            var controls=ControlTarget();
             if(!controls) { GUI.Label(new Rect(15,55,310,30),"Подойди к машине для управления"); return; }
             var panel=new Rect(0,44,340,212);
             GUI.Label(new Rect(panel.x+15,panel.y+8,310,24),driver.vehicle&&controls.gameObject==driver.vehicle.gameObject?"Управление машиной":"Управление машиной рядом");
@@ -129,6 +131,8 @@ namespace Driving
             if(GUI.Button(Button(panel,1,4),"Аварийка: "+(controls.HazardsEnabled?"вкл":"выкл"))) controls.SetHazards(!controls.HazardsEnabled);
             if(GUI.Button(Button(panel,0,5),controls.EngineRunning?"Двигатель: заглушить":"Двигатель: завести")) controls.ToggleEngine();
             if(GUI.Button(Button(panel,1,5),"Закрыть всё")) controls.CloseAll();
+            if (controls.TryGetComponent<VehicleDamage>(out var damage))
+                DrawIgnitionButton(Button(panel,0,6), damage);
             if (controls.TryGetComponent<VehicleGrime>(out var grime))
             {
                 GUI.Label(new Rect(15,278,105,22), $"Грязь {grime.Percent}%");
@@ -143,6 +147,14 @@ namespace Driving
             finish.SootPercent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(123,y+7,202,15), finish.SootPercent, 0, 100));
         }
 
-        static Rect Button(Rect panel,int column,int row)=>new Rect(panel.x+15+column*160,panel.y+34+row*28,150,24);
+        internal static void DrawIgnitionButton(Rect rect, VehicleDamage damage)
+        {
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && damage.CanStartFire && !SceneModeSwitch.IsPaused;
+            if (GUI.Button(rect, "Поджечь")) damage.StartFire();
+            GUI.enabled = enabled;
+        }
+
+        static Rect Button(Rect panel,int column,int row)=>new Rect(panel.x+15+column*160,panel.y+32+row*25,150,23);
     }
 }

@@ -52,6 +52,8 @@ namespace Driving
         bool refreshRequested;
         Camera orbitCamera;
         BenchMetalWear[] courtyardBenches;
+        internal BenchMetalWear[] CourtyardBenches => courtyardBenches;
+        internal bool RemovedFromLayout { get; set; }
         float displayedBenchSnow = -1f;
         readonly OrbitCamera orbit = new();
         bool orbitDrag;
@@ -170,6 +172,7 @@ namespace Driving
                 displayedGlazing = balconyCount;
                 displayedGrilles = grilleCount;
                 displayedLitWindows = -1;
+                if (placedInWorld && atmosphere) atmosphere.NotifyHouseObjectsChanged();
             }
             if (courtyardBenches != null && displayedBenchSnow != snowAmount)
             {
@@ -212,6 +215,46 @@ namespace Driving
             GUILayout.BeginArea(new Rect(0, 0, area.width / PanelScale, area.height / PanelScale), GUI.skin.box);
             panelScroll = GUILayout.BeginScrollView(panelScroll, false, false);
             GUILayout.Label("Мастерская хрущёвок", GUI.skin.label);
+            DrawModelSettings(true);
+            GUILayout.Label("Клик по двери · открыть / закрыть");
+            GUILayout.Label("Мышь / стик · вращение");
+            GUILayout.Label("Колёсико · приближение");
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+            GUI.matrix = previousMatrix;
+        }
+
+        [Serializable]
+        internal sealed class ModelSettings
+        {
+            public int seed, entrances;
+            public float glazing, grilles, wear, litWindows, roofWear, downpipeWear, icicleAmount;
+        }
+
+        internal ModelSettings CaptureSettings() => new()
+        {
+            seed = seed, entrances = Sections, glazing = glazing, grilles = grilles, wear = wear,
+            litWindows = litWindows, roofWear = roofWear, downpipeWear = downpipeWear, icicleAmount = icicleAmount
+        };
+
+        internal void ApplyModelSettings(ModelSettings settings)
+        {
+            if (settings == null) return;
+            seed = settings.seed;
+            entrances = Mathf.Clamp(settings.entrances, 3, 8);
+            glazing = Mathf.Clamp01(settings.glazing);
+            grilles = Mathf.Clamp01(settings.grilles);
+            wear = Mathf.Clamp01(settings.wear);
+            litWindows = Mathf.Clamp01(settings.litWindows);
+            roofWear = Mathf.Clamp01(settings.roofWear);
+            downpipeWear = Mathf.Clamp01(settings.downpipeWear);
+            icicleAmount = Mathf.Clamp01(settings.icicleAmount);
+            refreshRequested = true;
+        }
+
+        internal bool DrawModelSettings(bool workshop)
+        {
+            var before = CaptureSettings();
             seed = ChangeSeed(seed);
             entrances = Mathf.RoundToInt(Slider($"Подъезды · {Sections}", Sections, 3f, 8f));
             glazing = Slider($"Остекление балконов · {Count(BalconyCount, glazing)}/{BalconyCount}", glazing);
@@ -219,22 +262,19 @@ namespace Driving
             wear = Slider($"Износ фасада · {Mathf.RoundToInt(wear * 100)}%", wear);
             roofWear = Slider($"Износ крыши · {Mathf.RoundToInt(100f * roofWear)}%", roofWear);
             downpipeWear = Slider($"Износ водостоков · {Mathf.RoundToInt(100f * downpipeWear)}%", downpipeWear);
-            snowAmount = Slider($"Снег · {Mathf.RoundToInt(100f * snowAmount)}%", snowAmount);
+            if (workshop) snowAmount = Slider($"Снег · {Mathf.RoundToInt(100f * snowAmount)}%", snowAmount);
             icicleAmount = Slider($"Сосульки · {Mathf.RoundToInt(icicleAmount * 100f)}%", icicleAmount);
             litWindows = Slider($"Свет в окнах · {Mathf.RoundToInt(litWindows * 100)}%", litWindows);
-            night = Slider("День / ночь", night);
+            if (workshop) night = Slider("День / ночь", night);
             if (GUILayout.Button("Новый вариант"))
             {
                 seed = Guid.NewGuid().GetHashCode();
                 seedText = null;
                 refreshRequested = true;
             }
-            GUILayout.Label("Клик по двери · открыть / закрыть");
-            GUILayout.Label("Мышь / стик · вращение");
-            GUILayout.Label("Колёсико · приближение");
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
-            GUI.matrix = previousMatrix;
+            return seed != before.seed || Sections != before.entrances || glazing != before.glazing ||
+                grilles != before.grilles || wear != before.wear || litWindows != before.litWindows ||
+                roofWear != before.roofWear || downpipeWear != before.downpipeWear || icicleAmount != before.icicleAmount;
         }
 
         string seedText;
@@ -245,6 +285,7 @@ namespace Driving
             seedValue = value;
             GUILayout.BeginHorizontal();
             GUILayout.Label("Seed", GUILayout.Width(41));
+            GUI.SetNextControlName("House seed");
             seedText = GUILayout.TextField(seedText ?? value.ToString(), 11);
             GUILayout.EndHorizontal();
             if (!int.TryParse(seedText, out int next)) return value;

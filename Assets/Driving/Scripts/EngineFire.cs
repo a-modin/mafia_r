@@ -8,6 +8,7 @@ namespace Driving
         Light glow;
         Material flameMaterial;
         float phase, ignitedAt;
+        float lightScale;
         ParticleSystem growingFlames;
 
         internal const float GrowthSeconds = 4f;
@@ -16,9 +17,7 @@ namespace Driving
         internal static void Ignite(ParticleSystem hoodSmoke)
         {
             hoodSmoke.gameObject.AddComponent<GroundAsh>().strength = .5f;
-            if (FireVolume.TryIgniteEngine(hoodSmoke.transform))
-                hoodSmoke.Stop(false, ParticleSystemStopBehavior.StopEmitting);
-            else
+            if (!FireVolume.TryIgniteEngine(hoodSmoke.transform))
                 Create(hoodSmoke.transform, Vector3.zero, "Engine bay flames", onVehicle: true);
         }
 
@@ -46,7 +45,7 @@ namespace Driving
             shape.shapeType = ParticleSystemShapeType.Box;
             shape.scale = new Vector3(.68f, .045f, .28f) * scale;
             var emission = fire.emission;
-            emission.rateOverTime = 13f;
+            emission.rateOverTime = 6.5f;
             var velocity = fire.velocityOverLifetime;
             velocity.enabled = true;
             velocity.space = ParticleSystemSimulationSpace.World;
@@ -69,7 +68,8 @@ namespace Driving
             renderer.sharedMaterial = flameMaterial;
             glow = gameObject.AddComponent<Light>();
             glow.color = new Color(1f, .46f, .14f);
-            glow.range = 4.6f;
+            lightScale = onVehicle ? .75f : .5f;
+            glow.range = onVehicle ? 7f : 4.6f;
             phase = Random.Range(0f, 100f);
             if (onVehicle)
             {
@@ -78,6 +78,7 @@ namespace Driving
                 LateUpdate();
             }
             fire.Play();
+            if (onVehicle) fire.Emit(1);
             return fire;
         }
 
@@ -88,13 +89,13 @@ namespace Driving
             {
                 strength = Strength(Time.time - ignitedAt);
                 var emission = growingFlames.emission;
-                emission.rateOverTime = 13f * strength;
+                emission.rateOverTime = 6.5f * strength;
                 var main = growingFlames.main;
                 float scale = .69f * Mathf.Lerp(.45f, 1f, strength);
                 main.startSize = new ParticleSystem.MinMaxCurve(.72f * scale, 1.16f * scale);
                 if (strength >= 1f) growingFlames = null;
             }
-            glow.intensity = strength * (1.35f + 1.8f * Mathf.PerlinNoise(phase, Time.time * 7f));
+            glow.intensity = lightScale * strength * (1.35f + 1.8f * Mathf.PerlinNoise(phase, Time.time * 7f));
         }
 
         void OnDestroy() { if (flameMaterial) Destroy(flameMaterial); }

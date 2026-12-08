@@ -88,7 +88,7 @@ Shader "Driving/Vehicle enamel"
                 float distanceFromEngine = saturate((2.1-IN.car.z)/4.2);
                 float threshold = .61*distanceFromEngine + .17*mottling;
                 float coverage = smoothstep(threshold,threshold+.21,_BodySoot);
-                o.Albedo = lerp(o.Albedo, lerp(.009,.025,mottling), coverage);
+                o.Albedo = lerp(o.Albedo, lerp(.022,.055,mottling), coverage);
                 o.Specular = lerp(o.Specular,.014,coverage);
                 o.Smoothness = lerp(o.Smoothness,.12,coverage);
             }

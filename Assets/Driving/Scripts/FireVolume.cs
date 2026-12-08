@@ -18,7 +18,9 @@ namespace Driving
             axesB = new Vector4[MaxObstacles], axesC = new Vector4[MaxObstacles];
         ComputeShader solver;
         Material volumeMaterial;
-        Texture3D noise;
+        static Texture3D sharedNoise;
+        static int noiseUsers;
+        bool usesSharedNoise;
         RenderTexture velocity, advectedVelocity, gas, nextGas, pressure, nextPressure, solid, divergence;
         int clear, voxelize, transport, diverge, relax, project;
         MeshRenderer volumeRenderer;
@@ -55,7 +57,29 @@ namespace Driving
         internal const float WheelBurnSeconds = 7f;
         internal static void IgniteWheel(Rigidbody wheel)
         {
-            TryCreate(wheel.transform, wheel.worldCenterOfMass + Vector3.up*.14f, false, wheel);
+            Vector3 centre = wheel.transform.InverseTransformPoint(wheel.worldCenterOfMass);
+            if (!TryCreate(wheel.transform, wheel.worldCenterOfMass + Vector3.up*.14f, false, wheel))
+            {
+                var flames = EngineFire.Create(wheel.transform, centre, "Огонь колеса");
+                var flameMain = flames.main;
+                flameMain.simulationSpace = ParticleSystemSimulationSpace.World;
+                flameMain.startSize = new ParticleSystem.MinMaxCurve(.24f, .42f);
+                Destroy(flames.gameObject, WheelBurnSeconds);
+            }
+            var smoke = HoodSmoke.Create(wheel.transform, centre, out var material);
+            smoke.name = "Дым колеса";
+            smoke.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            HoodSmoke.SetSeverity(smoke, true, false);
+            var main = smoke.main;
+            main.loop = false;
+            main.duration = WheelBurnSeconds + 2f;
+            main.stopAction = ParticleSystemStopAction.Destroy;
+            var shape = smoke.shape;
+            shape.scale = Vector3.one * .15f;
+            var emission = smoke.emission;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(15f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
+            smoke.Play();
+            Destroy(material, main.duration + main.startLifetime.constantMax + 1f);
         }
 
         static bool TryCreate(Transform parent, Vector3 source, bool onVehicle, Rigidbody wheel = null, CarFirePreview preview = null)
@@ -90,13 +114,27 @@ namespace Driving
             return false;
         }
 
+        const int MaxWindows = 12;
+        readonly Renderer[] windows = new Renderer[MaxWindows];
+        readonly Vector4[] windowCentres = new Vector4[MaxWindows], windowNormals = new Vector4[MaxWindows];
+        int windowCount, previousOpenWindows = -1;
+
+        int OpenWindows()
+        {
+            int mask = 0;
+            for (int i = 0; i < windowCount; i++)
+                if (!windows[i] || !windows[i].enabled || !windows[i].gameObject.activeInHierarchy)
+                    mask |= 1 << i;
+            return mask;
+        }
+
         void ReadCabinProfile(Transform car)
         {
             // Read the authored glass even after its renderer was disabled by damage.
             Bounds front = default, rear = default;
             foreach (var mesh in car.GetComponentsInChildren<MeshFilter>(true))
             {
-                if (mesh.name != "Glass_Windshield" && mesh.name != "Glass_Rear") continue;
+                if (!mesh.name.StartsWith("Glass_")) continue;
                 if (!mesh.sharedMesh) continue;
                 var local = mesh.sharedMesh.bounds;
                 var toCar = car.worldToLocalMatrix * mesh.transform.localToWorldMatrix;
@@ -107,7 +145,15 @@ namespace Driving
                     bounds.Encapsulate(toCar.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents,sign)));
                 }
                 if (mesh.name == "Glass_Windshield") front = bounds;
-                else rear = bounds;
+                else if (mesh.name == "Glass_Rear") rear = bounds;
+                if (windowCount >= MaxWindows || !mesh.TryGetComponent<Renderer>(out var pane)) continue;
+                bool end = mesh.name == "Glass_Windshield" || mesh.name == "Glass_Rear";
+                Vector3 normal = end
+                    ? new Vector3(0, bounds.size.z, Mathf.Sign(bounds.center.z) * bounds.size.y).normalized
+                    : new Vector3(Mathf.Sign(bounds.center.x), .18f, 0).normalized;
+                windows[windowCount] = pane;
+                windowCentres[windowCount] = WithW(bounds.center, end ? bounds.extents.x : bounds.extents.z);
+                windowNormals[windowCount++] = WithW(normal, bounds.extents.y / Mathf.Max(.3f, new Vector2(normal.x, normal.z).magnitude));
             }
             if (front.size.z <= .02f || rear.size.z <= .02f) return;
             float roof = Mathf.Max(front.max.y,rear.max.y) + .09f;
@@ -144,8 +190,8 @@ namespace Driving
             foreach (int kernel in new[] {clear, voxelize, transport, diverge, relax, project})
                 if (!solver.IsSupported(kernel)) return false;
 
-            const GraphicsFormat vector = GraphicsFormat.R32G32B32A32_SFloat;
-            const GraphicsFormat scalar = GraphicsFormat.R32_SFloat;
+            var vector = StorageFormat(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.R32G32B32A32_SFloat);
+            var scalar = StorageFormat(GraphicsFormat.R16_SFloat, GraphicsFormat.R32_SFloat);
             velocity = Allocate("Velocity", vector);
             advectedVelocity = Allocate("Advected velocity", vector);
             gas = Allocate("Heat, soot and fuel", vector);
@@ -166,6 +212,9 @@ namespace Driving
             solver.SetVector("Windshield", windshield);
             solver.SetVector("RearGlass", rearGlass);
             solver.SetFloat("RoofHalfWidth", roofHalfWidth);
+            solver.SetInt("WindowCount", windowCount);
+            solver.SetVectorArray("WindowCentres", windowCentres);
+            solver.SetVectorArray("WindowNormals", windowNormals);
             Bind(clear, "NextGas", gas);
             Bind(clear, "NextVelocity", velocity);
             Bind(clear, "NextPressure", pressure);
@@ -191,8 +240,12 @@ namespace Driving
             volumeRenderer.shadowCastingMode = ShadowCastingMode.Off;
             volumeRenderer.receiveShadows = false;
             volumeMaterial = new Material(shader);
-            noise = MakeNoise();
-            volumeMaterial.SetTexture("_Noise", noise);
+            volumeMaterial.SetFloat("_VehicleFire", movingVent || burningWheel ? 1f : 0f);
+            volumeMaterial.SetFloat("_Visibility", 1f);
+            if (!sharedNoise) sharedNoise = MakeNoise();
+            noiseUsers++;
+            usesSharedNoise = true;
+            volumeMaterial.SetTexture("_Noise", sharedNoise);
             volumeMaterial.SetVector("_Extent", Size);
             volumeRenderer.sharedMaterial = volumeMaterial;
 
@@ -203,11 +256,21 @@ namespace Driving
             glow.enabled = !preview;
             glow.type = LightType.Point;
             glow.color = new Color(1f,.48f,.16f);
-            glow.range = 5.4f;
+            glow.range = movingVent ? 8f : 5.4f;
             glow.renderMode = LightRenderMode.ForcePixel;
-            glow.shadows = LightShadows.Soft;
-            for (int i = 0; i < 10; ++i) Step();
+            glow.shadows = movingVent || burningWheel ? LightShadows.None : LightShadows.Soft;
+            // Moving fires build up during play. Avoid dispatching ten simulation steps
+            // per wheel and car all on the explosion frame.
+            int warmup = movingVent || burningWheel ? 3 : 10;
+            for (int i = 0; i < warmup; ++i) Step();
             return true;
+        }
+
+        static GraphicsFormat StorageFormat(GraphicsFormat compact, GraphicsFormat fallback)
+        {
+            return SystemInfo.IsFormatSupported(compact, GraphicsFormatUsage.LoadStore)
+                && SystemInfo.IsFormatSupported(compact, GraphicsFormatUsage.Linear)
+                && SystemInfo.IsFormatSupported(compact, GraphicsFormatUsage.Render) ? compact : fallback;
         }
 
         static RenderTexture Allocate(string label, GraphicsFormat format)
@@ -261,7 +324,10 @@ namespace Driving
             AdvanceFluid(shift);
         }
 
-        const int PulseSteps = 10;
+        float handoffStarted = float.PositiveInfinity;
+        internal void FadeIntoBlast() => handoffStarted = Time.time;
+
+        const int PulseSteps = 18;
         int pulseRemaining;
         internal void PulseCabin() => pulseRemaining = PulseSteps;
 
@@ -281,6 +347,10 @@ namespace Driving
                     transportShift -= car.forward * (forward - forward/(1f+forward/(5f*StepTime)));
                 solver.SetVector("GridMin", GridMin);
             }
+            volumeMaterial.SetFloat("_BlastSampling", pulseRemaining > 0 ? 1f : 0f);
+            solver.SetFloat("SmokeProduction", preview ? preview.BlastSmokeProduction : 1f);
+            solver.SetFloat("SmokeBoundaryDissipation", preview ? 12f : 0f);
+            if (pulseRemaining > 0) volumeMaterial.SetFloat("_BlastReduction", FireGraphicsQuality.ExplosionReduction);
             solver.SetFloat("CabinPulse", pulseRemaining / (float)PulseSteps);
             if (pulseRemaining > 0) pulseRemaining--;
             clock += StepTime;
@@ -290,7 +360,11 @@ namespace Driving
                 ? Mathf.Min(100f, 10f * strength + 5f * Mathf.Max(0f, clock - 8f)) : -1f;
             solver.SetFloat("PreviewLevel", level);
             solver.SetVector("GridShift", transportShift / Cell);
-            if (steps++ % 3 == 0 || shift.sqrMagnitude > Cell*Cell) RefreshObstacles();
+            int openWindows = OpenWindows();
+            solver.SetInt("OpenWindows", openWindows);
+            if (steps++ % 3 == 0 || shift.sqrMagnitude > Cell*Cell || openWindows != previousOpenWindows)
+                RefreshObstacles();
+            previousOpenWindows = openWindows;
             if (burningWheel)
                 strength = .75f * (1f-Mathf.InverseLerp(WheelBurnSeconds-2.5f,WheelBurnSeconds-.7f,Time.time-ignitedAt));
             solver.SetFloat("SourceStrength", strength);
@@ -313,7 +387,9 @@ namespace Driving
             volumeMaterial.SetTexture("_Gas", gas);
             volumeMaterial.SetFloat("_Clock", clock);
             volumeMaterial.SetVector("_SkyLight", RenderSettings.ambientSkyColor.linear);
-            glow.intensity = strength * (2.9f + 1.25f*Mathf.PerlinNoise(clock*6.1f, 2.7f) + .22f*Mathf.Sin(clock*13f));
+            float visibility = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.25f, 1.2f, Time.time - handoffStarted));
+            volumeMaterial.SetFloat("_Visibility", visibility);
+            glow.intensity = visibility * (movingVent ? .75f : burningWheel ? .5f : 1f) * strength * (2.9f + 1.25f*Mathf.PerlinNoise(clock*6.1f, 2.7f) + .22f*Mathf.Sin(clock*13f));
         }
 
         static Vector4 WithW(Vector3 xyz, float w) => new Vector4(xyz.x, xyz.y, xyz.z, w);
@@ -378,7 +454,11 @@ namespace Driving
             foreach (var tex in new[] { velocity, advectedVelocity, gas, nextGas, pressure, nextPressure, solid, divergence })
                 if (tex) { tex.Release(); Destroy(tex); }
             if (solver) Destroy(solver);
-            if (noise) Destroy(noise);
+            if (usesSharedNoise && --noiseUsers == 0)
+            {
+                Destroy(sharedNoise);
+                sharedNoise = null;
+            }
             if (volumeMaterial) Destroy(volumeMaterial);
         }
     }

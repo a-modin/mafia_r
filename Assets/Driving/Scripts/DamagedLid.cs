@@ -25,6 +25,7 @@ namespace Driving
             var loose = Object.Instantiate(source.gameObject, source.position, source.rotation);
             finish = chassis.GetComponent<VehicleGrime>();
             if (finish && finish.isActiveAndEnabled) finish.BindPhysicalPanel(source, loose.transform);
+            if (chassis.TryGetComponent<VehicleSnowCover>(out var snow)) snow.BindPhysicalSnow(source, loose.transform);
             loose.name = canTearOff ? "Damaged hood" : "Damaged trunk";
             SceneManager.MoveGameObjectToScene(loose, chassis.gameObject.scene);
             loose.transform.localScale = source.lossyScale;

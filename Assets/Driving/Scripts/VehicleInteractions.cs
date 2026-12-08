@@ -390,6 +390,7 @@ namespace Driving
                 finish.BindPhysicalPanel(door, loose.transform);
                 finish.UnbindPhysicalPanel(loose.transform);
             }
+            if (TryGetComponent<VehicleSnowCover>(out var snow)) snow.BindPhysicalSnow(door, loose.transform);
             var shape = loose.GetComponent<BoxCollider>();
             shape.isTrigger = false;
             shape.enabled = true;

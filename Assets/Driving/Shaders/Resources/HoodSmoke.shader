@@ -23,6 +23,7 @@ Shader "Driving/Hood smoke"
                 UNITY_TRANSFER_FOG(o,o.position);
                 return o;
             }
+            float _DrivingSmokeReduction;
             float hash(float2 p) { return frac(sin(dot(p, float2(127.1,311.7))) * 43758.5453); }
             float noise2(float2 p)
             {
@@ -35,7 +36,10 @@ Shader "Driving/Hood smoke"
             {
                 float2 p = i.uv*2-1;
                 float2 q = p*2.8 + float2(0, _Time.y*.22);
-                float cloud = .6*noise2(q) + .28*noise2(q*2.1) + .12*noise2(q*4.4);
+                float cloud = .6*noise2(q);
+                cloud += .28 * (_DrivingSmokeReduction < 1.5 ? noise2(q*2.1) : .5);
+                cloud += .12 * (_DrivingSmokeReduction < .5 ? noise2(q*4.4) : .5);
+                if (_DrivingSmokeReduction < 0) cloud += .07 * (noise2(q*8.9) - .5);
                 float density = saturate((1-length(p))*2.5 + cloud - 1);
                 fixed4 col = i.color;
                 col.rgb *= .75 + .5*cloud;

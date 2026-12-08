@@ -99,6 +99,7 @@ namespace Driving
         float throttleDemand, steeringDemand, throttle, steering, rearGripBlend;
         bool handbrake, holdSteering, keyboardSteering;
         float impactRecovery;
+        float nextRearLiftAt;
         readonly float[] forwardGrip=new float[4];
         public float ImpactRecovery => impactRecovery;
         public void ReactToImpact(float normalSpeed,Vector3 point,Vector3 normal)
@@ -107,11 +108,25 @@ namespace Driving
             // Contact impulses belong to the physics solver. Adding an outward impulse here
             // launches even a car already stopped by a wall and can add unwanted spin.
             impactRecovery=Mathf.Max(impactRecovery,Mathf.Clamp(normalSpeed*.07f,.35f,1.1f));
-            if(body) body.WakeUp();
+            if(!body) return;
+            body.WakeUp();
+            if(body.isKinematic || normalSpeed<4.5f || Time.time<nextRearLiftAt ||
+                transform.InverseTransformPoint(point).z<.35f ||
+                Vector3.Dot(Vector3.ProjectOnPlane(normal,Vector3.up).normalized,transform.forward)>.25f) return;
+            // A frontal impact briefly pitches the rear upward while the front stays at contact.
+            float angularKick=Mathf.Lerp(1.3f,2.6f,Mathf.InverseLerp(4.5f,15f,normalSpeed));
+            body.AddTorque(transform.right*angularKick,ForceMode.VelocityChange);
+            nextRearLiftAt=Time.time+.7f;
         }
         int contactBodyId;
         Vector3 barrierNormal;
         float reboundWindow;
+        Rigidbody frontalContact;
+        Vector3 frontalContactNormal;
+        float frontalClearance;
+        Vector3 velocityBeforePhysics;
+        float velocitySampleTime = float.NegativeInfinity;
+        const float ParkedImpactSpeedRetention = .6f;
 
         void PreventSecondaryRebound()
         {
@@ -161,14 +176,21 @@ namespace Driving
         {
             if (!body || body.isKinematic) return;
             Vector3 normal = Vector3.zero;
+            Vector3 contactPoint = default;
             float strongest = .5f;
             for (int i = 0; i < impact.contactCount; i++)
             {
-                var n = impact.GetContact(i).normal;
+                var contact = impact.GetContact(i);
+                var n = contact.normal;
                 if (Mathf.Abs(n.y) > .65f) continue;
                 var horizontal = Vector3.ProjectOnPlane(n, Vector3.up).normalized;
                 float speed = Mathf.Abs(Vector3.Dot(impact.relativeVelocity, horizontal));
-                if (speed > strongest) { strongest = speed; normal = horizontal; }
+                if (speed > strongest)
+                {
+                    strongest = speed;
+                    normal = horizontal;
+                    contactPoint = contact.point;
+                }
             }
             PreventSecondaryRebound();
             if (normal == Vector3.zero) return;
@@ -179,6 +201,31 @@ namespace Driving
                 reboundWindow = .4f;
             }
             var other = impact.rigidbody;
+            if (strongest >= 4f && other && !other.isKinematic &&
+                other.TryGetComponent<VehicleController>(out var otherVehicle))
+            {
+                bool parkedContact = IsParkedForImpact || otherVehicle.IsParkedForImpact;
+                float alignment = Vector3.Dot(transform.forward, normal);
+                float otherAlignment = Vector3.Dot(other.transform.forward, normal);
+                bool noseToNose = Vector3.Dot(transform.forward, other.transform.forward) < -.7f &&
+                    transform.InverseTransformPoint(contactPoint).z > .65f &&
+                    other.transform.InverseTransformPoint(contactPoint).z > .65f;
+                var frontalNormal = Vector3.ProjectOnPlane(other.transform.forward - transform.forward, Vector3.up).normalized;
+                float closingSpeed = Mathf.Abs(Vector3.Dot(impact.relativeVelocity, frontalNormal));
+                bool headOn = noseToNose && closingSpeed >= 4f;
+                if (headOn || (parkedContact && Mathf.Max(Mathf.Abs(alignment), Mathf.Abs(otherAlignment)) > .75f))
+                {
+                    if (headOn)
+                    {
+                        ResolveCarImpact(otherVehicle, frontalNormal, closingSpeed,
+                            parkedContact ? ParkedImpactSpeedRetention : 1f);
+                        HoldFrontalDrive(other, frontalNormal);
+                        otherVehicle.HoldFrontalDrive(body, -frontalNormal);
+                    }
+                    else ResolveCarImpact(otherVehicle, normal, strongest, ParkedImpactSpeedRetention);
+                    return;
+                }
+            }
             Vector3 obstacleVelocity = other ? other.linearVelocity : Vector3.zero;
             float separating = Vector3.Dot(body.linearVelocity - obstacleVelocity, normal);
             if (separating <= 0f) return;
@@ -187,9 +234,54 @@ namespace Driving
                 body.linearVelocity -= normal * separating;
                 return;
             }
+            EqualizeNormalVelocity(other, normal);
+        }
+
+        void EqualizeNormalVelocity(Rigidbody other, Vector3 normal)
+        {
+            float relativeSpeed = Vector3.Dot(body.linearVelocity - other.linearVelocity, normal);
             float share = other.mass / (body.mass + other.mass);
-            body.linearVelocity -= normal * (separating * share);
-            other.linearVelocity += normal * (separating * (1f - share));
+            body.linearVelocity -= normal * (relativeSpeed * share);
+            other.linearVelocity += normal * (relativeSpeed * (1f - share));
+        }
+
+        void ResolveCarImpact(VehicleController other, Vector3 normal, float contactSpeed, float speedRetention)
+        {
+            float initialA = Vector3.Dot(velocityBeforePhysics, normal);
+            float initialB = Vector3.Dot(other.velocityBeforePhysics, normal);
+            if (velocitySampleTime != Time.fixedTime || other.velocitySampleTime != Time.fixedTime ||
+                initialB - initialA < contactSpeed * .5f)
+            {
+                EqualizeNormalVelocity(other.body, normal);
+                return;
+            }
+
+            // Keep some of the approach momentum for a parked impact. The locked tires
+            // dissipate the rest and keep braking as the car slides along the ground.
+            float speed = speedRetention * (initialA * body.mass + initialB * other.body.mass) /
+                (body.mass + other.body.mass);
+            body.linearVelocity += normal * (speed - Vector3.Dot(body.linearVelocity, normal));
+            other.body.linearVelocity += normal * (speed - Vector3.Dot(other.body.linearVelocity, normal));
+        }
+
+        void HoldFrontalDrive(Rigidbody other, Vector3 normal)
+        {
+            if (frontalContact == other) return;
+            frontalContact = other;
+            frontalContactNormal = normal;
+            frontalClearance = Vector3.Dot(body.position - other.position, normal) + 1.25f;
+        }
+
+        bool HoldingFrontalContact()
+        {
+            if (!frontalContact) return false;
+            var offset = body.position - frontalContact.position;
+            float clearance = Vector3.Dot(offset, frontalContactNormal);
+            var lateral = Vector3.ProjectOnPlane(offset - clearance * frontalContactNormal, Vector3.up);
+            // The noses can briefly separate as the suspension settles.
+            if (clearance < frontalClearance && lateral.sqrMagnitude < 6.25f) return true;
+            frontalContact = null;
+            return false;
         }
 
         Vector3 spawnPosition;
@@ -213,6 +305,15 @@ namespace Driving
             if (!body) body=GetComponent<Rigidbody>();
             spawnPosition=body.position; spawnRotation=body.rotation;
         }
+        float blastBrakeRelease;
+        bool IsParkedForImpact => handbrake && Mathf.Abs(throttleDemand) <= .01f;
+
+        internal void ReceiveBlastWave()
+        {
+            blastBrakeRelease = Mathf.Max(blastBrakeRelease, 1f);
+            body.WakeUp();
+        }
+
         public void SetInput(float demand, float turn, bool parkBrake, bool digitalSteering = false)
         {
             keyboardSteering = digitalSteering;
@@ -235,7 +336,14 @@ namespace Driving
             if (!initialized) Initialize();
             if (wheels == null || wheels.Length != 4 || !body) return;
             for(int i=0;i<4;i++) if(!wheels[i]) return;
+            velocityBeforePhysics = body.linearVelocity;
+            velocitySampleTime = Time.fixedTime;
             float dt=Time.fixedDeltaTime;
+            bool coastingAfterBlast = blastBrakeRelease > 0f;
+            bool parkBrakeEngaged = handbrake && !coastingAfterBlast;
+            blastBrakeRelease = Mathf.Max(0f, blastBrakeRelease - dt);
+            bool holdingFrontalContact = HoldingFrontalContact();
+            float pedalDirection = Vector3.Dot(transform.forward * throttleDemand, frontalContactNormal);
             PreventSecondaryRebound();
             reboundWindow = Mathf.Max(0f, reboundWindow - dt);
             impactRecovery=Mathf.Max(0,impactRecovery-dt);
@@ -250,7 +358,7 @@ namespace Driving
             }
             steering=Mathf.MoveTowards(steering,steeringDemand,steerRate*dt);
             throttle=Mathf.MoveTowards(throttle,throttleDemand,4f*dt);
-            rearGripBlend=Mathf.MoveTowards(rearGripBlend,handbrake ? 1f : 0f,5f*dt);
+            rearGripBlend=Mathf.MoveTowards(rearGripBlend,parkBrakeEngaged ? 1f : 0f,5f*dt);
             float speed=ForwardSpeed;
             ResolvePedals(throttle,speed,out float drive,out float brake);
             // The brake responds immediately even while the throttle is smoothing through zero.
@@ -258,6 +366,11 @@ namespace Driving
             if (immediateBrake>0) { drive=0; brake=immediateBrake; }
             // A new pedal direction must never reuse the previous smoothed torque.
             if (drive * throttleDemand < 0f || Mathf.Abs(throttleDemand)<0.01f) drive=0f;
+            if (holdingFrontalContact && pedalDirection <= .05f)
+            {
+                drive = 0f;
+                if (SpeedKph < 4.5f) brake = Mathf.Max(brake, .4f);
+            }
             BrakeAmount=brake;
             float limit=drive>=0 ? maxSpeedKph : reverseMaxKph;
             float powerFade=1f-Mathf.InverseLerp(limit*0.82f,limit,Mathf.Abs(speed)*3.6f);
@@ -282,7 +395,8 @@ namespace Driving
                 }
                 else wheel.motorTorque = 0f;
                 float coast=Mathf.Abs(throttleDemand)<0.01f ? (Mathf.Abs(speed)<0.5f ? 180f : 55f) : 0f;
-                wheel.brakeTorque=(brake*brakeTorque+coast+(rear && handbrake ? handbrakeTorque : 0f))*collisionGrip;
+                wheel.brakeTorque=coastingAfterBlast ? 0f :
+                    (brake*brakeTorque+coast+(rear && parkBrakeEngaged ? handbrakeTorque : 0f))*collisionGrip;
                 bool inContact = wheel.GetGroundHit(out var contact);
                 float grip = collisionGrip;
                 if (inContact && snow && snow.isActiveAndEnabled && DeformableSnow.Covers(contact.point))
@@ -333,6 +447,9 @@ namespace Driving
         {
             if(!body) return;
             reboundWindow = 0f;
+            blastBrakeRelease = 0f;
+            frontalContact = null;
+            velocitySampleTime = float.NegativeInfinity;
             body.position=spawnPosition; body.rotation=spawnRotation;
             body.linearVelocity=Vector3.zero; body.angularVelocity=Vector3.zero;
             throttleDemand=steeringDemand=throttle=steering=rearGripBlend=0f; handbrake=false; holdSteering=false;

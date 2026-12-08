@@ -6,6 +6,8 @@ Shader "Driving/Deformable Snow"
         [HideInInspector] _OldTrackMap ("Wheel path coordinates", Vector) = (0,0,0,0)
         [HideInInspector] _RingTracks ("Ring traffic tracks", 2D) = "black" {}
         [HideInInspector] _OldTracks ("Past wheel paths", 2D) = "black" {}
+        [HideInInspector] _JunctionTracks ("Turning wheel tracks", 2D) = "black" {}
+        [HideInInspector] _AuthoredRoads ("Edited road direction", 2D) = "black" {}
         [HideInInspector] _RoadField ("Road distances", 2D) = "white" {}
         [HideInInspector] _TrackMask ("Wheel and foot impressions", 2D) = "black" {}
         [HideInInspector] _TrackMap ("Track mapping", Vector) = (0,0,0,0)
@@ -77,11 +79,13 @@ Shader "Driving/Deformable Snow"
         }
         #endif
         #ifdef SNOW_ROAD_NETWORK
-        sampler2D _RoadField,_OldTracks,_RingTracks;
+        sampler2D _RoadField,_OldTracks,_RingTracks,_AuthoredRoads,_JunctionTracks;
         float4 _OldTrackMap, _RoadFieldMap, _RingRoad;
-        float4 networkProfile(float2 p)
+        float4 networkProfile(float2 p, out float paintedRoad, out float graded)
         {
             float4 fieldSample=tex2Dlod(_RoadField,float4((p + _RoadFieldMap.xy) * _RoadFieldMap.zw,0,0));
+            paintedRoad=fieldSample.g;
+            graded=fieldSample.b;
             float distance=fieldSample.r*7;
             float pile=field(p*.39).x, chips=field(p*4.7).x;
             float edge=distance-4.65+(field(p*.13).x-.5)*.83+(pile-.5)*.54+(chips-.5)*.32+(field(p*1.7+29).x-.5)*.26;
@@ -90,6 +94,26 @@ Shader "Driving/Deformable Snow"
             float apron=1-smoothstep(5.05,6.75,distance+(pile-.5)*.32);
             float ridge=apron*smoothstep(.22,1.38,fieldSample.a*(255.0/64.0));
             return float4(fieldSample.a*(255.0/64.0),road,edge,ridge);
+        }
+        // Layer several wheel passes inside each lane, with powder between them.
+        float2 editedWheelWear(float2 p, float4 track, bool turning)
+        {
+            float2 direction = normalize(track.gb * 2 - 1 + float2(.0001, 0));
+            float across = track.r * 26 - 13;
+            float station = dot(p, direction);
+            float halfWidth = track.a * 20;
+            float laneCentre = turning ? 0 : clamp(halfWidth * .46, .75, 2.25);
+            float2 wander = float2(field(float2(station * .12, .7)).x,
+                field(float2(station * .15, 9.7)).x) - .5;
+            float2 lanes = across - float2(-laneCentre, laneCentre) + wander * .95;
+            float2 wheels = abs(abs(lanes) - min(.68, halfWidth * .38));
+            float2 packed = 1 - smoothstep(.17, 1.05, wheels);
+            float streaks = field(float2(station * .24, across * 5.7)).x;
+            float scuffs = field(float2(station * 1.65 + 10, across * 3.4)).x;
+            float fineTracks = smoothstep(.24,.68,.8*streaks + .2*scuffs);
+            float packedLane = max(packed.x, packed.y);
+            float dustedLane = max(packedLane * (.61 + .30 * streaks), .10 + .21 * streaks);
+            return float2(packedLane * (.24 + .65 * fineTracks), dustedLane);
         }
         #endif
         void vert(inout appdata_full v, out Input data) {
@@ -138,7 +162,8 @@ Shader "Driving/Deformable Snow"
             #ifdef COURTYARD_ROAD
             float road=IN.color.g;
             #ifdef SNOW_ROAD_NETWORK
-            float4 surfaceProfile=networkProfile(p);
+            float paintedRoad, graded;
+            float4 surfaceProfile=networkProfile(p,paintedRoad,graded);
             road=surfaceProfile.y;
             float2 ragged=float2(field(p*3.1).x-.5,field(p*3.7+49).x-.5)*.075;
             float2 track=(p+ragged-_OldTrackMap.xy)*_OldTrackMap.zw;
@@ -165,6 +190,24 @@ Shader "Driving/Deformable Snow"
                 traffic=tex2Dlod(_RingTracks,float4(uv,0,3)).r;
                 splashTraffic=tex2Dlod(_RingTracks,float4(uv,0,5)).r;
             }
+            if (paintedRoad > .01)
+            {
+                // A later snow brush can bury these tracks without changing the road layout.
+                float powderCover = 1 - smoothstep(.28,.85,surfaceProfile.x);
+                float2 roadUV = (p + _RoadFieldMap.xy) * _RoadFieldMap.zw;
+                float4 segment = tex2D(_AuthoredRoads, roadUV);
+                float4 turn = tex2D(_JunctionTracks, roadUV);
+                float2 authored = editedWheelWear(p, segment, false) * smoothstep(.015,.05,segment.a);
+                float curveWidth = turn.a * 20;
+                float turning = smoothstep(.025,.075,turn.a)
+                    * (1-smoothstep(curveWidth*.45,curveWidth + .12,abs(turn.r*26-13)));
+                if (turning > .001)
+                    authored = lerp(authored, editedWheelWear(p, turn, true), turning * .85);
+                authored *= paintedRoad * powderCover;
+                tyre = max(tyre, authored.x);
+                traffic = max(traffic, authored.y);
+                splashTraffic = max(splashTraffic, authored.y * .45);
+            }
             #else
             float lane=p.x<5.5?3.35:7.45;
             float wander=field(float2(lane+9,p.y*.082+23)).x-.5;
@@ -182,6 +225,10 @@ Shader "Driving/Deformable Snow"
             float rimPresence=smoothstep(.23,.75,.62*scuffs+.38*broad.x);
             rim*=road*rimPresence;
             asphalt*=1-.26*rim;
+            #ifdef SNOW_ROAD_NETWORK
+            // Expose the underlying paved surface where the levelling brush removes all powder.
+            asphalt=max(asphalt, graded * (1-smoothstep(.008,.16,surfaceProfile.x)) * .95);
+            #endif
             compact=saturate(compact+(1-compact)*road*(.10+.25*nearLane));
             #endif
             float2 q=float2(.8*p.x-.6*p.y,.6*p.x+.8*p.y);
@@ -277,7 +324,7 @@ Shader "Driving/Deformable Snow"
                 float dash = 1-smoothstep(1.8,2.05,abs(frac(station/12+.5)-.5)*12);
                 float divider = min(abs(offset), abs(abs(offset)-_RingRoad.w*.5));
                 float paint = (1-smoothstep(.07,.07+max(.025,footprint),divider)) * dash;
-                o.Albedo = lerp(o.Albedo,float3(.85,.84,.74),paint*(.36+.38*scuffs));
+                o.Albedo = lerp(o.Albedo,float3(.85,.84,.74),paint*road*(.36+.38*scuffs));
             }
             // Sole pressure brushes the thin powder aside. Retain grit and the
             // variation of the underlying surface, including painted lines below.

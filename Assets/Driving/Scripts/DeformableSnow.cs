@@ -18,7 +18,7 @@ namespace Driving
         SnowRoadNetwork network;
         Material networkMaterial;
         Transform bankColliders;
-        readonly List<Mesh> bankMeshes=new List<Mesh>();
+
 
         public const float MinSnowHeight=0.01f,MaxSnowHeight=1.5f;
         public const float DefaultSnowHeight=0.3f;
@@ -36,6 +36,11 @@ namespace Driving
             if(!flat) return;
             UpdateBankSupport();
             ClearPloughedSnow();
+            if (network != null)
+            {
+                network.SetTerrainSnowDepth(MaximumDepth);
+                if (network.GradedTiles.Count > 0) RebuildEditedTerrain(network.GradedTiles);
+            }
             
             var started=System.Diagnostics.Stopwatch.GetTimestamp();
             foreach(var tile in tiles.Values)
@@ -83,7 +88,7 @@ namespace Driving
         public int DetailedTileCount { get; private set; }
         public double LastUpdateMilliseconds { get; private set; }
         public long ContactSegments { get; private set; }
-        static bool WithinMap(float x,float z) => Mathf.Abs(x)<=SnowRoadNetwork.HalfWidth && Mathf.Abs(z)<=SnowRoadNetwork.HalfHeight;
+        internal static bool WithinMap(float x,float z) => Mathf.Abs(x)<=SnowRoadNetwork.HalfWidth && Mathf.Abs(z)<=SnowRoadNetwork.HalfHeight;
         public static float BaseHeight(float x,float z) => WithinMap(x,z) ? 0f : -.3f;
         public static bool Covers(Vector3 p) => WithinMap(p.x,p.z) && (Mathf.Abs(p.y-BaseHeight(p.x,p.z)) < 0.065f ||
             (Active && Active.network!=null && Mathf.Abs(p.y-Residual-PackedSupport(Active.MaximumDepth*Active.network.SupportAt(p.x,p.z)))<.045f));
@@ -135,12 +140,16 @@ namespace Driving
             if(flat) return;
             if (courtyardRoadSnow && extendRoads)
             {
-                network = new SnowRoadNetwork();
+                var edits = gameObject.scene.path == SceneModeSwitch.GamePath
+                    ? CourtyardObjectEditor.LoadSavedGroundEdits() : null;
+                network = new SnowRoadNetwork(edits, MaximumDepth);
                 networkMaterial = new Material(courtyardRoadSnow);
                 networkMaterial.EnableKeyword("SNOW_ROAD_NETWORK");
                 networkMaterial.SetVector("_RingRoad",new Vector4(RingRoad.HalfWidth,RingRoad.HalfLength,RingRoad.TurnRadius,RingRoad.RoadHalfWidth));
                 networkMaterial.SetVector("_RoadFieldMap", SnowRoadNetwork.FieldMapping);
                 networkMaterial.SetTexture("_RoadField", network.field);
+                if (network.AuthoredRoads) networkMaterial.SetTexture("_AuthoredRoads", network.AuthoredRoads);
+                if (network.JunctionTracks) networkMaterial.SetTexture("_JunctionTracks", network.JunctionTracks);
                 networkMaterial.SetTexture("_OldTracks",network.oldTracks);
                 networkMaterial.SetTexture("_RingTracks",network.ringTracks);
                 networkMaterial.SetVector("_OldTrackMap",network.trackMapping);
@@ -171,20 +180,7 @@ namespace Driving
                 if(network!=null && network.OverlapsSurfaceTile(x,z))
                 {
                     renderer.sharedMaterial=networkMaterial;
-                    if(bankColliders && network.OverlapsTile(x,z))
-                    {
-                        var physicsMesh=network.MakeShoulder(x,z);
-                        if(physicsMesh)
-                        {
-                            bankMeshes.Add(physicsMesh);
-                            var bank=new GameObject("Shoulder "+x+","+z);
-                            bank.transform.SetParent(bankColliders,false);
-                            var collider=bank.AddComponent<MeshCollider>();
-                            var support=new BankSupport(collider,physicsMesh);
-                            bankSupports.Add(support);
-                            support.Update(MaximumDepth);
-                        }
-                    }
+                    if (network.OverlapsTile(x,z)) RebuildBank(new Vector2Int(x,z));
                     renderer.shadowCastingMode=ShadowCastingMode.On;
                 }
                 else if(network==null && courtyardRoadSnow && x>=-1 && x<3 && z>=-16 && z<9)
@@ -366,9 +362,10 @@ namespace Driving
         {
             ClearPloughedSnow(); soles.Clear(); dirtyBoots.Clear(); bootTiles.Clear(); pendingDetail.Clear();
             foreach(var tile in tiles.Values) { Release(tile.mesh); Release(tile.bootMesh); Release(tile.mask); if(tile.filter) Release(tile.filter.gameObject); }
+            foreach (var support in bankSupports.Values) support.Release();
+            bankSupports.Clear();
             if(bankColliders) Release(bankColliders.gameObject);
-            foreach(var mesh in bankMeshes) Release(mesh);
-            if(network!=null) { Release(network.field); Release(network.oldTracks); Release(network.ringTracks); }
+            if(network!=null) { Release(network.field); Release(network.oldTracks); Release(network.ringTracks); Release(network.AuthoredRoads); Release(network.JunctionTracks); }
             Release(clodMesh); Release(networkMaterial); Release(flat); flat=null; tiles.Clear(); depths.Clear(); skidMarks.Clear(); dirty.Clear();
         }
         static void Release(Object o) { if(!o) return; if(Application.isPlaying) Destroy(o); else DestroyImmediate(o); }

@@ -11,13 +11,13 @@ namespace Driving
             public MeshRenderer renderer;
             public Transform pivot;
             public Vector3 start, end;
-            public Quaternion rotation;
+            public Quaternion initialRotation, rotation;
 
             public void SetAmount(float amount)
             {
                 renderer.enabled = amount > 0;
-                pivot.SetPositionAndRotation(Vector3.Lerp(start, end, amount),
-                    Quaternion.Slerp(Quaternion.identity, rotation, amount));
+                pivot.SetLocalPositionAndRotation(Vector3.Lerp(start, end, amount),
+                    Quaternion.Slerp(initialRotation, rotation, amount));
             }
         }
 
@@ -103,7 +103,13 @@ namespace Driving
                 bottom = Mathf.Min(bottom, (rotation * (part.transform.TransformPoint(vertex) - start)).y);
             Vector3 end = start + new Vector3((float)random.NextDouble() - .5f, 0, (float)random.NextDouble() - .5f) * .8f;
             end.y = transform.position.y - bottom;
-            return new Fragment { mesh = mesh, renderer = renderer, pivot = pivot, start = start, end = end, rotation = rotation };
+            return new Fragment {
+                mesh = mesh, renderer = renderer, pivot = pivot,
+                start = transform.InverseTransformPoint(start),
+                end = transform.InverseTransformPoint(end),
+                initialRotation = pivot.localRotation,
+                rotation = Quaternion.Inverse(transform.rotation) * rotation
+            };
         }
 
         public void SetPercent(int percent)

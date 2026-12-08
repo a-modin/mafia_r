@@ -11,6 +11,7 @@ Shader "Driving/Vehicle Glass"
         [HideInInspector] _GlassPowderDiagonalBounds ("Pane diagonal bounds", Vector) = (-20,-20,20,20)
         [HideInInspector] _WiperContactMap ("Blade contact", 2D) = "white" {}
         [HideInInspector] _GlassWipeTimes ("Last contact per sweep angle", 2D) = "black" {}
+        [HideInInspector] _GlassMelt ("Melted snow", Range(0,1)) = 0
         [HideInInspector] _WindowGrime ("Window grime", Range(0,1)) = 0
     }
     SubShader
@@ -21,7 +22,7 @@ Shader "Driving/Vehicle Glass"
         #pragma surface surf Standard alpha:premul vertex:vert
         #pragma target 3.0
         fixed4 _Color;
-        half _Glossiness, _Metallic, _WindowGrime;
+        half _Glossiness, _Metallic, _WindowGrime, _GlassMelt;
 
         float _GlassSnowClock;
         float4 _WiperU, _WiperV, _GlassPowderU, _GlassPowderV;
@@ -103,7 +104,7 @@ Shader "Driving/Vehicle Glass"
             o.Albedo = lerp(_Color.rgb,half3(.53,.51,.47),haze*2);
             o.Metallic = _Metallic;
             o.Smoothness = saturate(_Glossiness-haze*1.65);
-            half snow = settledPowder(IN);
+            half snow = settledPowder(IN) * (1 - _GlassMelt);
             half glassAlpha = lerp(_Color.a,1,haze) * (1-snow);
             o.Alpha = glassAlpha + snow;
             half3 powder = half3(.91,.95,1);

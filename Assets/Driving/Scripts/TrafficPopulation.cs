@@ -7,7 +7,8 @@ namespace Driving
         public TrafficDriver[] seeds;
         public VehicleInput driver;
         public WorldAtmosphere world;
-        [Range(0,12)] public int desiredCount=4;
+        [Range(0,20)] public int desiredCount=20;
+        public bool useRingTraffic;
         readonly List<TrafficDriver> pool=new List<TrafficDriver>();
         VehicleController previousPlayer;
         GameObject prototype;
@@ -22,26 +23,78 @@ namespace Driving
         bool PlaceSafely(TrafficDriver ai,int preferred)
         {
             var route=ai.waypoints;
-            int start=preferred*route.Length/13;
+            int start=((preferred / 2) * route.Length / 10 + (preferred % 2) * route.Length / 20) % route.Length;
+            if (useRingTraffic)
+            {
+                float total = 0f;
+                for (int i = 0; i < route.Length; i++)
+                    total += Vector3.Distance(route[i], route[(i + 1) % route.Length]);
+                float distance = Mathf.Repeat((preferred / 2) * .1f, 1f) * total;
+                for (int attempt = 0; attempt < 10; attempt++)
+                {
+                    float remaining = Mathf.Repeat(distance + attempt * 14f, total);
+                    for (int i = 0; i < route.Length; i++)
+                    {
+                        var segment = route[(i + 1) % route.Length] - route[i];
+                        float length = segment.magnitude;
+                        if (remaining <= length)
+                        {
+                            if (TryPlace(ai, route[i] + segment * (remaining / length), Quaternion.LookRotation(segment)))
+                                return true;
+                            break;
+                        }
+                        remaining -= length;
+                    }
+                }
+                return false;
+            }
             for(int offset=0;offset<route.Length;offset++)
             {
                 int index=(start+offset)%route.Length;
-                var position=route[index]+Vector3.up*0.8f;
-                var rotation=Quaternion.LookRotation(route[(index+1)%route.Length]-route[index]);
-                int count=Physics.OverlapBoxNonAlloc(position,new Vector3(1.25f,0.6f,2.8f),spawnObstacles,rotation,~0,QueryTriggerInteraction.Ignore);
-                bool occupied=count==spawnObstacles.Length;
-                for(int i=0;i<count;i++) if(!spawnObstacles[i].transform.IsChildOf(ai.transform)) { occupied=true; break; }
-                if(occupied) continue;
-                var car=ai.vehicle; car.ResetVehicle(); position.y=route[index].y+SpawnHeight(car); car.transform.SetPositionAndRotation(position,rotation);
-                car.body.position=position; car.body.rotation=rotation; car.CaptureSpawnPose(); Physics.SyncTransforms(); return true;
+                if (TryPlace(ai, route[index], Quaternion.LookRotation(route[(index+1)%route.Length]-route[index])))
+                    return true;
             }
             return false;
+        }
+
+        bool TryPlace(TrafficDriver ai, Vector3 point, Quaternion rotation)
+        {
+            var probe = point + Vector3.up * .8f;
+            int count = Physics.OverlapBoxNonAlloc(probe, new Vector3(1.25f, .6f, 2.8f),
+                spawnObstacles, rotation, ~0, QueryTriggerInteraction.Ignore);
+            if (count == spawnObstacles.Length) return false;
+            for (int i = 0; i < count; i++)
+                if (!spawnObstacles[i].transform.IsChildOf(ai.transform)) return false;
+
+            var car = ai.vehicle;
+            car.ResetVehicle();
+            car.SetEngineRunning(true);
+            var position = point + Vector3.up * SpawnHeight(car);
+            car.transform.SetPositionAndRotation(position, rotation);
+            car.body.position = position;
+            car.body.rotation = rotation;
+            car.CaptureSpawnPose();
+            Physics.SyncTransforms();
+            return true;
         }
         static float SpawnHeight(VehicleController car)=>car.GetComponent<VehicleInteractions>() ? .08f : .8f;
         public void SetCount(int count)
         {
-            desiredCount=Mathf.Clamp(count,0,12);
-            if(pool.Count==0&&seeds!=null) pool.AddRange(seeds);
+            desiredCount=Mathf.Clamp(count,0,20);
+            if(pool.Count==0&&seeds!=null)
+            {
+                pool.AddRange(seeds);
+                foreach(var seed in pool) seed.vehicle.CaptureSpawnPose();
+                if(useRingTraffic)
+                    for(int i=0;i<pool.Count;i++)
+                    {
+                        pool[i].waypoints=RingRoad.TrafficRoute(i%2==1);
+                        pool[i].FollowRingLane = true;
+                        pool[i].cruisingSpeed = 54f;
+                        if (!driver || pool[i].vehicle != driver.vehicle)
+                            pool[i].gameObject.SetActive(false);
+                    }
+            }
             if(pool.Count==0) return;
             if(!prototype)
             {
@@ -54,10 +107,15 @@ namespace Driving
                 var clone=Instantiate(prototype,transform); clone.name=pool[0].name.Split('·')[0].Trim()+" · traffic "+pool.Count;
                 var paint=clone.GetComponent<VehiclePaint>(); if(paint) paint.Apply(pool.Count+2);
                 var ai=clone.GetComponent<TrafficDriver>(); var car=ai.vehicle; car.SetInput(0,0,false);
+                if (useRingTraffic)
+                {
+                    ai.waypoints = RingRoad.TrafficRoute(pool.Count % 2 == 1);
+                    ai.FollowRingLane = true;
+                }
                 int index=(pool.Count*ai.waypoints.Length/13)%ai.waypoints.Length;
                 car.transform.SetPositionAndRotation(ai.waypoints[index]+Vector3.up*SpawnHeight(car),Quaternion.LookRotation(ai.waypoints[(index+1)%ai.waypoints.Length]-ai.waypoints[index]));
                 car.body.position=car.transform.position; car.body.rotation=car.transform.rotation; car.body.linearVelocity=Vector3.zero; car.body.angularVelocity=Vector3.zero;
-                ai.enabled=true; ai.cruisingSpeed=50+(pool.Count%4)*10; car.CaptureSpawnPose(); pool.Add(ai);
+                ai.enabled=true; ai.cruisingSpeed=useRingTraffic ? 54f : 50+(pool.Count%4)*10; car.CaptureSpawnPose(); pool.Add(ai);
                 if(driver) { var vehicles=new List<VehicleController>(driver.vehicles); vehicles.Add(car); driver.vehicles=vehicles.ToArray(); }
                 if(world) world.RegisterVehicle(car);
             }
