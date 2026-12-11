@@ -52,6 +52,7 @@ namespace Driving
 
         internal float GripTime => approach + reachDuration;
         public bool Seated => progress >= .6f;
+        internal bool SeatContact => blender != null ? blender.SeatContact : Seated;
         public bool Finished { get; private set; }
 
         public bool Begin(Transform vehicle, Transform door, WalkingPlayer player, Vector3 seatOffset, bool useBlender = false, bool doorAlreadyOpen = false, bool doorMissing = false)

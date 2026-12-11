@@ -94,8 +94,6 @@ namespace Driving
 
         void Start()
         {
-            if (!stationaryPedestrian && !HasPatrol && !GetComponent<FootstepAudio>())
-                gameObject.AddComponent<FootstepAudio>();
             if (!IsWalking && !seated) SetWalking(stationaryPedestrian || HasPatrol, transform.position);
         }
         public void SetWalking(bool walking,Vector3 position)

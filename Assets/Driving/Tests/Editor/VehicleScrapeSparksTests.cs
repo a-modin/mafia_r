@@ -28,7 +28,7 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator SlidingAgainstAnotherCarEmitsOneParticleAfterSustainedContact()
+        public IEnumerator SlidingAgainstAnotherCarProducesRepeatedLongerBursts()
         {
             yield return new EnterPlayMode();
             var car = new GameObject("Scraping car");
@@ -62,9 +62,13 @@ namespace Driving.Tests
                 }
                 Assert.That(emitter, Is.Not.Null);
                 var sparks = emitter.GetComponent<ParticleSystem>();
-                Assert.That(sparks.particleCount, Is.EqualTo(1));
+                Assert.That(sparks.particleCount, Is.EqualTo(3));
+                var particles = new ParticleSystem.Particle[32];
+                int count = sparks.GetParticles(particles);
+                for (int i = 0; i < count; i++)
+                    Assert.That(particles[i].startLifetime, Is.InRange(.3f, .5f));
                 // Particle rendering uses frame time. Clear the first spark so this test
-                // can check the physics cooldown independently of the render rate.
+                // can check repeated emission independently of the render rate.
                 sparks.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
                 sparks.Play();
                 for (int i = 0; i < 15; i++)
@@ -72,7 +76,8 @@ namespace Driving.Tests
                     body.linearVelocity = new Vector3(1.5f, 0f, 6f);
                     yield return new WaitForFixedUpdate();
                 }
-                Assert.That(sparks.particleCount, Is.Zero);
+                Assert.That(sparks.particleCount, Is.GreaterThanOrEqualTo(3),
+                    "Sustained contact must emit another burst within 0.3 seconds.");
             }
             finally
             {

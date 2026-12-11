@@ -108,6 +108,8 @@ namespace Driving
             }
             if (placed.root.TryGetComponent<BenchMetalWear>(out var bench))
                 state.bench = BenchSettings.Capture(bench);
+            if ((Model)placed.item.model == Model.StreetLamp && weather)
+                state.lamp = weather.CaptureStreetLampSettings(placed.root);
             RememberObjectState(placed, state);
             if (Input.GetMouseButton(0)) settingsUndoTarget = placed;
         }

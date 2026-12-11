@@ -518,9 +518,16 @@ namespace Driving
 
         internal bool OwnsDoorAudio(AudioSource source) => source && System.Array.IndexOf(doorAudio, source) >= 0;
 
+        internal void StopDoorSounds()
+        {
+            foreach (var source in doorAudio)
+                if (source) source.Stop();
+        }
+
         void PlayDoorSound(int index,bool opening)
         {
             if(!Application.isPlaying || !useZhiguliDrivingPose) return;
+            if (TryGetComponent<VehicleDamage>(out var damage) && damage.HasExploded) return;
             if(!doorOpenClip) doorOpenClip=Resources.Load<AudioClip>("VAZ2107DoorOpen");
             if(!doorCloseClip) doorCloseClip=Resources.Load<AudioClip>("VAZ2107DoorClose");
             var clip=opening?doorOpenClip:doorCloseClip;

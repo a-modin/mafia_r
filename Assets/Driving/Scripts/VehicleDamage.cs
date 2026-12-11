@@ -74,6 +74,7 @@ namespace Driving
         EngineStage engineStage;
         internal float FireExplosionTime { get; private set; } = float.PositiveInfinity;
         internal bool HasExploded { get; private set; }
+        readonly VehicleChainReaction chainReaction = new();
 
         FireVolume engineFlames;
         ParticleSystem particleFlames;
@@ -118,6 +119,7 @@ namespace Driving
         {
             spreadingFires.Remove(this);
             heatExposure = 0f;
+            chainReaction.Clear();
         }
 
         void UpdateNearbyFire()
@@ -210,6 +212,7 @@ namespace Driving
                     // Legacy primitive cars need subdivided cubes; imported panels keep their authored topology.
                     var mesh=filter.sharedMesh.name=="Cube"?PanelMesh():Instantiate(filter.sharedMesh);
                     mesh.name=filter.sharedMesh.name+" · damaged instance";
+                    VehicleMeshNormals.Recalculate(mesh);
                     panelState.panels.Add(new Panel{part=partType,filter=filter,mesh=mesh,original=filter.sharedMesh,rest=mesh.vertices,vertices=mesh.vertices,restNormals=mesh.normals});
                     filter.sharedMesh=mesh;
                 }
@@ -404,6 +407,25 @@ namespace Driving
         const float BlastRadius = 8f;
         ExplosionShockwave shockwave;
 
+        void TriggerNearbyChainReactions()
+        {
+            if (!chassis || !chassis.enabled) return;
+            // Capture the hull gap before the blast launches or deforms either car.
+            foreach (var neighbour in FindObjectsByType<VehicleDamage>(FindObjectsSortMode.None))
+            {
+                if (neighbour == this || !neighbour.isActiveAndEnabled || neighbour.HasExploded ||
+                    neighbour.chainReaction.Pending || neighbour.gameObject.scene != gameObject.scene) continue;
+                var other = neighbour.chassis ? neighbour.chassis : neighbour.GetComponent<BoxCollider>();
+                if (!other || !other.enabled) continue;
+                var from = chassis.ClosestPoint(other.bounds.center);
+                var to = other.ClosestPoint(from);
+                from = chassis.ClosestPoint(to);
+                float gap = Vector3.Distance(from, to);
+                if (gap > VehicleChainReaction.MaxGap) continue;
+                neighbour.chainReaction.TrySchedule(gap, Random.value, Time.time, Random.value);
+            }
+        }
+
         internal static Vector3 BlastKick(Vector3 centre, Vector3 point, float speed)
         {
             Vector3 offset = point - centre;
@@ -463,6 +485,8 @@ namespace Driving
         {
             if (HasExploded) return;
             HasExploded = true;
+            chainReaction.Clear();
+            if (TryGetComponent<VehicleInteractions>(out var doorControls)) doorControls.StopDoorSounds();
             FireExplosionTime = float.PositiveInfinity;
             engineStage = EngineStage.Clear;
             if (hoodSmoke)
@@ -480,6 +504,7 @@ namespace Driving
             body.WakeUp();
             float side = doorIndex % 2 == 0 ? -1f : 1f;
             Vector3 centre = transform.TransformPoint(side * .3f, .95f, .25f);
+            TriggerNearbyChainReactions();
             shockwave = ExplosionShockwave.Create(centre);
             PushNearbyObjects(centre);
             foreach (var pane in glass)
@@ -716,7 +741,7 @@ namespace Driving
             var bumperMesh = new Mesh { name = front ? "Повреждённый передний бампер" : "Повреждённый задний бампер" };
             bumperMesh.SetVertices(points);
             bumperMesh.SetTriangles(faces,0);
-            bumperMesh.RecalculateNormals();
+            VehicleMeshNormals.Recalculate(bumperMesh);
             string state = detached ? "Оторванный " : hanging ? "Повисший " : "Помятый ";
             var looseBumper = new GameObject(state + (front ? "передний бампер" : "задний бампер"));
             looseBumpers.Add(new LooseBumper { part = looseBumper, mesh = bumperMesh });
@@ -790,7 +815,7 @@ namespace Driving
             }
             panel.mesh.vertices = panel.vertices;
             panel.mesh.RecalculateBounds();
-            panel.mesh.RecalculateNormals();
+            VehicleMeshNormals.Recalculate(panel.mesh);
             SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
             return weakened;
         }
@@ -1015,7 +1040,7 @@ namespace Driving
                 if (changed)
                 {
                     panel.mesh.vertices = panel.vertices;
-                    panel.mesh.RecalculateNormals();
+                    VehicleMeshNormals.Recalculate(panel.mesh);
                     panel.mesh.RecalculateBounds();
                     SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
                     if (vazCrush && snowCover) snowCover.BendPanel(view, panel.part, crush);
@@ -1199,6 +1224,12 @@ namespace Driving
 
         void LateUpdate()
         {
+            if (!HasExploded && chainReaction.IsDue(Time.time))
+            {
+                if (TryGetComponent<CarFirePreview>(out var preview)) preview.Explode();
+                else Explode(Random.Range(0, 2));
+                return;
+            }
             if (!float.IsPositiveInfinity(blackSmokeAt))
             {
                 if (HasExploded || BurningPercent > 0f || engineStage == EngineStage.IgnitionPending || engineStage == EngineStage.Burning)
@@ -1261,6 +1292,7 @@ namespace Driving
 
         public void Restore()
         {
+            chainReaction.Clear();
             if (shockwave) Release(shockwave.gameObject);
             spreadingFires.Remove(this);
             heatExposure = 0f;
@@ -1320,7 +1352,7 @@ namespace Driving
                 {
                     panel.vertices=(Vector3[])panel.rest.Clone(); panel.mesh.vertices=panel.vertices;
                     if(panel.restNormals.Length==panel.vertices.Length) panel.mesh.normals=panel.restNormals;
-                    else panel.mesh.RecalculateNormals();
+                    else VehicleMeshNormals.Recalculate(panel.mesh);
                     panel.mesh.RecalculateBounds();
                     SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
                 }

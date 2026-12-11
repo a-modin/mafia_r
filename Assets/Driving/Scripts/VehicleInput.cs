@@ -22,6 +22,7 @@ namespace Driving
         VehicleInteractions accessPanels;
         int accessDoor,accessPhase;
         bool accessEntering, enteringOpenDoor, accessDoorMissing;
+        bool seatLoadApplied;
         float accessTime;
         bool DriverAtSeat => accessEntering && accessPhase == 1;
         VehicleController ControlledCar => vehicle ? vehicle : (DriverAtSeat ? accessCar : null);
@@ -254,6 +255,7 @@ namespace Driving
         {
             accessCar=car; accessPanels=panels; accessEntering=entering;
             accessDoor=panels.AccessDoor(position); accessTime=0; accessPhase=0;
+            seatLoadApplied=false;
             accessDoorMissing = panels.IsDoorDetached(accessDoor);
             enteringOpenDoor = entering && (panels.IsPanelOpen(accessDoor) || accessDoorMissing);
             if (enteringOpenDoor && panels.panels[accessDoor])
@@ -364,7 +366,12 @@ namespace Driving
                 float opening = importedEntry.Sample(accessTime);
                 if (importedEntry.DirectPlayback) accessPanels.TrackAnimatedPanel(accessDoor, opening);
                 else if (!enteringOpenDoor || opening < 1f || importedEntry.Seated) accessPanels.SetPanelProgress(accessDoor,opening);
-                if(accessPhase==0 && importedEntry.Seated) { PressDriverSeat(accessCar); accessPhase=1; }
+                if(!seatLoadApplied && importedEntry.SeatContact)
+                {
+                    PressDriverSeat(accessCar);
+                    seatLoadApplied=true;
+                }
+                if(accessPhase==0 && importedEntry.Seated) accessPhase=1;
                 if(importedEntry.Finished || (accessDoorMissing && importedEntry.Seated)) FinishAnimatedEntry();
                 return;
             }
@@ -473,7 +480,11 @@ namespace Driving
         }
         static void PressDriverSeat(VehicleController car)
         {
-            if(!car.body || car.body.isKinematic) return;
+            if(!car.body) return;
+            // A parked preview can be kinematic until someone boards it. Wake it
+            // at seat contact so the impulse is not lost until Enter finishes.
+            if(car.body.isKinematic) car.body.isKinematic=false;
+            car.body.WakeUp();
             var seat=car.transform.TransformPoint(new Vector3(-.56f,.35f,.25f));
             car.body.AddForceAtPosition(-car.transform.up * (car.body.mass * .52f),seat,ForceMode.Impulse);
         }
@@ -510,6 +521,7 @@ namespace Driving
                 if(accessCar) { var traffic=accessCar.GetComponent<TrafficDriver>(); if(traffic) traffic.enabled=accessTrafficWasEnabled; }
             }
             bool readyToDrive=accessEntering && vehicle && vehicle==accessCar;
+            seatLoadApplied=false;
             animatedEntry=false; accessCar=null; accessPanels=null;
             if(readyToDrive) SetView(vehicle.transform,vehicle.body);
         }

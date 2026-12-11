@@ -295,7 +295,8 @@ namespace Driving
             if(!OrbitMode)
             {
                 topDownYawOffset=Mathf.Repeat(topDownYawOffset+mouseDelta.x*orbitSensitivity,360);
-                if(!targetBody) yaw=Mathf.Repeat(yaw+mouseDelta.x*orbitSensitivity,360);
+                // Manual look is immediate in both modes; FollowStep still eases vehicle follow/recentering.
+                yaw=Mathf.Repeat(yaw+mouseDelta.x*orbitSensitivity,360);
                 return;
             }
             orbitYaw=Mathf.Repeat(orbitYaw+mouseDelta.x*orbitSensitivity,360);

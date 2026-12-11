@@ -71,7 +71,7 @@ namespace Driving
                     if (dents != null) current[i] += dents[i];
                 }
                 instance.vertices = current;
-                if (dents != null) instance.RecalculateNormals();
+                if (dents != null) VehicleMeshNormals.Recalculate(instance);
                 else instance.normals = normals;
                 instance.RecalculateBounds();
                 SceneMeshView.RefreshVertices(instance, current);

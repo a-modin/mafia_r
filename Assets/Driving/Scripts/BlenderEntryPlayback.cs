@@ -27,6 +27,9 @@ namespace Driving
         bool settling;
         public bool PlayingClip { get; private set; }
         public float Progress { get; private set; }
+        // The pelvis reaches the seat on frame 82 of the authored 30 fps take;
+        // the rest of the clip brings in the legs and closes the door.
+        public bool SeatContact => PlayingClip && Progress * bodyClip.length >= 82f / 30f;
 
         public BlenderEntryPlayback(WalkingPlayer player, Transform car, Transform door,
             AnimationClip bodyClip, AnimationClip doorClip, bool doorAlreadyOpen, bool doorMissing = false)

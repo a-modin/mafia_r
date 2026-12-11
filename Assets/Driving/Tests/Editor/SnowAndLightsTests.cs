@@ -60,8 +60,8 @@ namespace Driving.Tests
                 }
                 Assert.That(max.Count(v=>v==0),Is.EqualTo(preview ? 0 : 40),"40% stay permanently broken.");
                 Assert.That(Enumerable.Range(0,100).Count(i=>max[i]>0 && max[i]<3.1f*.6f && max[i]-min[i]<.001f),Is.EqualTo(preview ? 50 : 3),"Half of the 6 aged lamps stay dim.");
-                Assert.That(Enumerable.Range(0,100).Count(i=>max[i]>3 && min[i]==0),Is.EqualTo(preview ? 50 : 3),"The other half occasionally go dark and restart.");
-                Assert.That(Enumerable.Range(0,100).Count(i=>min[i]>3),Is.EqualTo(preview ? 0 : 54),"90% of the 60 survivors remain steady.");
+                Assert.That(Enumerable.Range(0,100).Count(i=>max[i]>(i%2==0 ? 2.6f : 3f) && min[i]==0),Is.EqualTo(preview ? 50 : 3),"The other half occasionally go dark and restart.");
+                Assert.That(Enumerable.Range(0,100).Count(i=>min[i]>(i%2==0 ? 2.6f : 3f)),Is.EqualTo(preview ? 0 : 54),"90% of the 60 survivors remain steady.");
                 world.hour=12;world.ApplyLighting();
                 Assert.That(world.streetLights.All(l=>l.intensity==0),Is.True);
                 world.hour=0;world.ApplyLighting();

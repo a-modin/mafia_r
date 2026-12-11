@@ -19,8 +19,7 @@ namespace Driving
 
         void SampleScrape(Collision collision)
         {
-            if (!isActiveAndEnabled || SceneModeSwitch.IsPaused || !body || body.isKinematic ||
-                Time.fixedTime < nextScrapeSpark) return;
+            if (!isActiveAndEnabled || SceneModeSwitch.IsPaused || !body || body.isKinematic) return;
 
             var other = collision.rigidbody;
             // Two moving cars share the contact. Let one of them emit the spark.
@@ -57,8 +56,11 @@ namespace Driving
                 scrapeDistance += Mathf.Sqrt(speedSquared) * (now - lastScrapeAt);
             lastScrapeAt = now;
             if (now - scrapeStarted < MinimumScrapeTime || scrapeDistance < MinimumScrapeDistance) return;
+            // Keep tracking contact during the cooldown so sustained scraping
+            // produces a continuous shower rather than restarting its warm-up.
+            if (now < nextScrapeSpark) return;
 
-            nextScrapeSpark = now + UnityEngine.Random.Range(.9f, 1.6f);
+            nextScrapeSpark = now + UnityEngine.Random.Range(.10f, .18f);
             EmitScrapeSpark(best.point, best.normal, slide);
         }
 
@@ -106,7 +108,7 @@ namespace Driving
                 var main = scrapeSparks.main;
                 main.playOnAwake = false;
                 main.simulationSpace = ParticleSystemSimulationSpace.World;
-                main.maxParticles = 4;
+                main.maxParticles = 32;
                 main.gravityModifier = 1.25f;
                 var emission = scrapeSparks.emission;
                 emission.enabled = false;
@@ -126,10 +128,10 @@ namespace Driving
             {
                 position = point + normal * .035f,
                 velocity = -slide.normalized * 3.6f + normal * 1.2f + Vector3.up,
-                startLifetime = .16f,
+                startLifetime = UnityEngine.Random.Range(.3f, .5f),
                 startSize = .075f,
                 startColor = new Color(1f, .65f, .24f)
-            }, 1);
+            }, 3);
         }
 
         void OnDestroy()

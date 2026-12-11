@@ -24881,6 +24881,7 @@ MonoBehaviour:
   kioskPrefab: {fileID: 860267378096351290, guid: 7b430df53213a4a6f8eab8e55a785f3b, type: 3}
   ruinedWallPrefab: {fileID: 3070720584756239071, guid: eb5def9e034b64bb0bcee48ee02331d2, type: 3}
   substationPrefab: {fileID: 7693609150435232974, guid: 6e08fc7eba5de4266b88f519a9eb0bef, type: 3}
+  dumpsterPrefab: {fileID: 8654648979783930390, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
   domeMaterial: {fileID: 2100000, guid: 7045cc0cbea6540038fef4ccdd573d90, type: 2}
   vazPrefab: {fileID: 0}
   mercedesPrefab: {fileID: 0}
@@ -62540,6 +62541,177 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 145695519, guid: fcff30d539ea44ce8a150aff9af4d0f4, type: 3}
   m_PrefabInstance: {fileID: 4794103662371028490}
   m_PrefabAsset: {fileID: 0}
+--- !u!1001 &503323702
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -36.350414
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.035890736
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 30.75247
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: -0.7071068
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0.7071068
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 270
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8654648979783930390, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_Name
+      value: Courtyard dumpster 1
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+--- !u!1001 &19000000001
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -36.350414
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.035890736
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 32.35247
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: -0.7071068
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0.7071068
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 270
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8654648979783930390, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_Name
+      value: Courtyard dumpster 2
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+--- !u!1001 &19000000002
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -36.350414
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.035890736
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 33.95247
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: -0.7071068
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0.7071068
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 270
+      objectReference: {fileID: 0}
+    - target: {fileID: 1925276748931705114, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8654648979783930390, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+      propertyPath: m_Name
+      value: Courtyard dumpster 3
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -62709,3 +62881,6 @@ SceneRoots:
   - {fileID: 1413947118}
   - {fileID: 1100718058}
   - {fileID: 482898405}
+  - {fileID: 503323702}
+  - {fileID: 19000000001}
+  - {fileID: 19000000002}

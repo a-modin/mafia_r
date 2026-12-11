@@ -8,7 +8,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor : MonoBehaviour
     {
         // Keep existing IDs stable in saved layouts.
-        enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation }
+        enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster }
         enum Tool { Select, Place, StartPoint }
 
         [Serializable]
@@ -19,6 +19,7 @@ namespace Driving
             public bool hasPaint;
             public KhrushchevkaWorkshop.ModelSettings house;
             public BenchSettings bench;
+            public StreetLampSettings lamp;
             public int model;
             public Vector3 position;
             public float yaw;
@@ -61,10 +62,11 @@ namespace Driving
 
         const string KioskLampId = "lamp:kiosk";
         const string SaveKey = "DrivingPlayground.PlacedObjects.v1";
-        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция" };
-        static readonly Model[] PlaceableModels = { Model.Bench, Model.Dome, Model.Sandbox, Model.Slide, Model.Swing, Model.Kiosk, Model.RuinedWall, Model.Substation };
+        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер" };
+        static readonly Model[] PlaceableModels = { Model.Bench, Model.Dome, Model.Sandbox, Model.Slide, Model.Swing, Model.Kiosk, Model.RuinedWall, Model.Substation, Model.Dumpster };
         [SerializeField] GameObject benchPrefab, domePrefab, sandboxPrefab, slidePrefab, swingPrefab, kioskPrefab, ruinedWallPrefab;
         [SerializeField] GameObject substationPrefab;
+        [SerializeField] GameObject dumpsterPrefab;
         [SerializeField] Material domeMaterial;
 
         readonly HashSet<string> deleted = new();
@@ -155,6 +157,11 @@ namespace Driving
             if (wall) TrackExisting(wall, Model.RuinedWall, "wall:parking");
             var substation = GameObject.Find("/Transformer substation · house 12");
             if (substation) TrackExisting(substation, Model.Substation, "substation:house12");
+            for (int i = 1; i <= 3; i++)
+            {
+                var dumpster = GameObject.Find("/Courtyard dumpster " + i);
+                if (dumpster) TrackExisting(dumpster, Model.Dumpster, "dumpster:courtyard:" + i);
+            }
             foreach (var cube in FindObjectsByType<ParkingFire>(FindObjectsSortMode.None))
                 TrackExisting(cube.gameObject, Model.FireCube, "firecube:" + cube.name);
             var kiosk = kioskPrefab ? GameObject.Find("/" + kioskPrefab.name) : null;
@@ -318,7 +325,7 @@ namespace Driving
                 placed.root.GetComponent<BenchMetalWear>().SetSnowDepth(snowAmount * BenchSnow.MaxDepth);
                 return;
             }
-            if (type is not (Model.Dome or Model.Sandbox or Model.Slide or Model.Swing or Model.RuinedWall or Model.Substation)) return;
+            if (type is not (Model.Dome or Model.Sandbox or Model.Slide or Model.Swing or Model.RuinedWall or Model.Substation or Model.Dumpster)) return;
             if (!placed.snow) placed.snow = placed.root.GetComponent<CourtyardPropSnow>() ?? placed.root.AddComponent<CourtyardPropSnow>();
             if (geometryChanged) { placed.localPickBounds = null; placed.snow.Rebuild(); }
             float maxDepth = type switch { Model.Dome => .028f, Model.Swing => BenchSnow.MaxDepth, Model.RuinedWall => .025f, Model.Substation => .12f, _ => .045f };
@@ -357,6 +364,7 @@ namespace Driving
             Model.Kiosk => kioskPrefab,
             Model.RuinedWall => ruinedWallPrefab,
             Model.Substation => substationPrefab,
+            Model.Dumpster => dumpsterPrefab,
             _ => null
         };
 
@@ -529,6 +537,8 @@ namespace Driving
         void ApplySettings(PlacedObject placed)
         {
             var item = placed.item;
+            if ((Model)item.model == Model.StreetLamp && weather)
+                weather.ApplyStreetLampSettings(placed.root, item.lamp);
             if (item.house != null && placed.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
                 house.ApplyModelSettings(item.house);
             if (item.bench != null && placed.root.TryGetComponent<BenchMetalWear>(out var bench))
@@ -1046,6 +1056,8 @@ namespace Driving
                     selected.item.paintIndex = paint.colourIndex;
                     Save();
                 }
+                if ((Model)selected.item.model == Model.StreetLamp)
+                    DrawLampSettings();
                 if ((Model)selected.item.model is Model.Bench or Model.Sandbox)
                 {
                     GUILayout.Label($"Разрушение {selected.item.damage}%");

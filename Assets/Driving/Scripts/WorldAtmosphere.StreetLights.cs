@@ -19,6 +19,7 @@ namespace Driving
         {
             public Light light;
             public StreetLampImpact impact;
+            public StreetLampOverrides profile;
             public bool courtyard;
             public bool mercury;
             public readonly List<Renderer> bulbs=new();
@@ -46,6 +47,7 @@ namespace Driving
                 var state=new StreetLampState { light=light };
                 var post=light.transform.parent ? light.transform.parent : light.transform;
                 state.impact = post.GetComponent<StreetLampImpact>();
+                state.profile = post.GetComponent<StreetLampOverrides>();
                 // The original courtyard is enclosed by four avenues with posts at ±79 m.
                 // The practice lot is the second open area, inside the outer ring road.
                 var position=transform.InverseTransformPoint(post.position);
@@ -132,33 +134,51 @@ namespace Driving
             foreach(var state in lampStates)
             {
                 if(!state.light) continue;
-                var tint = state.mercury ? mercuryColour : sodiumColour;
+                var settings = state.profile ? state.profile.settings : null;
+                bool mercury = settings?.colour switch
+                {
+                    StreetLampSettings.Colour.White => true,
+                    StreetLampSettings.Colour.Orange => false,
+                    _ => state.mercury
+                };
+                var tint = mercury ? mercuryColour : sodiumColour;
                 if (state.light.color != tint) state.light.color = tint;
                 float output=NightAmount;
-                switch(state.fault)
+                var fault = settings != null && settings.condition != StreetLampSettings.Condition.Automatic
+                    ? (StreetLampFault)((int)settings.condition - 1) : state.fault;
+                switch(fault)
                 {
                     case StreetLampFault.Broken: output=0; break;
-                    case StreetLampFault.Dim: output*=state.dimAmount; break;
+                    case StreetLampFault.Dim:
+                        output *= settings?.condition == StreetLampSettings.Condition.Dim ? .35f : state.dimAmount;
+                        break;
                     case StreetLampFault.Flicker:
+                        float flickerPeriod = settings?.condition == StreetLampSettings.Condition.Flicker ? 20f : state.period;
                         float elapsed=time+state.phase;
-                        int pulses=3-(Mathf.FloorToInt(elapsed/state.period)%2);
-                        float burst=Mathf.Repeat(elapsed,state.period);
+                        int pulses=3-(Mathf.FloorToInt(elapsed/flickerPeriod)%2);
+                        float burst=Mathf.Repeat(elapsed,flickerPeriod);
                         if(burst<pulses*.22f && Mathf.Repeat(burst,.22f)<.10f)
                             output*=.24f;
                         break;
                     case StreetLampFault.Cycling:
-                        float cycle=Mathf.Repeat(time+state.phase,state.period);
-                        float offAt=state.period-state.offSeconds-state.warmupSeconds;
+                        bool customCycle = settings?.condition == StreetLampSettings.Condition.Cycling;
+                        float period = customCycle ? 240f : state.period;
+                        float offSeconds = customCycle ? 30f : state.offSeconds;
+                        float warmupSeconds = customCycle ? 20f : state.warmupSeconds;
+                        float cycle=Mathf.Repeat(time+state.phase,period);
+                        float offAt=period-offSeconds-warmupSeconds;
                         if(cycle>=offAt)
                         {
-                            float warming=cycle-offAt-state.offSeconds;
+                            float warming=cycle-offAt-offSeconds;
                             // A worn discharge lamp goes out, cools, then slowly warms back up.
                             // Staggered 3–6 minute cycles replace the previous rapid flicker.
                             output*=warming<0 ? 0 : Mathf.Lerp(.03f,1f,
-                                Mathf.SmoothStep(0,1,warming/state.warmupSeconds));
+                                Mathf.SmoothStep(0,1,warming/warmupSeconds));
                         }
                         break;
                 }
+                if (mercury && fault != StreetLampFault.Dim)
+                    output *= .85f;
                 if (state.impact && output > 0f)
                     output *= state.impact.ElectricalOutput(time);
                 state.light.intensity=3.1f*output;
@@ -166,6 +186,23 @@ namespace Driving
                 var colour=state.light.color*(4.1f*output);
                 foreach(var bulb in state.bulbs) SetGlow(bulb,colour);
             }
+        }
+
+        internal StreetLampSettings CaptureStreetLampSettings(GameObject post) =>
+            post.TryGetComponent<StreetLampOverrides>(out var profile) && profile.settings != null
+                ? profile.settings.Copy() : new StreetLampSettings();
+
+        internal void ApplyStreetLampSettings(GameObject post, StreetLampSettings settings)
+        {
+            if (!post.TryGetComponent<StreetLampOverrides>(out var profile))
+                profile = post.AddComponent<StreetLampOverrides>();
+            profile.settings = settings?.Copy() ?? new StreetLampSettings();
+            var light = post.GetComponentInChildren<Light>(true);
+            foreach (var state in lampStates)
+                if (state.light == light) state.profile = profile;
+            // Re-evaluate even during the daytime fast path, keeping glass/halos in sync.
+            streetLightsAlreadyOff = false;
+            UpdateStreetLights(Time.time);
         }
     }
 }

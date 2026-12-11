@@ -135,6 +135,8 @@ namespace Driving
                 clipboard.house = house.CaptureSettings();
             if (selected.root.TryGetComponent<BenchMetalWear>(out var bench))
                 clipboard.bench = BenchSettings.Capture(bench);
+            if ((Model)item.model == Model.StreetLamp && weather)
+                clipboard.lamp = weather.CaptureStreetLampSettings(selected.root);
             if (selected.root.TryGetComponent<VehiclePaint>(out var paint))
             {
                 clipboard.hasPaint = true;
