@@ -38,13 +38,18 @@ namespace Driving
         BlenderExitPlayback exitPlayback;
         void Awake()
         {
+            Vector3 customSpawn = default;
+            bool hasCustomSpawn = gameObject.scene.path == SceneModeSwitch.GamePath &&
+                CourtyardObjectEditor.TryLoadStartPoint(out customSpawn);
+            bool createPreview = startOnFoot;
+            if (hasCustomSpawn) startOnFoot = true;
             if (!startOnFoot || !walker || !vehicle) return;
             var firstCar = vehicle;
             firstCar.ParkWithCurrentSteering();
             vehicle = null;
             var spawn = walker.transform.position;
             var facing = walker.transform.rotation;
-            if (gameObject.scene.path == SceneModeSwitch.GamePath)
+            if (createPreview && gameObject.scene.path == SceneModeSwitch.GamePath)
             {
                 var previewSpawn = CarFirePreview.Place(vehicles, firstCar, walker, out firePreview, out var neighbour);
                 if (useSceneWalkingSpawn) walker.transform.rotation = facing;
@@ -56,14 +61,35 @@ namespace Driving
                     vehicles[vehicles.Length - 1] = neighbour;
                 }
             }
-            walker.SetWalking(true, spawn);
+            walker.SetWalking(true, hasCustomSpawn ? customSpawn : spawn);
             SetView(walker.transform, null);
             UpdateAudio();
+        }
+
+        internal void StartBesideKiosk(Transform kiosk)
+        {
+            if (!startOnFoot || !useSceneWalkingSpawn || !walker || !walker.IsWalking || vehicle) return;
+            Physics.SyncTransforms();
+            foreach (float offset in new[] { 0f, .85f, -.85f, 1.65f, -1.65f })
+            {
+                var point = kiosk.TransformPoint(new Vector3(offset, 0f, 2.45f));
+                if (!Physics.Raycast(point + Vector3.up * 1.6f, Vector3.down, out var floor, 3f,
+                        ~0, QueryTriggerInteraction.Ignore) || floor.normal.y < .6f) continue;
+                var spawn = floor.point + Vector3.up * .05f;
+                var obstacles = Physics.OverlapCapsule(spawn + Vector3.up * .34f, spawn + Vector3.up * 1.48f,
+                    .29f, ~0, QueryTriggerInteraction.Ignore);
+                if (System.Array.Exists(obstacles, c => !c.transform.IsChildOf(walker.transform))) continue;
+                walker.SetWalking(true, spawn);
+                var facing = kiosk.TransformPoint(Vector3.forward) - spawn;
+                walker.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(facing, Vector3.up));
+                return;
+            }
         }
 
         void Start()
         {
             if (walker && walker.animator && walker.animator.isHuman) CarAccessClips.Preload();
+            if (!startOnFoot && vehicle && walker) Enter(vehicle);
         }
 
         void Update()
@@ -83,10 +109,18 @@ namespace Driving
             }
             if(!vehicle) return;
             if(Input.GetKeyDown(KeyCode.Tab)||pad.NextCarPressed) SwitchVehicle();
-            bool wasAccelerating = Throttle > .05f;
+            HandleDrivingInput(pad);
+        }
+
+        internal void HandleDrivingInput(GamepadControls.Frame pad)
+        {
+            const float pedalThreshold = .05f;
+            float previousThrottle = Throttle;
             bool keyboardSteering = ReadDrivingInput(pad);
             var panels=vehicle.GetComponent<VehicleInteractions>();
-            if (!wasAccelerating && Throttle > .05f && !vehicle.EngineRunning)
+            bool pressedDrivePedal = (Throttle > pedalThreshold && previousThrottle <= pedalThreshold) ||
+                (Throttle < -pedalThreshold && previousThrottle >= -pedalThreshold);
+            if (pressedDrivePedal && !vehicle.EngineRunning)
             {
                 if (panels) panels.StartEngineWithHeadlights();
                 else vehicle.SetEngineRunning(true);
@@ -99,11 +133,15 @@ namespace Driving
                 if(pad.CloseAllPressed) panels.CloseAll();
             }
             if(Input.GetKeyDown(KeyCode.R)||pad.ResetPressed) { vehicle.ResetVehicle(); return; }
-            vehicle.SetInput(Throttle,Steering,Handbrake,keyboardSteering);
+            vehicle.SetInput(Throttle,Steering,Handbrake,keyboardSteering,serviceBrake);
         }
+        float serviceBrake;
         bool ReadDrivingInput(GamepadControls.Frame pad)
         {
-            Throttle=(Input.GetKey(KeyCode.W)||Input.GetKey(KeyCode.UpArrow)?1f:0f)-(Input.GetKey(KeyCode.S)||Input.GetKey(KeyCode.DownArrow)?1f:0f);
+            bool gas = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow);
+            bool brake = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
+            Throttle = gas ? 1f : brake ? -1f : pad.Throttle;
+            serviceBrake = gas && brake ? 1f : pad.Brake;
             Steering=(Input.GetKey(KeyCode.D)||Input.GetKey(KeyCode.RightArrow)?1f:0f)-(Input.GetKey(KeyCode.A)||Input.GetKey(KeyCode.LeftArrow)?1f:0f);
             bool keyboardSteering = Steering != 0 || pad.Move.x == 0;
             if(Throttle==0) Throttle=pad.Throttle;
@@ -125,11 +163,11 @@ namespace Driving
                 car.ParkWithCurrentSteering();
                 return;
             }
-            // Remember held gas even with the ignition off. Starting by pedal
+            // Remember held drive pedals even with the ignition off. Starting by pedal
             // still requires a fresh press once normal driving input resumes.
             bool keyboardSteering = ReadDrivingInput(pad);
             if (car.EngineRunning)
-                car.SetInput(Throttle,Steering,Handbrake,keyboardSteering);
+                car.SetInput(Throttle,Steering,Handbrake,keyboardSteering,serviceBrake);
             else
                 car.ParkWithCurrentSteering();
         }
@@ -506,10 +544,11 @@ namespace Driving
         void UpdateAudio()
         {
             if(vehicles==null) return;
-            foreach(var car in vehicles) if(car) foreach(var source in car.GetComponentsInChildren<AudioSource>())
+            foreach(var car in vehicles) if(car)
             {
-                source.spatialBlend=car==vehicle?0f:1f;
-                source.minDistance=12f; source.maxDistance=75f; source.rolloffMode=AudioRolloffMode.Linear;
+                var audio = car.GetComponent<VehicleAudio>();
+                foreach(var source in car.GetComponentsInChildren<AudioSource>())
+                    VehicleAudio.SetPerspective(source, audio, car == vehicle);
             }
         }
         public void SwitchVehicle()

@@ -17,6 +17,7 @@ namespace Driving
         public bool extendRoads = true;
         SnowRoadNetwork network;
         Material networkMaterial;
+        bool restoreRoadAppearance;
         Transform bankColliders;
 
 
@@ -144,15 +145,7 @@ namespace Driving
                     ? CourtyardObjectEditor.LoadSavedGroundEdits() : null;
                 network = new SnowRoadNetwork(edits, MaximumDepth);
                 networkMaterial = new Material(courtyardRoadSnow);
-                networkMaterial.EnableKeyword("SNOW_ROAD_NETWORK");
-                networkMaterial.SetVector("_RingRoad",new Vector4(RingRoad.HalfWidth,RingRoad.HalfLength,RingRoad.TurnRadius,RingRoad.RoadHalfWidth));
-                networkMaterial.SetVector("_RoadFieldMap", SnowRoadNetwork.FieldMapping);
-                networkMaterial.SetTexture("_RoadField", network.field);
-                if (network.AuthoredRoads) networkMaterial.SetTexture("_AuthoredRoads", network.AuthoredRoads);
-                if (network.JunctionTracks) networkMaterial.SetTexture("_JunctionTracks", network.JunctionTracks);
-                networkMaterial.SetTexture("_OldTracks",network.oldTracks);
-                networkMaterial.SetTexture("_RingTracks",network.ringTracks);
-                networkMaterial.SetVector("_OldTrackMap",network.trackMapping);
+                BindRoadMaterial();
                 if(Application.isPlaying)
                 {
                     bankColliders=new GameObject("Packed snow shoulders").transform;
@@ -217,11 +210,14 @@ namespace Driving
         public void Stamp(Vector3 from, Vector3 to, Vector3 fromSide, Vector3 toSide, float width=0.26f,float skid=0f,float? fromSkid=null,
             bool tyre=false)
         {
+            using var profileWheelStamp = WheelStampMarker.Auto();
             if(!Covers(to)) return;
             Initialize(); var started=System.Diagnostics.Stopwatch.GetTimestamp(); ContactSegments++;
             float startSkid=Mathf.Clamp01(fromSkid ?? skid), endSkid=Mathf.Clamp01(skid);
             float distance=Vector3.Distance(from,to);
             int steps=Mathf.Max(1,Mathf.CeilToInt(distance/(Spacing*0.65f)));
+            float radius=width*.5f, halfLength=tyre ? radius : .13f;
+            float extent=tyre ? radius : radius+halfLength;
             for(int i=0;i<=steps;i++)
             {
                 float t=i/(float)steps;
@@ -231,8 +227,6 @@ namespace Driving
                 Vector3 side=Vector3.Lerp(fromSide,toSide,t); side.y=0;
                 if(side.sqrMagnitude<0.01f) side=Vector3.right;
                 side.Normalize(); Vector3 forward=new Vector3(-side.z,0,side.x);
-                float radius=width*.5f, halfLength=tyre ? radius : .13f;
-                float extent=tyre ? radius : radius+halfLength;
                 float compression=tyre ? Mathf.Lerp(.5f,1f,markStrength) : 1f;
                 int minX=Mathf.FloorToInt((p.x-extent)/Spacing), maxX=Mathf.CeilToInt((p.x+extent)/Spacing);
                 int minZ=Mathf.FloorToInt((p.z-extent)/Spacing), maxZ=Mathf.CeilToInt((p.z+extent)/Spacing);
@@ -243,8 +237,14 @@ namespace Driving
                     float across=Mathf.Abs(cross);
                     float length=Vector3.Dot(delta,forward);
                     float along=Mathf.Abs(length)/halfLength;
-                    float q=tyre ? Mathf.Sqrt(across*across+along*along) : Mathf.Max(across,along);
+                    float q=Mathf.Max(across,along);
                     if(q>=1) continue;
+                    if(tyre)
+                    {
+                        float radialSquared=across*across+along*along;
+                        if(radialSquared>=1f) continue;
+                        q=Mathf.Sqrt(radialSquared);
+                    }
                     float d=(Thickness-Residual)*compression*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0.40f,1f,q)));
                     var key=new Vector2Int(x,z);
                     bool deeper=d>StoredDepth(x,z)+.00001f;
@@ -253,8 +253,16 @@ namespace Driving
                     if(!deeper && !darker) continue;
                     if(deeper) depths[key]=d;
                     if(darker) skidMarks[key]=mark;
-                    // One-cell halo ensures equal border normals as well as equal heights.
-                    for(int nz=z-1;nz<=z+1;nz++) for(int nx=x-1;nx<=x+1;nx++) MarkDirty(nx,nz,darker);
+                    if(network!=null)
+                    {
+                        // The road uses a texture mask. MarkDirty already includes tiles sharing this texel.
+                        MarkDirty(x,z,darker);
+                    }
+                    else
+                    {
+                        // The legacy snow mesh needs adjacent vertices for the normal calculation.
+                        for(int nz=z-1;nz<=z+1;nz++) for(int nx=x-1;nx<=x+1;nx++) MarkDirty(nx,nz,darker);
+                    }
                 }
             }
             stampingMilliseconds+=(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/System.Diagnostics.Stopwatch.Frequency;
@@ -278,9 +286,34 @@ namespace Driving
             tile.trackMinZ=Mathf.Min(tile.trackMinZ,gz-z*Cells); tile.trackMaxZ=Mathf.Max(tile.trackMaxZ,gz-z*Cells);
             dirty.Add(tile);
         }
-        void LateUpdate() { Flush(); FlushPloughedSnow(); SettleVehicleClods(Time.deltaTime); }
+        void OnApplicationFocus(bool focused)
+        {
+            if (focused && networkMaterial) restoreRoadAppearance = true;
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            if (!paused && networkMaterial) restoreRoadAppearance = true;
+        }
+
+        void LateUpdate()
+        {
+            if (restoreRoadAppearance)
+            {
+                restoreRoadAppearance = false;
+                if (networkMaterial)
+                {
+                    network.RestoreSurfaceTextures();
+                    BindRoadMaterial();
+                }
+            }
+            Flush();
+            FlushPloughedSnow();
+            SettleVehicleClods(Time.deltaTime);
+        }
         public void Flush()
         {
+            using var profileFlushTracks = FlushTracksMarker.Auto();
             var started=System.Diagnostics.Stopwatch.GetTimestamp();
             foreach(var tile in dirty)
             {
@@ -326,10 +359,15 @@ namespace Driving
             LastUpdateMilliseconds=stampingMilliseconds+(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/System.Diagnostics.Stopwatch.Frequency;
             stampingMilliseconds=0;
         }
+        static readonly Unity.Profiling.ProfilerMarker WheelStampMarker = new("Snow.WheelStamp");
+        static readonly Unity.Profiling.ProfilerMarker FlushTracksMarker = new("Snow.FlushTracks");
+        static readonly Unity.Profiling.ProfilerMarker TrackMaskMarker = new("Snow.TrackMask");
+        static readonly Unity.Profiling.ProfilerMarker UploadMaskMarker = new("Snow.UploadMask");
         static readonly int TrackMask=Shader.PropertyToID("_TrackMask");
         static readonly int TrackMap=Shader.PropertyToID("_TrackMap");
         void UpdateTrackMask(Tile tile)
         {
+            using var profileTrackMask = TrackMaskMarker.Auto();
             const int size=Cells+1;
             if (!tile.mask)
             {
@@ -350,6 +388,7 @@ namespace Driving
                 if(network!=null) tile.maskPixels[pixel]=(byte)Mathf.RoundToInt(255*StoredDepth(gx,gz)/(Thickness-Residual));
                 skidMarks.TryGetValue(new Vector2Int(gx,gz),out tile.maskPixels[pixel+1]);
             }
+            using var profileUploadMask = UploadMaskMarker.Auto();
             tile.mask.SetPixelData(tile.maskPixels,0);
             tile.mask.Apply(false,false);
         }
@@ -360,12 +399,13 @@ namespace Driving
         }
         void ReleaseSurface()
         {
+            counters.Clear(); counterTiles.Clear();
             ClearPloughedSnow(); soles.Clear(); dirtyBoots.Clear(); bootTiles.Clear(); pendingDetail.Clear();
             foreach(var tile in tiles.Values) { Release(tile.mesh); Release(tile.bootMesh); Release(tile.mask); if(tile.filter) Release(tile.filter.gameObject); }
             foreach (var support in bankSupports.Values) support.Release();
             bankSupports.Clear();
             if(bankColliders) Release(bankColliders.gameObject);
-            if(network!=null) { Release(network.field); Release(network.oldTracks); Release(network.ringTracks); Release(network.AuthoredRoads); Release(network.JunctionTracks); }
+            if(network!=null) { Release(network.field); Release(network.oldTracks); Release(network.ringTracks); Release(network.Footpaths); Release(network.AuthoredRoads); Release(network.JunctionTracks); }
             Release(clodMesh); Release(networkMaterial); Release(flat); flat=null; tiles.Clear(); depths.Clear(); skidMarks.Clear(); dirty.Clear();
         }
         static void Release(Object o) { if(!o) return; if(Application.isPlaying) Destroy(o); else DestroyImmediate(o); }

@@ -1,12 +1,119 @@
 using NUnit.Framework;
 using System;
+using System.Collections;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace Driving.Tests
 {
     public class EngineSoundBankTests
     {
+        [UnityTest]
+        public IEnumerator ZhiguliHeadlightsAndDriveWaitForIgnition()
+        {
+            yield return new EnterPlayMode();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = UnityEngine.Object.Instantiate(prefab).GetComponent<VehicleController>();
+            car.GetComponent<ParkedVehicle>().enabled = false;
+            var controls = car.GetComponent<VehicleInteractions>();
+            car.SetEngineRunning(false);
+            controls.StartEngineWithHeadlights();
+            car.SetInput(1f, 0f, false);
+            yield return new WaitForFixedUpdate();
+            Assert.That(car.EngineStarting, Is.True);
+            Assert.That(car.EngineRunning, Is.False);
+            Assert.That(controls.ResolveHeadlights(true), Is.False);
+            foreach (var wheel in car.wheels) Assert.That(wheel.motorTorque, Is.Zero);
+            controls.ToggleEngine();
+            Assert.That(car.EngineStarting, Is.False);
+            controls.ToggleEngine();
+            car.AdvanceIgnition(2f);
+            yield return new WaitForFixedUpdate();
+            Assert.That(car.EngineRunning, Is.True);
+            Assert.That(controls.ResolveHeadlights(true), Is.True);
+            Assert.That(car.wheels[2].motorTorque, Is.GreaterThan(0f));
+            car.SetEngineRunning(false);
+            Assert.That(controls.ResolveHeadlights(true), Is.False);
+            UnityEngine.Object.Destroy(car.gameObject);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator BothDrivePedalsStartTheZhiguliAndWaitForIgnition()
+        {
+            yield return new EnterPlayMode();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = UnityEngine.Object.Instantiate(prefab).GetComponent<VehicleController>();
+            var driver = new GameObject("Ignition pedal test").AddComponent<VehicleInput>();
+            driver.enabled = false;
+            driver.vehicle = car;
+            car.GetComponent<ParkedVehicle>().enabled = false;
+            var controls = car.GetComponent<VehicleInteractions>();
+            try
+            {
+                foreach (float throttle in new[] { -1f, 1f })
+                {
+                    var pedal = new GamepadControls.Frame { Throttle = throttle };
+                    car.SetEngineRunning(false);
+                    driver.HandleDrivingInput(pedal);
+                    Assert.That(car.EngineStarting, Is.True, $"Pedal direction {throttle}");
+                    Assert.That(controls.ResolveHeadlights(true), Is.False);
+                    yield return new WaitForFixedUpdate();
+                    Assert.That(car.EngineRunning, Is.False);
+                    foreach (var wheel in car.wheels) Assert.That(wheel.motorTorque, Is.Zero);
+
+                    car.AdvanceIgnition(2f);
+                    for (int i = 0; i < 15 && car.wheels[2].motorTorque * throttle <= 0f; i++)
+                        yield return new WaitForFixedUpdate();
+                    Assert.That(car.EngineRunning, Is.True);
+                    Assert.That(controls.ResolveHeadlights(true), Is.True);
+                    Assert.That(car.wheels[2].motorTorque * throttle, Is.GreaterThan(0f));
+
+                    car.SetEngineRunning(false);
+                    driver.HandleDrivingInput(pedal);
+                    Assert.That(car.EngineStarting || car.EngineRunning, Is.False, "A held pedal must not restart a stalled engine");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(driver.gameObject);
+                UnityEngine.Object.Destroy(car.gameObject);
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator ZhiguliIgnitionAndEngineKeepTheSameDistanceResponseWhenBoarding()
+        {
+            yield return new EnterPlayMode();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = UnityEngine.Object.Instantiate(prefab).GetComponent<VehicleController>();
+            var audio = car.GetComponent<VehicleAudio>();
+            car.SetEngineRunning(false);
+            car.SetEngineRunning(true);
+            var motor = audio.loadedEngine;
+            var starter = motor.transform.Find("Engine start audio").GetComponent<AudioSource>();
+            Assert.That(starter.transform.position, Is.EqualTo(motor.transform.position));
+            foreach (bool occupied in new[] { true, false })
+            foreach (var source in new[] { motor, starter })
+            {
+                VehicleAudio.SetPerspective(source, audio, occupied);
+                Assert.That(source.spatialBlend, Is.EqualTo(1f));
+                Assert.That(source.rolloffMode, Is.EqualTo(AudioRolloffMode.Custom));
+                var gain = source.GetCustomCurve(AudioSourceCurveType.CustomRolloff);
+                var cutoff = source.GetComponent<AudioLowPassFilter>().customCutoffCurve;
+                float overhead = 30f / source.maxDistance;
+                Assert.That(gain.Evaluate(0), Is.EqualTo(1f).Within(.001f));
+                Assert.That(gain.Evaluate(overhead), Is.EqualTo(.45f).Within(.001f));
+                Assert.That(gain.Evaluate(1), Is.Zero.Within(.001f));
+                Assert.That(cutoff.Evaluate(0), Is.EqualTo(1f).Within(.001f));
+                Assert.That(cutoff.Evaluate(overhead) * 21990f + 10f, Is.EqualTo(4500f).Within(2f));
+            }
+            UnityEngine.Object.Destroy(car.gameObject);
+            yield return new ExitPlayMode();
+        }
+
         [TestCase(44100)]
         [TestCase(48000)]
         public void DspPlaybackPreservesStereoGainsAndAdvancesOncePerFrame(int rate)

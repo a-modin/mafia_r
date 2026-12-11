@@ -1,0 +1,16 @@
+Snow footsteps: CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Loose/SnowLoose01..06.wav:
+Footsteps in soft snow - M4A, by OBXJohn
+https://freesound.org/people/OBXJohn/sounds/416938/
+
+Packed/SnowPacked01..06.wav:
+footsteps boots packed snow approach and walk past.wav, by kyles
+https://freesound.org/people/kyles/sounds/450838/
+
+Extracted from public HQ MP3 previews on 2026-12-11.
+Mono PCM 16 bit / 48 kHz. Trimmed, high-pass filtered, faded, and peak normalized.
+Commercial use and modification allowed; attribution not required.
+Exact timestamps: AudioSources/SnowFootsteps_Auditions/game-bank.json
+Rebuild: python3 Tools/ZhiguliAudio/build_snow_steps.py

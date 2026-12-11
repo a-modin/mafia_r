@@ -4,18 +4,19 @@ using UnityEngine.SceneManagement;
 namespace Driving
 {
     // The source panel retains its mesh and interaction bindings for repair.
+    [System.Serializable]
     internal sealed class DamagedLid
     {
-        readonly Transform source;
-        readonly Rigidbody chassis;
-        readonly Rigidbody lid;
-        readonly BoxCollider shape;
-        HingeJoint hinge;
-        readonly VehicleGrime finish;
-        readonly bool canTearOff;
-        float hingeDamage;
+        [SerializeField] Transform source;
+        [SerializeField] Rigidbody chassis;
+        [SerializeField] Rigidbody lid;
+        [SerializeField] BoxCollider shape;
+        [SerializeField] HingeJoint hinge;
+        [SerializeField] VehicleGrime finish;
+        [SerializeField] bool canTearOff;
+        [SerializeField] float hingeDamage;
         internal BoxCollider Shape => shape;
-        internal bool Detached { get; private set; }
+        [field: SerializeField] internal bool Detached { get; private set; }
 
         internal DamagedLid(Transform source, Rigidbody chassis, Bounds bounds, bool canTearOff)
         {

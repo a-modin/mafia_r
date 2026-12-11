@@ -13,6 +13,7 @@ namespace Driving
         MeshRenderer target;
         Light[] lights;
         bool headlights;
+        bool[] litHeadlights;
         readonly List<Vector3> centres = new();
         readonly List<Vector3> directions = new();
         readonly List<Color> colours = new();
@@ -21,6 +22,7 @@ namespace Driving
         {
             lights = lamps;
             headlights = movingHeadlights;
+            if (headlights) System.Array.Resize(ref litHeadlights, lamps.Length);
             if (!mesh)
             {
                 mesh = new Mesh { name = headlights ? "Headlight halos" : "Street lamp halos" };
@@ -48,6 +50,12 @@ namespace Driving
             mesh.SetTriangles(triangles, 0, false);
         }
 
+        internal void SetHeadlightLit(int index, bool lit)
+        {
+            if (litHeadlights == null) litHeadlights = new bool[lights.Length];
+            litHeadlights[index] = lit;
+        }
+
         void LateUpdate()
         {
             if (mesh) UpdateLights();
@@ -59,9 +67,10 @@ namespace Driving
             colours.Clear();
             directions.Clear();
             bool visible = false;
-            foreach (var lamp in lights)
+            for (int index = 0; index < lights.Length; index++)
             {
-                bool active = lamp && lamp.isActiveAndEnabled && lamp.intensity > 0f;
+                var lamp = lights[index];
+                bool active = lamp && lamp.isActiveAndEnabled && (headlights && litHeadlights != null ? litHeadlights[index] : lamp.intensity > 0f);
                 visible |= active;
                 Vector3 centre = lamp ? transform.InverseTransformPoint(lamp.transform.position) : Vector3.zero;
                 Color colour = active ? lamp.color * (headlights ? 1f : Mathf.Clamp01(lamp.intensity/3.1f)) : Color.black;

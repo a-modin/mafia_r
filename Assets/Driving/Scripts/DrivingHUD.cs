@@ -20,29 +20,12 @@ namespace Driving
         }
 
         GUIStyle title,small,speed,label;
-        float FirePercentInView()
-        {
-            if (vehicle) return vehicle.TryGetComponent<VehicleDamage>(out var current) ? current.BurningPercent : 0f;
-            if (!driver || !driver.walker || driver.vehicles == null) return 0f;
-            float nearest = 30f * 30f, percent = 0f;
-            foreach (var car in driver.vehicles)
-            {
-                if (!car || !car.gameObject.activeInHierarchy) continue;
-                float distance = (car.transform.position - driver.walker.transform.position).sqrMagnitude;
-                if (distance >= nearest || !car.TryGetComponent<VehicleDamage>(out var damage) || damage.BurningPercent <= 0f) continue;
-                percent = damage.BurningPercent;
-                nearest = distance;
-            }
-            return percent;
-        }
-
         void OnGUI()
         {
             if (driver) vehicle = driver.vehicle;
             bool showControls = SceneModeSwitch.InterfaceVisible;
             bool drawSpeedometer = vehicle && showSpeedometer;
-            float burning = FirePercentInView();
-            if (!drawSpeedometer && !showControls && burning <= 0f) return;
+            if (!drawSpeedometer && !showControls) return;
             if(!vehicle&&!driver) return;
             var previousMatrix=GUI.matrix; var previousColor=GUI.color;
             float scale=Mathf.Max(0.6f,Screen.height/900f);
@@ -57,11 +40,6 @@ namespace Driving
                 label=new GUIStyle(small){alignment=TextAnchor.MiddleRight};
             }
             float gaugesBottom = h - 54f / scale;
-            if (burning > 0f)
-            {
-                var rect = new Rect(w-210, gaugesBottom-(drawSpeedometer ? 203 : 50), 186, 32);
-                GUI.Label(rect, $"Огонь  {Mathf.Max(1, Mathf.FloorToInt(burning))}%", label);
-            }
             if (drawSpeedometer)
             {
                 var panel = new Rect(w-246, gaugesBottom-169, 222, 145);
@@ -78,7 +56,7 @@ namespace Driving
             if (showControls)
             {
                 if(GamepadControls.Connected) GUI.Label(new Rect(30,h-98,w-280,28),"R3 — камера · R1 — авто · ↑ свет · ← аварийка · ↓ двигатель · → закрыть всё",small);
-                GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"W/S — вперёд/назад  A/D — поворот  Shift — бег  E — сесть  R — вернуть героя",small);
+                GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"W/S — вперёд/назад  A/D — поворот  Shift — бег  E — сесть  R — вернуть героя",small);
                 GUI.Label(new Rect(30,h-44,w-280,24),driver&&!string.IsNullOrEmpty(driver.Hint)?driver.Hint:"E — сесть в ближайшую машину или выйти.",small);
             }
             GUI.matrix=previousMatrix; GUI.color=previousColor;
@@ -129,7 +107,9 @@ namespace Driving
             string lamps=controls.Headlights==VehicleInteractions.HeadlightMode.Auto?"авто":controls.Headlights==VehicleInteractions.HeadlightMode.On?"вкл":"выкл";
             if(GUI.Button(Button(panel,0,4),"Фары: "+lamps)) controls.CycleHeadlights();
             if(GUI.Button(Button(panel,1,4),"Аварийка: "+(controls.HazardsEnabled?"вкл":"выкл"))) controls.SetHazards(!controls.HazardsEnabled);
-            if(GUI.Button(Button(panel,0,5),controls.EngineRunning?"Двигатель: заглушить":"Двигатель: завести")) controls.ToggleEngine();
+            string engineAction = controls.EngineStarting ? "Двигатель: отменить запуск" :
+                controls.EngineRunning ? "Двигатель: заглушить" : "Двигатель: завести";
+            if(GUI.Button(Button(panel,0,5),engineAction)) controls.ToggleEngine();
             if(GUI.Button(Button(panel,1,5),"Закрыть всё")) controls.CloseAll();
             if (controls.TryGetComponent<VehicleDamage>(out var damage))
                 DrawIgnitionButton(Button(panel,0,6), damage);

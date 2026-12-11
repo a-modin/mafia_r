@@ -1,0 +1,102 @@
+[
+  {
+    "file": "01_Boots_Snow_Clean__xkeril_611277.mp3",
+    "author": "xkeril",
+    "source": "https://freesound.org/people/xkeril/sounds/611277/",
+    "preview": "https://cdn.freesound.org/previews/611/611277_13504080-hq.mp3",
+    "license": "CC0 1.0",
+    "note": "Шаги обычными ботинками по снегу, местами влажному; по описанию автора записано на Zoom H5.",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 1,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "45.480000"
+      }
+    }
+  },
+  {
+    "file": "02_Boots_Icy_And_Soft_Snow__CharliesFoley_841531.mp3",
+    "author": "CharliesFoley",
+    "source": "https://freesound.org/people/CharliesFoley/sounds/841531/",
+    "preview": "https://cdn.freesound.org/previews/841/841531_18327600-hq.mp3",
+    "license": "CC0 1.0",
+    "note": "Ботинки по смеси обледенелого и мягкого снега.",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 1,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "11.280000"
+      }
+    }
+  },
+  {
+    "file": "03_Boots_Packed_Snow_Passby__kyles_450838.mp3",
+    "author": "kyles",
+    "source": "https://freesound.org/people/kyles/sounds/450838/",
+    "preview": "https://cdn.freesound.org/previews/450/450838_612689-hq.mp3",
+    "license": "CC0 1.0",
+    "note": "Ботинки по утоптанному снегу: приближение и проход мимо микрофона.",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 1,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "21.024000"
+      }
+    }
+  },
+  {
+    "file": "04_Boots_Soft_Snow__OBXJohn_416938.mp3",
+    "author": "OBXJohn",
+    "source": "https://freesound.org/people/OBXJohn/sounds/416938/",
+    "preview": "https://cdn.freesound.org/previews/416/416938_3719168-hq.mp3",
+    "license": "CC0 1.0",
+    "note": "Ходьба в ботинках по мягкому свежевыпавшему снегу; полевой исходник в M4A, здесь HQ MP3-превью.",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "44100",
+          "channels": 2,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "52.349388"
+      }
+    }
+  }
+]

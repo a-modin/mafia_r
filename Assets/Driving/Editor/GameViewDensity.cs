@@ -38,12 +38,10 @@ namespace Driving.Editor
         internal static void UseStandardDensity()
         {
             var type = typeof(EditorWindow).Assembly.GetType("UnityEditor.GameView");
-            var selection = type?.GetProperty("selectedSizeIndex", Flags);
             var density = type?.GetProperty("lowResolutionForAspectRatios", Flags);
-            var selectSize = type?.GetMethod("SizeSelectionCallback", Flags);
             var resize = type?.GetMethod("OnResized", Flags);
             var renderSize = type?.GetProperty("targetRenderSize", Flags);
-            if (selection == null || density == null || selectSize == null || resize == null)
+            if (density == null || resize == null)
             {
                 EditorApplication.update -= MaintainStandardDensity;
                 Debug.LogWarning("Driving: Unity Game View density settings are unavailable.");
@@ -53,15 +51,14 @@ namespace Driving.Editor
             foreach (var window in Resources.FindObjectsOfTypeAll(type))
             {
                 var view = (EditorWindow)window;
-                if ((int)selection.GetValue(view) == 0 && (bool)density.GetValue(view)) continue;
+                if ((bool)density.GetValue(view)) continue;
 
-                // Use Unity's selection callback so its target and zoom update too.
-                selectSize.Invoke(view, new object[] { 0, null }); // Free Aspect
+                // Preserve the user's aspect ratio or recording resolution.
                 density.SetValue(view, true);
                 // The density setter updates zoom, but not the cached target size.
                 resize.Invoke(view, null);
                 view.Repaint();
-                Debug.Log($"Driving: Game View standard pixel density, render size {renderSize?.GetValue(view)} (follows window).");
+                Debug.Log($"Driving: Game View standard pixel density, render size {renderSize?.GetValue(view)}.");
             }
         }
     }

@@ -1,0 +1,14 @@
+Real collision: Peugeot 406 into Ford KA
+Author: PauliusI / Freesound
+License: CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+Downloaded: 2026-12-11
+Format: public HQ MP3 previews, not original WAV files.
+
+01_CarCrash_Exterior_Mono.mp3
+https://freesound.org/people/PauliusI/sounds/346299/
+
+02_CarCrash_Interior_Mono.mp3
+https://freesound.org/people/PauliusI/sounds/346300/
+
+03_CarCrash_Exterior_Stereo.mp3
+https://freesound.org/people/PauliusI/sounds/346301/

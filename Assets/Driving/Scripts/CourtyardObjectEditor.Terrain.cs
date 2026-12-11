@@ -7,7 +7,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor
     {
         static readonly string[] EditorTabs = { "Объекты", "Дороги и снег" };
-        static readonly string[] GroundTools = { "Новая дорога", "Стереть дорогу", "Насыпать снег", "Убрать снег", "Выровнять" };
+        static readonly string[] GroundTools = { "Новая дорога", "Стереть дорогу", "Насыпать снег", "Убрать снег", "Выровнять", "Тропинка" };
         readonly List<GroundEdit> terrainEdits = new();
         readonly List<GroundEdit> pendingStroke = new();
         readonly Vector3[] previewPoints = new Vector3[48];
@@ -16,7 +16,9 @@ namespace Driving
         RoadJoin roadStartJoin;
         bool roadBanks = true, snapRoads = true;
         Vector2 roadStart, roadBend, lastBrushPoint;
-        float roadWidth = 8f, brushRadius = 6f, pileHeight = 2.5f, eraseHeight = .20f, flatHeight;
+        float pathWidth = 1.8f;
+        float ActiveBrushRadius => groundTool == GroundTool.Footpath ? pathWidth * .5f : brushRadius;
+        float roadWidth = 8f, brushRadius = 6f, pileHeight = 2.5f, eraseHeight = .20f;
         LineRenderer terrainPreview;
         Material terrainPreviewMaterial;
 
@@ -50,20 +52,29 @@ namespace Driving
             }
             else
             {
-                GUILayout.Label($"Радиус кисти · {brushRadius:0.0} м");
-                brushRadius = GUILayout.HorizontalSlider(brushRadius, 1.5f, 20f);
+                if (groundTool == GroundTool.Footpath)
+                {
+                    GUILayout.Label($"Ширина тропинки · {pathWidth:0.0} м");
+                    pathWidth = GUILayout.HorizontalSlider(pathWidth, 1f, 4f);
+                }
+                else
+                {
+                    GUILayout.Label($"Радиус кисти · {brushRadius:0.0} м");
+                    brushRadius = GUILayout.HorizontalSlider(brushRadius, 1.5f, 20f);
+                }
                 if (groundTool == GroundTool.PileSnow)
                 {
-                    GUILayout.Label($"Высота · {pileHeight:0.0}× общего слоя снега");
-                    pileHeight = GUILayout.HorizontalSlider(pileHeight, 1.25f, 3.5f);
+                    GUILayout.Label(pileHeight == 0f ? "Высота · 0× (тонкий слой снега)"
+                        : $"Высота · {pileHeight:0.0}× общего слоя снега");
+                    pileHeight = Mathf.Round(GUILayout.HorizontalSlider(pileHeight, 0f, 3.5f) * 10f) / 10f;
                 }
                 if (groundTool == GroundTool.EraseRoad)
                     eraseHeight = SurfaceHeightSlider(eraseHeight);
                 if (groundTool == GroundTool.LevelSurface)
-                    flatHeight = SurfaceHeightSlider(flatHeight);
+                    GUILayout.Label("Высота поверхности · 0 м");
                 GUILayout.Label("Зажми ЛКМ и проведи кистью");
             }
-            if (status != null) GUILayout.Label(status);
+            GUILayout.Label(status ?? "⌘Z — отменить правку");
         }
 
         static float SurfaceHeightSlider(float height)
@@ -136,7 +147,7 @@ namespace Driving
             if (Input.GetMouseButtonDown(0))
             {
                 pendingStroke.Clear();
-                AddStroke(point, point, brushRadius);
+                AddStroke(point, point, ActiveBrushRadius);
                 lastBrushPoint = point;
                 brushing = true;
                 status = null;
@@ -145,7 +156,7 @@ namespace Driving
             {
                 // Do not draw a line across the map if the cursor re-enters after camera movement.
                 var from = Vector2.Distance(lastBrushPoint, point) > brushRadius * 3f ? point : lastBrushPoint;
-                AddStroke(from, point, brushRadius);
+                AddStroke(from, point, ActiveBrushRadius);
                 lastBrushPoint = point;
             }
         }
@@ -167,13 +178,18 @@ namespace Driving
         }
 
         void AddStroke(Vector2 from, Vector2 to, float radius, RoadJoin startJoin = null, RoadJoin endJoin = null,
-            float joinRun = 0f) => pendingStroke.Add(new GroundEdit
+            float joinRun = 0f)
         {
-            tool = groundTool, from = from, to = to, radius = radius, snowHeight = pileHeight,
-            noSideBanks = !roadBanks, startJoin = startJoin, endJoin = endJoin, joinRun = joinRun,
-            customLevel = groundTool is GroundTool.EraseRoad or GroundTool.LevelSurface,
-            surfaceHeight = groundTool == GroundTool.EraseRoad ? eraseHeight : flatHeight
-        });
+            var tool = groundTool == GroundTool.PileSnow && pileHeight == 0f
+                ? GroundTool.LevelSurface : groundTool;
+            pendingStroke.Add(new GroundEdit
+            {
+                tool = tool, from = from, to = to, radius = radius, snowHeight = pileHeight,
+                noSideBanks = !roadBanks, startJoin = startJoin, endJoin = endJoin, joinRun = joinRun,
+                customLevel = tool is GroundTool.EraseRoad or GroundTool.LevelSurface,
+                surfaceHeight = tool == GroundTool.EraseRoad ? eraseHeight : 0f
+            });
+        }
 
         Vector2 CurvePoint(Vector2 end, float t)
         {
@@ -198,9 +214,17 @@ namespace Driving
 
         void ApplyTerrainStroke(DeformableSnow snow)
         {
-            if (snow.ApplyTerrainEdits(pendingStroke))
+            var undo = snow.ApplyTerrainEdits(pendingStroke);
+            if (undo != null)
             {
+                int start = terrainEdits.Count;
                 terrainEdits.AddRange(pendingStroke);
+                RememberUndo(() =>
+                {
+                    if (!snow || !snow.UndoTerrainEdits(undo)) return false;
+                    terrainEdits.RemoveRange(start, terrainEdits.Count - start);
+                    return true;
+                });
                 Save();
                 status = null;
             }
@@ -227,7 +251,7 @@ namespace Driving
             var colour = groundTool is GroundTool.EraseRoad or GroundTool.ClearSnow
                 ? new Color(1f, .65f, .35f) : new Color(.44f, .92f, .96f);
             terrainPreview.startColor = terrainPreview.endColor = colour;
-            float radius = groundTool == GroundTool.Road ? roadWidth * .5f : brushRadius;
+            float radius = groundTool == GroundTool.Road ? roadWidth * .5f : ActiveBrushRadius;
             var start = groundTool == GroundTool.Road && hasRoadStart ? roadStart : point;
             var delta = point - start;
             float heading = Mathf.Atan2(delta.y, delta.x);

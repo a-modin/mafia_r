@@ -45,8 +45,9 @@ namespace Driving
         internal static bool TryCreate(BoxCollider burner)
         {
             if (!burner) return false;
-            var bounds = burner.bounds;
-            return TryCreate(burner.transform, bounds.center + Vector3.up*bounds.extents.y, false);
+            // Collider.bounds can still describe the old parking spot immediately after layout restore.
+            var top = burner.center + Vector3.up * (burner.size.y * .5f);
+            return TryCreate(burner.transform, burner.transform.TransformPoint(top), false);
         }
 
         internal float BurningPercent { get; private set; }
@@ -333,7 +334,7 @@ namespace Driving
 
         void AdvanceFluid(Vector3 shift)
         {
-            var transportShift = shift;
+            var transportShift = movingVent || burningWheel ? shift : Vector3.zero;
             if (movingVent)
             {
                 var car = movingVent.parent;

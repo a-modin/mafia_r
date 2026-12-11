@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Driving
 {
     // All lit street lamps cast shadows; Unity culls lights outside the view.
-    [DisallowMultipleComponent]
+    [DisallowMultipleComponent, DefaultExecutionOrder(100)]
     public sealed class StreetLightShadows : MonoBehaviour
     {
         public bool shadowsEnabled=true;
@@ -14,18 +14,23 @@ namespace Driving
         public bool Measuring => phase>0;
         WorldAtmosphere atmosphere;
         float nextSelection, frameSeconds;
+        Vector3 lastViewPosition;
+        Quaternion lastViewRotation;
         int frameCount,phase, sampleFrames;
         double phaseStarted, sampleSeconds;
         float withoutMs;
         bool previousEnabled;
         void Awake() => atmosphere=GetComponent<WorldAtmosphere>();
         void OnEnable() => nextSelection=0;
-        void Update()
+        void LateUpdate()
         {
             frameSeconds+=Time.unscaledDeltaTime; frameCount++;
             if(frameSeconds>=.75f)
             { FrameMilliseconds=1000f*frameSeconds/frameCount; frameSeconds=0; frameCount=0; }
-            if(Time.unscaledTime>=nextSelection)
+            var follow = atmosphere ? atmosphere.follow : null;
+            bool viewMoved = follow && ((follow.transform.position - lastViewPosition).sqrMagnitude > 4f ||
+                Quaternion.Angle(lastViewRotation, follow.transform.rotation) > 3f);
+            if(Time.unscaledTime>=nextSelection || viewMoved)
             { Refresh(); nextSelection=Time.unscaledTime+.25f; }
             if(Measuring) MeasureStep();
         }
@@ -34,25 +39,10 @@ namespace Driving
         {
             if(!atmosphere) atmosphere=GetComponent<WorldAtmosphere>();
             if(!atmosphere || atmosphere.streetLights==null) return;
-            // Spend the extra shadow texels on at most two lamps near the camera.
-            // Reuse the existing refresh interval; no sorting or per-frame allocations.
-            Light nearest=null, secondNearest=null;
-            float nearestDistance=float.PositiveInfinity, secondDistance=float.PositiveInfinity;
-            if(atmosphere.follow)
+            if (atmosphere.follow)
             {
-                Vector3 cameraPosition=atmosphere.follow.transform.position;
-                foreach(var light in atmosphere.streetLights)
-                {
-                    if(!light || !shadowsEnabled || !light.isActiveAndEnabled || light.intensity<=.01f) continue;
-                    float distance=(light.transform.position-cameraPosition).sqrMagnitude;
-                    if(distance<nearestDistance)
-                    {
-                        secondNearest=nearest; secondDistance=nearestDistance;
-                        nearest=light; nearestDistance=distance;
-                    }
-                    else if(distance<secondDistance && light!=nearest)
-                    { secondNearest=light; secondDistance=distance; }
-                }
+                lastViewPosition = atmosphere.follow.transform.position;
+                lastViewRotation = atmosphere.follow.transform.rotation;
             }
             ActiveLights=0;
             foreach(var light in atmosphere.streetLights)
@@ -62,7 +52,7 @@ namespace Driving
                 light.shadows=active?LightShadows.Soft:LightShadows.None;
                 if(active)
                 {
-                    int resolution=light==nearest || light==secondNearest ? 512 : 256;
+                    int resolution = atmosphere.follow && atmosphere.follow.LightReachesView(light) ? 1024 : 256;
                     if(light.shadowCustomResolution!=resolution) light.shadowCustomResolution=resolution;
                     light.shadowBias=.03f; light.shadowNormalBias=.2f;
                     light.shadowNearPlane=.1f; light.shadowStrength=1f;

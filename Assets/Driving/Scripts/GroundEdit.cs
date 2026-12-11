@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Driving
 {
-    internal enum GroundTool { Road, EraseRoad, PileSnow, ClearSnow, LevelSurface }
+    internal enum GroundTool { Road, EraseRoad, PileSnow, ClearSnow, LevelSurface, Footpath }
 
     [Serializable]
     internal sealed class RoadJoin

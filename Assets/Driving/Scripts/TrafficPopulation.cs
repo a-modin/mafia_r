@@ -9,17 +9,71 @@ namespace Driving
         public WorldAtmosphere world;
         [Range(0,20)] public int desiredCount=20;
         public bool useRingTraffic;
-        readonly List<TrafficDriver> pool=new List<TrafficDriver>();
+        List<TrafficDriver> pool=new List<TrafficDriver>();
         VehicleController previousPlayer;
         GameObject prototype;
         float nextRetry;
         readonly Collider[] spawnObstacles=new Collider[32];
         public int ActiveCount
         {
-            get { int count=0; foreach(var ai in pool) if(ai&&ai.gameObject.activeSelf&&(!driver||ai.vehicle!=driver.vehicle)) count++; return count; }
+            get { int count=0; foreach(var ai in pool) if(ai&&(ai.gameObject.activeSelf || NearbyActors.IsSleeping(ai.gameObject))&&(!driver||ai.vehicle!=driver.vehicle)) count++; return count; }
         }
         void Start()=>SetCount(desiredCount);
-        void Update() { if((driver&&previousPlayer!=driver.vehicle)||(ActiveCount<desiredCount&&Time.time>=nextRetry)) SetCount(desiredCount); }
+        [SerializeField, HideInInspector] List<GameObject> pausedActors = new();
+        [SerializeField, HideInInspector] VehicleController soloCar;
+        VehicleController visibilityPlayer;
+        [field: SerializeField] public bool SoloDriving { get; private set; }
+        [field: SerializeField] public bool TrafficPaused { get; private set; }
+
+        public void SetTrafficPaused(bool enabled)
+        {
+            if (enabled == TrafficPaused) return;
+            TrafficPaused = enabled;
+            ApplyVehicleVisibility();
+        }
+
+        public void SetSoloDriving(bool enabled)
+        {
+            if (enabled == SoloDriving) return;
+            if (enabled && (!driver || !driver.vehicle || driver.IsTransitioning)) return;
+            SoloDriving = enabled;
+            soloCar = enabled ? driver.vehicle : null;
+            ApplyVehicleVisibility();
+        }
+
+        void ApplyVehicleVisibility()
+        {
+            NearbyActors.RestoreAll();
+            visibilityPlayer = driver ? driver.vehicle : null;
+            // Restore only vehicles hidden by these switches before applying their combined state.
+            foreach (var actor in pausedActors)
+                if (actor) actor.SetActive(true);
+            pausedActors.Clear();
+            if (!SoloDriving && !TrafficPaused) return;
+
+            var currentCar = driver ? driver.vehicle : null;
+            foreach (var car in FindObjectsByType<VehicleController>(FindObjectsSortMode.None))
+            {
+                if (car.gameObject.scene != gameObject.scene || car == currentCar) continue;
+                bool trafficCar = car.TryGetComponent<TrafficDriver>(out var ai) && ai.isActiveAndEnabled;
+                if (!SoloDriving && !(TrafficPaused && trafficCar)) continue;
+                pausedActors.Add(car.gameObject);
+                car.gameObject.SetActive(false);
+            }
+        }
+
+        void Update()
+        {
+            if (SoloDriving && (!driver || !soloCar || driver.vehicle != soloCar))
+                SetSoloDriving(false);
+            if (SoloDriving || TrafficPaused)
+            {
+                if (visibilityPlayer != (driver ? driver.vehicle : null)) ApplyVehicleVisibility();
+                return;
+            }
+            if ((driver && previousPlayer != driver.vehicle) || (ActiveCount < desiredCount && Time.time >= nextRetry))
+                SetCount(desiredCount);
+        }
         bool PlaceSafely(TrafficDriver ai,int preferred)
         {
             var route=ai.waypoints;
@@ -80,6 +134,7 @@ namespace Driving
         static float SpawnHeight(VehicleController car)=>car.GetComponent<VehicleInteractions>() ? .08f : .8f;
         public void SetCount(int count)
         {
+            if (SoloDriving || TrafficPaused) return;
             desiredCount=Mathf.Clamp(count,0,20);
             if(pool.Count==0&&seeds!=null)
             {
@@ -126,9 +181,10 @@ namespace Driving
             {
                 bool player=driver&&ai.vehicle==driver.vehicle;
                 bool enable=player||active<desiredCount;
-                if(ai.gameObject.activeSelf!=enable)
+                if((ai.gameObject.activeSelf || NearbyActors.IsSleeping(ai.gameObject))!=enable)
                 {
                     if(enable) enable=PlaceSafely(ai,pool.IndexOf(ai));
+                    NearbyActors.Remove(ai.gameObject);
                     ai.gameObject.SetActive(enable);
                 }
                 if(!player&&enable) active++;

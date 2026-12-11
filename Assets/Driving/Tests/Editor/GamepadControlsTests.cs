@@ -18,10 +18,15 @@ namespace Driving.Tests
         }
         T Field<T>(object frame,string name)=>(T)frame.GetType().GetField(name).GetValue(frame);
         void State(GamepadState state) { InputSystem.QueueStateEvent(pad,state); InputSystem.Update(); }
-        [Test] public void TriggersAreAnalogAndBrakeWinsWhenBothAreHeld()
+        [Test] public void TriggersKeepGasAndBrakeSeparateWhenBothAreHeld()
         {
             State(new GamepadState{rightTrigger=.6f}); Assert.That(Field<float>(Read(),"Throttle"),Is.InRange(.4f,.7f));
-            State(new GamepadState{rightTrigger=1,leftTrigger=.7f}); Assert.That(Field<float>(Read(),"Throttle"),Is.LessThan(-.6f));
+            State(new GamepadState{rightTrigger=1,leftTrigger=.7f});
+            Assert.That(Field<float>(Read(),"Throttle"),Is.EqualTo(1f));
+            Assert.That(Field<float>(Read(),"Brake"),Is.InRange(.6f,.8f));
+            State(new GamepadState{leftTrigger=1});
+            Assert.That(Field<float>(Read(),"Throttle"),Is.EqualTo(-1f));
+            Assert.That(Field<float>(Read(),"Brake"),Is.Zero);
         }
         [Test] public void StickDriftIsIgnoredButSteeringAndLookRemainAnalog()
         {

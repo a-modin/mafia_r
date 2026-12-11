@@ -32,8 +32,12 @@ namespace Driving.Editor
             Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
             Add(list,"Персонажи","Герой","Assets/Driving/Models/TripoHero/Hero.fbx", "Assets/Driving/Models/TripoHero/Hero_WalkSource.fbx", "Assets/Driving/Models/TripoHero/Fast Run.fbx");
             Add(list,"Окружение","Кирпичная хрущёвка","Assets/Driving/Models/BrickKhrushchevka/Brick Khrushchevka.prefab");
+            var wall = Add(list,"Окружение","Разрушенная кирпичная стена",RuinedBrickWallInstaller.PrefabPath);
+            if (wall != null) wall.supportsPropSnow = true;
             var sandbox = Add(list,"Окружение","Песочница","Assets/Driving/Models/CourtyardSandbox/CourtyardSandbox.fbx");
             if (sandbox != null) sandbox.supportsSandboxDamage = true;
+            var swing = Add(list,"Окружение","Качели-лодочка",CourtyardPlaygroundBuilder.SwingPath);
+            if (swing != null) swing.supportsPropSnow = true;
             for(int i=0;i<3;i++) Add(list,"Деревья","Зимняя берёза " + (i+1),"Assets/Driving/Models/WinterBirch/Winter Birch " + i + ".prefab");
             viewer.entries = list.ToArray();
             viewer.sedanColours = System.Array.ConvertAll(

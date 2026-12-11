@@ -32,9 +32,8 @@ namespace Driving
             velocity.y = new ParticleSystem.MinMaxCurve(.75f, 1.35f);
             velocity.z = new ParticleSystem.MinMaxCurve(-.15f, .15f);
             var inherit = system.inheritVelocity;
-            inherit.enabled = true;
-            inherit.mode = ParticleSystemInheritVelocityMode.Initial;
-            inherit.curve = .25f;
+            // Once emitted, smoke rises and drifts with the air around the vehicle.
+            inherit.enabled = false;
             var noise = system.noise;
             noise.enabled = true;
             noise.strength = .23f;

@@ -90,7 +90,14 @@ namespace Driving
         internal float SnowSurfaceY(Vector2 point)
         {
             float surface=VehicleSurfaceY(point);
-            return surface-GrooveSink(surface,point.x,point.y);
+            float sink=GrooveSink(surface,point.x,point.y);
+            if (counterTiles.Count != 0 && tiles.TryGetValue(Vector2Int.FloorToInt(point / TileSize), out var tile) &&
+                counterTiles.TryGetValue(tile, out var patches))
+            {
+                float packed = CounterSink(CounterWeight(patches,point.x,point.y),surface-VisualBaseHeight(point.x,point.y));
+                if (packed > 0) sink = Mathf.Max(sink,packed);
+            }
+            return surface - sink;
         }
         internal float PloughDepthAt(Vector2 point, float wheelBottom, out Vector3 contact)
         {
@@ -404,12 +411,7 @@ namespace Driving
                 }
                 return;
             }
-            ref var flying=ref (dirt ? ref tyreDirt : ref tyreSnow);
-            if(!flying)
-            {
-                flying=CreateClods(dirt?"Wheel road dirt":"Wheel snow",512);
-                if(dirt) TintRoadDirt(flying);
-            }
+            var flying = WheelClods(dirt);
             count=Mathf.Min(count,flying.main.maxParticles-flying.particleCount);
             origin.y = SnowSurfaceY(new Vector2(origin.x,origin.z)) + .025f;
             for(int i=0;i<count;i++)
@@ -426,6 +428,77 @@ namespace Driving
             }
         }
 
+        internal void ThrowBurnoutSpray(Vector3 origin, Vector3 backward, Vector3 side, float spin, bool dirt, int count)
+        {
+            float strength = Mathf.Sqrt(spin);
+            for (int i = 0; i < count; i++)
+            {
+                bool powder = Random.value < .65f && EnsureSnowPowder(ref wheelPowder, "Wheelspin powder", 512);
+                var flying = powder ? wheelPowder : WheelClods(dirt);
+                if (flying.particleCount >= flying.main.maxParticles) continue;
+
+                float gravity = powder ? PowderGravity : 1f;
+                float launch = strength * Mathf.Sqrt(gravity);
+                float rise = Random.Range(2.8f, 3.8f) * launch;
+                var particle = new ParticleSystem.EmitParams {
+                    position = origin + Vector3.up * .035f + side * Random.Range(-.07f, .07f),
+                    velocity = backward * (Random.Range(2.8f, 3.6f) * launch)
+                        + Vector3.up * rise + side * Random.Range(-.15f, .15f),
+                    startLifetime = 2f * rise / (9.81f * gravity),
+                    startSize = powder ? Random.Range(.18f, .30f) : Random.Range(.05f, .095f),
+                    startColor = powder && dirt ? (Color)RoadDirt : Color.white,
+                    rotation3D = Random.insideUnitSphere * 180f
+                };
+                flying.Emit(particle, 1);
+                if (!powder)
+                    QueueLanding(particle, dirt ? tyreDirtDeposits : tyreSnowDeposits, WheelSettlingDensity, ref wheelCredit);
+            }
+        }
+
+        ParticleSystem WheelClods(bool dirt)
+        {
+            ref var flying=ref (dirt ? ref tyreDirt : ref tyreSnow);
+            if(!flying)
+            {
+                flying=CreateClods(dirt?"Wheel road dirt":"Wheel snow",512);
+                if(dirt) TintRoadDirt(flying);
+            }
+            return flying;
+        }
+
+        internal void ThrowDriftSpray(Vector3 origin, Vector3 lateralVelocity, bool dirt, int count)
+        {
+            if (!WheelSprayEnabled || count <= 0) return;
+            var flying = WheelClods(dirt);
+            count = Mathf.Min(count, flying.main.maxParticles - flying.particleCount);
+            float speed = lateralVelocity.magnitude;
+            var side = lateralVelocity.normalized;
+            var tangent = Vector3.Cross(Vector3.up, side).normalized;
+            float impact = BankImpact(speed);
+            float pace = Mathf.InverseLerp(.35f, 22f, speed);
+            for (int i = 0; i < count; i++)
+            {
+                float launch = BankLaunch(speed, impact);
+                float rise = BankRise(pace, impact);
+                flying.Emit(new ParticleSystem.EmitParams {
+                    position = origin + Vector3.up * .035f,
+                    velocity = side * launch + tangent * (Random.Range(-.2f, .2f) * launch) + Vector3.up * rise,
+                    startLifetime = 2f * rise / 9.81f,
+                    startSize = Random.Range(.035f, .085f),
+                    rotation3D = Random.insideUnitSphere * 180f
+                }, 1);
+            }
+        }
+
+        static float BankImpact(float speed) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(10f / 3.6f, 40f / 3.6f, speed));
+
+        static float BankLaunch(float speed, float impact) =>
+            (Random.Range(.72f, .98f) * speed + .35f) * Mathf.Lerp(.32f, 1f, impact);
+
+        static float BankRise(float pace, float impact) =>
+            Random.Range(1.7f, 3.9f) * (.76f + .36f * pace) * Mathf.Lerp(.22f, 1f, impact);
+
         const float PowderGravity = .46f, ClodGravity = .64f;
 
         internal void ThrowImpactSnow(Vector3 contact, Vector2 normal, float speed, float depth,
@@ -436,7 +509,7 @@ namespace Driving
                 * Mathf.Lerp(.55f, 1f, Mathf.Clamp01(depth / .30f));
             // speed is the velocity into the bank at this point on the hull, in m/s.
             // Creep pushes snow into a heap; a fast entry also throws the crest into the air.
-            float impact = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(10f / 3.6f, 40f / 3.6f, speed));
+            float impact = BankImpact(speed);
             float advance = speed * Time.fixedDeltaTime;
             float crest = entering ? 9f * pace * impact : 0f;
             float swept = advance * (.65f + 1.4f * pace) * Mathf.Lerp(.14f, 1f, impact);
@@ -455,10 +528,10 @@ namespace Driving
             {
                 bool clod = i >= powderCount;
                 bool large = clod && Random.value < .27f * impact;
-                float launch = (Random.Range(.72f, .98f)*speed + .35f) * Mathf.Lerp(.32f, 1f, impact);
+                float launch = BankLaunch(speed, impact);
                 float spread = Random.Range(-3.5f, 3.5f) * (.45f+pace) * Mathf.Lerp(.16f, 1f, impact);
                 var horizontal = normal*launch + tangent*spread;
-                float rise = Random.Range(1.7f, 3.9f) * (.76f+.36f*pace) * (large ? .82f : 1f) * Mathf.Lerp(.22f, 1f, impact);
+                float rise = BankRise(pace, impact) * (large ? .82f : 1f);
                 float size = large ? Random.Range(.14f,.23f) : clod ? Random.Range(.045f,.095f) : Random.Range(.035f,.12f);
                 size *= Mathf.Lerp(.55f, 1f, impact);
                 float jitter = Random.Range(-.35f, .35f)*segmentWidth;
@@ -500,8 +573,10 @@ namespace Driving
                 {
                     var key=new Vector2Int(tile.x*CutCells+x,tile.z*CutCells+z);
                     offsets.TryGetValue(key,out float offset);
-                    float ground=VisualBaseHeight(key.x*CutStep,key.y*CutStep);
-                    cutVertices[z*(CutCells+1)+x]=new Vector3(x*CutStep,ground-tile.baseY+OriginalLayer(key)-snowHeight+offset,z*CutStep);
+                    float wx = key.x * CutStep, wz = key.y * CutStep;
+                    float ground = VisualBaseHeight(wx, wz);
+                    float layer = network == null ? snowHeight : Residual + MaximumDepth * network.RenderLayerAt(wx, wz);
+                    cutVertices[z*(CutCells+1)+x]=new Vector3(x*CutStep,ground-tile.baseY+layer-snowHeight+offset,z*CutStep);
                 }
                 mesh.vertices=cutVertices;
                 if(fresh) { mesh.triangles=cutIndices; mesh.colors=new Color[cutVertices.Length]; tile.filter.sharedMesh=mesh; }

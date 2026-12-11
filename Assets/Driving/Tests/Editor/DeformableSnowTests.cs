@@ -73,6 +73,35 @@ namespace Driving.Tests
             }
         }
 
+        [TestCase(true, -1f)]
+        [TestCase(false, 1f)]
+        public void DriftSprayFollowsSidewaysMotionAndExpires(bool dirt, float direction)
+        {
+            var go = new GameObject("Drift spray");
+            try
+            {
+                var snow = go.AddComponent<DeformableSnow>();
+                snow.WheelSettlingDensity = 100;
+                var origin = new Vector3(3f, 4f, 5f);
+                snow.ThrowDriftSpray(origin, Vector3.right * (direction * 12f), dirt, 12);
+                var spray = go.GetComponentInChildren<ParticleSystem>();
+                Assert.That(spray.name, Is.EqualTo(dirt ? "Wheel road dirt" : "Wheel snow"));
+                var particles = new ParticleSystem.Particle[12];
+                Assert.That(spray.GetParticles(particles), Is.EqualTo(12));
+                foreach (var particle in particles)
+                {
+                    Assert.That(particle.position.y, Is.GreaterThanOrEqualTo(origin.y));
+                    Assert.That(direction * particle.velocity.x, Is.InRange(8f, 13f));
+                    Assert.That(particle.velocity.y, Is.Positive);
+                }
+                spray.Simulate(3f, false, false, true);
+                snow.SettleVehicleClods(3f);
+                Assert.That(spray.particleCount, Is.Zero);
+                Assert.That(go.GetComponentsInChildren<ParticleSystem>(), Has.Length.EqualTo(1));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         [TestCase(0)]
         [TestCase(37)]
         [TestCase(100)]
@@ -268,6 +297,65 @@ namespace Driving.Tests
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
         }
+        [TestCase("OnApplicationFocus", true)]
+        [TestCase("OnApplicationPause", false)]
+        public void ResumingRestoresRoadAppearanceWithoutRebuildingEditedTerrain(string callback, bool value)
+        {
+            var go = new GameObject("Road resume test");
+            try
+            {
+                var snow = go.AddComponent<DeformableSnow>();
+                snow.courtyardRoadSnow = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(
+                    "Assets/Driving/Materials/Courtyard Road Snow.mat");
+                snow.Initialize();
+                var point = new Vector2(28, -48);
+                snow.ApplyTerrainEdits(new[] { new GroundEdit { tool = GroundTool.Road,
+                    from = point - Vector2.up * 8f, to = point + Vector2.up * 8f, radius = 4f } });
+                snow.ApplyTerrainEdits(new[] { new GroundEdit { tool = GroundTool.ClearSnow,
+                    from = point, to = point, radius = 3f } });
+                var tile = go.transform.Find("Snow 5,-10");
+                var mesh = tile.GetComponent<MeshFilter>().sharedMesh;
+                var road = tile.GetComponent<MeshRenderer>().sharedMaterial;
+                var field = (Texture2D)road.GetTexture("_RoadField");
+                var authored = (Texture2D)road.GetTexture("_AuthoredRoads");
+                var oldTracks = road.GetTexture("_OldTracks");
+                var ringTracks = road.GetTexture("_RingTracks");
+                var map = SnowRoadNetwork.FieldMapping;
+                int x = Mathf.FloorToInt((point.x + map.x) * map.z * field.width);
+                int y = Mathf.FloorToInt((point.y + map.y) * map.w * field.height);
+                var fieldPixel = field.GetPixel(x, y);
+                var authoredPixel = authored.GetPixel(x, y);
+                Assert.That(fieldPixel.b, Is.EqualTo(1f));
+                Assert.That(authoredPixel.a, Is.Positive);
+
+                field.SetPixel(x, y, Color.white);
+                field.Apply();
+                authored.SetPixel(x, y, Color.clear);
+                authored.Apply();
+                road.DisableKeyword("SNOW_ROAD_NETWORK");
+                road.SetTexture("_RoadField", null);
+                road.SetTexture("_AuthoredRoads", null);
+                road.SetTexture("_OldTracks", null);
+                road.SetTexture("_RingTracks", null);
+                road.SetVector("_RoadFieldMap", Vector4.zero);
+
+                const BindingFlags lifecycle = BindingFlags.Instance | BindingFlags.NonPublic;
+                typeof(DeformableSnow).GetMethod(callback, lifecycle).Invoke(snow, new object[] { value });
+                typeof(DeformableSnow).GetMethod("LateUpdate", lifecycle).Invoke(snow, null);
+
+                Assert.That(road.IsKeywordEnabled("SNOW_ROAD_NETWORK"), Is.True);
+                Assert.That(road.GetVector("_RoadFieldMap"), Is.EqualTo(map));
+                Assert.That(road.GetTexture("_RoadField"), Is.SameAs(field));
+                Assert.That(road.GetTexture("_AuthoredRoads"), Is.SameAs(authored));
+                Assert.That(road.GetTexture("_OldTracks"), Is.SameAs(oldTracks));
+                Assert.That(road.GetTexture("_RingTracks"), Is.SameAs(ringTracks));
+                Assert.That(field.GetPixel(x, y), Is.EqualTo(fieldPixel));
+                Assert.That(authored.GetPixel(x, y), Is.EqualTo(authoredPixel));
+                Assert.That(tile.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         [Test] public void RoadsideBankKeepsMatchingNormalsAcrossTilesAtDifferentSnowHeights()
         {
             var go=new GameObject("Roadside bank seam test");

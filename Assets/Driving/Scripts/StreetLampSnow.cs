@@ -48,7 +48,10 @@ namespace Driving
                 visual.GetComponent<MeshFilter>().sharedMesh=cover.mesh;
                 var renderer=visual.GetComponent<MeshRenderer>();
                 renderer.SetPropertyBlock(snowFinish);
-                renderer.enabled=Amount>0;
+                var impact=post.GetComponent<StreetLampImpact>();
+                if(!impact) impact=post.gameObject.AddComponent<StreetLampImpact>();
+                impact.Configure(world,renderer);
+                renderer.enabled=Amount>0 && !impact.SnowShed;
                 renderers.Add(renderer);
             }
         }
@@ -59,7 +62,8 @@ namespace Driving
             if(Mathf.Approximately(Amount,amount)) return;
             Amount=amount;
             foreach(var cover in covers.Values) Rebuild(cover);
-            foreach(var renderer in renderers) if(renderer) renderer.enabled=Amount>0;
+            foreach(var renderer in renderers)
+                if(renderer) renderer.enabled=Amount>0 && !renderer.GetComponentInParent<StreetLampImpact>().SnowShed;
         }
         static Cover CreateCover(MeshFilter filter,Transform post)
         {

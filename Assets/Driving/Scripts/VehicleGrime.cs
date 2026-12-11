@@ -74,7 +74,8 @@ namespace Driving
                 for (int i = 0; i < materials.Length; i++)
                 {
                     if (materials[i] && materials[i].HasProperty(WindowAmount)) windows.Add((panel, i));
-                    if (materials[i] && (materials[i].name == "Interior" || materials[i].name == "Car interior")
+                    if (materials[i] && (materials[i].name == "Interior" || materials[i].name == "Car interior"
+                        || materials[i].name == "VAZ2107 Engine")
                         && materials[i].HasProperty("_Color"))
                         interior.Add((panel, i, materials[i].GetColor("_Color")));
                 }

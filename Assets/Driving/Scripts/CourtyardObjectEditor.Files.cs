@@ -81,6 +81,7 @@ namespace Driving
             settings.tint.b = Setting("Синий оттенок краски", settings.tint.b);
             if (settings.Matches(original)) return;
 
+            RememberSettings(selected);
             settings.Apply(bench);
             selected.item.bench = BenchSettings.Capture(bench);
             selected.item.damage = Mathf.RoundToInt(100f * (selected.item.bench.missing + selected.item.bench.broken)
@@ -94,10 +95,17 @@ namespace Driving
             return GUILayout.HorizontalSlider(amount, 0, 1);
         }
 
+        static bool EditingSeedField() => GUI.GetNameOfFocusedControl() is "House seed" or "Bench seed";
+
+        Vector3 pasteAnchor;
+        float pasteSpacing, pasteRowSpacing;
+        int lastPasteFrame = -1;
+        bool textFieldActive;
+
         void HandleClipboardKeys()
         {
             var evt = Event.current;
-            if (GUI.GetNameOfFocusedControl() is "House seed" or "Bench seed") return;
+            if (EditingSeedField()) return;
             bool shortcut = evt.type == EventType.KeyDown && (evt.command || evt.control);
             bool copying = shortcut && evt.keyCode == KeyCode.C || evt.commandName == "Copy";
             bool pasting = shortcut && evt.keyCode == KeyCode.V || evt.commandName == "Paste";
@@ -105,12 +113,7 @@ namespace Driving
             if (evt.type == EventType.ValidateCommand) { evt.Use(); return; }
             if (!shortcut && evt.type != EventType.ExecuteCommand) return;
             if (copying) CopySelected();
-            else if (pasting)
-            {
-                EndGrab(cancel: false);
-                tool = Tool.Paste;
-                status = $"Вставить {ModelNames[clipboard.model].ToLowerInvariant()} · кликни по земле";
-            }
+            else if (pasting) PasteOnce();
             evt.Use();
         }
 
@@ -126,7 +129,7 @@ namespace Driving
             {
                 model = item.model, damage = item.damage,
                 yaw = selected.root.transform.eulerAngles.y,
-                source = item.source ?? item.original
+                source = string.IsNullOrEmpty(item.source) ? item.original : item.source
             };
             if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
                 clipboard.house = house.CaptureSettings();
@@ -137,7 +140,36 @@ namespace Driving
                 clipboard.hasPaint = true;
                 clipboard.paintIndex = paint.colourIndex;
             }
+            pasteAnchor = selected.root.transform.position;
+            var bounds = MeasureLocalBounds(selected);
+            var worldBounds = new Bounds(pasteAnchor, Vector3.zero);
+            for (int i = 0; i < 8; i++)
+            {
+                worldBounds.Encapsulate(selected.root.transform.TransformPoint(BoundsCorner(bounds, i)));
+            }
+            pasteSpacing = Mathf.Max(1f, worldBounds.size.x + .6f) * (pasteAnchor.x > 0 ? -1f : 1f);
+            pasteRowSpacing = Mathf.Max(1f, worldBounds.size.z + .6f) * (pasteAnchor.z > 0 ? -1f : 1f);
             status = "Скопировано. Нажми ⌘V, чтобы поставить копию";
+        }
+
+        void PasteOnce()
+        {
+            if (lastPasteFrame == Time.frameCount) return;
+            lastPasteFrame = Time.frameCount;
+            EndGrab(cancel: false);
+            Vector3 point = pasteAnchor + Vector3.right * pasteSpacing;
+            if (!DeformableSnow.WithinMap(point.x, point.z))
+            {
+                point = pasteAnchor + Vector3.forward * pasteRowSpacing;
+                if (!DeformableSnow.WithinMap(point.x, point.z)) { status = "Нет места для копии у края карты"; return; }
+                pasteSpacing = -pasteSpacing;
+            }
+            if (!PasteAt(point)) return;
+            pasteAnchor = point;
+            RememberPlacement(selected);
+            tool = Tool.Select;
+            status = "Копия выделена";
+            Save();
         }
 
         bool PasteAt(Vector3 position)

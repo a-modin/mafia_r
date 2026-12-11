@@ -13,13 +13,27 @@ namespace Driving
         public float lookAheadSeconds=0.35f;
         public float restingSize=14f;
         public float walkingSize=10f;
-        public float speedSize=21f;
+        public float speedSize=16f;
         public float fullZoomSpeedKph=90f;
         [Header("Camera controls")]
-        [SerializeField, Min(.1f)] float startingHeightMetres=28f;
+        [SerializeField, Min(.1f)] float startingHeightMetres=26f;
         public const float StartingOnFootYaw = 46f;
         const float TopDownPitch=60f;
         float vehicleHeightScale=1f,walkingHeightScale=1f;
+        const float HighSpeedHeightMetres = 35f;
+        Vector3 drivingLead;
+        float speedHeightBlend;
+        bool DrivingTopDown => targetBody && !Boarding && !OrbitMode && !CloseView;
+        float TopDownDistance
+        {
+            get
+            {
+                float baseDistance = heightDistance * heightScale;
+                if (!DrivingTopDown) return baseDistance;
+                float highSpeedDistance = HighSpeedHeightMetres / Mathf.Sin(TopDownPitch * Mathf.Deg2Rad);
+                return Mathf.Lerp(baseDistance, Mathf.Max(baseDistance, highSpeedDistance), speedHeightBlend);
+            }
+        }
         internal bool Boarding {get;set;}
         bool WalkingTopDown=>target && (!targetBody || Boarding) && !OrbitMode;
         float heightScale=>WalkingTopDown?walkingHeightScale:vehicleHeightScale;
@@ -50,6 +64,28 @@ namespace Driving
         CursorLockMode previousCursorLock;
         Camera view;
         float? originalShadowDistance;
+        int originalShadowCascades;
+        ShadowResolution originalShadowResolution;
+        readonly Plane[] shadowViewPlanes = new Plane[6];
+        Matrix4x4 shadowViewMatrix;
+
+        internal bool OverheadView => !FreeMode && !OrbitMode && !CloseView;
+
+        internal bool LightReachesView(Light lamp)
+        {
+            if (!view) view = GetComponent<Camera>();
+            var matrix = view.cullingMatrix;
+            if (matrix != shadowViewMatrix)
+            {
+                GeometryUtility.CalculateFrustumPlanes(matrix, shadowViewPlanes);
+                shadowViewMatrix = matrix;
+            }
+            // Include offscreen lamps whose pool of light crosses the edge of the frame.
+            float radius = lamp.range + 4f;
+            foreach (var plane in shadowViewPlanes)
+                if (plane.GetDistanceToPoint(lamp.transform.position) < -radius) return false;
+            return true;
+        }
         float originalRenderWidth=1f,originalRenderHeight=1f;
         bool renderScaleActive,originalDynamicResolution;
         void Start()
@@ -178,6 +214,7 @@ namespace Driving
             FreeMode=enabled; FreeCameraActive=enabled;
             if(enabled)
             {
+                RestoreShadowDistance();
                 freeYaw=transform.eulerAngles.y;
                 freePitch=Mathf.DeltaAngle(0,transform.eulerAngles.x);
                 view.orthographic=false; view.fieldOfView=60f; view.nearClipPlane=.1f;
@@ -228,7 +265,7 @@ namespace Driving
             view.orthographic=!PerspectiveTopDown;
             if(PerspectiveTopDown)
             {
-                float distance=Mathf.Max(.01f,heightDistance*heightScale);
+                float distance=Mathf.Max(.01f,TopDownDistance);
                 view.fieldOfView=Mathf.Clamp(2f*Mathf.Atan(view.orthographicSize/distance)*Mathf.Rad2Deg,1f,120f);
             }
         }
@@ -267,6 +304,11 @@ namespace Driving
         public void FollowStep(float deltaTime)
         {
             if(!target||!view) return;
+            if (!DrivingTopDown)
+            {
+                drivingLead = Vector3.zero;
+                speedHeightBlend = 0f;
+            }
             if(CloseView)
             {
                 if(closeTarget!=target || (target.position-focus).sqrMagnitude>35f*35f)
@@ -323,29 +365,62 @@ namespace Driving
                     else topDownYawOffset=Mathf.MoveTowardsAngle(topDownYawOffset,0,returnSpeed*deltaTime);
                 }
             }
-            var desired=target.position+(OrbitMode?Vector3.zero:Vector3.ClampMagnitude(motion*lookAheadSeconds,9f));
+            float speedBlend = Mathf.SmoothStep(0f, 1f, motion.magnitude * 3.6f / Mathf.Max(1f, fullZoomSpeedKph));
+            var desired = target.position;
             if(Vector3.Distance(focus,desired)>35f) { focus=desired; velocity=Vector3.zero; }
             focus=Vector3.SmoothDamp(focus,desired,ref velocity,smoothTime,Mathf.Infinity,deltaTime);
-            float size=targetBody?Mathf.Lerp(restingSize,speedSize,Mathf.SmoothStep(0f,1f,motion.magnitude*3.6f/Mathf.Max(1f,fullZoomSpeedKph))):walkingSize;
-            view.orthographicSize=Mathf.Lerp(view.orthographicSize,size*heightScale,1f-Mathf.Exp(-2f*deltaTime));
+            if (DrivingTopDown)
+            {
+                // Keep follow lag from cancelling the view down the road at highway speeds.
+                focus = desired + Vector3.ClampMagnitude(focus - desired, 1.15f);
+                var desiredLead = Vector3.ClampMagnitude(motion * (lookAheadSeconds * 1.15f), 7f);
+                drivingLead = Vector3.Lerp(drivingLead, desiredLead, 1f - Mathf.Exp(-3f * deltaTime));
+                speedHeightBlend = Mathf.Lerp(speedHeightBlend, speedBlend, 1f - Mathf.Exp(-2f * deltaTime));
+            }
+            float size=targetBody ? Mathf.Lerp(restingSize,speedSize,speedBlend) : walkingSize;
+            float visibleHalfHeight = size * heightScale;
+            if (DrivingTopDown)
+            {
+                // Keep at least the parked field of view as the camera rises.
+                float halfHeightAtDistance = restingSize * TopDownDistance / Mathf.Max(.01f, heightDistance);
+                visibleHalfHeight = Mathf.Max(visibleHalfHeight, halfHeightAtDistance);
+            }
+            view.orthographicSize=Mathf.Lerp(view.orthographicSize,visibleHalfHeight,1f-Mathf.Exp(-2f*deltaTime));
             if(!OrbitMode && targetBody)
                 yaw=Mathf.SmoothDampAngle(yaw,target.eulerAngles.y+topDownYawOffset,ref yawVelocity,Mathf.Max(0.05f,rotationSmoothTime),Mathf.Max(1f,maximumRotationSpeed),deltaTime);
             else yawVelocity=0;
-            UpdateShadowDistance();
             UpdateProjection();
             Place();
+            UpdateShadowDistance();
         }
         void UpdateShadowDistance()
         {
-            if(OrbitMode) return;
-            originalShadowDistance ??= QualitySettings.shadowDistance;
-            float required=Mathf.Min(75f,heightDistance*heightScale+view.orthographicSize*.866f+8f);
-            QualitySettings.shadowDistance=Mathf.Max(originalShadowDistance.Value,required);
+            if (!OverheadView) return;
+            if (!originalShadowDistance.HasValue)
+            {
+                originalShadowDistance = QualitySettings.shadowDistance;
+                originalShadowCascades = QualitySettings.shadowCascades;
+                originalShadowResolution = QualitySettings.shadowResolution;
+            }
+            // Fit a single directional shadow map to the ground visible from above.
+            var ground = new Plane(Vector3.up, focus);
+            float farthest = 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                var ray = view.ViewportPointToRay(new Vector3(i & 1, i >> 1));
+                if (ground.Raycast(ray, out float distance))
+                    farthest = Mathf.Max(farthest, Vector3.Distance(view.transform.position, ray.GetPoint(distance)));
+            }
+            QualitySettings.shadowDistance = Mathf.Min(view.farClipPlane, farthest * 1.15f + 4f);
+            if (QualitySettings.shadowCascades != 1) QualitySettings.shadowCascades = 1;
+            if (QualitySettings.shadowResolution < ShadowResolution.High) QualitySettings.shadowResolution = ShadowResolution.High;
         }
         void RestoreShadowDistance()
         {
             if(!originalShadowDistance.HasValue) return;
             QualitySettings.shadowDistance=originalShadowDistance.Value;
+            QualitySettings.shadowCascades=originalShadowCascades;
+            QualitySettings.shadowResolution=originalShadowResolution;
             originalShadowDistance=null;
         }
         void Place()
@@ -361,7 +436,7 @@ namespace Driving
             else
             {
                 var angle=Quaternion.Euler(TopDownPitch,yaw,0f);
-                transform.SetPositionAndRotation(focus-angle*Vector3.forward*heightDistance*heightScale,angle);
+                transform.SetPositionAndRotation(focus+(DrivingTopDown ? drivingLead : Vector3.zero)-angle*Vector3.forward*TopDownDistance,angle);
             }
         }
         bool PointerOverControls()
@@ -384,7 +459,7 @@ namespace Driving
         internal void DrawCameraSettings()
         {
             var panel=new Rect(0,44,340,146);
-            float height=OrbitMode?orbitDistance*(.5f+.5f*heightScale)*Mathf.Sin(orbitPitch*Mathf.Deg2Rad):heightDistance*heightScale*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
+            float height=OrbitMode?orbitDistance*(.5f+.5f*heightScale)*Mathf.Sin(orbitPitch*Mathf.Deg2Rad):TopDownDistance*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
             GUI.Label(new Rect(panel.x+15,panel.y+10,310,24),CloseView?"Дистанция камеры: "+ThirdPersonDistance.ToString("0.0")+" м":"Высота камеры: "+height.ToString("0.0")+" м");
             bool cameraControlsEnabled=GUI.enabled; GUI.enabled=cameraControlsEnabled && !FreeMode && !CloseView;
             SetHeightScale(GUI.HorizontalSlider(new Rect(panel.x+15,panel.y+40,310,20),heightScale,.2f,1.4f));

@@ -22,6 +22,7 @@ namespace Driving
         bool connected,left=true;
         float untilNext=StepDistance*0.5f;
         public int FootprintCount { get; private set; }
+        public event System.Action<Vector3> FootPlanted;
         void Awake() { walker=GetComponent<WalkingPlayer>(); }
         void OnEnable() => ResetStride();
         public void ResetStride() { leftBoot.sampled=rightBoot.sampled=false; connected=false; left=true; untilNext=StepDistance*0.5f; }
@@ -123,6 +124,8 @@ namespace Driving
             if(!down) return;
             boot.planted=true;
             if(walker.MovementAmount<=.01f) return;
+            // Audio samples the surface before this boot compacts it.
+            FootPlanted?.Invoke(ground.point);
             snow.PressPlantedBoot(ground.point,toe-ankle,walker.controller.bounds.size.y*.55f);
             snow.StampBoot(ground.point,toe-ankle,isLeft);
             FootprintCount++;
@@ -146,6 +149,7 @@ namespace Driving
                 if(Physics.Raycast(foot+Vector3.up*0.3f,Vector3.down,out var hit,0.65f,~0,QueryTriggerInteraction.Ignore)
                     && hit.normal.y>0.7f && DeformableSnow.Covers(hit.point))
                 {
+                    FootPlanted?.Invoke(hit.point);
                     snow.StampBoot(hit.point,rotation*Vector3.forward,left);
                     FootprintCount++;
                 }

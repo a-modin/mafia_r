@@ -8,7 +8,7 @@ namespace Driving
 {
     public sealed class ModelViewer : MonoBehaviour
     {
-        [Serializable] public class Entry { public string category, label; public GameObject prefab; public bool supportsSandboxDamage; public AnimationClip[] animations; }
+        [Serializable] public class Entry { public string category, label; public GameObject prefab; public bool supportsSandboxDamage, supportsPropSnow; public AnimationClip[] animations; }
         public Entry[] entries;
         public Material heroMaterial;
         public Shader wireShader;
@@ -28,6 +28,8 @@ namespace Driving
         VehiclePaint paint;
         SandboxDamage sandboxDamage;
         int sandboxDamagePercent;
+        CourtyardPropSnow propSnow;
+        float propSnowDepth;
         VehicleGrime grime;
         VehicleSnowCover snow;
         Animator animator;
@@ -62,6 +64,7 @@ namespace Driving
             selected = index; animationIndex = -1; headlights = false;
             var entry = entries[index];
             sandboxDamage = null;
+            propSnow = null;
             if (!entry.prefab) return;
             current = Instantiate(entry.prefab);
             current.name = entry.label;
@@ -99,6 +102,8 @@ namespace Driving
                     renderer.sharedMaterial = heroMaterial;
                 modelRenderers.Add(renderer); originalMaterials.Add(renderer.sharedMaterials);
             }
+            if (entry.supportsPropSnow)
+                propSnow = current.GetComponent<CourtyardPropSnow>() ?? current.AddComponent<CourtyardPropSnow>();
             ApplyDisplayMode();
             if (animator) { animator.runtimeAnimatorController = null; animator.applyRootMotion = false; }
             SetHeadlights(false);
@@ -203,6 +208,7 @@ namespace Driving
         void ApplyDisplayMode()
         {
             if (!viewCamera) return;
+            if (propSnow) propSnow.SetDepth(displayMode == DisplayMode.Textured ? propSnowDepth : 0f);
             if (!solidMaterial) { solidMaterial=new Material(Shader.Find("Standard")); solidMaterial.color=Color.gray; }
             for (int i=0;i<modelRenderers.Count;i++)
             {
@@ -276,6 +282,16 @@ namespace Driving
                 GUILayout.Label($"Разрушение {sandboxDamagePercent}%", small);
                 sandboxDamagePercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(sandboxDamagePercent, 0, 100));
                 sandboxDamage.SetPercent(sandboxDamagePercent);
+            }
+            if (propSnow && displayMode == DisplayMode.Textured)
+            {
+                GUILayout.Label($"Снег · {propSnowDepth * 100f:0.0} см", small);
+                float depth = GUILayout.HorizontalSlider(propSnowDepth, 0f, BenchSnow.MaxDepth);
+                if (!Mathf.Approximately(depth, propSnowDepth))
+                {
+                    propSnowDepth = depth;
+                    propSnow.SetDepth(depth);
+                }
             }
             if (grime)
             {

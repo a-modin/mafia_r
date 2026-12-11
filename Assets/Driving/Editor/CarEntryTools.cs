@@ -362,7 +362,7 @@ namespace Driving.Editor
             var drivingCamera = Camera.main.GetComponent<TopDownCamera>();
             drivingCamera.SetOrbitMode(false);
             float drivingHeight = drivingCamera.heightDistance * drivingCamera.HeightScale * Mathf.Sin(60f*Mathf.Deg2Rad);
-            Require(Mathf.Abs(drivingHeight-28f)<.01f,"Unexpected driving camera height: "+drivingHeight);
+            Require(Mathf.Abs(drivingHeight-26f)<.01f,"Unexpected driving camera height: "+drivingHeight);
             previewReport.AppendLine($"Walk observed before entry; driving camera height {drivingHeight:F2} m");
             sourceCheck.Check(1f);
             previewReport.AppendLine($"Compared {sourceCheck.Samples} samples to Blender, max bone error {sourceCheck.BoneError:F5} m, door error {sourceCheck.DoorError:F5} m / {sourceCheck.AngleError:F3} deg");

@@ -497,6 +497,34 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator ExplosionLeavesHeroStandingAndCreatesAnExpandingRing()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var input = Object.FindFirstObjectByType<VehicleInput>();
+            var hero = input.walker;
+            var car = input.vehicles.First(candidate => candidate && candidate.GetComponent<VehicleDamage>());
+            hero.SetWalking(true, car.transform.position + Vector3.left * 3.8f);
+            Physics.SyncTransforms();
+            var position = hero.transform.position;
+            car.GetComponent<VehicleDamage>().Explode(0);
+            Assert.That(hero.IsFallen, Is.False);
+            Assert.That(hero.controller.enabled, Is.True);
+            Assert.That(hero.ControlsLocked, Is.False);
+            Assert.That(hero.transform.position, Is.EqualTo(position));
+            var ring = GameObject.Find("Explosion shockwave ring");
+            Assert.That(ring, Is.Not.Null);
+            var bounds = ring.GetComponent<MeshRenderer>().bounds;
+            for (float until = Time.time + .2f; Time.time < until;) yield return null;
+            Assert.That(ring.GetComponent<MeshRenderer>().bounds.size.x, Is.GreaterThan(bounds.size.x));
+            for (float until = Time.time + 1f; Time.time < until;) yield return null;
+            yield return null; // Let deferred Destroy finish at the end of the frame.
+            Assert.That(!ring, Is.True, "The temporary explosion ring must clean itself up.");
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator BlastPushesAnAlreadyExplodedNeighbour()
         {
             EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
@@ -572,7 +600,7 @@ namespace Driving.Tests
             var outward = (neighbour.position - preview.transform.position).normalized;
             var neighbourStart = neighbour.position;
             preview.Explode();
-            Assert.That(viewer.IsFallen, Is.True);
+            Assert.That(viewer.IsFallen, Is.False);
             Assert.That(preview.transform.Find("Свет взрыва"), Is.Null);
             var blastCamera = Camera.main.GetComponent<TopDownCamera>();
             blastCamera.FollowStep(0f);

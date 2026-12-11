@@ -1,0 +1,98 @@
+[
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Loose/SnowLoose01.wav",
+    "source": "https://freesound.org/people/OBXJohn/sounds/416938/",
+    "license": "CC0 1.0",
+    "start_seconds": 5.73,
+    "duration_seconds": 0.34,
+    "sha256": "7d070948bac8c215ae7e9bee0b4ed79baad34e69b7d4b6035d1fc77afa93c4d0"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Loose/SnowLoose02.wav",
+    "source": "https://freesound.org/people/OBXJohn/sounds/416938/",
+    "license": "CC0 1.0",
+    "start_seconds": 11.53,
+    "duration_seconds": 0.45,
+    "sha256": "26f33f36fe8165dd1ed33090e7239a82c3d13d8b5dcf738e7d7d77ddb13d07e4"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Loose/SnowLoose03.wav",
+    "source": "https://freesound.org/people/OBXJohn/sounds/416938/",
+    "license": "CC0 1.0",
+    "start_seconds": 22.65,
+    "duration_seconds": 0.38,
+    "sha256": "f3db207c75ceb660fd8a2b20b03b0118b45b06bcada84cdfdb46c305f7f63c17"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Loose/SnowLoose04.wav",
+    "source": "https://freesound.org/people/OBXJohn/sounds/416938/",
+    "license": "CC0 1.0",
+    "start_seconds": 26.67,
+    "duration_seconds": 0.45,
+    "sha256": "27003d44765091873c4305467c054645928efc584c43f54adae7523c1d53b644"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Loose/SnowLoose05.wav",
+    "source": "https://freesound.org/people/OBXJohn/sounds/416938/",
+    "license": "CC0 1.0",
+    "start_seconds": 29.01,
+    "duration_seconds": 0.34,
+    "sha256": "bfe8883af778461f1a28a94f3a536a3bdbadaa9db5ad92b63dd59d9ac3079a18"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Loose/SnowLoose06.wav",
+    "source": "https://freesound.org/people/OBXJohn/sounds/416938/",
+    "license": "CC0 1.0",
+    "start_seconds": 29.81,
+    "duration_seconds": 0.42,
+    "sha256": "5beb46fbde955e4472c05fc5efae2762e1607541954272a9a3d35e8b1f800224"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Packed/SnowPacked01.wav",
+    "source": "https://freesound.org/people/kyles/sounds/450838/",
+    "license": "CC0 1.0",
+    "start_seconds": 12.57,
+    "duration_seconds": 0.38,
+    "sha256": "6f77a480aa9adafcf5577f4b180bddbc0ea162b077332fabdcc0faa460246da1"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Packed/SnowPacked02.wav",
+    "source": "https://freesound.org/people/kyles/sounds/450838/",
+    "license": "CC0 1.0",
+    "start_seconds": 14.65,
+    "duration_seconds": 0.38,
+    "sha256": "bfd64f1a2d0a943a14d7455d326d6d08598cc0861a21c8ee74032b784890cb04"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Packed/SnowPacked03.wav",
+    "source": "https://freesound.org/people/kyles/sounds/450838/",
+    "license": "CC0 1.0",
+    "start_seconds": 15.9,
+    "duration_seconds": 0.34,
+    "sha256": "c66e93bd6f825cb8f08e6f1dbacaa90f96be3a831d32a9b531f09d44b6e6d477"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Packed/SnowPacked04.wav",
+    "source": "https://freesound.org/people/kyles/sounds/450838/",
+    "license": "CC0 1.0",
+    "start_seconds": 16.72,
+    "duration_seconds": 0.38,
+    "sha256": "dc0e48fef944ab11aa6f41ef7009e0c89d331955b4fdc6c71c497587b7ae6f92"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Packed/SnowPacked05.wav",
+    "source": "https://freesound.org/people/kyles/sounds/450838/",
+    "license": "CC0 1.0",
+    "start_seconds": 17.4,
+    "duration_seconds": 0.38,
+    "sha256": "deba0dd2bbcd373403f4a728b069d41639735af62a67b19d661ff2b54a587264"
+  },
+  {
+    "file": "Assets/Driving/Audio/Resources/SnowFootsteps/Packed/SnowPacked06.wav",
+    "source": "https://freesound.org/people/kyles/sounds/450838/",
+    "license": "CC0 1.0",
+    "start_seconds": 18.19,
+    "duration_seconds": 0.31,
+    "sha256": "28e7e367cfc848ab6ddb65cb5643a51acb1d0f224f76e19e61aabe73b3a432af"
+  }
+]

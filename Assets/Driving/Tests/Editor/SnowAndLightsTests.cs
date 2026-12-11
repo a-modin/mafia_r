@@ -29,7 +29,8 @@ namespace Driving.Tests
                     world.streetBulbs[i]=bulb.GetComponent<Renderer>();
                 }
                 world.hour=0; world.ApplyLighting();
-                Assert.That(world.streetLights[0].color.b,Is.GreaterThan(world.streetLights[0].color.r),"Cool courtyard light");
+                var mercury = world.streetLights[0].color;
+                Assert.That(mercury.g,Is.GreaterThan(Mathf.Max(mercury.r,mercury.b)),"Greenish mercury light");
                 Assert.That(world.streetLights[1].color.r,Is.GreaterThan(world.streetLights[1].color.b*2),"Amber roadside light");
                 var update=typeof(WorldAtmosphere).GetMethod("UpdateStreetLights",BindingFlags.NonPublic|BindingFlags.Instance);
                 var min=Enumerable.Repeat(float.MaxValue,100).ToArray(); var max=new float[100];
@@ -299,6 +300,40 @@ namespace Driving.Tests
                 Assert.That(max,Is.GreaterThan(0.03f)); Assert.That(total/lit.Length,Is.GreaterThan(0.0005f));
             }
             finally { camera.targetTexture=null; RenderTexture.active=previous; Object.DestroyImmediate(image); Object.DestroyImmediate(rt); }
+        }
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ApproachingTrafficHasBeamsBeforeItIsTheNearestCar()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            var world = new GameObject("World").AddComponent<WorldAtmosphere>();
+            world.follow = new GameObject("Camera").AddComponent<TopDownCamera>();
+            world.follow.target = new GameObject("Player").transform;
+            world.follow.transform.SetPositionAndRotation(Vector3.up * 26f, Quaternion.Euler(90f, 0f, 0f));
+            Light TrafficBeam(float distance)
+            {
+                var car = new GameObject("Traffic");
+                car.transform.position = Vector3.forward * distance;
+                car.AddComponent<Rigidbody>().isKinematic = true;
+                var lamp = new GameObject("Headlight beam").AddComponent<Light>();
+                lamp.transform.SetParent(car.transform, false);
+                lamp.type = LightType.Spot;
+                return lamp;
+            }
+            var near = TrafficBeam(20f);
+            var approaching = TrafficBeam(100f);
+            world.headlights = new[] { near, approaching };
+            world.hour = 0f;
+            world.ApplyLighting();
+            Assert.That(approaching.intensity, Is.GreaterThan(0f).And.LessThan(near.intensity));
+            approaching.transform.parent.position = Vector3.forward * 60f;
+            world.ApplyLighting();
+            Assert.That(approaching.intensity, Is.EqualTo(near.intensity));
+            Assert.That(approaching.shadows, Is.EqualTo(LightShadows.None));
+            world.hour = 12f;
+            world.ApplyLighting();
+            Assert.That(approaching.intensity, Is.Zero);
+            yield return new UnityEngine.TestTools.ExitPlayMode();
         }
         [Test] public void VehicleHeadlightsHaveOnlyTwoBrightnessStates()
         {

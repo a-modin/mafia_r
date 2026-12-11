@@ -19,6 +19,33 @@ namespace Driving.Tests
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single); Physics.simulationMode=mode;
         }
+        [Test] public void HoldingBrakeAndGasSpinsRearWheelsWhileFrontBrakesHoldCar()
+        {
+            var car = DrivingSceneBuilder.CreateVehicle(new Vector3(0, .65f, 0));
+            Physics.SyncTransforms();
+            for (int i = 0; i < 100; i++) { Tick.Invoke(car, null); Physics.Simulate(.02f); }
+            Vector3 start = car.body.position;
+            car.SetInput(1f, 0f, false, false, 1f);
+            float wheelRpm = 0f, engineRpm = 0f;
+            for (int i = 0; i < 250; i++)
+            {
+                Tick.Invoke(car, null);
+                Physics.Simulate(.02f);
+                if (i < 200) continue;
+                wheelRpm += Mathf.Abs(car.wheels[2].rpm) / 50f;
+                engineRpm += car.EngineRpm / 50f;
+            }
+            Assert.That(car.SpeedKph, Is.LessThan(1f));
+            Assert.That(Vector3.Distance(start, car.body.position), Is.LessThan(.5f));
+            Assert.That(wheelRpm, Is.GreaterThan(80f));
+            Assert.That(car.wheels[0].brakeTorque, Is.GreaterThan(0f));
+            Assert.That(car.wheels[2].brakeTorque, Is.Zero);
+            Assert.That(engineRpm, Is.GreaterThan(1500f));
+            car.SetInput(0f, 0f, false);
+            Tick.Invoke(car, null);
+            Assert.That(car.BrakeAmount, Is.Zero);
+        }
+
         [Test] public void ExitWalkAndEnterReturnsControlToVehicle()
         {
             var car=DrivingSceneBuilder.CreateVehicle(new Vector3(0,0.65f,0));

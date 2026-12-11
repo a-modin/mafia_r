@@ -387,7 +387,9 @@ namespace Driving
 
         public float LayerAt(float x,float z) => HeightAt(x,z,false);
         public float SupportAt(float x,float z) => HeightAt(x,z,true);
-        float HeightAt(float x,float z,bool collision)
+        internal float RenderLayerAt(float x, float z) => HeightAt(x, z, false, render: true);
+
+        float HeightAt(float x,float z,bool collision,bool render = false)
         {
             float u=(x+HalfWidth)/Texel-.5f,v=(z+HalfHeight)/Texel-.5f;
             int ix=Mathf.Clamp(Mathf.FloorToInt(u),0,Width-2),iz=Mathf.Clamp(Mathf.FloorToInt(v),0,Height-2);
@@ -396,13 +398,19 @@ namespace Driving
             float Sample(int index)
             {
                 float graded = gradedHeights == null ? 0f : gradedHeights[index];
-                if (graded > 0f)
+                if (graded != 0f)
                 {
-                    float layer = (graded - 1f - DeformableSnow.Residual) / snowDepthMetres;
+                    // Keep the visual snow skin clear of the asphalt at world height zero.
+                    float height = DecodeGradedHeight(graded);
+                    if (render) height = Mathf.Max(height, .01f);
+                    float layer = (height - DeformableSnow.Residual) / snowDepthMetres;
                     return collision ? Mathf.Max(0f, layer) : layer;
                 }
                 Color32 p = pixels[index];
-                return (collision ? Support(p) : p.a / 64f) * drift;
+                float layerScale = collision ? Support(p) : p.a / 64f;
+                if (apronCoverage.Count != 0 && apronCoverage.ContainsKey(index))
+                    layerScale *= p.b / 255f; // Bare by default; keep snow added with the brush.
+                return layerScale * drift;
             }
             float a=Sample(i),b=Sample(i+1);
             float c=Sample(i+Width),d=Sample(i+Width+1);
@@ -441,7 +449,7 @@ namespace Driving
             roadSlopes=null;
             int cells=road || patchBoundary ? 16 : 2, stride=cells+1;
             float step=size/cells;
-            Vector2 Sample(float wx,float wz) => new Vector2(ground(wx,wz)-baseY,LayerAt(wx,wz));
+            Vector2 Sample(float wx,float wz) => new Vector2(ground(wx,wz)-baseY,RenderLayerAt(wx,wz));
             var heights=new Vector2[stride*stride];
             for(int z=0;z<=cells;z++) for(int x=0;x<=cells;x++)
             {

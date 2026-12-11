@@ -173,20 +173,44 @@ namespace Driving
             public Color color;
             public static BootVertex Mid(BootVertex a,BootVertex b)=>new BootVertex{p=(a.p+b.p)*.5f,n=(a.n+b.n)*.5f,color=(a.color+b.color)*.5f};
         }
+        readonly Plane[] bootViewPlanes = new Plane[6];
+        readonly List<Tile> rebuiltBootTiles = new();
         void FlushBootMeshes()
         {
             // Spread older trail rebuilds over successive updates while fresh steps stay immediate.
-            foreach(var tile in pendingDetail) { dirtyBoots.Add(tile);break; }
+            foreach(var tile in pendingDetail) { dirtyBoots.Add(tile);pendingDetail.Remove(tile);break; }
+            if (dirtyBoots.Count == 0) return;
+            var camera = Application.isPlaying ? Camera.main : null;
+            if (camera) GeometryUtility.CalculateFrustumPlanes(camera, bootViewPlanes);
             foreach(var tile in dirtyBoots)
             {
+                if (camera)
+                {
+                    // A small margin prebuilds nearby footprints before they enter the view.
+                    var centre = tile.filter.transform.TransformPoint(new Vector3(TileSize * .5f, 0f, TileSize * .5f));
+                    var bounds = new Bounds(centre, new Vector3(TileSize + 6f, 10f, TileSize + 6f));
+                    if (!GeometryUtility.TestPlanesAABB(bootViewPlanes, bounds)) continue;
+                }
                 BuildBootMesh(tile);
-                pendingDetail.Remove(tile);
+                rebuiltBootTiles.Add(tile);
             }
-            dirtyBoots.Clear();
+            foreach (var tile in rebuiltBootTiles) dirtyBoots.Remove(tile);
+            rebuiltBootTiles.Clear();
         }
+        static readonly Unity.Profiling.ProfilerMarker BootMeshMarker = new("Snow.BuildBootMesh");
         void BuildBootMesh(Tile tile)
         {
+            using var profile = BootMeshMarker.Auto();
             Mesh source=cutMeshes.TryGetValue(tile,out var cut)?cut:(tile.mesh?tile.mesh:flat);
+            counterTiles.TryGetValue(tile, out var patches);
+            if (patches == null && tile.bootBlocks == null)
+            {
+                tile.filter.sharedMesh = source;
+                Release(tile.bootMesh);
+                tile.bootMesh = null;
+                bootTiles.Remove(tile);
+                return;
+            }
             source.GetVertices(sourceVertices);source.GetNormals(sourceNormals);
             source.GetColors(sourceColors);source.GetTriangles(sourceIndices,0);
             positions.Clear();shading.Clear();tint.Clear();indices.Clear();vertexCache.Clear();
@@ -200,7 +224,16 @@ namespace Driving
                 float d=BootDepth(x,z);
                 float ground=VisualBaseHeight(x,z);
                 float top=tile.baseY+snowHeight+v.p.y;
+                float wear = CounterWeight(patches,x,z);
+                float packed = CounterSink(wear,top-ground);
+                if (packed > 0)
+                {
+                    v.color.r = Mathf.Max(v.color.r, wear * .8f);
+                    v.n += new Vector3(CounterWeight(patches,x+.04f,z)-CounterWeight(patches,x-.04f,z),0,
+                        CounterWeight(patches,x,z+.04f)-CounterWeight(patches,x,z-.04f)) * (CounterSink(1,top-ground)/.08f);
+                }
                 float groove=GrooveSink(top,x,z);
+                if (packed > 0) groove = Mathf.Max(packed, groove);
                 if(groove!=0)
                 {
                     v.p.y-=groove;
@@ -237,12 +270,28 @@ namespace Driving
             }
             float trailMeshStep=GrooveDetail==0 ? .09f : GrooveDetail==2 ? .032f : .052f;
             float soleMeshStep=trailMeshStep*.35f;
+            var camera = Application.isPlaying ? Camera.main : null;
+            if (camera)
+            {
+                var centre = tile.filter.transform.TransformPoint(new Vector3(TileSize * .5f, 0f, TileSize * .5f));
+                float depth = Mathf.Max(camera.nearClipPlane, Vector3.Dot(centre - camera.transform.position, camera.transform.forward));
+                float viewHeight = camera.orthographic ? camera.orthographicSize * 2f
+                    : depth * 2f * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+                // Sub-pixel sole triangles add rebuild cost without visible tread detail.
+                float screenStep = Mathf.Min(.16f, viewHeight * 2f / Mathf.Max(1, camera.pixelHeight));
+                soleMeshStep = Mathf.Max(soleMeshStep, screenStep);
+                trailMeshStep = Mathf.Max(trailMeshStep, screenStep);
+            }
             void Triangle(BootVertex a,BootVertex b,BootVertex c)
             {
                 var lo=Vector3.Min(a.p,Vector3.Min(b.p,c.p));var hi=Vector3.Max(a.p,Vector3.Max(b.p,c.p));
                 bool split=false;
                 float span=Mathf.Max(hi.x-lo.x,hi.z-lo.z);
-                if(span>soleMeshStep)
+                if (patches != null && span > trailMeshStep)
+                    foreach (var patch in patches)
+                        if (lo.x+ox < patch.center.x+CounterRadius && hi.x+ox > patch.center.x-CounterRadius &&
+                            lo.z+oz < patch.center.y+CounterRadius && hi.z+oz > patch.center.y-CounterRadius) { split=true; break; }
+                if(!split && tile.bootBlocks != null && span>soleMeshStep)
                 {
                     for(int j=Block(lo.z);j<=Block(hi.z)&&!split;j++)
                     for(int i=Block(lo.x);i<=Block(hi.x);i++)

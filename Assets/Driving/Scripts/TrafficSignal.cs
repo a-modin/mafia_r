@@ -21,11 +21,23 @@ namespace Driving
             return phase<14?SignalColour.Green:phase<17?SignalColour.Amber:SignalColour.Red;
         }
         void Start()=>SetCycleTime(cycleTime);
-        void Update()=>Advance(Time.deltaTime);
+        void Update()
+        {
+            var previousNorthSouth = SignalFor(true);
+            var previousEastWest = SignalFor(false);
+            cycleTime = Mathf.Repeat(cycleTime + Time.deltaTime, 36f);
+            if (previousNorthSouth != SignalFor(true) || previousEastWest != SignalFor(false))
+                ApplySignalVisuals();
+        }
         public void Advance(float seconds)=>SetCycleTime(cycleTime+seconds);
         public void SetCycleTime(float seconds)
         {
             cycleTime=Mathf.Repeat(seconds,36);
+            ApplySignalVisuals();
+        }
+
+        void ApplySignalVisuals()
+        {
             if(heads==null) return;
             if(block==null) block=new MaterialPropertyBlock();
             foreach(var head in heads)

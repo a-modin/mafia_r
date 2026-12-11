@@ -9,7 +9,7 @@ namespace Driving
         public struct Frame
         {
             public Vector2 Move, Look;
-            public float Throttle;
+            public float Throttle, Brake;
             public bool Handbrake, EnterPressed, OrbitPressed, ResetPressed, NextCarPressed, RunHeld;
             public bool LightsPressed, HazardsPressed, EnginePressed, CloseAllPressed;
         }
@@ -25,7 +25,8 @@ namespace Driving
             return new Frame
             {
                 Move = pad.leftStick.ReadValue(), Look = pad.rightStick.ReadValue(),
-                Throttle = brake > 0 ? -brake : gas,
+                Throttle = gas > 0 ? gas : -brake,
+                Brake = gas > 0 ? brake : 0f,
                 Handbrake = pad.buttonSouth.isPressed,
                 RunHeld = pad.buttonSouth.isPressed,
                 EnterPressed = pad.buttonNorth.wasPressedThisFrame,

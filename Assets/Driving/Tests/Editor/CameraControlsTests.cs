@@ -110,7 +110,11 @@ namespace Driving.Tests
                 QualitySettings.shadowDistance=40f;
                 follow.FollowStep(.02f);
                 Assert.That(QualitySettings.shadowDistance,Is.GreaterThan(45f));
-                Assert.That(QualitySettings.shadowDistance,Is.LessThanOrEqualTo(75f));
+                Assert.That(QualitySettings.shadowCascades,Is.EqualTo(1));
+                var corner = view.ViewportPointToRay(Vector3.one);
+                var ground = new Plane(Vector3.up, car.position);
+                Assert.That(ground.Raycast(corner, out float hit), Is.True);
+                Assert.That(QualitySettings.shadowDistance, Is.GreaterThan(Vector3.Distance(view.transform.position, corner.GetPoint(hit))));
                 follow.SetHeightScale(1.4f);
                 Step();
                 Assert.That(QualitySettings.shadowDistance,Is.GreaterThan(60f));
@@ -121,7 +125,7 @@ namespace Driving.Tests
         }
         [Test] public void WalkingUsesTwentyEightMetresAndRestoresDrivingHeight()
         {
-            Step(); Assert.That(view.transform.position.y,Is.EqualTo(28f).Within(.01f));
+            Step(); Assert.That(view.transform.position.y,Is.EqualTo(26f).Within(.01f));
             follow.SetHeightScale(.9f); Step();
             float driving=view.transform.position.y;
             follow.targetBody=null; Step();
@@ -130,6 +134,62 @@ namespace Driving.Tests
             follow.targetBody=car; Step();
             Assert.That(view.transform.position.y,Is.EqualTo(driving).Within(.01f));
         }
+        [TestCase(0f, 1f)]
+        [TestCase(0f, -1f)]
+        [TestCase(1f, 0f)]
+        public void DrivingFramesTravelAndSmoothlyRecentersAtRest(float x, float z)
+        {
+            var direction = new Vector3(x, 0f, z);
+            car.linearVelocity = direction * 30f;
+            for (int i = 0; i < 250; i++)
+            {
+                car.transform.position += car.linearVelocity * .02f;
+                Step(1);
+            }
+            Vector3 CentreOffset()
+            {
+                var ray = view.ViewportPointToRay(new Vector3(.5f, .5f));
+                var ground = new Plane(Vector3.up, car.position);
+                Assert.That(ground.Raycast(ray, out float distance), Is.True);
+                return ray.GetPoint(distance) - car.transform.position;
+            }
+            float lead = Vector3.Dot(CentreOffset(), direction);
+            Assert.That(lead, Is.InRange(5.5f, 6.2f));
+            Assert.That(view.transform.position.y, Is.EqualTo(35f).Within(.02f));
+            car.linearVelocity = Vector3.zero;
+            Step(1);
+            Assert.That(Vector3.Dot(CentreOffset(), direction), Is.GreaterThan(lead * .8f));
+            Assert.That(view.transform.position.y, Is.GreaterThan(34f));
+            Step(250);
+            Assert.That(CentreOffset().magnitude, Is.LessThan(.05f));
+            Assert.That(view.transform.position.y, Is.EqualTo(26f).Within(.02f));
+        }
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SpeedLiftWidensTheVisibleRoad(bool perspective)
+        {
+            follow.SetTopDownPerspective(perspective);
+            car.transform.position = Vector3.up * 8f;
+            Physics.SyncTransforms();
+            Step();
+            float RoadWidth()
+            {
+                var road = new Plane(Vector3.up, car.position);
+                Vector3 GroundAt(float x)
+                {
+                    var ray = view.ViewportPointToRay(new Vector3(x, .5f));
+                    Assert.That(road.Raycast(ray, out float distance), Is.True);
+                    return ray.GetPoint(distance);
+                }
+                return Vector3.Distance(GroundAt(0f), GroundAt(1f));
+            }
+            float parkedWidth = RoadWidth();
+            car.linearVelocity = Vector3.forward * 25f;
+            Step();
+            Assert.That(view.transform.position.y - car.position.y, Is.EqualTo(35f).Within(.02f));
+            Assert.That(RoadWidth() / parkedWidth, Is.GreaterThan(1.33f));
+        }
+
         [Test] public void LowerHeightActuallyLowersAndMagnifiesOrthographicView()
         {
             float y=view.transform.position.y,size=view.orthographicSize;

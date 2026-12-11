@@ -3,7 +3,7 @@ namespace Driving
 {
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Rigidbody))]
-    public sealed class VehicleController : MonoBehaviour
+    public sealed partial class VehicleController : MonoBehaviour
     {
         [Header("References · FL, FR, RL, RR")]
         public Rigidbody body;
@@ -40,16 +40,44 @@ namespace Driving
         public float EngineRpm { get; private set; } = IdleRpm;
         public float ClutchEngagement => 1f - Mathf.SmoothStep(0f, 1f, shiftTime / ShiftDuration);
         public bool HandbrakeApplied => handbrake;
+        internal bool BrakeBurnout { get; private set; }
         public float BrakeAmount { get; private set; }
         bool engineRunning = true;
+        float ignitionRemaining;
         public bool EquipmentDisabled { get; internal set; }
         public bool EngineRunning => engineRunning && !EquipmentDisabled;
+        public bool EngineStarting => ignitionRemaining > 0f && !EquipmentDisabled;
         public float EngineLoad => EngineRunning ? Mathf.Abs(throttle) : 0f;
+        internal void BeginIgnition()
+        {
+            if (EngineRunning || EngineStarting || EquipmentDisabled) return;
+            float delay = TryGetComponent<VehicleAudio>(out var audio) ? audio.PlayEngineStart() : 0f;
+            ignitionRemaining = delay;
+            if (delay <= 0f) SetEngineRunning(true);
+        }
         public void SetEngineRunning(bool running)
         {
-            if (EquipmentDisabled || engineRunning == running) return;
+            if (EquipmentDisabled || (engineRunning == running && !EngineStarting)) return;
+            bool wasStarting = EngineStarting;
+            ignitionRemaining = 0f;
             engineRunning = running;
             ResetTransmission();
+            if (TryGetComponent<VehicleAudio>(out var audio))
+            {
+                if (running && !wasStarting) audio.PlayEngineStart();
+                if (!running) audio.StopEngineStart();
+            }
+        }
+        internal void AdvanceIgnition(float deltaTime)
+        {
+            if (EquipmentDisabled)
+            {
+                ignitionRemaining = 0f;
+                return;
+            }
+            if (!EngineStarting) return;
+            if (ignitionRemaining > deltaTime) ignitionRemaining -= deltaTime;
+            else SetEngineRunning(true);
         }
         void ResetTransmission()
         {
@@ -96,15 +124,18 @@ namespace Driving
             return drive * rearWheelTorque * (ratio / ForwardRatios[0]) * torqueCurve * revLimiter * ClutchEngagement;
         }
         public float ForwardSpeed => body ? Vector3.Dot(body.linearVelocity,transform.forward) : 0f;
+        float serviceBrakeDemand;
         float throttleDemand, steeringDemand, throttle, steering, rearGripBlend;
         bool handbrake, holdSteering, keyboardSteering;
         float impactRecovery;
         float nextRearLiftAt;
-        readonly float[] forwardGrip=new float[4];
+        float[] forwardGrip=new float[4];
+        const float EngineStallImpactSpeed = 15f;
         public float ImpactRecovery => impactRecovery;
         public void ReactToImpact(float normalSpeed,Vector3 point,Vector3 normal)
         {
             if(normalSpeed<3f) return;
+            if(normalSpeed>=EngineStallImpactSpeed) SetEngineRunning(false);
             // Contact impulses belong to the physics solver. Adding an outward impulse here
             // launches even a car already stopped by a wall and can add unwanted spin.
             impactRecovery=Mathf.Max(impactRecovery,Mathf.Clamp(normalSpeed*.07f,.35f,1.1f));
@@ -140,7 +171,11 @@ namespace Driving
             float outward = Vector3.Dot(body.linearVelocity, barrierNormal);
             if (outward > 0f) body.linearVelocity -= barrierNormal * outward;
         }
-        void OnCollisionStay(Collision _) => PreventSecondaryRebound();
+        void OnCollisionStay(Collision collision)
+        {
+            SampleScrape(collision);
+            PreventSecondaryRebound();
+        }
         void OnCollisionExit(Collision _) => PreventSecondaryRebound();
 
         void OnEnable()
@@ -314,8 +349,9 @@ namespace Driving
             body.WakeUp();
         }
 
-        public void SetInput(float demand, float turn, bool parkBrake, bool digitalSteering = false)
+        public void SetInput(float demand, float turn, bool parkBrake, bool digitalSteering = false, float serviceBrake = 0f)
         {
+            serviceBrakeDemand = Mathf.Clamp01(serviceBrake);
             keyboardSteering = digitalSteering;
             holdSteering=false;
             throttleDemand=Mathf.Clamp(demand,-1,1);
@@ -324,6 +360,7 @@ namespace Driving
         public void ParkWithCurrentSteering()
         {
             throttleDemand=0;
+            serviceBrakeDemand=0;
             steeringDemand=steering;
             handbrake=true;
             holdSteering=true;
@@ -333,6 +370,7 @@ namespace Driving
 
         void FixedUpdate()
         {
+            AdvanceIgnition(Time.fixedDeltaTime);
             if (!initialized) Initialize();
             if (wheels == null || wheels.Length != 4 || !body) return;
             for(int i=0;i<4;i++) if(!wheels[i]) return;
@@ -371,6 +409,9 @@ namespace Driving
                 drive = 0f;
                 if (SpeedKph < 4.5f) brake = Mathf.Max(brake, .4f);
             }
+            brake = Mathf.Max(brake, serviceBrakeDemand);
+            BrakeBurnout = !frontWheelDrive && drive > .01f && serviceBrakeDemand > .5f
+                && !parkBrakeEngaged && SpeedKph < 5f;
             BrakeAmount=brake;
             float limit=drive>=0 ? maxSpeedKph : reverseMaxKph;
             float powerFade=1f-Mathf.InverseLerp(limit*0.82f,limit,Mathf.Abs(speed)*3.6f);
@@ -391,12 +432,12 @@ namespace Driving
                     float treadSpeed = Mathf.Abs(wheel.rpm) * (2f * Mathf.PI / 60f) * wheel.radius * 3.6f;
                     float overspeed = treadSpeed - Mathf.Abs(speed) * 3.6f;
                     float spinFade = Mathf.InverseLerp(12f, 38f, overspeed);
-                    wheel.motorTorque = handbrake ? 0f : torque * (1f - spinFade);
+                    wheel.motorTorque = handbrake ? 0f : torque * (BrakeBurnout ? 1f : 1f - spinFade);
                 }
                 else wheel.motorTorque = 0f;
                 float coast=Mathf.Abs(throttleDemand)<0.01f ? (Mathf.Abs(speed)<0.5f ? 180f : 55f) : 0f;
                 wheel.brakeTorque=coastingAfterBlast ? 0f :
-                    (brake*brakeTorque+coast+(rear && parkBrakeEngaged ? handbrakeTorque : 0f))*collisionGrip;
+                    ((BrakeBurnout && rear ? 0f : brake)*brakeTorque+coast+(rear && parkBrakeEngaged ? handbrakeTorque : 0f))*collisionGrip;
                 bool inContact = wheel.GetGroundHit(out var contact);
                 float grip = collisionGrip;
                 if (inContact && snow && snow.isActiveAndEnabled && DeformableSnow.Covers(contact.point))
@@ -408,6 +449,7 @@ namespace Driving
                 if(forwardGrip[i]<=0) forwardGrip[i]=forwardFriction.stiffness;
                 forwardFriction.stiffness=forwardGrip[i]*grip;
                 if (rear) forwardFriction.stiffness *= slidingRearGrip;
+                if (BrakeBurnout && rear) forwardFriction.stiffness *= .18f;
                 wheel.forwardFriction=forwardFriction;
                 if(inContact) grounded++;
             }
@@ -452,12 +494,13 @@ namespace Driving
             velocitySampleTime = float.NegativeInfinity;
             body.position=spawnPosition; body.rotation=spawnRotation;
             body.linearVelocity=Vector3.zero; body.angularVelocity=Vector3.zero;
+            serviceBrakeDemand=0f;
             throttleDemand=steeringDemand=throttle=steering=rearGripBlend=0f; handbrake=false; holdSteering=false;
             foreach(var wheel in wheels) if(wheel && wheel.enabled)
             { wheel.motorTorque=0; wheel.brakeTorque=0; wheel.steerAngle=0; }
             DrivenWheelSpeedKph = 0f;
             ResetTransmission();
-            BrakeAmount=0f; impactRecovery=0;
+            BrakeBurnout=false; BrakeAmount=0f; impactRecovery=0;
             var effects=GetComponent<VehicleEffects>(); if(effects) effects.ClearExhaust();
             var damage=GetComponent<VehicleDamage>(); if(damage) damage.Restore();
             var marks=GetComponent<TireMarks>(); if(marks) marks.BreakTrails();

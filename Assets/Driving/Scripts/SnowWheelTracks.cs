@@ -7,6 +7,8 @@ namespace Driving
     {
         VehicleController vehicle;
         BoxCollider hull;
+        TrafficDriver traffic;
+        const float TrafficSnowDetailDistance = 90f;
         readonly MeshRenderer[] tyres = new MeshRenderer[4];
         readonly float[] treadSnow = new float[4];
         static readonly int TreadSnow = Shader.PropertyToID("_TreadSnow");
@@ -32,6 +34,7 @@ namespace Driving
         void Awake()
         {
             vehicle=GetComponent<VehicleController>();
+            traffic=GetComponent<TrafficDriver>();
             var visuals = GetComponent<VehicleVisuals>();
             if (visuals && visuals.visuals != null)
                 for (int i = 0; i < Mathf.Min(tyres.Length, visuals.visuals.Length); i++)
@@ -46,12 +49,23 @@ namespace Driving
         {
             var snow=DeformableSnow.Active;
             if(!snow || !vehicle || vehicle.wheels==null) return;
+            // Distant AI still pushes banks and feels their resistance. Its tiny spray particles
+            // would otherwise expand the shared particle renderer to the size of the district.
+            var camera = traffic && traffic.enabled ? Camera.main : null;
+            bool drawDetail = !camera || (camera.transform.position - transform.position).sqrMagnitude
+                <= TrafficSnowDetailDistance * TrafficSnowDetailDistance;
             bool grounded=false;
             for(int i=0;i<Mathf.Min(4,vehicle.wheels.Length);i++)
             {
                 var wheel=vehicle.wheels[i];
                 if(!wheel || !wheel.enabled || !wheel.GetGroundHit(out var hit)) { connected[i]=false; continue; }
                 bool onSnowMap = DeformableSnow.Covers(hit.point);
+                grounded |= onSnowMap;
+                if (!drawDetail)
+                {
+                    connected[i] = false;
+                    continue;
+                }
                 bool freshSnow = onSnowMap && !snow.OnSnowRoad(hit.point);
                 var motion=Vector3.ProjectOnPlane(vehicle.body.GetPointVelocity(hit.point),hit.normal);
                 float speed=motion.magnitude;
@@ -71,15 +85,40 @@ namespace Driving
                     float lockup=Mathf.Clamp01((forwardSpeed-treadSpeed)/Mathf.Max(.5f,forwardSpeed));
                     braking=brake*Mathf.InverseLerp(.1f,1f,speed)*Mathf.Lerp(.35f,1f,lockup);
                 }
-                float spin=wheel.motorTorque!=0f ? Wheelspin(wheel,hit,motion) : 0f;
+                bool burnout = i >= 2 && vehicle.BrakeBurnout && vehicle.EngineRunning;
+                float spin;
+                if (burnout)
+                {
+                    // A shift cuts drive torque while the tyre is still throwing snow.
+                    float treadSpeed = wheel.rpm * wheel.radius * (2f * Mathf.PI / 60f);
+                    float excess = treadSpeed - Vector3.Dot(motion, hit.forwardDir);
+                    spin = Mathf.InverseLerp(.4f, 4f, excess);
+                }
+                else spin = wheel.motorTorque!=0f ? Wheelspin(wheel,hit,motion) : 0f;
                 float jet = spin * (1f - Mathf.InverseLerp(.5f, 2f, speed));
-                if(snow.WheelSprayEnabled && (onSnowMap || jet > 0f))
+                if(snow.WheelSprayEnabled && (onSnowMap || jet > 0f || slide > 0f || burnout && spin > 0f))
                 {
                     float slip=Mathf.Max(spin,slide);
-                    sprayCarry[i]+=(Mathf.Min(speed,15f)*1.5f+slip*48f + jet*16f)*Time.fixedDeltaTime;
+                    float rate = burnout ? 12f * spin : Mathf.Min(speed,15f)*1.5f+slip*48f + jet*16f;
+                    sprayCarry[i] += rate * Time.fixedDeltaTime;
                     int count=Mathf.FloorToInt(sprayCarry[i]);
                     sprayCarry[i]-=count;
-                    if(count>0)
+                    if (count > 0 && burnout)
+                    {
+                        var backward = -hit.forwardDir.normalized;
+                        var origin = hit.point + backward * (wheel.radius * .7f);
+                        if (DeformableSnow.WithinMap(origin.x, origin.z))
+                            origin.y = Mathf.Max(origin.y, snow.SnowSurfaceY(GroundPoint(origin)));
+                        snow.ThrowBurnoutSpray(origin, backward, side, spin, !freshSnow, count);
+                    }
+                    else if (count > 0 && slide > 0f)
+                    {
+                        var origin = hit.point;
+                        if (freshSnow)
+                            origin.y = Mathf.Max(origin.y, snow.SnowSurfaceY(GroundPoint(origin)));
+                        snow.ThrowDriftSpray(origin, side * lateral, !freshSnow, count);
+                    }
+                    else if(count>0)
                     {
                         var outward=i%2==0 ? -side : side;
                         var kick=motion*.5f+outward*(1f+slip)+side*lateral*.3f
@@ -88,7 +127,6 @@ namespace Driving
                     }
                 }
                 if (!onSnowMap) { connected[i]=false; continue; }
-                grounded=true;
                 float distance=Vector3.Distance(previous[i],hit.point);
                 // Reject resets/pooling teleports, not ordinary high-speed FixedUpdate segments.
                 float maximum=Mathf.Max(1.5f,vehicle.SpeedKph/3.6f*Time.fixedDeltaTime*3f);
@@ -104,7 +142,7 @@ namespace Driving
                 connected[i]=true;
             }
             if(grounded && vehicle.wheels.Length==4 && vehicle.wheels[0] && vehicle.wheels[1] && vehicle.wheels[2] && vehicle.wheels[3])
-                SweepHull(snow);
+                SweepHull(snow, drawDetail);
             else haveHull=false;
         }
         void UpdateTreadSnow(int index, bool freshSnow, float metres)
@@ -139,7 +177,7 @@ namespace Driving
             wheel.GetWorldPose(out var centre,out _);
             return centre.y-wheel.radius*Mathf.Abs(wheel.transform.lossyScale.y);
         }
-        void SweepHull(DeformableSnow snow)
+        void SweepHull(DeformableSnow snow, bool drawDetail)
         {
             if (haveHull && vehicle.body.IsSleeping()) return;
             var wheels = vehicle.wheels;
@@ -165,14 +203,14 @@ namespace Driving
             haveHull = true;
             for (int i = 0; i < 4; i++) wheelBottoms[i] = WheelBottom(wheels[i]);
 
-            SweepFace(snow, 0, centre + forward*halfLength, forward, halfWidth, track, 0, 1, reset);
-            SweepFace(snow, 1, centre - forward*halfLength, -forward, halfWidth, track, 3, 2, reset);
-            SweepFace(snow, 2, centre - right*halfWidth, -right, halfLength, wheelbase.magnitude, 2, 0, reset);
-            SweepFace(snow, 3, centre + right*halfWidth, right, halfLength, wheelbase.magnitude, 1, 3, reset);
+            SweepFace(snow, 0, centre + forward*halfLength, forward, halfWidth, track, 0, 1, reset, drawDetail);
+            SweepFace(snow, 1, centre - forward*halfLength, -forward, halfWidth, track, 3, 2, reset, drawDetail);
+            SweepFace(snow, 2, centre - right*halfWidth, -right, halfLength, wheelbase.magnitude, 2, 0, reset, drawDetail);
+            SweepFace(snow, 3, centre + right*halfWidth, right, halfLength, wheelbase.magnitude, 1, 3, reset, drawDetail);
         }
 
         void SweepFace(DeformableSnow snow, int index, Vector2 centre, Vector2 normal, float halfSpan,
-            float wheelSpan, int firstWheel, int secondWheel, bool reset)
+            float wheelSpan, int firstWheel, int secondWheel, bool reset, bool drawDetail)
         {
             ref FaceSweep face = ref faces[index];
             Vector2 tangent = new Vector2(normal.y, -normal.x);
@@ -217,7 +255,7 @@ namespace Driving
             int segments = Mathf.Clamp(Mathf.CeilToInt(2f*halfSpan / .20f), 1, 32);
             float segmentWidth = 2f*halfSpan / segments;
             uint wetSegments = 0;
-            for (int i = 0; i < segments; i++)
+            for (int i = 0; drawDetail && i < segments; i++)
             {
                 float t = (i + .5f) / segments;
                 if (t < from || t > to) continue;

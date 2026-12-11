@@ -13,3 +13,74 @@ python Tools/ZhiguliAudio/import_bank.py $bank
 ```
 
 The preset's nominal redline allows the generator to capture 6000 RPM on the dynamometer. The ignition limiter remains at 6200 RPM. The importer uses the capture impulse to reduce its fixed resonance and bring out the four-cylinder firing rhythm. It matches exhaust phase between neighbouring recordings and applies one peak adjustment across the bank. Use `--impulse PATH` if the capture runtime is installed elsewhere.
+
+## VAZ-2107 collision sounds
+
+The original collision takes in `Assets/Driving/Audio/Resources/VAZ2107Impacts` were made from these CC0 recordings:
+
+- `Freesound_798843_CarBody.mp3` — [car body strikes by harrisonlace](https://freesound.org/people/harrisonlace/sounds/798843/)
+- `Freesound_741355_MetalRattle.mp3` — [metal clank by Mish7913](https://freesound.org/people/Mish7913/sounds/741355/)
+- `Freesound_816671_MetalCrunch.mp3` — [soda can crush by Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/816671/)
+
+The filenames above refer to the public HQ MP3 previews used to render the bank.
+From the project root, run:
+
+```sh
+python3 Tools/ZhiguliAudio/build_impacts.py /path/to/freesound-files Assets/Driving/Audio/Resources/VAZ2107Impacts
+```
+
+### Тест Car Smash отменён (11 декабря 2026)
+
+После прослушивания в игре прежние шесть CC0-записей Light/Heavy восстановлены
+из `AudioSources/CarSmash_Demo/OriginalImpactBank`. Фрагменты демо больше не
+используются в активном банке столкновений. Демо и скрипт нарезки сохранены
+вне Assets для истории эксперимента.
+
+## ВАЗ-2107. Разбитая фара
+
+Три коротких варианта сделаны из публичных HQ MP3 с лицензией CC0:
+
+- `753899.mp3` — [Lightbulb shattering, LukaCafuka](https://freesound.org/people/LukaCafuka/sounds/753899/)
+- `757363.mp3` — [Small flourescent light shattering, LukaCafuka](https://freesound.org/people/LukaCafuka/sounds/757363/)
+- `320167.mp3` — [Small shot glass breaking, joshs](https://freesound.org/people/joshs/sounds/320167/)
+
+```sh
+python3 Tools/ZhiguliAudio/build_headlights.py /path/to/freesound-files Assets/Driving/Audio/Resources/VAZ2107Impacts/Headlight
+```
+
+## ВАЗ-2107. Столкновения с другими машинами
+
+К исходному удару добавляется смятие металла, сразу за ним слышен треск стекла,
+а следом затихают отдельные осколки. Есть по три варианта для слабых и сильных ударов.
+У сильного столкновения стекло звучит дольше и плотнее.
+Для неподвижных объектов используется исходный банк без этого слоя.
+
+Для смятия использован [Sadiquecat, Freesound 816671](https://freesound.org/people/Sadiquecat/sounds/816671/).
+Стекло собрано из фрагментов трёх записей раздела «Разбитая фара».
+Все четыре источника опубликованы под [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+```sh
+bank=Assets/Driving/Audio/Resources/VAZ2107Impacts
+python3 Tools/ZhiguliAudio/build_vehicle_collision_layers.py /path/to/freesound-files "$bank/Headlight" "$bank/CarBody"
+```
+
+## Шаги героя по снегу
+
+`FootstepAudio` автоматически добавляется управляемому герою и использует касания
+ног из `SnowFootprints`. Банк `SnowFootsteps/Loose` содержит шесть мягких шагов
+OBXJohn (Freesound 416938), `SnowFootsteps/Packed` — шесть шагов по утоптанному
+снегу kyles (450838). Оба исходника CC0; ссылки сохранены в
+`Assets/Driving/Audio/Resources/SnowFootsteps/LICENSE.txt`.
+
+Толщина слоя учитывает редактирование местности, уборку снега и колею шин.
+Слой меньше 6 мм не озвучивается; до 5.5 см используется Packed, выше — Loose.
+Сжатая шинами снежная плёнка остаётся Packed. Свежая борозда, которую нога
+создаёт до постановки стопы, не меняет характер текущего шага. На асфальте
+отдельного звука пока нет — по выбранному пользователем объёму работы.
+
+Варианты не повторяются подряд; бег громче ходьбы. Шаги не запускаются в машине,
+при заблокированном управлении, в воздухе или на паузе. Mono PCM 16 bit / 48 kHz,
+0.31–0.45 секунды, предварительно загружаются без сжатия.
+
+Пересоздать банк: `python3 Tools/ZhiguliAudio/build_snow_steps.py`. Исходники и
+точные таймкоды: `AudioSources/SnowFootsteps_Auditions/game-bank.json`.

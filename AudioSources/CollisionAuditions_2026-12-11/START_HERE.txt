@@ -1,0 +1,55 @@
+ПОДБОРКА СТОЛКНОВЕНИЙ — 11 декабря 2026
+
+Все 9 исходников имеют CC0 1.0: допускается коммерческая игра, монтаж и обработка; указание авторов не обязательно.
+Скачаны публичные HQ MP3-превью Freesound, не исходные WAV/FLAC. Записи не менялись.
+В Sources_and_Licenses сохранены страницы с лицензиями и manifest.json с адресами, параметрами и SHA-256.
+
+Начни с папки 01_Car_Crash_Effects (полные эффекты), затем 02_Short_Impact_Bases (короткие основы).
+03 и 04 — только дополнительные слои для стены и столба. Их не следует принимать за готовый звук аварии.
+Подтверждённых записей настоящей машины о кирпичную стену или металлический столб в этой подборке нет.
+Это кандидаты для твоего прослушивания; оценка на слух с моей стороны не проводилась.
+
+01_Car_Crash_Effects/01_Crash_With_Glass__magnuswaker_592388.mp3
+Постановочный автомобильный удар: металлические панели и разбитое стекло. Не запись ДТП.
+Автор: magnuswaker; лицензия: CC0 1.0
+https://freesound.org/people/magnuswaker/sounds/592388/
+
+01_Car_Crash_Effects/02_Crash__CogFireStudios_420356.mp3
+Автомобильный эффект Crash.wav. Способ записи автором не уточнён; не считаем подтверждённой записью ДТП.
+Автор: CogFireStudios; лицензия: CC0 1.0
+https://freesound.org/people/CogFireStudios/sounds/420356/
+
+01_Car_Crash_Effects/03_Layered_Crash__squareal_237375.mp3
+Составной эффект: коробка с осколками и гравием плюс удар по металлическому шкафу. Для сравнения с другими полными эффектами.
+Автор: squareal; лицензия: CC0 1.0
+https://freesound.org/people/squareal/sounds/237375/
+
+02_Short_Impact_Bases/04_Fast_Collision__qubodup_332056.mp3
+Короткий обработанный эффект столкновения, сделан на основе записи дрона. Кандидат на основу удара о стену или столб; тип препятствия не записан.
+Автор: qubodup; лицензия: CC0 1.0
+https://freesound.org/people/qubodup/sounds/332056/
+
+02_Short_Impact_Bases/05_Collision__qubodup_332058.mp3
+Более длинный обработанный эффект столкновения того же автора и происхождения. Не отдельная запись автомобильной аварии.
+Автор: qubodup; лицензия: CC0 1.0
+https://freesound.org/people/qubodup/sounds/332058/
+
+03_Wall_Layers_Not_Car_Crashes/06_Brick_Smash__cejordi84_232396.mp3
+Слоёный звук столкновения двух кирпичей. Только дополнительный слой стены, не машина о стену.
+Автор: cejordi84; лицензия: CC0 1.0
+https://freesound.org/people/cejordi84/sounds/232396/
+
+03_Wall_Layers_Not_Car_Crashes/07_Concrete_Breaks__loganzsound_843339.mp3
+Несколько падений кусков бетона на асфальт с высоты около 1.2 м. Слой обломков, не машина о стену.
+Автор: loganzsound; лицензия: CC0 1.0
+https://freesound.org/people/loganzsound/sounds/843339/
+
+04_Pole_Layers_Not_Car_Crashes/08_Pole_Contact_Mic__NapierFreesound_710866.mp3
+Удар по металлическому столбу, контактный микрофон. Только резонансный слой; не машина о столб.
+Автор: NapierFreesound; лицензия: CC0 1.0
+https://freesound.org/people/NapierFreesound/sounds/710866/
+
+04_Pole_Layers_Not_Car_Crashes/09_Heavy_Pole_Drops__SpliceSound_188206.mp3
+Тяжёлую металлическую трубу/шест роняют на деревянный пол. Дополнительный слой металла, не машина о столб.
+Автор: SpliceSound; лицензия: CC0 1.0
+https://freesound.org/people/SpliceSound/sounds/188206/

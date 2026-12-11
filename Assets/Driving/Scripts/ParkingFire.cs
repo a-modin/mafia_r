@@ -23,6 +23,8 @@ namespace Driving
 
             var smoke = HoodSmoke.Create(transform, new Vector3(0f, .98f, -.16f), out smokeMaterial);
             smoke.name = "Cube smoke";
+            var smokeMain = smoke.main;
+            smokeMain.simulationSpace = ParticleSystemSimulationSpace.Local;
             HoodSmoke.SetSeverity(smoke, true, false);
             var emission = smoke.emission;
             emission.rateOverTime = 15f;

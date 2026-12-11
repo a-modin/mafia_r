@@ -1,0 +1,254 @@
+[
+  {
+    "file": "01_Car_Crash_Effects/01_Crash_With_Glass__magnuswaker_592388.mp3",
+    "author": "magnuswaker",
+    "id": 592388,
+    "source": "https://freesound.org/people/magnuswaker/sounds/592388/",
+    "download": "https://cdn.freesound.org/previews/592/592388_11537497-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Постановочный автомобильный удар: металлические панели и разбитое стекло. Не запись ДТП.",
+    "sha256": "0169d0fe29c4aba3cf1b0dd94c186a5fb917e9eef975c9a1485568d4a325d822",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 2,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "2.592000"
+      }
+    }
+  },
+  {
+    "file": "01_Car_Crash_Effects/02_Crash__CogFireStudios_420356.mp3",
+    "author": "CogFireStudios",
+    "id": 420356,
+    "source": "https://freesound.org/people/CogFireStudios/sounds/420356/",
+    "download": "https://cdn.freesound.org/previews/420/420356_7614679-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Автомобильный эффект Crash.wav. Способ записи автором не уточнён; не считаем подтверждённой записью ДТП.",
+    "sha256": "40edf8270a95bf779aead6339bf02f9c6ff4c58bb9a76403fa77e400dab2bce3",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "44100",
+          "channels": 2,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "2.664490"
+      }
+    }
+  },
+  {
+    "file": "01_Car_Crash_Effects/03_Layered_Crash__squareal_237375.mp3",
+    "author": "squareal",
+    "id": 237375,
+    "source": "https://freesound.org/people/squareal/sounds/237375/",
+    "download": "https://cdn.freesound.org/previews/237/237375_1502374-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Составной эффект: коробка с осколками и гравием плюс удар по металлическому шкафу. Для сравнения с другими полными эффектами.",
+    "sha256": "6587ffc83281ecea17bf41a37e461c93d73424b478759e78dad35d71310823da",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 2,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "4.392000"
+      }
+    }
+  },
+  {
+    "file": "02_Short_Impact_Bases/04_Fast_Collision__qubodup_332056.mp3",
+    "author": "qubodup",
+    "id": 332056,
+    "source": "https://freesound.org/people/qubodup/sounds/332056/",
+    "download": "https://cdn.freesound.org/previews/332/332056_71257-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Короткий обработанный эффект столкновения, сделан на основе записи дрона. Кандидат на основу удара о стену или столб; тип препятствия не записан.",
+    "sha256": "a37fdbadf85c9e47fdcbde82ccccb525f016ac9f20ac4218bbc262c295a26219",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 1,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "0.336000"
+      }
+    }
+  },
+  {
+    "file": "02_Short_Impact_Bases/05_Collision__qubodup_332058.mp3",
+    "author": "qubodup",
+    "id": 332058,
+    "source": "https://freesound.org/people/qubodup/sounds/332058/",
+    "download": "https://cdn.freesound.org/previews/332/332058_71257-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Более длинный обработанный эффект столкновения того же автора и происхождения. Не отдельная запись автомобильной аварии.",
+    "sha256": "b66bfff152e98c3ffaf265939bbbcf53255a38a0ca32e29f9e901f65103359b9",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 1,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "0.936000"
+      }
+    }
+  },
+  {
+    "file": "03_Wall_Layers_Not_Car_Crashes/06_Brick_Smash__cejordi84_232396.mp3",
+    "author": "cejordi84",
+    "id": 232396,
+    "source": "https://freesound.org/people/cejordi84/sounds/232396/",
+    "download": "https://cdn.freesound.org/previews/232/232396_3270296-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Слоёный звук столкновения двух кирпичей. Только дополнительный слой стены, не машина о стену.",
+    "sha256": "43860aaa1bb1eadf0a588276a2e6ca66709abd03e773f6ba8b44e69a85e6159b",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "44100",
+          "channels": 2,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "0.679184"
+      }
+    }
+  },
+  {
+    "file": "03_Wall_Layers_Not_Car_Crashes/07_Concrete_Breaks__loganzsound_843339.mp3",
+    "author": "loganzsound",
+    "id": 843339,
+    "source": "https://freesound.org/people/loganzsound/sounds/843339/",
+    "download": "https://cdn.freesound.org/previews/843/843339_16682330-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Несколько падений кусков бетона на асфальт с высоты около 1.2 м. Слой обломков, не машина о стену.",
+    "sha256": "62c99bed763b6c8cc7c5d75480dbf63ef35b628c7c4cc255dfbf4f71c150802f",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "44100",
+          "channels": 2,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "8.881633"
+      }
+    }
+  },
+  {
+    "file": "04_Pole_Layers_Not_Car_Crashes/08_Pole_Contact_Mic__NapierFreesound_710866.mp3",
+    "author": "NapierFreesound",
+    "id": 710866,
+    "source": "https://freesound.org/people/NapierFreesound/sounds/710866/",
+    "download": "https://cdn.freesound.org/previews/710/710866_15363503-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Удар по металлическому столбу, контактный микрофон. Только резонансный слой; не машина о столб.",
+    "sha256": "360483b17def8de031f6c9108b187c78c01a6c21cd522bec76b0d287fa850f33",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 2,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "6.168000"
+      }
+    }
+  },
+  {
+    "file": "04_Pole_Layers_Not_Car_Crashes/09_Heavy_Pole_Drops__SpliceSound_188206.mp3",
+    "author": "SpliceSound",
+    "id": 188206,
+    "source": "https://freesound.org/people/SpliceSound/sounds/188206/",
+    "download": "https://cdn.freesound.org/previews/188/188206_1480854-hq.mp3",
+    "license": "CC0 1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Тяжёлую металлическую трубу/шест роняют на деревянный пол. Дополнительный слой металла, не машина о столб.",
+    "sha256": "3f0b99f29d0022ef55c40a7b56d0622bf8d15d25a72388e65c609277d74ce792",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mp3",
+          "sample_rate": "48000",
+          "channels": 1,
+          "side_data_list": [
+            {}
+          ]
+        }
+      ],
+      "format": {
+        "duration": "34.056000"
+      }
+    }
+  }
+]

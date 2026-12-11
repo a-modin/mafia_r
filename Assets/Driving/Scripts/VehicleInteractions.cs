@@ -18,7 +18,9 @@ namespace Driving
         [SerializeField] Transform wiperRig;
         [SerializeField] AnimationClip wiperSweep;
         [SerializeField] bool wipersEnabled = true;
-        public bool WipersEnabled => wipersEnabled && !Car.EquipmentDisabled;
+        VehicleDamage wiperDamage;
+        bool WindshieldBroken => wiperDamage && wiperDamage.WindshieldBroken;
+        public bool WipersEnabled => wipersEnabled && !Car.EquipmentDisabled && !WindshieldBroken;
         const float WiperStrokeSeconds = 1.1f;
         const float WiperPauseSeconds = 2f;
         const float WiperStartDelay = 1f;
@@ -31,6 +33,7 @@ namespace Driving
 
         void Awake()
         {
+            wiperDamage = GetComponent<VehicleDamage>();
             bool snowy = TryGetComponent(out wiperSnow) && wiperSnow.StartsWithSnow;
             Car.SetEngineRunning(!startEngineOff && !snowy);
             Headlights = Car.EngineRunning ? HeadlightMode.On : HeadlightMode.Off;
@@ -38,14 +41,14 @@ namespace Driving
 
         public void SetWipersEnabled(bool value)
         {
-            if (Car.EquipmentDisabled || wipersEnabled == value) return;
+            if (Car.EquipmentDisabled || WindshieldBroken || wipersEnabled == value) return;
             wipersEnabled = value;
             if (wiperClock >= WiperStrokeSeconds) { wipePass = Mathf.Min(2, wipePass + 1); wiperClock = 0f; }
         }
 
         void AdvanceWipers(float dt)
         {
-            if (!EngineRunning)
+            if (!EngineRunning || WindshieldBroken)
             {
                 startDelayRemaining = WiperStartDelay;
                 return;
@@ -100,6 +103,7 @@ namespace Driving
         public bool HazardsEnabled {get;private set;}
         public bool HazardLit=>!Car.EquipmentDisabled && HazardsEnabled && signalTime%1f<.5f;
         public bool EngineRunning=>Car.EngineRunning;
+        public bool EngineStarting=>Car.EngineStarting;
         VehicleController car;
         VehicleController Car {get { if(!car) car=GetComponent<VehicleController>(); return car; } }
         Quaternion[] closedPanels,closedVents;
@@ -107,6 +111,20 @@ namespace Driving
         bool[] open;
         float[] progress;
         bool[] controlledPanels;
+        readonly AudioSource[] doorAudio = new AudioSource[4];
+        static AudioClip doorOpenClip, doorCloseClip;
+        const float DoorAudioRange = 75f;
+        // Unity's distance curves use a fraction of the maximum source distance.
+        static readonly AnimationCurve DoorGain = new AnimationCurve(
+            new Keyframe(0f, 1f), new Keyframe(3f / DoorAudioRange, 1f),
+            new Keyframe(12f / DoorAudioRange, .65f, -2.65f, -2.65f),
+            new Keyframe(30f / DoorAudioRange, .24f, -1.1f, -1.1f),
+            new Keyframe(60f / DoorAudioRange, .025f, -.25f, -.25f), new Keyframe(1f, 0f));
+        static readonly AnimationCurve DoorCutoff = new AnimationCurve(
+            new Keyframe(0f, 1f), new Keyframe(3f / DoorAudioRange, 1f),
+            new Keyframe(12f / DoorAudioRange, (11000f - 10f) / 21990f, -1.75f, -1.75f),
+            new Keyframe(30f / DoorAudioRange, (5500f - 10f) / 21990f, -.6f, -.6f),
+            new Keyframe(1f, (2000f - 10f) / 21990f));
         SwingingDoor[] swingingDoors;
         [SerializeField, Min(.1f)] float doorBreakSpeed = 8f;
         Collider[] doorHits = new Collider[32];
@@ -490,10 +508,39 @@ namespace Driving
 
         void RecordPanelProgress(int i,float next)
         {
+            bool opening=i<4 && progress[i]==0 && next>0;
             bool latched=i<4 && progress[i]>0 && next==0;
             progress[i]=next;
+            if(opening || latched) PlayDoorSound(i,opening);
             if(latched && TryGetComponent<VehicleSnowCover>(out var snow) && snow.isActiveAndEnabled)
                 snow.OnDoorLatched(panels[i]);
+        }
+
+        internal bool OwnsDoorAudio(AudioSource source) => source && System.Array.IndexOf(doorAudio, source) >= 0;
+
+        void PlayDoorSound(int index,bool opening)
+        {
+            if(!Application.isPlaying || !useZhiguliDrivingPose) return;
+            if(!doorOpenClip) doorOpenClip=Resources.Load<AudioClip>("VAZ2107DoorOpen");
+            if(!doorCloseClip) doorCloseClip=Resources.Load<AudioClip>("VAZ2107DoorClose");
+            var clip=opening?doorOpenClip:doorCloseClip;
+            if(!clip) return;
+            if(!doorAudio[index])
+            {
+                var sound=new GameObject("Door audio");
+                sound.transform.SetParent(panels[index],false);
+                var source=sound.AddComponent<AudioSource>();
+                source.playOnAwake=false;
+                source.spatialBlend=1f;
+                source.minDistance=3f;
+                source.maxDistance=DoorAudioRange;
+                source.rolloffMode=AudioRolloffMode.Custom;
+                source.SetCustomCurve(AudioSourceCurveType.CustomRolloff, DoorGain);
+                source.dopplerLevel=0f;
+                sound.AddComponent<AudioLowPassFilter>().customCutoffCurve=DoorCutoff;
+                doorAudio[index]=source;
+            }
+            doorAudio[index].PlayOneShot(clip);
         }
         // Detaching hides the mounted leaf. Its loose physics copy can disappear independently.
         public bool IsDoorDetached(int index) =>
@@ -508,15 +555,22 @@ namespace Driving
             WindowsOpen=false; VentsOpen=false;
         }
         public void CycleHeadlights() { if (!Car.EquipmentDisabled) Headlights=(HeadlightMode)(((int)Headlights+1)%3); }
-        public bool ResolveHeadlights(bool automatic)=>!Car.EquipmentDisabled && (Headlights==HeadlightMode.Auto?automatic:Headlights==HeadlightMode.On);
+        public bool ResolveHeadlights(bool automatic)=>!Car.EquipmentDisabled &&
+            (!useZhiguliDrivingPose || Car.EngineRunning) &&
+            (Headlights==HeadlightMode.Auto?automatic:Headlights==HeadlightMode.On);
         public void SetHazards(bool value) { HazardsEnabled=value; signalTime=0; }
         public void StartEngineWithHeadlights()
         {
             if (Car.EquipmentDisabled) return;
-            Car.SetEngineRunning(true);
+            Car.BeginIgnition();
             Headlights = HeadlightMode.On;
         }
-        public void ToggleEngine()=>Car.SetEngineRunning(!Car.EngineRunning);
+        public void ToggleEngine()
+        {
+            if (Car.EngineRunning || Car.EngineStarting) Car.SetEngineRunning(false);
+            else if (useZhiguliDrivingPose) StartEngineWithHeadlights();
+            else Car.SetEngineRunning(true);
+        }
         public void Advance(float deltaTime)
         {
             Initialize();

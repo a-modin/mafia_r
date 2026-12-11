@@ -7,20 +7,29 @@ namespace Driving
     {
         [System.NonSerialized] internal bool previewAgedStreetLights;
         bool configuredPreview;
-        static readonly Color MercuryLight = new Color(.80f, .97f, 1f);
-        static readonly Color SodiumLight = new Color(1f, .57f, .19f);
+        const float MaxLampTint = 10f;
+        [SerializeField, Range(0, MaxLampTint)] float mercuryTint = 1.3f, sodiumTint = 1.5f;
+        // Multiply channel attenuation so each extra step deepens the tint without clipping.
+        Color MercuryLight => new Color(.98f * Mathf.Pow(.78f / .98f, mercuryTint), .98f,
+            .98f * Mathf.Pow(.77f / .98f, mercuryTint));
+        Color SodiumLight => new Color(1f, .28f + .29f * Mathf.Pow(.19f / .29f, sodiumTint),
+            .19f * Mathf.Pow(.12f / .19f, sodiumTint));
         enum StreetLampFault { None, Broken, Dim, Cycling, Flicker }
         sealed class StreetLampState
         {
             public Light light;
+            public StreetLampImpact impact;
             public bool courtyard;
+            public bool mercury;
             public readonly List<Renderer> bulbs=new();
             public StreetLampFault fault;
             public float phase,period,dimAmount,offSeconds,warmupSeconds;
         }
+        [SerializeField] internal Light practiceImpactLight;
         Light[] configuredStreetLights;
         Renderer[] configuredStreetBulbs;
         readonly List<StreetLampState> lampStates=new();
+        bool streetLightsAlreadyOff;
 
         void ConfigureStreetLampFaults()
         {
@@ -28,22 +37,30 @@ namespace Driving
             configuredStreetLights=streetLights;
             configuredStreetBulbs=streetBulbs;
             lampStates.Clear();
+            streetLightsAlreadyOff=false;
             if(streetLights==null) return;
+            var maintainedLamps = new List<StreetLampState>();
             foreach(var light in streetLights)
             {
                 if(!light) continue;
                 var state=new StreetLampState { light=light };
                 var post=light.transform.parent ? light.transform.parent : light.transform;
+                state.impact = post.GetComponent<StreetLampImpact>();
                 // The original courtyard is enclosed by four avenues with posts at ±79 m.
                 // The practice lot is the second open area, inside the outer ring road.
                 var position=transform.InverseTransformPoint(post.position);
                 bool inCourtyard=Mathf.Abs(position.x)<79f && Mathf.Abs(position.z)<79f;
                 bool atPracticeLot=post.parent && post.parent.name=="Practice lot perimeter lights";
                 state.courtyard=inCourtyard && !atPracticeLot;
-                light.color=inCourtyard || atPracticeLot ? MercuryLight : SodiumLight;
+                state.mercury=inCourtyard || atPracticeLot;
                 if(streetBulbs!=null) foreach(var bulb in streetBulbs)
                     if(bulb && bulb.transform.IsChildOf(post)) state.bulbs.Add(bulb);
-                lampStates.Add(state);
+                if (post.TryGetComponent<KioskStreetLamp>(out _))
+                {
+                    state.mercury = true;
+                    maintainedLamps.Add(state);
+                }
+                else lampStates.Add(state);
             }
             // A fixed shuffle spreads faults around the district and preserves them across restarts.
             var random=new System.Random(72391);
@@ -97,16 +114,26 @@ namespace Driving
                 state.phase=state.period-(flickering==0 ? 2f : 7f);
                 if(++flickering==2) break;
             }
+            // The practice target follows the night schedule and starts in working order.
+            foreach (var state in lampStates)
+                if (state.light == practiceImpactLight) state.fault = StreetLampFault.None;
+            lampStates.AddRange(maintainedLamps);
         }
 
         void UpdateStreetLights(float time)
         {
             if(configuredPreview!=previewAgedStreetLights || configuredStreetLights!=streetLights || configuredStreetBulbs!=streetBulbs)
                 ConfigureStreetLampFaults();
+            bool streetLightsOff = NightAmount <= 0f;
+            if(streetLightsOff && streetLightsAlreadyOff) return;
+            streetLightsAlreadyOff = streetLightsOff;
             emission ??=new MaterialPropertyBlock();
+            Color mercuryColour = MercuryLight, sodiumColour = SodiumLight;
             foreach(var state in lampStates)
             {
                 if(!state.light) continue;
+                var tint = state.mercury ? mercuryColour : sodiumColour;
+                if (state.light.color != tint) state.light.color = tint;
                 float output=NightAmount;
                 switch(state.fault)
                 {
@@ -132,6 +159,8 @@ namespace Driving
                         }
                         break;
                 }
+                if (state.impact && output > 0f)
+                    output *= state.impact.ElectricalOutput(time);
                 state.light.intensity=3.1f*output;
                 state.light.enabled=output>.001f;
                 var colour=state.light.color*(4.1f*output);

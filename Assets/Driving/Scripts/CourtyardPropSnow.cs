@@ -15,6 +15,21 @@ namespace Driving
         Mesh mesh;
         MeshRenderer cover;
 
+        [SerializeField] MeshFilter accumulationSurface;
+        [SerializeField] bool automaticSnow;
+        [SerializeField] float automaticMaxDepth = .025f;
+        WorldAtmosphere weather;
+
+        void Start()
+        {
+            if (!accumulationSurface && !automaticSnow) return;
+            weather = FindFirstObjectByType<WorldAtmosphere>();
+            if (weather) weather.HouseSnowChanged += ApplyWeather;
+            ApplyWeather(weather ? weather.HouseSnowAmount : 1f);
+        }
+
+        void ApplyWeather(float amount) => SetDepth(Mathf.Clamp01(amount) * (automaticSnow ? automaticMaxDepth : BenchSnow.MaxDepth));
+
         internal void Rebuild()
         {
             surface.Clear();
@@ -26,14 +41,16 @@ namespace Driving
             var origin = transform.position;
             var welded = new Dictionary<Vector3Int, int>();
             var rim = new Dictionary<(int, int), (int from, int to, int uses)>();
+            var kiosk = accumulationSurface ? GetComponentInParent<KioskSnowWear>() : null;
             int Vertex(Vector3 p)
             {
                 var key = Vector3Int.RoundToInt(p * 10000f);
                 if (welded.TryGetValue(key, out var index)) return index;
                 index = surface.Count;
                 welded.Add(key, index);
-                surface.Add(toLocal.MultiplyVector(p));
-                accumulation.Add(Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
+                var point = origin + p;
+                accumulation.Add(kiosk ? kiosk.ShapeRoof(ref point) : Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
+                surface.Add(toLocal.MultiplyPoint3x4(point));
                 return index;
             }
 
@@ -43,11 +60,11 @@ namespace Driving
                 rim[key] = rim.TryGetValue(key, out var edge) ? (edge.from, edge.to, edge.uses + 1) : (a, b, 1);
             }
 
-            foreach (var filter in GetComponentsInChildren<MeshFilter>())
+            foreach (var filter in accumulationSurface ? new[] { accumulationSurface } : GetComponentsInChildren<MeshFilter>())
             {
                 var source = filter.sharedMesh;
                 if (!source || !source.isReadable || source == mesh ||
-                    !filter.TryGetComponent<MeshRenderer>(out var renderer) || !renderer.enabled) continue;
+                    !filter.TryGetComponent<MeshRenderer>(out var renderer) || (!renderer.enabled && filter != accumulationSurface)) continue;
 
                 var points = source.vertices;
                 var toWorld = filter.transform.localToWorldMatrix;
@@ -116,6 +133,7 @@ namespace Driving
 
         void OnDestroy()
         {
+            if (weather) weather.HouseSnowChanged -= ApplyWeather;
             if (mesh) Destroy(mesh);
         }
     }

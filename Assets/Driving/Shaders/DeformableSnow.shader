@@ -7,8 +7,12 @@ Shader "Driving/Deformable Snow"
         [HideInInspector] _RingTracks ("Ring traffic tracks", 2D) = "black" {}
         [HideInInspector] _OldTracks ("Past wheel paths", 2D) = "black" {}
         [HideInInspector] _JunctionTracks ("Turning wheel tracks", 2D) = "black" {}
+        [HideInInspector] _SoleRelief ("Overlapping sole slopes and height", 2D) = "gray" {}
+        [HideInInspector] _Footpaths ("Packed footpaths", 2D) = "black" {}
         [HideInInspector] _AuthoredRoads ("Edited road direction", 2D) = "black" {}
         [HideInInspector] _RoadField ("Road distances", 2D) = "white" {}
+        [HideInInspector] _RoadFieldMap ("Road field coordinates", Vector) = (0,0,0,0)
+        [HideInInspector] _RingRoad ("Ring road geometry", Vector) = (0,0,0,0)
         [HideInInspector] _TrackMask ("Wheel and foot impressions", 2D) = "black" {}
         [HideInInspector] _TrackMap ("Track mapping", Vector) = (0,0,0,0)
         _Color ("Fresh snow", Color) = (.9,.92,.94,1)
@@ -79,7 +83,7 @@ Shader "Driving/Deformable Snow"
         }
         #endif
         #ifdef SNOW_ROAD_NETWORK
-        sampler2D _RoadField,_OldTracks,_RingTracks,_AuthoredRoads,_JunctionTracks;
+        sampler2D _SoleRelief,_Footpaths,_RoadField,_OldTracks,_RingTracks,_AuthoredRoads,_JunctionTracks;
         float4 _OldTrackMap, _RoadFieldMap, _RingRoad;
         float4 networkProfile(float2 p, out float paintedRoad, out float graded)
         {
@@ -94,6 +98,54 @@ Shader "Driving/Deformable Snow"
             float apron=1-smoothstep(5.05,6.75,distance+(pile-.5)*.32);
             float ridge=apron*smoothstep(.22,1.38,fieldSample.a*(255.0/64.0));
             return float4(fieldSample.a*(255.0/64.0),road,edge,ridge);
+        }
+        float footpathAt(float2 p)
+        {
+            return tex2Dlod(_Footpaths,float4((p+_RoadFieldMap.xy)*_RoadFieldMap.zw,0,0)).r;
+        }
+
+        float soleImpression(float2 shoe, float pixelSize)
+        {
+            float toe=length((shoe-float2(.004,.054))/float2(.063,.106));
+            float heel=length((shoe+float2(0,.089))/float2(.049,.056));
+            float aa=clamp(pixelSize*8,.09,.70);
+            float sole=1-smoothstep(1-aa,1+aa,min(toe,heel));
+            float tread=cos((shoe.y+abs(shoe.x)*.46)*188);
+            sole*=1-.18*smoothstep(.12,.86,tread)*(1-smoothstep(.012,.035,pixelSize));
+            return sole;
+        }
+
+        // Each group can hold a faint older step and a deeper crossing step.
+        float shoulderPrint(float2 p, float pixelSize)
+        {
+            float2 grid=float2(dot(p,float2(.8,.6)),dot(p,float2(-.6,.8))) / .82;
+            grid.x+=hash(float2(floor(grid.y),37));
+            float2 cell=floor(grid);
+            float2 seed=float2(hash(cell+13),hash(cell+47));
+            float2 local=(frac(grid)-.5-(seed-.5)*.26)*.82;
+            float2 delta=float2(.8*local.x-.6*local.y,.6*local.x+.8*local.y);
+            float2 centre=p-delta;
+            float left=footpathAt(centre-float2(.46,0)), right=footpathAt(centre+float2(.46,0));
+            float back=footpathAt(centre-float2(0,.46)), front=footpathAt(centre+float2(0,.46));
+            float2 tangent=float2(front-back,left-right);
+            float strength=length(tangent);
+            tangent/=max(.001,strength);
+            float2 side=float2(-tangent.y,tangent.x);
+            tangent=normalize(tangent+side*((seed.y-.5)*1.1)+float2(.00001,0));
+            tangent*=seed.x>.49 ? 1 : -1;
+            float2 shoe=float2(dot(delta,float2(-tangent.y,tangent.x)),dot(delta,tangent));
+            float first=soleImpression(shoe/lerp(.89,1.14,seed.x),pixelSize)*lerp(.5,.95,seed.y);
+            float overlap=hash(cell+83);
+            float2 offset=float2(lerp(-.075,.08,seed.x),lerp(.045,.105,seed.y));
+            float2 crossed=shoe-offset;
+            float angle=(overlap-.6)*2.8;
+            float sn,cs;
+            sincos(angle,sn,cs);
+            crossed=float2(cs*crossed.x-sn*crossed.y,sn*crossed.x+cs*crossed.y);
+            float second=soleImpression(-crossed,pixelSize)*smoothstep(.42,.55,overlap);
+            float group=lerp(.48,1,smoothstep(.12,.36,hash(cell+19)));
+            return saturate(max(first,second)+.15*min(first,second))*group
+                *smoothstep(.035,.24,strength)*(1-smoothstep(.10,.25,pixelSize));
         }
         // Layer several wheel passes inside each lane, with powder between them.
         float2 editedWheelWear(float2 p, float4 track, bool turning)
@@ -226,7 +278,7 @@ Shader "Driving/Deformable Snow"
             rim*=road*rimPresence;
             asphalt*=1-.26*rim;
             #ifdef SNOW_ROAD_NETWORK
-            // Expose the underlying paved surface where the levelling brush removes all powder.
+            // Snow-removal marks expose the underlying paving through thin powder.
             asphalt=max(asphalt, graded * (1-smoothstep(.008,.16,surfaceProfile.x)) * .95);
             #endif
             compact=saturate(compact+(1-compact)*road*(.10+.25*nearLane));
@@ -292,6 +344,39 @@ Shader "Driving/Deformable Snow"
             float3 stone=field(q*12.7+53);
             float stoneDetail=1-smoothstep(.29,.84,footprint*12.7);
             gradient+=asphalt*stone.yz*(.074*stoneDetail);
+            #ifdef SNOW_ROAD_NETWORK
+            // Offset the shoulder at two scales so muddy pockets cut across the stroke boundary.
+            float2 disturbed=p+ragged*4.2+.24*broad.yz;
+            float pathMask=footpathAt(disturbed);
+            float edgeBand=4*pathMask*(1-pathMask);
+            pathMask=saturate(pathMask+edgeBand*((powder.x-.5)*.72+(broad.x-.5)*.38));
+            float churn=powder.x*.53+crust.x*.30+broad.x*.17;
+            float packed=smoothstep(.06,.88,pathMask+(churn-.5)*pathMask*(1-pathMask)*3.2);
+            float boot=shoulderPrint(p,footprint);
+            // The tile encodes world-space slopes in RG and signed sole depth in B.
+            float2 soleUV=(p+.075*broad.yz+.016*powder.yz)/3.2;
+            float3 soleField=tex2D(_SoleRelief,soleUV).rgb;
+            float stamped=smoothstep(.008,.42,pathMask);
+            // Repeated traffic crushes the lips of earlier impressions in the middle.
+            // Blend a second, rotated pass at a coarser mip there; preserve the outer soles.
+            float trafficCore=smoothstep(.18,.72,pathMask);
+            float2 crossedUV=float2(-soleUV.y,soleUV.x)+float2(.37,.61);
+            float3 crossed=tex2Dbias(_SoleRelief,float4(crossedUV,0,1.6)).rgb;
+            float3 settled=tex2Dbias(_SoleRelief,float4(soleUV,0,1.8)).rgb;
+            float2 settledSlope=((settled.rg-.5)+float2(crossed.g-.5,.5-crossed.r))*.20;
+            gradient+=stamped*lerp((soleField.rg-.5)*1.45,settledSlope,trafficCore);
+            float wornDepth=saturate(.95-settled.b*.65-crossed.b*.65);
+            float cavity=lerp(saturate((.60-soleField.b)*2.1),wornDepth,trafficCore);
+            float sediment=.37*broad.x+.44*churn+.19*wornDepth;
+            float spatter=edgeBand*smoothstep(.51,.76,.66*crust.x+.34*powder.x);
+            float mud=saturate(packed*smoothstep(.32,.68,sediment)+spatter*.68);
+            float ice=packed*(1-smoothstep(.32,.60,sediment))*(.46+.38*crust.x);
+            boot*=1-trafficCore;
+            float lip=4*boot*(1-boot);
+            float relief=.009*packed*(powder.x-.5)+.008*ice+.011*lip-.032*boot;
+            gradient+=surfaceSlope(p,relief);
+            wetness=lerp(wetness,.36+.16*cavity,packed);
+            #endif
             #endif
             #endif
             o.Normal=normalize(float3(-gradient.x,-gradient.y,1));
@@ -340,6 +425,15 @@ Shader "Driving/Deformable Snow"
             #endif
             #if defined(SNOW_ROAD_NETWORK) && defined(COURTYARD_ROAD)
             o.Albedo*=1-brushed*.29;
+            #ifndef BUILDING_SNOW
+            float3 dirtySnow=_Color.rgb*lerp(float3(.88,.84,.78),float3(.57,.51,.43),churn);
+            float grit=saturate(.5+(stone.x-.5)*stoneDetail+(fine.x-.5)*.65*detail);
+            float3 slush=lerp(float3(.27,.215,.16),float3(.54,.46,.36),grit);
+            o.Albedo=lerp(o.Albedo,dirtySnow,packed);
+            o.Albedo=lerp(o.Albedo,slush,mud*.82);
+            o.Albedo=lerp(o.Albedo,_Color.rgb*.93,ice*.72);
+            o.Occlusion*=1-.16*cavity*stamped-.08*boot;
+            #endif
             #endif
             #ifndef BUILDING_SNOW
             o.Albedo*=(1-.095*wetness)*(1+grainContrast*(1-.65*mask)*(1-.45*wetness));

@@ -77,6 +77,7 @@ namespace Driving.Editor
             CourtyardPlaygroundBuilder.Create();
             CourtyardTreesBuilder.Create();
             DistrictBuilder.Create();
+            PrefabUtility.InstantiatePrefab(Resources.Load<GameObject>("Street litter"));
             var sedanPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
             var mercedesPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
             string[] paints={"377 Мурена","107 Баклажан","215 Сафари","180 Гранат","456 Тёмно-синий","210 Примула","202 Снежно-белый"};
@@ -131,11 +132,13 @@ namespace Driving.Editor
             pedestrian.stationaryPedestrian = true;
             pedestrian.visual.gameObject.SetActive(true);
             foreach(var vehicle in driver.vehicles)
-            foreach(var source in vehicle.GetComponentsInChildren<AudioSource>(true))
             {
-                source.spatialBlend=vehicle==car?0f:1f; source.minDistance=12f; source.maxDistance=75f;
-                source.rolloffMode=AudioRolloffMode.Linear;
-                PrefabUtility.RecordPrefabInstancePropertyModifications(source);
+                var audio = vehicle.GetComponent<VehicleAudio>();
+                foreach(var source in vehicle.GetComponentsInChildren<AudioSource>(true))
+                {
+                    VehicleAudio.SetPerspective(source, audio, vehicle == car);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(source);
+                }
             }
             var camera=new GameObject("Main Camera").AddComponent<Camera>();
             camera.tag="MainCamera"; camera.orthographic=true; camera.orthographicSize=14;

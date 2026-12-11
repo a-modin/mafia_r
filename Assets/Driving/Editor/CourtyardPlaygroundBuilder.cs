@@ -8,6 +8,7 @@ namespace Driving.Editor
     internal static class CourtyardPlaygroundBuilder
     {
         const string SlidePath = "Assets/Driving/Models/PlaygroundSlide/PlaygroundSlide.prefab";
+        internal const string SwingPath = "Assets/Driving/Models/PlaygroundSwing/PlaygroundSwing.prefab";
         const string BenchPath = "Assets/Driving/Models/Bench/Courtyard_Bench.prefab";
         const string DomeFolder = "Assets/Driving/Models/ClimbingDome/";
         const string SandboxFolder = "Assets/Driving/Models/CourtyardSandbox/";
@@ -16,12 +17,17 @@ namespace Driving.Editor
         {
             var editor = camera.GetComponent<CourtyardObjectEditor>();
             if (!editor) editor = camera.gameObject.AddComponent<CourtyardObjectEditor>();
+            editor.ConfigureCars(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab"));
             editor.Configure(
                 AssetDatabase.LoadAssetAtPath<GameObject>(BenchPath),
                 AssetDatabase.LoadAssetAtPath<GameObject>(DomeFolder + "ClimbingDome.fbx"),
                 AssetDatabase.LoadAssetAtPath<GameObject>(SandboxFolder + "CourtyardSandbox.fbx"),
                 AssetDatabase.LoadAssetAtPath<Material>(DomeFolder + "DomePaint.mat"),
-                AssetDatabase.LoadAssetAtPath<GameObject>(SlidePath));
+                AssetDatabase.LoadAssetAtPath<GameObject>(SlidePath),
+                AssetDatabase.LoadAssetAtPath<GameObject>(SwingPath),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/KioskModel/Refined/Продукты.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>(RuinedBrickWallInstaller.PrefabPath));
         }
 
         internal static void Create()

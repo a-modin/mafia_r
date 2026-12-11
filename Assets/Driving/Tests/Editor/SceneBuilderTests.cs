@@ -35,7 +35,9 @@ namespace Driving.Tests
                     bool bankEngine=sound.engineBank && (source==sound.idleEngine || source==sound.loadedEngine);
                     if(bankEngine) Assert.That(source.clip.samples,Is.Positive);
                     else Assert.That(source.clip.length,Is.GreaterThan(1f));
-                    Assert.That(source.spatialBlend,Is.EqualTo(car==driver.vehicle?0f:1f));
+                    bool worldEngine = car.GetComponent<VehicleInteractions>().useZhiguliDrivingPose &&
+                        (source == sound.loadedEngine || source == sound.idleEngine);
+                    Assert.That(source.spatialBlend,Is.EqualTo(car == driver.vehicle && !worldEngine ? 0f : 1f));
                 }
                 Assert.That(car.GetComponent<VehicleDamage>(),Is.Not.Null);
                 Assert.That(car.GetComponent<SnowWheelTracks>(),Is.Not.Null);
