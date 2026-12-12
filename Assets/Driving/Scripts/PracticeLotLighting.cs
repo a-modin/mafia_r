@@ -7,30 +7,38 @@ namespace Driving
     {
         const float Spacing = 30f, Setback = 1f, EntranceClearance = 10f;
 
+        internal static void EnsureSolidShaft(Transform post)
+        {
+            // The courtyard editor adds a trigger for picking the lamp head.
+            foreach (var shape in post.GetComponents<Collider>())
+                if (shape.enabled && !shape.isTrigger) return;
+
+            if (post.Find("Imported lamp visual"))
+            {
+                // Cross-section of the imported shaft at bumper height.
+                var shaft = post.gameObject.AddComponent<CapsuleCollider>();
+                shaft.radius = .165f;
+                shaft.height = 6.6f;
+                shaft.center = new Vector3(-.01f, 3.3f, .0065f);
+            }
+            else
+            {
+                var shaft = post.gameObject.AddComponent<BoxCollider>();
+                shaft.size = new Vector3(.13f, 6.8f, .13f);
+                shaft.center = Vector3.up * 3.4f;
+            }
+        }
+
         internal static void Install(WorldAtmosphere world)
         {
+            // The kiosk and user-placed lamps have different names and parents.
+            if (world.streetLights != null)
+                foreach (var light in world.streetLights)
+                    if (light && light.transform.parent) EnsureSolidShaft(light.transform.parent);
+
             var template = world.transform.Find("Street light");
             if (!template) return;
-            // The imported lamp is a visual mesh. Give every original post a solid shaft;
-            // perimeter and ring-road copies inherit it from the template.
-            foreach (Transform post in world.transform)
-            {
-                if (post.name != "Street light" || post.TryGetComponent<Collider>(out _)) continue;
-                if (post.Find("Imported lamp visual"))
-                {
-                    // Cross-section of the imported shaft at bumper height.
-                    var shaft = post.gameObject.AddComponent<CapsuleCollider>();
-                    shaft.radius = .165f;
-                    shaft.height = 6.6f;
-                    shaft.center = new Vector3(-.01f, 3.3f, .0065f);
-                }
-                else
-                {
-                    var shaft = post.gameObject.AddComponent<BoxCollider>();
-                    shaft.size = new Vector3(.13f, 6.8f, .13f);
-                    shaft.center = Vector3.up * 3.4f;
-                }
-            }
+            EnsureSolidShaft(template);
             if (world.transform.Find("Practice lot perimeter lights")) return;
 
             var lot = SnowRoadNetwork.PracticeLot;

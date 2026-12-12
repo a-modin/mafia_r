@@ -9,6 +9,11 @@ namespace Driving
         public enum CombatMode { Tactical, Balanced, Action }
         public CombatMode mode = CombatMode.Balanced;
         public bool coverEnabled = true;
+        public GameObject heroPrefab;
+        public RuntimeAnimatorController heroController;
+        WalkingPlayer walker;
+        float recoil;
+        static readonly Vector3 Grip=new(0,1.22f,.54f);
         public struct Tuning
         {
             public float speed, sprint, damage, enemyInterval, enemySpread;
@@ -36,6 +41,14 @@ namespace Driving
             public LineRenderer line;
             public float expires;
         }
+        sealed class Round
+        {
+            public LineRenderer trail;
+            public Vector3 position,velocity;
+            public bool friendly;
+            public float remaining=50;
+        }
+        readonly List<Round> rounds=new();
         readonly List<Enemy> enemies=new();
         readonly List<GameObject> covers=new();
         readonly List<Trace> traces=new();
@@ -47,7 +60,8 @@ namespace Driving
         AudioClip shotSound;
         LineRenderer aimLine;
         Material traceMaterial;
-        Vector3 aimPoint;
+        Vector3 aimPoint, lastMouse;
+        bool stickAim, overUI;
         float health=100, nextShot, reloadUntil, elapsed, damageFlash;
         int ammo=12, shots, hits;
         bool down, blocked, showPanel=true;
@@ -78,18 +92,27 @@ namespace Driving
             player=new GameObject("Игрок").transform;
             player.SetParent(world,false); player.position=Spawn;
             controller=player.gameObject.AddComponent<CharacterController>();
+            controller.minMoveDistance=0;
             controller.height=1.8f; controller.radius=.35f; controller.center=Vector3.up*.9f;
-            var body=Primitive("Тело игрока",PrimitiveType.Capsule,new Vector3(0,.9f,0),new Vector3(.65f,.9f,.65f),new Color(.18f,.7f,.9f),false);
-            body.transform.SetParent(player,false);
-            gun=Box("Оружие",Vector3.zero,new Vector3(.15f,.15f,.8f),new Color(.12f,.13f,.15f),false).transform;
-            gun.SetParent(player,false); gun.localPosition=new Vector3(.3f,1.1f,.5f);
+            walker=player.gameObject.AddComponent<WalkingPlayer>();
+            walker.enabled=false; // The arena supplies movement and aim independently.
+            walker.controller=controller;
+            walker.visual=Instantiate(heroPrefab,player,false).transform;
+            walker.visual.localScale=Vector3.one*1.8f;
+            walker.animator=walker.visual.GetComponent<Animator>();
+            walker.animator.runtimeAnimatorController=heroController;
+            walker.animator.applyRootMotion=false;
+            walker.animator.cullingMode=AnimatorCullingMode.AlwaysAnimate;
+            gun=Box("Оружие",Vector3.zero,new Vector3(.09f,.11f,.38f),new Color(.12f,.13f,.15f),false).transform;
+            gun.SetParent(player,false);
+            gun.localPosition=Grip;
             traceMaterial=MakeMaterial(Color.white,true);
             aimLine=NewLine("Линия прицеливания",.035f);
             view=new GameObject("Combat camera").AddComponent<Camera>();
             view.transform.SetParent(world,false); view.tag="MainCamera";
-            view.transform.position=new Vector3(0,30,-20);
-            view.transform.rotation=Quaternion.Euler(60,0,0);
-            view.orthographic=true; view.orthographicSize=19;
+            view.transform.position=Spawn+new Vector3(0,22,-18);
+            view.transform.rotation=Quaternion.Euler(50,0,0);
+            view.orthographic=true; view.orthographicSize=10;
             view.gameObject.AddComponent<AudioListener>();
             audioSource=gameObject.AddComponent<AudioSource>();
             shotSound=CreateShotSound();
@@ -99,12 +122,12 @@ namespace Driving
             light.transform.rotation=Quaternion.Euler(55,-30,0);
             AddEnemy(new Vector3(-9,.05f,11),false);
             AddEnemy(new Vector3(1,.05f,14),false);
-            AddEnemy(new Vector3(11,.05f,8),true);
+            AddEnemy(new Vector3(9,.05f,-3),true);
             ResetRound();
         }
         Material MakeMaterial(Color color,bool unlit=false)
         {
-            var shader=Shader.Find(unlit?"Universal Render Pipeline/Unlit":"Universal Render Pipeline/Lit");
+            var shader=Shader.Find(unlit?"Sprites/Default":"Universal Render Pipeline/Lit");
             if(!shader) shader=Shader.Find(unlit?"Unlit/Color":"Standard");
             var material=new Material(shader); material.color=color; materials.Add(material); return material;
         }
@@ -126,7 +149,15 @@ namespace Driving
         public void ResetRound()
         {
             if(!controller) return;
-            controller.enabled=false; player.position=Spawn; player.rotation=Quaternion.identity; controller.enabled=true;
+            player.rotation=Quaternion.identity;
+            walker.SetWalking(true,Spawn);
+            recoil=0;
+            gun.localPosition=Grip;
+            FollowHero();
+            lastMouse=Input.mousePosition;
+            stickAim=GamepadControls.Connected;
+            hitMarkerUntil=0;
+            aimLine.enabled=false;
             health=100; ammo=12; reloadUntil=nextShot=0; down=false; elapsed=0; damageFlash=0; shots=hits=0;
             foreach(var enemy in enemies)
             {
@@ -134,9 +165,12 @@ namespace Driving
                 enemy.nextShot=1.5f; enemy.alertAt=1.5f;
             }
             foreach(var cover in covers) cover.SetActive(coverEnabled);
-            foreach(var trace in traces) if(trace.line) Destroy(trace.line.gameObject);
+            foreach(var trace in traces) if(trace.line) { trace.line.enabled=false; Destroy(trace.line.gameObject); }
             traces.Clear();
+            foreach(var round in rounds) { round.trail.enabled=false; Destroy(round.trail.gameObject); }
+            rounds.Clear();
             Physics.SyncTransforms();
+            controller.Move(Vector3.down*.2f);
         }
         void Update()
         {
@@ -148,41 +182,112 @@ namespace Driving
             if(Input.GetKeyDown(KeyCode.Alpha2)) SetMode(CombatMode.Balanced);
             if(Input.GetKeyDown(KeyCode.Alpha3)) SetMode(CombatMode.Action);
             if(Input.GetKeyDown(KeyCode.C)) ToggleCover();
-            if(Input.GetKeyDown(KeyCode.Return)) ResetRound();
+            var pad=GamepadControls.Current;
+            if(Input.GetKeyDown(KeyCode.Return) || ((down || Won) && pad.RestartPressed)) ResetRound();
             for(int i=traces.Count-1;i>=0;i--) if(Time.time>=traces[i].expires)
             { Destroy(traces[i].line.gameObject); traces.RemoveAt(i); }
-            if(down || Won) { aimLine.enabled=false; return; }
+            AdvanceRounds(Time.deltaTime);
+            if(down || Won)
+            {
+                walker.MoveWithStick(Vector2.zero,Quaternion.identity,Time.deltaTime);
+                aimLine.enabled=false;
+                return;
+            }
             elapsed+=Time.deltaTime;
             if(reloadUntil>0 && elapsed>=reloadUntil) { ammo=12; reloadUntil=0; }
-            if(Input.GetKeyDown(KeyCode.R) && ammo<12 && reloadUntil==0) reloadUntil=elapsed+1.4f;
-            var pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y);
-            bool overUI=(SceneModeSwitch.InterfaceVisible && pointer.y<106) || panel.Contains(pointer);
-            bool aiming=Input.GetMouseButton(1) && !overUI;
-            var input=new Vector3((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),0,(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
-            float speed=aiming?Current.speed*.55f:Input.GetKey(KeyCode.LeftShift)?Current.sprint:Current.speed;
-            controller.Move((Vector3.ClampMagnitude(input,1)*speed+Vector3.down*4)*Time.deltaTime);
-            var plane=new Plane(Vector3.up,Vector3.up*1.1f);
-            var ray=view.ScreenPointToRay(Input.mousePosition);
-            if(plane.Raycast(ray,out float distance)) aimPoint=ray.GetPoint(distance);
-            Vector3 direction=aimPoint-player.position; direction.y=0;
-            if(direction.sqrMagnitude>.01f) player.rotation=Quaternion.LookRotation(direction);
-            var muzzle=gun.position+gun.forward*.4f;
+            if((Input.GetKeyDown(KeyCode.R) || pad.ReloadPressed) && ammo<12 && reloadUntil==0)
+                reloadUntil=elapsed+1.4f;
+
+            var mouse=Input.mousePosition;
+            var pointer=new Vector2(mouse.x,Screen.height-mouse.y);
+            overUI=SceneModeSwitch.InterfaceVisible && (pointer.y<106 || panel.Contains(pointer));
+            if(!GamepadControls.Connected || mouse!=lastMouse || Input.GetMouseButton(0) || Input.GetMouseButton(1))
+                stickAim=false;
+            lastMouse=mouse;
+            if(pad.Look.sqrMagnitude>.01f || pad.FireHeld ||
+                (pad.Move.sqrMagnitude>.01f && !Input.GetMouseButton(0) && !Input.GetMouseButton(1)))
+                stickAim=true;
+
+            bool aiming=!stickAim && Input.GetMouseButton(1) && !overUI;
+            var input=new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),
+                                  (Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
+            bool useStick=input==Vector2.zero && pad.Move!=Vector2.zero;
+            if(useStick) input=pad.Move;
+            walker.walkSpeed=Current.speed*(1.5f/4.8f);
+            walker.runSpeed=Current.sprint*(5f/7f);
+            bool run=useStick ? input.magnitude>.55f : Input.GetKey(KeyCode.LeftShift);
+            var previousAim=player.forward;
+            walker.MoveWithStick(input,Quaternion.identity,Time.deltaTime,run && !aiming);
+            view.orthographicSize=Mathf.Clamp(view.orthographicSize-Input.mouseScrollDelta.y,5f,19f);
+            FollowHero();
+
+            var origin=player.position+Vector3.up*Grip.y;
+            if(stickAim)
+            {
+                // The fixed camera foreshortens the arena along Z. Match the stick on screen.
+                var direction=StickDirection(pad.Look,previousAim,view.transform.up.z);
+                aimPoint=origin+direction*40;
+            }
+            else
+            {
+                var plane=new Plane(Vector3.up,origin);
+                var ray=view.ScreenPointToRay(mouse);
+                if(plane.Raycast(ray,out float distance)) aimPoint=ray.GetPoint(distance);
+            }
+            var facing=aimPoint-origin;
+            if(facing.sqrMagnitude>.01f) player.rotation=Quaternion.LookRotation(facing);
+            var muzzle=player.TransformPoint(Grip+Vector3.forward*.19f);
             var desired=aimPoint-muzzle;
+            if(Vector3.Dot(desired,player.forward)<=0) desired=player.forward;
             // Check from the body first: a protruding muzzle must never shoot through cover.
-            var origin=player.position+Vector3.up*1.1f;
             blocked=Physics.Linecast(origin,muzzle,out var obstruction,~0,QueryTriggerInteraction.Ignore) && obstruction.collider!=controller;
             aimLine.enabled=aiming;
             aimLine.SetPosition(0,muzzle);
             aimLine.SetPosition(1,blocked?obstruction.point:Physics.Raycast(muzzle,desired.normalized,out var hit,Mathf.Min(40,desired.magnitude),~0,QueryTriggerInteraction.Ignore)?hit.point:aimPoint);
             aimLine.startColor=aimLine.endColor=blocked?Color.red:new Color(.3f,.8f,1,.6f);
-            if(Input.GetMouseButton(0) && !overUI && elapsed>=nextShot && reloadUntil==0 && ammo>0)
+            bool firing=pad.FireHeld || (!stickAim && Input.GetMouseButton(0) && !overUI);
+            if(firing && elapsed>=nextShot && reloadUntil==0 && ammo>0)
             {
-                ammo--; shots++; nextShot=elapsed+.22f;
+                recoil=1; ammo--; shots++; nextShot=elapsed+.22f;
                 audioSource.PlayOneShot(shotSound,.35f);
                 if(blocked) DrawTrace(origin,obstruction.point,Color.yellow);
-                else FirePlayer(muzzle,desired,aiming?1f:5f);
+                else FirePlayer(muzzle,desired,stickAim || aiming?1f:5f);
+                if(ammo==0 && stickAim) reloadUntil=elapsed+1.4f;
             }
             foreach(var enemy in enemies) UpdateEnemy(enemy);
+        }
+        void FollowHero()
+        {
+            var focus=player.position;
+            float margin=Mathf.Max(0,19-view.orthographicSize/view.transform.up.z);
+            focus.z=Mathf.MoveTowards(focus.z,Mathf.Clamp(focus.z,-margin,margin),view.orthographicSize*.3f);
+            view.transform.position=focus-view.transform.forward*29f;
+        }
+
+        void LateUpdate()
+        {
+            if(!walker || !gun || SceneModeSwitch.IsPaused) return;
+            recoil=Mathf.MoveTowards(recoil,0,Time.deltaTime*9);
+            gun.localPosition=Grip+new Vector3(0,.04f,-.06f)*recoil;
+            gun.localRotation=Quaternion.Euler(-9*recoil,0,0);
+            // Preserve the locomotion clip below the waist while turning the arms toward the reticle.
+            PoseArm(HumanBodyBones.RightUpperArm,HumanBodyBones.RightLowerArm,HumanBodyBones.RightHand,1);
+            PoseArm(HumanBodyBones.LeftUpperArm,HumanBodyBones.LeftLowerArm,HumanBodyBones.LeftHand,-1);
+        }
+        void PoseArm(HumanBodyBones upper,HumanBodyBones lower,HumanBodyBones hand,float side)
+        {
+            var shoulder=walker.animator.GetBoneTransform(upper);
+            var elbow=walker.animator.GetBoneTransform(lower);
+            var wrist=walker.animator.GetBoneTransform(hand);
+            var bend=player.TransformPoint(new Vector3(.23f*side,1.06f,.23f));
+            var target=gun.position+player.right*(.045f*side)-Vector3.up*.05f;
+            shoulder.rotation=Quaternion.FromToRotation(elbow.position-shoulder.position,bend-shoulder.position)*shoulder.rotation;
+            elbow.rotation=Quaternion.FromToRotation(wrist.position-elbow.position,target-elbow.position)*elbow.rotation;
+        }
+        internal static Vector3 StickDirection(Vector2 look,Vector3 previous,float verticalScale)
+        {
+            if(look.sqrMagnitude<=.01f) return previous;
+            return new Vector3(look.x,0,look.y/verticalScale).normalized;
         }
         bool Won => enemies.Count>0 && enemies.TrueForAll(e=>e.health<=0);
         void SetMode(CombatMode value) { mode=value; ResetRound(); }
@@ -190,31 +295,93 @@ namespace Driving
         internal void FirePlayer(Vector3 origin,Vector3 desired,float spread)
         {
             Vector3 direction=Quaternion.Euler(0,Random.Range(-spread,spread),0)*desired.normalized;
-            Vector3 end=origin+direction*40;
-            if(Physics.Raycast(origin,direction,out var hit,40,~0,QueryTriggerInteraction.Ignore))
+            Launch(origin,direction,true);
+        }
+        void Launch(Vector3 origin,Vector3 direction,bool friendly)
+        {
+            var trail=NewLine("Пуля",.045f);
+            trail.startWidth=.008f;
+            trail.startColor=new Color(1,.4f,.08f,0);
+            trail.endColor=friendly?new Color(1,.92f,.55f):new Color(1,.35f,.12f);
+            trail.SetPosition(0,origin);
+            trail.SetPosition(1,origin);
+            rounds.Add(new Round { trail=trail,position=origin,velocity=direction*86f,friendly=friendly });
+            DrawTrace(origin,origin+direction*.18f,trail.endColor,.035f,.12f);
+        }
+        internal void AdvanceRounds(float dt)
+        {
+            for(int i=rounds.Count-1;i>=0;i--)
             {
-                end=hit.point;
-                foreach(var enemy in enemies) if(enemy.health>0 && hit.collider.gameObject==enemy.body)
+                var round=rounds[i];
+                var step=round.velocity*dt+Physics.gravity*(.5f*dt*dt);
+                round.velocity+=Physics.gravity*dt;
+                var distance=Mathf.Min(round.remaining,step.magnitude);
+                if(down || Won || round.remaining<=0)
                 {
-                    hits++; hitMarkerUntil=Time.time+.15f; enemy.health-=34;
+                    round.trail.enabled=false;
+                    Destroy(round.trail.gameObject);
+                    rounds.RemoveAt(i);
+                    continue;
+                }
+                if(Physics.Raycast(round.position,step.normalized,out var hit,distance,~0,QueryTriggerInteraction.Ignore))
+                {
+                    Impact(round,hit);
+                    round.trail.enabled=false;
+                    Destroy(round.trail.gameObject);
+                    rounds.RemoveAt(i);
+                    continue;
+                }
+                round.position+=step;
+                round.remaining-=distance;
+                round.trail.SetPosition(0,round.position-step.normalized*Mathf.Min(.72f,50-round.remaining));
+                round.trail.SetPosition(1,round.position);
+            }
+        }
+        void Impact(Round round,RaycastHit hit)
+        {
+            if(round.friendly)
+            {
+                foreach(var enemy in enemies)
+                {
+                    if(enemy.health<=0 || hit.collider.gameObject!=enemy.body) continue;
+                    hits++;
+                    hitMarkerUntil=Time.time+.15f;
+                    enemy.health-=34;
                     if(enemy.health<=0) enemy.body.SetActive(false);
-                    break;
+                    return;
                 }
             }
-            DrawTrace(origin,end,Color.yellow);
+            else if(hit.collider==controller)
+            {
+                health=Mathf.Max(0,health-Current.damage);
+                damageFlash=Time.time+.14f;
+                if(health<=0) down=true;
+                return;
+            }
+            for(int i=0;i<5;i++)
+            {
+                var scatter=hit.normal+Random.insideUnitSphere;
+                DrawTrace(hit.point,hit.point+scatter*Random.Range(.06f,.23f),new Color(1,.72f,.34f),.07f,.022f);
+            }
         }
         void UpdateEnemy(Enemy enemy)
         {
             if(enemy.health<=0 || elapsed<enemy.alertAt) return;
             if(enemy.flanker)
             {
-                var destination=new Vector3(12,.95f,player.position.z+3);
+                var destination=new Vector3(9,.95f,Mathf.Min(17,player.position.z+3));
                 Vector3 movement=Vector3.MoveTowards(enemy.body.transform.position,destination,Time.deltaTime*1.6f)-enemy.body.transform.position;
                 // Stop against obstacles; never slide through cover during the simple flank.
                 if(movement.sqrMagnitude>0 && !Physics.SphereCast(enemy.body.transform.position,.4f,movement.normalized,out _,movement.magnitude+.05f,~0,QueryTriggerInteraction.Ignore))
                     enemy.body.transform.position+=movement;
             }
             Vector3 origin=enemy.body.transform.position+Vector3.up*.2f;
+            var screen=view.WorldToViewportPoint(origin);
+            if(screen.x<.03f || screen.x>.97f || screen.y<.04f || screen.y>.96f)
+            {
+                enemy.nextShot=elapsed+.5f;
+                return;
+            }
             Vector3 target=player.position+Vector3.up*1.1f;
             Vector3 delta=target-origin;
             // Only fire when the player is the first object on the sight line.
@@ -222,18 +389,8 @@ namespace Driving
             if(elapsed<enemy.nextShot) return;
             enemy.nextShot=elapsed+Current.enemyInterval;
             Vector3 direction=Quaternion.Euler(0,Random.Range(-Current.enemySpread,Current.enemySpread),0)*delta.normalized;
-            Vector3 end=origin+direction*40;
-            if(Physics.Raycast(origin,direction,out var hit,40,~0,QueryTriggerInteraction.Ignore))
-            {
-                end=hit.point;
-                if(hit.collider==controller)
-                {
-                    health=Mathf.Max(0,health-Current.damage); damageFlash=Time.time+.14f;
-                    if(health<=0) down=true;
-                }
-            }
             audioSource.PlayOneShot(shotSound,.10f);
-            DrawTrace(origin,end,new Color(1,.3f,.15f));
+            Launch(origin,direction,false);
         }
         LineRenderer NewLine(string label,float width)
         {
@@ -241,10 +398,10 @@ namespace Driving
             line.sharedMaterial=traceMaterial; line.positionCount=2; line.startWidth=line.endWidth=width;
             line.useWorldSpace=true; line.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off; return line;
         }
-        void DrawTrace(Vector3 from,Vector3 to,Color color)
+        void DrawTrace(Vector3 from,Vector3 to,Color color,float life=.09f,float width=.06f)
         {
-            var line=NewLine("Выстрел",.06f); line.startColor=line.endColor=color;
-            line.SetPosition(0,from); line.SetPosition(1,to); traces.Add(new Trace { line=line,expires=Time.time+.09f });
+            var line=NewLine("Выстрел",width); line.startColor=line.endColor=color;
+            line.SetPosition(0,from); line.SetPosition(1,to); traces.Add(new Trace { line=line,expires=Time.time+life });
         }
         void OnGUI()
         {
@@ -252,7 +409,7 @@ namespace Driving
             if(!SceneModeSwitch.InterfaceVisible) { DrawCrosshair(); return; }
             title ??=new GUIStyle(GUI.skin.label) { fontSize=18,fontStyle=FontStyle.Bold };
             text ??=new GUIStyle(GUI.skin.label) { fontSize=14,wordWrap=true };
-            if(down || Won) GUI.Box(new Rect(Screen.width*.5f-190,Screen.height*.5f-45,380,90),down?"Ты ранен. Enter — повторить\nПопробуй другой темп или укрытия.":"Все противники побеждены!\nEnter — повторить · 1/2/3 — сменить режим");
+            if(down || Won) GUI.Box(new Rect(Screen.width*.5f-190,Screen.height*.5f-45,380,90),GamepadControls.Connected?(down?"Ты ранен. A / × — повторить":"Победа! A / × — повторить"):down?"Ты ранен. Enter — повторить\nПопробуй другой темп или укрытия.":"Все противники побеждены!\nEnter — повторить · 1/2/3 — сменить режим");
             if(!showPanel)
             {
                 if(GUI.Button(panel,"Показать настройки · Tab")) showPanel=true;
@@ -274,7 +431,9 @@ namespace Driving
             if(GUILayout.Button(coverEnabled?"Укрытия: ВКЛ · C":"Укрытия: ВЫКЛ · C",GUILayout.Height(28))) ToggleCover();
             if(GUILayout.Button("Заново · Enter",GUILayout.Height(28))) ResetRound();
             GUILayout.EndHorizontal();
-            GUILayout.Label("WASD — ходьба · Shift — бег · мышь — цель\nЛКМ — огонь · ПКМ — точнее · R — перезарядка",text);
+            GUILayout.Label(GamepadControls.Connected
+                ? "Левый стик — бег · правый — прицел\nRT / R2 — огонь · X / □ — перезарядка"
+                : "WASD — ходьба · Shift — бег · мышь — цель\nЛКМ — огонь · ПКМ — точнее · R — перезарядка",text);
             GUILayout.EndArea();
             GUI.enabled=controlsEnabled;
 
@@ -283,12 +442,17 @@ namespace Driving
         }
         void DrawCrosshair()
         {
-            if(!panel.Contains(Event.current.mousePosition))
+            if(down || Won || SceneModeSwitch.IsPaused || (!stickAim && overUI)) return;
+            Vector2 p=Event.current.mousePosition;
+            if(stickAim)
             {
-                Vector2 p=Event.current.mousePosition; var old=GUI.color; GUI.color=hitMarkerUntil>Time.time?Color.green:blocked?Color.red:Color.white;
-                GUI.DrawTexture(new Rect(p.x-7,p.y-1,14,2),Texture2D.whiteTexture);
-                GUI.DrawTexture(new Rect(p.x-1,p.y-7,2,14),Texture2D.whiteTexture); GUI.color=old;
+                var point=Vector3.MoveTowards(player.position+Vector3.up*Grip.y,aimLine.GetPosition(1),view.orthographicSize*.64f);
+                var screen=view.WorldToScreenPoint(point);
+                p=new Vector2(screen.x,Screen.height-screen.y);
             }
+            var old=GUI.color; GUI.color=hitMarkerUntil>Time.time?Color.green:blocked?Color.red:Color.white;
+            GUI.DrawTexture(new Rect(p.x-7,p.y-1,14,2),Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(p.x-1,p.y-7,2,14),Texture2D.whiteTexture); GUI.color=old;
         }
         AudioClip CreateShotSound()
         {

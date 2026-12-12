@@ -123,7 +123,7 @@ namespace Driving
         }
         internal static void DrawSootControl(VehicleGrime finish, float y)
         {
-            GUI.Label(new Rect(15,y,105,22), $"Копоть {finish.SootPercent}%");
+            GUI.Label(new Rect(15,y,105,22), "Копоть");
             finish.SootPercent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(123,y+7,202,15), finish.SootPercent, 0, 100));
         }
 

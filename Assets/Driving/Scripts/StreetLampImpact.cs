@@ -26,7 +26,7 @@ namespace Driving
         ParticleSystem sparks;
         Material sparkMaterial;
         float shortStarted = float.NegativeInfinity;
-        const float ShortThresholdMps = 50f / 3.6f;
+        internal static float ShortChance(float speed) => Mathf.InverseLerp(10f / 3.6f, 50f / 3.6f, speed);
         const float BlinkHold = .13f, BlinkEnd = .23f;
         static readonly float[] ArcTimes = { 0f, .36f };
 
@@ -127,7 +127,11 @@ namespace Driving
             crease.kick = (direction + 1.5f * crosswise).normalized * Mathf.Lerp(1f, 3f, strength);
             crease.elapsed = 0f;
             ShedSnow(snowTravel ?? worldDirection, strength);
-            if (Application.isPlaying && speed > ShortThresholdMps && lamp && lamp.isActiveAndEnabled && lamp.intensity > 0f) StartShort();
+            if (Application.isPlaying && lamp && lamp.isActiveAndEnabled && lamp.intensity > 0f)
+            {
+                float chance = ShortChance(speed);
+                if (chance >= 1f || (chance > 0f && Random.value < chance)) StartShort();
+            }
             return true;
         }
 

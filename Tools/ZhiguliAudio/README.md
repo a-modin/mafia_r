@@ -48,21 +48,30 @@ python3 Tools/ZhiguliAudio/build_impacts.py /path/to/freesound-files Assets/Driv
 python3 Tools/ZhiguliAudio/build_headlights.py /path/to/freesound-files Assets/Driving/Audio/Resources/VAZ2107Impacts/Headlight
 ```
 
-## ВАЗ-2107. Столкновения с другими машинами
+## ВАЗ-2107. Звуки столкновений и повреждений
 
-К исходному удару добавляется смятие металла, сразу за ним слышен треск стекла,
-а следом затихают отдельные осколки. Есть по три варианта для слабых и сильных ударов.
-У сильного столкновения стекло звучит дольше и плотнее.
-Для неподвижных объектов используется исходный банк без этого слоя.
+Для столбов и фонарей остались исходные Light и Heavy. Car сочетает салонную
+и наружную записи столкновения Peugeot 406 с Ford KA. Tree имитирует
+короткий удар о ствол с помощью приглушённой салонной записи. Wall добавляет
+треск кирпича и используется также для скамеек и неопознанных препятствий.
 
-Для смятия использован [Sadiquecat, Freesound 816671](https://freesound.org/people/Sadiquecat/sounds/816671/).
-Стекло собрано из фрагментов трёх записей раздела «Разбитая фара».
-Все четыре источника опубликованы под [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+Все удары, кроме попаданий в столбы и фонари, дополняет слой смятия кузова
+CarBody без звона осколков. Для столбов сохранены исходные клипы и громкость.
+Hood звучит при новой деформации капота от 5 см за удар. Windshield звучит
+один раз при разрушении одного или нескольких окон, громче для лобового.
+Headlight срабатывает при разрушении передних фар. У каждого звука три варианта.
+
+Для сборки нужен FFmpeg. Из корня проекта запусти обе команды.
 
 ```sh
-bank=Assets/Driving/Audio/Resources/VAZ2107Impacts
-python3 Tools/ZhiguliAudio/build_vehicle_collision_layers.py /path/to/freesound-files "$bank/Headlight" "$bank/CarBody"
+python3 Tools/ZhiguliAudio/build_material_impacts.py
+python3 Tools/ZhiguliAudio/build_vehicle_collision_layers.py
 ```
+
+Исходники CC0 хранятся в AudioSources. Сведения о записях PauliusI (346299,
+346300) есть в RealCarCrash_PauliusI/SOURCES.txt, о записях magnuswaker
+(592388) и cejordi84 (232396) в CollisionAuditions_2026-12-11/START_HERE.txt.
+Для смятия использован [Sadiquecat, Freesound 816671](https://freesound.org/people/Sadiquecat/sounds/816671/).
 
 ## Шаги героя по снегу
 

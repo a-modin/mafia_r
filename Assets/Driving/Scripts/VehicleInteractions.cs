@@ -524,6 +524,22 @@ namespace Driving
                 if (source) source.Stop();
         }
 
+        internal static AudioSource CreateSpatialAudio(Transform parent, string label)
+        {
+            var sound=new GameObject(label);
+            sound.transform.SetParent(parent,false);
+            var source=sound.AddComponent<AudioSource>();
+            source.playOnAwake=false;
+            source.spatialBlend=1f;
+            source.minDistance=3f;
+            source.maxDistance=DoorAudioRange;
+            source.rolloffMode=AudioRolloffMode.Custom;
+            source.SetCustomCurve(AudioSourceCurveType.CustomRolloff, DoorGain);
+            source.dopplerLevel=0f;
+            sound.AddComponent<AudioLowPassFilter>().customCutoffCurve=DoorCutoff;
+            return source;
+        }
+
         void PlayDoorSound(int index,bool opening)
         {
             if(!Application.isPlaying || !useZhiguliDrivingPose) return;
@@ -534,18 +550,7 @@ namespace Driving
             if(!clip) return;
             if(!doorAudio[index])
             {
-                var sound=new GameObject("Door audio");
-                sound.transform.SetParent(panels[index],false);
-                var source=sound.AddComponent<AudioSource>();
-                source.playOnAwake=false;
-                source.spatialBlend=1f;
-                source.minDistance=3f;
-                source.maxDistance=DoorAudioRange;
-                source.rolloffMode=AudioRolloffMode.Custom;
-                source.SetCustomCurve(AudioSourceCurveType.CustomRolloff, DoorGain);
-                source.dopplerLevel=0f;
-                sound.AddComponent<AudioLowPassFilter>().customCutoffCurve=DoorCutoff;
-                doorAudio[index]=source;
+                doorAudio[index]=CreateSpatialAudio(panels[index], "Door audio");
             }
             doorAudio[index].PlayOneShot(clip);
         }

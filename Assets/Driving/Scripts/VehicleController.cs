@@ -323,7 +323,7 @@ namespace Driving
         Quaternion spawnRotation;
         bool initialized;
 
-        void Awake() { Initialize(); }
+        void Awake() { Initialize(); InstallPlates(); }
         void Start() { Initialize(); CaptureSpawnPose(); }
         void Initialize()
         {

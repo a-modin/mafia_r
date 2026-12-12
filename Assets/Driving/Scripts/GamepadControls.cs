@@ -10,6 +10,7 @@ namespace Driving
         {
             public Vector2 Move, Look;
             public float Throttle, Brake;
+            public bool FireHeld, ReloadPressed, RestartPressed;
             public bool Handbrake, EnterPressed, OrbitPressed, ResetPressed, NextCarPressed, RunHeld;
             public bool LightsPressed, HazardsPressed, EnginePressed, CloseAllPressed;
         }
@@ -24,6 +25,9 @@ namespace Driving
             float brake = Mathf.InverseLerp(.05f, 1f, pad.leftTrigger.ReadValue());
             return new Frame
             {
+                RestartPressed = pad.buttonSouth.wasPressedThisFrame,
+                FireHeld = pad.rightTrigger.isPressed,
+                ReloadPressed = pad.buttonWest.wasPressedThisFrame,
                 Move = pad.leftStick.ReadValue(), Look = pad.rightStick.ReadValue(),
                 Throttle = gas > 0 ? gas : -brake,
                 Brake = gas > 0 ? brake : 0f,

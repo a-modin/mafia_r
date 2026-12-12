@@ -101,6 +101,7 @@ namespace Driving
             // An entire slider drag is one edit.
             if (settingsUndoTarget == placed) return;
             var state = placed.item.Copy();
+            state.CaptureSnow(placed.root);
             if (placed.root.TryGetComponent<VehiclePaint>(out var paint))
             {
                 state.hasPaint = true;

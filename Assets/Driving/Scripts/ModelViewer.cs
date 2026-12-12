@@ -39,8 +39,7 @@ namespace Driving
         Vector2 listScroll, controlsScroll;
         bool headlights;
         GUIStyle heading, small, button, selectedButton, panel;
-        static float Sidebar => Mathf.Min(420f, Screen.width * .28f);
-        static float RightPanel => Mathf.Min(420f, Screen.width * .28f);
+        static float PanelWidth => Mathf.Min(272f, Screen.width * .22f);
 
         public static float FitDistance(Vector3 size, float fieldOfView, float aspect)
         {
@@ -116,7 +115,7 @@ namespace Driving
             Bounds bounds = new Bounds(current.transform.position, Vector3.one);
             bool found = false;
             foreach (var r in renderers) if (r.enabled && !(r is ParticleSystemRenderer)) { if (!found) { bounds = r.bounds; found = true; } else bounds.Encapsulate(r.bounds); }
-            float usableWidth = Mathf.Max(100, Screen.width - Sidebar - RightPanel);
+            float usableWidth = Mathf.Max(100, Screen.width - PanelWidth * 2f);
             float baseDistance = FitDistance(bounds.size, viewCamera.fieldOfView, usableWidth / Mathf.Max(1f, Screen.height));
             orbit.SetTarget(bounds.center, baseDistance);
             viewCamera.nearClipPlane = Mathf.Max(.01f, baseDistance / 1000f);
@@ -126,7 +125,7 @@ namespace Driving
         {
             if (!viewCamera || !current) return;
             Vector3 mouse = Input.mousePosition;
-            bool overView = !SceneModeSwitch.InterfaceVisible || (mouse.x > Sidebar && mouse.x < Screen.width - RightPanel);
+            bool overView = !SceneModeSwitch.InterfaceVisible || (mouse.x > PanelWidth && mouse.x < Screen.width - PanelWidth);
             if (SceneModeSwitch.InterfaceVisible)
             {
                 Vector2 guiPoint = new Vector2(mouse.x, Screen.height - mouse.y);
@@ -147,9 +146,7 @@ namespace Driving
             }
             bool drag = Input.GetMouseButton(1) || (Input.GetMouseButton(0) && !pendingPanelClick);
             orbit.ReadInput(viewCamera, overView && drag, overView);
-            // Center the model in the viewport between the two panels.
-            float offset = (Sidebar - RightPanel) / (2f * Mathf.Max(1, Screen.width));
-            viewCamera.lensShift = new Vector2(-offset * 2f, 0);
+            viewCamera.lensShift = Vector2.zero;
         }
         void TogglePanelAt(Ray ray)
         {
@@ -247,32 +244,32 @@ namespace Driving
         void Styles()
         {
             if (heading != null) return;
-            heading = new GUIStyle(GUI.skin.label) { fontSize = 28, fontStyle = FontStyle.Bold, wordWrap = true, normal = { textColor = Color.white } };
-            small = new GUIStyle(GUI.skin.label) { fontSize = 18, wordWrap = true, normal = { textColor = new Color(.7f,.76f,.8f) } };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 23, fixedHeight = 64, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(14, 12, 12, 12), wordWrap = true };
+            heading = new GUIStyle(GUI.skin.label) { fontSize = 19, fontStyle = FontStyle.Bold, wordWrap = true, normal = { textColor = Color.white } };
+            small = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true, normal = { textColor = new Color(.7f,.76f,.8f) } };
+            button = new GUIStyle(GUI.skin.button) { fontSize = 15, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(10, 8, 9, 9), wordWrap = true };
             selectedButton = new GUIStyle(button) { fontStyle = FontStyle.Bold, normal = { textColor = new Color(.4f,.85f,1f) } };
-            panel = new GUIStyle(GUI.skin.box) { padding = new RectOffset(14,14,16,12) };
+            panel = new GUIStyle(GUI.skin.box) { padding = new RectOffset(10,10,10,8) };
         }
         void OnGUI()
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
             Styles();
-            GUILayout.BeginArea(new Rect(0,0,Sidebar,Screen.height), panel);
-            GUILayout.Label("КАТАЛОГ МОДЕЛЕЙ", heading); GUILayout.Label("Выбери объект для просмотра", small); GUILayout.Space(12);
+            GUILayout.BeginArea(new Rect(0,0,PanelWidth,Screen.height), panel);
+            GUILayout.Label("КАТАЛОГ МОДЕЛЕЙ", heading); GUILayout.Label("Выбери объект для просмотра", small); GUILayout.Space(8);
             listScroll = GUILayout.BeginScrollView(listScroll);
             string category = null;
             if (entries != null) for (int i=0; i<entries.Length; i++)
             {
-                if (entries[i].category != category) { category = entries[i].category; GUILayout.Space(10); GUILayout.Label(category.ToUpperInvariant(), small); }
-                if (GUILayout.Button(entries[i].label, selected == i ? selectedButton : button, GUILayout.MinHeight(64))) Select(i);
+                if (entries[i].category != category) { category = entries[i].category; GUILayout.Space(6); GUILayout.Label(category.ToUpperInvariant(), small); }
+                if (GUILayout.Button(entries[i].label, selected == i ? selectedButton : button)) Select(i);
             }
             GUILayout.EndScrollView(); GUILayout.EndArea();
-            GUILayout.BeginArea(new Rect(Screen.width-RightPanel,0,RightPanel,Screen.height), panel);
+            GUILayout.BeginArea(new Rect(Screen.width-PanelWidth,0,PanelWidth,Screen.height), panel);
             controlsScroll = GUILayout.BeginScrollView(controlsScroll);
             GUILayout.Label(selected >= 0 ? entries[selected].label : "Просмотр", heading);
             GUILayout.Space(8); GUILayout.Label("Мышь или правый стик — вращение\nКолесо — масштаб", small);
             if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(135, 18); Frame(); }
-            GUILayout.Space(12); GUILayout.Label("ОТОБРАЖЕНИЕ", small);
+            GUILayout.Space(8); GUILayout.Label("ОТОБРАЖЕНИЕ", small);
             if (GUILayout.Button("С текстурой", displayMode == DisplayMode.Textured ? selectedButton : button)) { displayMode = DisplayMode.Textured; ApplyDisplayMode(); }
             if (GUILayout.Button("Серый без сетки", displayMode == DisplayMode.Solid ? selectedButton : button)) { displayMode = DisplayMode.Solid; ApplyDisplayMode(); }
             if (GUILayout.Button("Материалы + сетка", displayMode == DisplayMode.Wire ? selectedButton : button)) { displayMode = DisplayMode.Wire; ApplyDisplayMode(); }
@@ -312,7 +309,7 @@ namespace Driving
                 snow.covered = !snow.covered;
             if (interactions)
             {
-                GUILayout.Space(12); GUILayout.Label("ДЕТАЛИ", small);
+                GUILayout.Space(8); GUILayout.Label("ДЕТАЛИ", small);
                 GUILayout.Label("Клик по двери, капоту или багажнику открывает и закрывает их.", small);
                 string[] names = { "Передняя левая дверь", "Передняя правая дверь", "Задняя левая дверь", "Задняя правая дверь", "Капот", "Багажник" };
                 for (int i=0; i<interactions.panels.Length && i<names.Length; i++) if (interactions.panels[i])
@@ -325,7 +322,7 @@ namespace Driving
             }
             if (selected >= 0 && animator && entries[selected].animations != null && entries[selected].animations.Length > 0)
             {
-                GUILayout.Space(12); GUILayout.Label("АНИМАЦИИ", small);
+                GUILayout.Space(8); GUILayout.Label("АНИМАЦИИ", small);
                 for (int i=0; i<entries[selected].animations.Length; i++) if (entries[selected].animations[i] && GUILayout.Button((entries[selected].animations[i].name.StartsWith("walk", StringComparison.OrdinalIgnoreCase) ? "Ходьба" : entries[selected].animations[i].name.StartsWith("run", StringComparison.OrdinalIgnoreCase) ? "Бег" : entries[selected].animations[i].name), animationIndex == i ? selectedButton : button)) PlayAnimation(i);
             }
             GUILayout.EndScrollView(); GUILayout.EndArea();

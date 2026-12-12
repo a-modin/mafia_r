@@ -16,7 +16,7 @@ namespace Driving
         RoadJoin roadStartJoin;
         bool roadBanks = true, snapRoads = true;
         Vector2 roadStart, roadBend, lastBrushPoint;
-        float pathWidth = 1.8f;
+        float pathWidth = .8f;
         float ActiveBrushRadius => groundTool == GroundTool.Footpath ? pathWidth * .5f : brushRadius;
         float roadWidth = 8f, brushRadius = 6f, pileHeight = 2.5f, eraseHeight = .20f;
         LineRenderer terrainPreview;
@@ -55,7 +55,7 @@ namespace Driving
                 if (groundTool == GroundTool.Footpath)
                 {
                     GUILayout.Label($"Ширина тропинки · {pathWidth:0.0} м");
-                    pathWidth = GUILayout.HorizontalSlider(pathWidth, 1f, 4f);
+                    pathWidth = GUILayout.HorizontalSlider(pathWidth, GroundEdit.MinFootpathWidth, 4f);
                 }
                 else
                 {

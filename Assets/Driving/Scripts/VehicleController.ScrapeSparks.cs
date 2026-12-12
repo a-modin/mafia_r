@@ -136,6 +136,7 @@ namespace Driving
 
         void OnDestroy()
         {
+            ReleasePlates();
             if (scrapeSparkMaterial) Destroy(scrapeSparkMaterial);
         }
     }

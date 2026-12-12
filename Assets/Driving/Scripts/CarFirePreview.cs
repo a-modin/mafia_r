@@ -65,7 +65,7 @@ namespace Driving
 
         internal void DrawControl()
         {
-            GUI.Label(new Rect(15,52,310,26), $"Огонь на машине   {Level:0} / 100");
+            GUI.Label(new Rect(15,52,310,26), "Огонь на машине");
             float value = GUI.HorizontalSlider(new Rect(15,89,310,20),Level,0,100);
             if (!damage.HasExploded && value != Level) SetLevel(value);
             if (finish) DrivingHUD.DrawSootControl(finish, 116);

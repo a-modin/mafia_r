@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Driving
 {
     [DisallowMultipleComponent]
-    public sealed class VehicleDamage : MonoBehaviour
+    public sealed partial class VehicleDamage : MonoBehaviour
     {
         public float dentRadius=1.55f;
         public float maximumDent=0.30f;
@@ -186,6 +186,8 @@ namespace Driving
             foreach(var filter in GetComponentsInChildren<MeshFilter>())
             {
                 string name=filter.name;
+                if (name is "Front registration" or "Rear registration")
+                    RegisterPlate(filter, name == "Front registration");
                 var partType = name switch
                 {
                     "Hood" => PanelPart.Hood,
@@ -366,7 +368,7 @@ namespace Driving
             speed *= massFactor;
             LastCollisionSpeed=speed; LastCollisionImpulse=collision.impulse.magnitude;
             if (TryGetComponent<VehicleAudio>(out var audio))
-                audio.PlayCollision(soundSpeed * massFactor, soundContact.point, soundContact.normal, obstacle);
+                audio.PlayCollision(soundSpeed * massFactor, soundContact.point, soundContact.normal, soundContact.otherCollider);
             var controller=GetComponent<VehicleController>(); if(controller) controller.ReactToImpact(speed,contact.point,contact.normal);
             ApplyBodyImpact(contact.point,contact.normal,speed,contact.otherCollider);
             // A flat barrier can contact both front corners in the same physics step.
@@ -374,16 +376,17 @@ namespace Driving
             foreach (var mount in mounts)
             {
                 if (!mount.wheel.enabled) continue;
-                float peak = 0f;
+                float peak = 0f, cornerSpeed = 0f;
                 Vector3 normal = Vector3.zero;
                 for (int i = 0; i < collision.contactCount; i++)
                 {
                     var hit = collision.GetContact(i);
                     float closing = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, hit.normal)) * massFactor;
-                    float local = WheelLoad(mount, hit.point, hit.normal, closing);
+                    float local = WheelLoad(mount, hit.point, hit.normal, closing, out float corner);
+                    cornerSpeed = Mathf.Max(cornerSpeed, corner);
                     if (local > peak) { peak = local; normal = hit.normal; }
                 }
-                DamageWheel(mount, normal, peak);
+                DamageWheel(mount, normal, peak, cornerSpeed);
             }
         }
         public void ApplyImpact(Vector3 point,Vector3 direction,float speed)
@@ -393,15 +396,39 @@ namespace Driving
             ApplyBodyImpact(point, direction, speed);
             direction.Normalize();
             foreach (var mount in mounts)
-                if (mount.wheel.enabled) DamageWheel(mount, direction, WheelLoad(mount, point, direction, speed));
+            {
+                if (!mount.wheel.enabled) continue;
+                float load = WheelLoad(mount, point, direction, speed, out float cornerSpeed);
+                DamageWheel(mount, direction, load, cornerSpeed);
+            }
         }
 
-        float WheelLoad(WheelMount mount, Vector3 point, Vector3 normal, float speed)
+        float WheelLoad(WheelMount mount, Vector3 point, Vector3 normal, float speed, out float cornerSpeed)
         {
             var wheel = mount.wheel;
             float gap = Mathf.Max(0f, Vector3.Distance(mount.visual.position, point) - wheel.radius);
             float horizontal = Vector3.ProjectOnPlane(normal, transform.up).magnitude;
-            return speed * horizontal * Mathf.Clamp01(1f - gap / .85f);
+            // A front fender transmits a hard hit even above and ahead of the tire.
+            var hub = transform.InverseTransformPoint(mount.visual.position);
+            cornerSpeed = FrontCornerSpeed(hub, transform.InverseTransformPoint(point), speed * horizontal);
+            return Mathf.Max(cornerSpeed, speed * horizontal * Mathf.Clamp01(1f - gap / .85f));
+        }
+
+        internal static float FrontCornerSpeed(Vector3 hub, Vector3 hit, float speed)
+        {
+            var offset = hit - hub;
+            if (hub.z <= 0f || hit.x * hub.x <= 0f || offset.z < -.3f || offset.z > 1.1f ||
+                offset.y < -.35f || offset.y > .85f) return 0f;
+            float alignment = Mathf.InverseLerp(.52f, .22f, Mathf.Abs(offset.x));
+            return speed * alignment * Mathf.InverseLerp(12f, 17f, speed);
+        }
+
+        internal float WheelReleaseChance(float load, float cornerSpeed)
+        {
+            float direct = wheelBreakChance * Mathf.InverseLerp(wheelBreakSpeed, wheelBreakSpeed + 10f, load);
+            float corner = Mathf.Min(1f, wheelBreakChance * 1.4f) *
+                Mathf.InverseLerp(wheelBreakSpeed, wheelBreakSpeed + 8f, cornerSpeed);
+            return Mathf.Max(direct, corner);
         }
 
         const float BlastRadius = 8f;
@@ -594,6 +621,8 @@ namespace Driving
             }
             if (ReleaseBlastWheel(blastWheelChance))
                 ReleaseBlastWheel(secondBlastWheelChance);
+            foreach (var plate in plates)
+                if (!plate.detached && plate.view) DropPlate(plate);
             BlastBumper(true);
             BlastBumper(false);
             var camera = Camera.main;
@@ -820,15 +849,27 @@ namespace Driving
             return weakened;
         }
 
-        void DamageWheel(WheelMount mount, Vector3 normal, float load)
+        void DamageWheel(WheelMount mount, Vector3 normal, float load, float cornerSpeed)
         {
             if (load <= 4f || !body) return;
             var wheel = mount.wheel;
             float severity = Mathf.InverseLerp(4f, 24f, load);
-            float chance = wheelBreakChance * Mathf.InverseLerp(wheelBreakSpeed, wheelBreakSpeed + 10f, load);
+            float chance = WheelReleaseChance(load, cornerSpeed);
             if (chance > 0f && (chance >= 1f || Random.value < chance))
             {
-                DetachWheel(mount, normal * Mathf.Min(3f,load*.1f));
+                if (cornerSpeed > wheelBreakSpeed)
+                {
+                    // Clear the fender and keep rolling even if the chassis stopped or the brakes locked.
+                    float side = Mathf.Sign(transform.InverseTransformPoint(mount.visual.position).x);
+                    var loose = DetachWheel(mount, transform.right * side * 2.5f + transform.up * .45f);
+                    var axle = Quaternion.AngleAxis(wheel.steerAngle, transform.up) * transform.right;
+                    var forward = Vector3.Cross(axle, transform.up);
+                    float travel = Vector3.Dot(loose.linearVelocity, forward);
+                    float rolling = Mathf.Max(travel, Mathf.Min(10f, cornerSpeed * .4f));
+                    loose.linearVelocity += forward * (rolling - travel);
+                    loose.angularVelocity = axle * (rolling / (wheel.radius * Mathf.Abs(wheel.transform.lossyScale.y)));
+                }
+                else DetachWheel(mount, normal * Mathf.Min(3f,load*.1f));
                 return;
             }
             var shift = wheel.transform.parent.InverseTransformVector(normal * Mathf.Lerp(.035f, .32f, severity));
@@ -984,7 +1025,7 @@ namespace Driving
                 if(!panel.filter||!panel.filter.transform.IsChildOf(transform)) continue;
                 if (panel.part == PanelPart.Hood && panelState.damagedHood?.Detached == true) continue;
                 var view=panel.filter.transform; bool changed=false;
-                float hoodDent = 0f;
+                float hoodDent = 0f, newHoodDent = 0f;
                 bool crushFront = frontHit && (panel.part is PanelPart.Hood or PanelPart.VazBody or PanelPart.Grille or PanelPart.Fender);
                 bool crushRear = rearHit && (panel.part is PanelPart.Trunk or PanelPart.VazBody or PanelPart.RearLamp);
                 bool vazCrush = (crushFront && panelState.frontSupport != null) || crushRear;
@@ -1000,7 +1041,11 @@ namespace Driving
                         var bent = crush.Bend(panel.part, rest, previous);
                         if (bent == previous) continue;
                         panel.vertices[i] = panel.rest[i] + fromCar.MultiplyVector(bent);
-                        if (panel.part == PanelPart.Hood) hoodDent = Mathf.Max(hoodDent, bent.magnitude);
+                        if (panel.part == PanelPart.Hood)
+                        {
+                            hoodDent = Mathf.Max(hoodDent, bent.magnitude);
+                            newHoodDent = Mathf.Max(newHoodDent, (bent - previous).magnitude);
+                        }
                         changed = true;
                         continue;
                     }
@@ -1035,6 +1080,8 @@ namespace Driving
                         candidate=panel.rest[i]+view.InverseTransformVector(displacement.normalized*limit);
                     if (crushFront && panel.part == PanelPart.Hood)
                         hoodDent = Mathf.Max(hoodDent, Mathf.Min(displacement.magnitude, limit));
+                    if (panel.part == PanelPart.Hood)
+                        newHoodDent = Mathf.Max(newHoodDent, view.TransformVector(candidate - panel.vertices[i]).magnitude);
                     panel.vertices[i]=candidate; changed=true;
                 }
                 if (changed)
@@ -1045,6 +1092,8 @@ namespace Driving
                     SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
                     if (vazCrush && snowCover) snowCover.BendPanel(view, panel.part, crush);
                 }
+                if (newHoodDent >= .05f && TryGetComponent<VehicleAudio>(out var hoodAudio))
+                    hoodAudio.PlayHoodFold(view.TransformPoint(panel.mesh.bounds.center), newHoodDent);
                 if (Application.isPlaying && body && speed >= 8f && hoodDent >= .14f &&
                     TryGetComponent<VehicleInteractions>(out var controls) && controls.panels.Length > 4 && controls.panels[4] == view)
                 {
@@ -1075,14 +1124,19 @@ namespace Driving
                 panelState.damagedHood ??= new DamagedLid(panelState.hoodPanel.filter.transform, body, panelState.hoodPanel.mesh.bounds, canTearOff: true);
                 panelState.damagedHood.TearOff();
             }
+            Glass brokenWindow = null;
             if(speed>=7f)
                 foreach(var pane in glass)
                     if(!pane.broken && pane.pane && pane.pane.enabled && pane.pane.gameObject.activeInHierarchy
                         && Vector3.Distance(pane.pane.bounds.ClosestPoint(point),point)<Mathf.Lerp(.95f,1.65f,Mathf.InverseLerp(7,18,speed)))
                     {
                         pane.broken=true; pane.pane.enabled=false;
+                        if (brokenWindow == null || pane == windshield) brokenWindow = pane;
                         if(Application.isPlaying) EmitGlass(pane.pane.bounds,point,direction,speed);
                     }
+            // One fracture per hit even when several windows fail together.
+            if (brokenWindow != null && TryGetComponent<VehicleAudio>(out var glassAudio))
+                glassAudio.PlayWindowBreak(brokenWindow.pane.bounds.center, brokenWindow == windshield);
             int headlightBreaks = 0;
             Vector3 headlightBreakPosition = Vector3.zero;
             foreach (var lamp in lamps)
@@ -1153,6 +1207,8 @@ namespace Driving
                 loose.linearVelocity += transform.right * (Mathf.Sign(transform.InverseTransformPoint(part.view.position).x) * 1.2f);
                 if (Application.isPlaying) StartCoroutine(ClearSocket(part, shape));
             }
+            foreach (var plate in plates)
+                if (!plate.detached && plate.view) StrikePlate(plate, point, speed, crush);
         }
         void PositionEngineEmitter()
         {
@@ -1290,6 +1346,20 @@ namespace Driving
                     Physics.IgnoreCollision(debrisShape, c, false);
         }
 
+        static void RestorePart(Part part)
+        {
+            if (!part.detached || !part.view) return;
+            var rigid = part.view.GetComponent<Rigidbody>();
+            if (rigid) { rigid.isKinematic = true; Release(rigid); }
+            var collider = part.view.GetComponent<BoxCollider>();
+            if (collider) Release(collider);
+            part.view.SetParent(part.parent, false);
+            part.view.localPosition = part.position;
+            part.view.localRotation = part.rotation;
+            part.view.localScale = part.scale;
+            part.detached = false;
+        }
+
         public void Restore()
         {
             chainReaction.Clear();
@@ -1339,14 +1409,13 @@ namespace Driving
                 mount.visual.gameObject.SetActive(true);
                 if (mount.loose) { mount.loose.SetActive(false); Release(mount.loose); mount.loose = null; }
             }
-            foreach(var part in parts)
-                if(part.detached && part.view)
-                {
-                    var debris=part.view.GetComponent<Rigidbody>(); if(debris) { debris.isKinematic=true; Release(debris); }
-                    var collider=part.view.GetComponent<BoxCollider>(); if(collider) Release(collider);
-                    part.view.SetParent(part.parent,false); part.view.localPosition=part.position;
-                    part.view.localRotation=part.rotation; part.view.localScale=part.scale; part.detached=false;
-                }
+            foreach (var part in parts) RestorePart(part);
+            foreach (var plate in plates)
+            {
+                RestorePart(plate);
+                if (plate.view) plate.view.localPosition = plate.position;
+                ResetPlateMesh(plate);
+            }
             foreach(var panel in panelState.panels)
                 if(panel.filter)
                 {
@@ -1422,6 +1491,11 @@ namespace Driving
             foreach (var mount in mounts) if (mount.loose) Release(mount.loose);
             foreach(var panel in panelState.panels) { if(panel.filter) panel.filter.sharedMesh=panel.original; if(panel.mesh) Release(panel.mesh); }
             foreach(var part in parts) if(part.detached&&part.view) Release(part.view.gameObject);
+            foreach (var plate in plates)
+            {
+                ResetPlateMesh(plate);
+                if (plate.detached && plate.view) Release(plate.view.gameObject);
+            }
             if(debris) Release(debris.gameObject);
             if(smokeMaterial) Release(smokeMaterial);
             if(charredMetal) Release(charredMetal);

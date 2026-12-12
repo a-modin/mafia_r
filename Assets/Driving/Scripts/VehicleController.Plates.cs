@@ -1,0 +1,150 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Driving
+{
+    public sealed partial class VehicleController
+    {
+        // Latin lookalikes of the twelve Cyrillic letters used on the plates.
+        const string Letters = "ABEKMHOPCTYX";
+        static readonly string[] Regions = { "77", "97", "99", "50", "78", "47", "69", "71", "76", "62" };
+        static readonly System.Random PlateRandom = new();
+        static readonly HashSet<string> Issued = new();
+        string registration;
+        Material plateMaterial;
+        Texture2D plateTexture;
+
+        internal void InstallPlates()
+        {
+            if (plateMaterial || !TryGetComponent<BoxCollider>(out var chassis)) return;
+            char Letter() => Letters[PlateRandom.Next(Letters.Length)];
+            do
+            {
+                registration = $"{Letter()}{PlateRandom.Next(1,1000):000}{Letter()}{Letter()}{Regions[PlateRandom.Next(Regions.Length)]}";
+            } while (!Issued.Add(registration));
+
+            plateTexture = DrawPlate(registration);
+            plateMaterial = new Material(Shader.Find("Standard")) { name = registration, mainTexture = plateTexture };
+            plateMaterial.SetFloat("_Glossiness", .32f);
+            plateMaterial.EnableKeyword("_EMISSION");
+            plateMaterial.SetTexture("_EmissionMap", plateTexture);
+            plateMaterial.SetColor("_EmissionColor", new Color(.055f,.048f,.036f));
+
+            bool luxury = chassis.size.z > 4.8f;
+            bool imported = chassis.center.y > .4f;
+            if (imported && luxury)
+            {
+                Mount(true, .425f, 2.616f);
+                var panels = GetComponent<VehicleInteractions>()?.panels;
+                Mount(false, .786f, 2.586f, panels is { Length: > 5 } ? panels[5] : null);
+            }
+            else if (imported)
+            {
+                Mount(true, .427f, 2.082f);
+                Mount(false, .696f, 2.015f);
+            }
+            else if (luxury)
+            {
+                Mount(true, -.04f, 2.748f);
+                Mount(false, .16f, 2.636f);
+            }
+            else
+            {
+                bool hatch = chassis.size.z < 4.2f;
+                Mount(true, -.02f, hatch ? 2.11f : 2.305f);
+                Mount(false, .16f, hatch ? 2.05f : 2.23f);
+            }
+        }
+
+        void Mount(bool front, float y, float distance, Transform parent = null)
+        {
+            if (!parent) parent = transform;
+            string label = front ? "Front registration" : "Rear registration";
+            // A car copied by the courtyard editor already contains both meshes.
+            var copy = parent.Find(label);
+            var plate = copy ? copy.gameObject : new GameObject(label, typeof(MeshFilter), typeof(MeshRenderer));
+            plate.GetComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            var renderer = plate.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = plateMaterial;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            plate.transform.SetParent(transform, false);
+            plate.transform.localPosition = new Vector3(0, y, front ? distance : -distance);
+            plate.transform.localRotation = Quaternion.Euler(0, front ? 180 : 0, 0);
+            plate.transform.localScale = new Vector3(.52f,.112f,1);
+            if (parent != transform) plate.transform.SetParent(parent, true);
+        }
+
+        void ReleasePlates()
+        {
+            if (registration != null) Issued.Remove(registration);
+            if (plateMaterial) Destroy(plateMaterial);
+            if (plateTexture) Destroy(plateTexture);
+        }
+
+        // Stroke coordinates in a 6 x 10 grid, from top left. Separate strokes use spaces.
+        static readonly Dictionary<char,string> Glyphs = new()
+        {
+            ['0']="105061695a1a090110", ['1']="02303a", ['2']="0110506164090a6a",
+            ['3']="0060355566695a1a09", ['4']="505a 400767", ['5']="6000045465695a1a09",
+            ['6']="60502001091a5a6965541405", ['7']="00602a", ['8']="105061645515040110 1506091a5a696655",
+            ['9']="0a4a696150100104155564", ['A']="0a306a 1656", ['B']="000a5a69665505 0050616455",
+            ['E']="60000a6a 0555", ['K']="000a 60060a 246a", ['M']="0a0036606a",
+            ['H']="000a 0565 606a", ['O']="105061695a1a090110", ['P']="0a005061645505",
+            ['C']="61501001091a5a69", ['T']="0060 303a", ['Y']="003660 361a",
+            ['X']="006a 600a", ['R']="0a005061645505 356a", ['U']="00091a5a6960",
+            ['S']="6150100104155566695a1a09"
+        };
+
+        static Texture2D DrawPlate(string number)
+        {
+            const int w=260, h=56;
+            var pixels = new Color32[w*h];
+            Color32 ink = new(24,24,23,255);
+            void Rect(int x,int y,int width,int height,Color32 color)
+            {
+                for(int row=y;row<y+height;row++)
+                    for(int col=x;col<x+width;col++) pixels[(h-1-row)*w+col]=color;
+            }
+            Rect(0,0,w,h,ink);
+            Rect(3,3,254,50,new Color32(221,220,209,255));
+            Rect(190,3,2,50,ink);
+            Rect(7,26,3,3,ink);
+            Rect(251,26,3,3,ink);
+            void Glyph(char letter,int left,int top,int width,int height,int radius)
+            {
+                int Decode(char c) => c=='a' ? 10 : c-'0';
+                foreach(var stroke in Glyphs[letter].Split(' '))
+                {
+                    Vector2 last=default;
+                    for(int i=0;i<stroke.Length;i+=2)
+                    {
+                        var point=new Vector2(left+Decode(stroke[i])*width/6f,top+Decode(stroke[i+1])*height/10f);
+                        int steps=Mathf.CeilToInt(Vector2.Distance(last,point));
+                        if(i>0) for(int j=0;j<=steps;j++)
+                        {
+                            var p=Vector2.Lerp(last,point,j/(float)Mathf.Max(1,steps));
+                            Rect(Mathf.RoundToInt(p.x)-radius,Mathf.RoundToInt(p.y)-radius,2*radius+1,2*radius+1,ink);
+                        }
+                        last=point;
+                    }
+                }
+            }
+            for(int i=0;i<6;i++)
+            {
+                bool digit=i>=1 && i<=3;
+                Glyph(number[i],16+i*29,digit?9:18,19,digit?36:27,2);
+            }
+            Glyph(number[6],202,8,16,24,1);
+            Glyph(number[7],227,8,16,24,1);
+            for(int i=0;i<3;i++) Glyph("RUS"[i],198+10*i,39,6,9,1);
+            Rect(228,38,20,12,ink);
+            Rect(229,39,18,3,Color.white);
+            Rect(229,42,18,4,new Color32(32,66,149,255));
+            Rect(229,46,18,3,new Color32(185,39,38,255));
+            var texture=new Texture2D(w,h,TextureFormat.RGBA32,true) { name=number, wrapMode=TextureWrapMode.Clamp, anisoLevel=4 };
+            texture.SetPixels32(pixels);
+            texture.Apply(true,true);
+            return texture;
+        }
+    }
+}

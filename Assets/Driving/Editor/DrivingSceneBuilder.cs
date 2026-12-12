@@ -127,10 +127,6 @@ namespace Driving.Editor
             var cube = Box("Burning parking cube", new Vector3(-72.85f, .5f, -134.4f), Vector3.one,
                 AssetDatabase.LoadAssetAtPath<Material>("Assets/Driving/Materials/Bench wood.mat"), true);
             cube.AddComponent<ParkingFire>();
-            var pedestrian = Object.Instantiate(driver.walker, new Vector3(5.5f, .08f, -45f), Quaternion.identity);
-            pedestrian.name = "Courtyard pedestrian";
-            pedestrian.stationaryPedestrian = true;
-            pedestrian.visual.gameObject.SetActive(true);
             foreach(var vehicle in driver.vehicles)
             {
                 var audio = vehicle.GetComponent<VehicleAudio>();

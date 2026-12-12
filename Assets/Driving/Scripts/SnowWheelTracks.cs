@@ -99,17 +99,22 @@ namespace Driving
                 if(snow.WheelSprayEnabled && (onSnowMap || jet > 0f || slide > 0f || burnout && spin > 0f))
                 {
                     float slip=Mathf.Max(spin,slide);
-                    float rate = burnout ? 12f * spin : Mathf.Min(speed,15f)*1.5f+slip*48f + jet*16f;
+                    bool spinning = burnout || (jet > 0f && slide <= 0f);
+                    float rate = burnout ? 160f * spin : Mathf.Min(speed,15f)*1.5f + slip*48f
+                        + jet * (spinning ? 96f : 16f);
                     sprayCarry[i] += rate * Time.fixedDeltaTime;
                     int count=Mathf.FloorToInt(sprayCarry[i]);
                     sprayCarry[i]-=count;
-                    if (count > 0 && burnout)
+                    if (count > 0 && spinning)
                     {
-                        var backward = -hit.forwardDir.normalized;
+                        // Drive torque can briefly drop to zero during a burnout shift.
+                        float direction = burnout ? 1f : Mathf.Sign(wheel.motorTorque);
+                        var backward = -hit.forwardDir.normalized * direction;
+                        var outward = i % 2 == 0 ? -side : side;
                         var origin = hit.point + backward * (wheel.radius * .7f);
                         if (DeformableSnow.WithinMap(origin.x, origin.z))
                             origin.y = Mathf.Max(origin.y, snow.SnowSurfaceY(GroundPoint(origin)));
-                        snow.ThrowBurnoutSpray(origin, backward, side, spin, !freshSnow, count);
+                        snow.ThrowSpinSpray(origin, backward, outward, spin, !freshSnow, count);
                     }
                     else if (count > 0 && slide > 0f)
                     {
@@ -123,7 +128,7 @@ namespace Driving
                         var outward=i%2==0 ? -side : side;
                         var kick=motion*.5f+outward*(1f+slip)+side*lateral*.3f
                             -hit.forwardDir*(Mathf.Sign(wheel.motorTorque)*spin*5f);
-                        snow.ThrowWheelSpray(hit.point,new Vector3(kick.x,0,kick.z),!freshSnow,count,jet);
+                        snow.ThrowWheelSpray(hit.point,new Vector3(kick.x,0,kick.z),!freshSnow,count);
                     }
                 }
                 if (!onSnowMap) { connected[i]=false; continue; }

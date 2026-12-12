@@ -131,6 +131,7 @@ namespace Driving
                 yaw = selected.root.transform.eulerAngles.y,
                 source = string.IsNullOrEmpty(item.source) ? item.original : item.source
             };
+            clipboard.CaptureSnow(selected.root);
             if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
                 clipboard.house = house.CaptureSettings();
             if (selected.root.TryGetComponent<BenchMetalWear>(out var bench))

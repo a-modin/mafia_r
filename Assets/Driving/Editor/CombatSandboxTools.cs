@@ -32,7 +32,10 @@ namespace Driving.Editor
             bool additive=!string.IsNullOrEmpty(previous.path);
             var scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,additive?NewSceneMode.Additive:NewSceneMode.Single);
             SceneManager.SetActiveScene(scene);
-            new GameObject("Combat sandbox").AddComponent<CombatSandbox>();
+            var arena=new GameObject("Combat sandbox").AddComponent<CombatSandbox>();
+            const string folder="Assets/Driving/Models/TripoHero/";
+            arena.heroPrefab=AssetDatabase.LoadAssetAtPath<GameObject>(folder+"Hero.fbx");
+            arena.heroController=AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder+"Hero.controller");
             EditorSceneManager.SaveScene(scene,ScenePath);
             if(additive) EditorSceneManager.CloseScene(scene,true);
             if(previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous);
@@ -41,7 +44,6 @@ namespace Driving.Editor
         public static void Validate()
         {
             Directory.CreateDirectory("Artifacts/CombatSandbox");
-            Build();
             EditorSceneManager.OpenScene(ScenePath);
             SessionState.SetBool(ValidationKey,true);
             EditorApplication.playModeStateChanged+=OnPlayMode;
@@ -55,7 +57,7 @@ namespace Driving.Editor
         }
         static void Check()
         {
-            if(EditorApplication.timeSinceStartup-started<2) return;
+            if(Time.timeSinceLevelLoad<.5f && EditorApplication.timeSinceStartup-started<15) return;
             EditorApplication.update-=Check;
             try
             {
@@ -63,6 +65,11 @@ namespace Driving.Editor
                 Require(arena,"Arena missing");
                 var player=GameObject.Find("Игрок");
                 Require(player && player.GetComponent<CharacterController>().isGrounded,"Player must stand on floor");
+                var walker=player.GetComponent<WalkingPlayer>();
+                Require(walker && walker.animator.isHuman && walker.animator.runtimeAnimatorController &&
+                    walker.GetComponentInChildren<SkinnedMeshRenderer>(), "Animated hero missing");
+                walker.MoveWithStick(Vector2.right,Quaternion.identity,.2f,true);
+                Require(walker.IsRunning && player.transform.position.x>0 && walker.animator.GetBool("Running"),"Hero must run");
                 Require(GameObject.Find("Враг: обход справа"),"Flanker missing");
                 Require(Physics.Linecast(new Vector3(-2,1,-9),new Vector3(-2,1,-3),out var hit) && hit.collider.name=="Укрытие у старта","Cover must block a shot");
                 arena.coverEnabled=false; arena.ResetRound();
@@ -77,10 +84,14 @@ namespace Driving.Editor
                 enemy.transform.position=new Vector3(-2,.95f,-3); Physics.SyncTransforms();
                 var origin=new Vector3(-2,1.1f,-9);
                 for(int i=0;i<3;i++) arena.FirePlayer(origin,Vector3.forward,0);
+                arena.AdvanceRounds(.2f);
                 Require(arena.AliveEnemies==3,"Cover must protect the target from player bullets");
                 arena.coverEnabled=false; arena.ResetRound();
                 enemy.transform.position=new Vector3(-2,.95f,-3); Physics.SyncTransforms();
                 for(int i=0;i<3;i++) arena.FirePlayer(origin,Vector3.forward,0);
+                arena.AdvanceRounds(.01f);
+                Require(arena.AliveEnemies==3,"No damage before arrival");
+                arena.AdvanceRounds(.2f);
                 Require(arena.AliveEnemies==2,"Three unobstructed player hits must defeat an enemy");
                 arena.coverEnabled=true; arena.ResetRound();
                 Require(arena.AliveEnemies==3 && arena.PlayerHealth==100,"Restart must restore enemies and player");

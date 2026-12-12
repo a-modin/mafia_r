@@ -30,6 +30,30 @@ namespace Driving.Tests
         [TearDown] public void Cleanup() { Object.DestroyImmediate(root); Object.DestroyImmediate(source); }
         void Settle() { for (int i = 0; i < 160; i++) impact.Advance(.02f); }
 
+        [Test] public void CopiedLampWithPickingTriggerGetsOneSolidShaft()
+        {
+            var light = new GameObject("Warm lamp").AddComponent<Light>();
+            light.transform.SetParent(root.transform, false);
+            var head = root.AddComponent<BoxCollider>();
+            head.isTrigger = true;
+            head.center = Vector3.up * 6f;
+            var world = new GameObject("Weather").AddComponent<WorldAtmosphere>();
+            try
+            {
+                world.RegisterCopiedLamp(root);
+                PracticeLotLighting.Install(world);
+                world.RegisterCopiedLamp(root);
+                Physics.SyncTransforms();
+                Assert.That(root.GetComponents<Collider>(), Has.Length.EqualTo(2));
+                Assert.IsTrue(head.isTrigger);
+                var shaft = root.GetComponent<CapsuleCollider>();
+                Assert.IsFalse(shaft.isTrigger);
+                var ray = new Ray(root.transform.position + Vector3.up * .55f - Vector3.forward, Vector3.forward);
+                Assert.IsTrue(shaft.Raycast(ray, out _, 2f));
+            }
+            finally { Object.DestroyImmediate(world.gameObject); }
+        }
+
         [Test] public void FasterImpactBendsFurtherWhileFootAndSharedModelStayFixed()
         {
             Assert.That(impact.ApplyImpact(5f, Vector3.right), Is.True);
@@ -156,6 +180,14 @@ namespace Driving.Tests
 {
     public class StreetLampImpactPlayTests
     {
+        [TestCase(10f, 0f)]
+        [TestCase(30f, .5f)]
+        [TestCase(40f, .75f)]
+        [TestCase(50f, 1f)]
+        [TestCase(80f, 1f)]
+        public void ShortChanceGrowsWithImpactSpeed(float kph, float expected)
+            => Assert.That(StreetLampImpact.ShortChance(kph / 3.6f), Is.EqualTo(expected).Within(.001f));
+
         [UnityTest] public IEnumerator CarContactBendsPoleInTravelDirection()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene);
@@ -176,8 +208,6 @@ namespace Driving.Tests
                 lamp.transform.position = Vector3.up * 1000;
                 var model = new GameObject("Imported lamp visual").AddComponent<MeshFilter>();
                 model.transform.SetParent(lamp.transform, false); model.sharedMesh = mesh;
-                var collider = lamp.AddComponent<BoxCollider>();
-                collider.center = Vector3.up * 3.4f; collider.size = new Vector3(.15f, 6.8f, .15f);
                 var cap = new GameObject("Снег на плафоне").AddComponent<MeshRenderer>();
                 cap.transform.SetParent(lamp.transform, false); cap.gameObject.AddComponent<MeshFilter>().sharedMesh = capMesh;
                 cap.sharedMaterial = Resources.Load<Material>("Bench Snow");
@@ -185,6 +215,7 @@ namespace Driving.Tests
                 bulb.transform.SetParent(lamp.transform, false);
                 bulb.transform.localPosition = Vector3.up * 6.8f;
                 bulb.intensity = 2f;
+                world.RegisterCopiedLamp(lamp);
                 var impact = lamp.AddComponent<StreetLampImpact>(); impact.Configure(world, cap);
                 car.transform.position = new Vector3(-2, 1000.5f, 0);
                 car.AddComponent<BoxCollider>();
@@ -218,13 +249,13 @@ namespace Driving.Tests
                 fixtureImpact.ApplyImpact(15f, Vector3.forward);
                 Assert.That(fixture.GetComponentInChildren<ParticleSystem>(), Is.Null);
                 fixtureLight.intensity = 1f;
-                foreach (float kph in new[] { 49.9f, 50f })
+                foreach (float kph in new[] { 9.9f, 10f })
                 {
                     fixtureImpact.ApplyImpact(kph / 3.6f, Vector3.forward);
                     Assert.That(fixtureImpact.ElectricalOutput(Time.time), Is.EqualTo(1f));
                     Assert.That(fixture.GetComponentInChildren<ParticleSystem>(), Is.Null);
                 }
-                fixtureImpact.ApplyImpact(50.1f / 3.6f, Vector3.forward);
+                fixtureImpact.ApplyImpact(50f / 3.6f, Vector3.forward);
                 Assert.That(fixture.GetComponentInChildren<ParticleSystem>(), Is.Not.Null);
                 float start = Time.time;
                 Assert.That(fixtureImpact.ElectricalOutput(start + .12f), Is.LessThan(.05f));

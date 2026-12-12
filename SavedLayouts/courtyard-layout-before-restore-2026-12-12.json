@@ -1,0 +1,2065 @@
+{
+  "items": [],
+  "deleted": [],
+  "terrain": [
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.024033546447754,
+        "y": 20.187023162841797
+      },
+      "to": {
+        "x": 13.024033546447754,
+        "y": 20.187023162841797
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.024033546447754,
+        "y": 20.187023162841797
+      },
+      "to": {
+        "x": 12.985738754272461,
+        "y": 21.01822280883789
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.985738754272461,
+        "y": 21.01822280883789
+      },
+      "to": {
+        "x": 12.968502044677734,
+        "y": 21.677692413330078
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.968502044677734,
+        "y": 21.677692413330078
+      },
+      "to": {
+        "x": 12.949342727661133,
+        "y": 22.424015045166016
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.949342727661133,
+        "y": 22.424015045166016
+      },
+      "to": {
+        "x": 12.929479598999023,
+        "y": 23.22270393371582
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.929479598999023,
+        "y": 23.22270393371582
+      },
+      "to": {
+        "x": 12.913511276245117,
+        "y": 23.865306854248047
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.913511276245117,
+        "y": 23.865306854248047
+      },
+      "to": {
+        "x": 12.884523391723633,
+        "y": 24.420652389526367
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.884523391723633,
+        "y": 24.420652389526367
+      },
+      "to": {
+        "x": 12.813397407531738,
+        "y": 24.983137130737305
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.813397407531738,
+        "y": 24.983137130737305
+      },
+      "to": {
+        "x": 12.801595687866211,
+        "y": 25.557682037353516
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.59190845489502,
+        "y": 23.46955108642578
+      },
+      "to": {
+        "x": 13.59190845489502,
+        "y": 23.46955108642578
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.59190845489502,
+        "y": 23.46955108642578
+      },
+      "to": {
+        "x": 13.605615615844727,
+        "y": 22.915664672851562
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.605615615844727,
+        "y": 22.915664672851562
+      },
+      "to": {
+        "x": 12.556650161743164,
+        "y": 22.79425048828125
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 12.556650161743164,
+        "y": 22.79425048828125
+      },
+      "to": {
+        "x": 11.863967895507812,
+        "y": 22.87810516357422
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 11.863967895507812,
+        "y": 22.87810516357422
+      },
+      "to": {
+        "x": 11.268265724182129,
+        "y": 22.951526641845703
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 11.268265724182129,
+        "y": 22.951526641845703
+      },
+      "to": {
+        "x": 10.880191802978516,
+        "y": 22.40365219116211
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 10.880191802978516,
+        "y": 22.40365219116211
+      },
+      "to": {
+        "x": 10.792771339416504,
+        "y": 21.6470947265625
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 10.792771339416504,
+        "y": 21.6470947265625
+      },
+      "to": {
+        "x": 10.201462745666504,
+        "y": 21.174114227294922
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 10.201462745666504,
+        "y": 21.174114227294922
+      },
+      "to": {
+        "x": 9.517585754394531,
+        "y": 21.29400634765625
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.033767700195312,
+        "y": 21.965469360351562
+      },
+      "to": {
+        "x": 14.033767700195312,
+        "y": 21.965469360351562
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.033767700195312,
+        "y": 21.965469360351562
+      },
+      "to": {
+        "x": 13.71900749206543,
+        "y": 21.44098472595215
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.71900749206543,
+        "y": 21.44098472595215
+      },
+      "to": {
+        "x": 13.37750244140625,
+        "y": 20.98301887512207
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.110284805297852,
+        "y": 21.560726165771484
+      },
+      "to": {
+        "x": 14.110284805297852,
+        "y": 21.560726165771484
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.110284805297852,
+        "y": 21.560726165771484
+      },
+      "to": {
+        "x": 13.736553192138672,
+        "y": 22.035240173339844
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.736553192138672,
+        "y": 22.035240173339844
+      },
+      "to": {
+        "x": 13.46548843383789,
+        "y": 22.53873062133789
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 17.380409240722656,
+        "y": 23.138397216796875
+      },
+      "to": {
+        "x": 17.380409240722656,
+        "y": 23.138397216796875
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 17.380409240722656,
+        "y": 23.138397216796875
+      },
+      "to": {
+        "x": 16.791147232055664,
+        "y": 23.199642181396484
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 16.791147232055664,
+        "y": 23.199642181396484
+      },
+      "to": {
+        "x": 16.182281494140625,
+        "y": 23.262908935546875
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 16.182281494140625,
+        "y": 23.262908935546875
+      },
+      "to": {
+        "x": 15.592596054077148,
+        "y": 23.324193954467773
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.592596054077148,
+        "y": 23.324193954467773
+      },
+      "to": {
+        "x": 15.019885063171387,
+        "y": 23.437591552734375
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.019885063171387,
+        "y": 23.437591552734375
+      },
+      "to": {
+        "x": 14.462515830993652,
+        "y": 23.62753677368164
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.462515830993652,
+        "y": 23.62753677368164
+      },
+      "to": {
+        "x": 13.953109741210938,
+        "y": 23.887664794921875
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.953109741210938,
+        "y": 23.887664794921875
+      },
+      "to": {
+        "x": 13.4863862991333,
+        "y": 24.29304313659668
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.925854682922363,
+        "y": 23.123611450195312
+      },
+      "to": {
+        "x": 15.925854682922363,
+        "y": 23.123611450195312
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.925854682922363,
+        "y": 23.123611450195312
+      },
+      "to": {
+        "x": 15.34421443939209,
+        "y": 23.186649322509766
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.34421443939209,
+        "y": 23.186649322509766
+      },
+      "to": {
+        "x": 14.675907135009766,
+        "y": 23.286041259765625
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.675907135009766,
+        "y": 23.286041259765625
+      },
+      "to": {
+        "x": 14.062301635742188,
+        "y": 23.483179092407227
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.062301635742188,
+        "y": 23.483179092407227
+      },
+      "to": {
+        "x": 13.499029159545898,
+        "y": 23.774503707885742
+      },
+      "radius": 0.4000000059604645,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.61477279663086,
+        "y": 36.92619323730469
+      },
+      "to": {
+        "x": 15.61477279663086,
+        "y": 36.92619323730469
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.61477279663086,
+        "y": 36.92619323730469
+      },
+      "to": {
+        "x": 15.029746055603027,
+        "y": 37.10530471801758
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.029746055603027,
+        "y": 37.10530471801758
+      },
+      "to": {
+        "x": 14.493125915527344,
+        "y": 37.43540573120117
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.493125915527344,
+        "y": 37.43540573120117
+      },
+      "to": {
+        "x": 14.004849433898926,
+        "y": 37.7777214050293
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.004849433898926,
+        "y": 37.7777214050293
+      },
+      "to": {
+        "x": 13.527953147888184,
+        "y": 38.16354751586914
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.527953147888184,
+        "y": 38.16354751586914
+      },
+      "to": {
+        "x": 13.02718448638916,
+        "y": 38.6988525390625
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.02718448638916,
+        "y": 38.6988525390625
+      },
+      "to": {
+        "x": 12.665138244628906,
+        "y": 39.20536422729492
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.80340576171875,
+        "y": 36.250213623046875
+      },
+      "to": {
+        "x": 14.80340576171875,
+        "y": 36.250213623046875
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.80340576171875,
+        "y": 36.250213623046875
+      },
+      "to": {
+        "x": 14.277029037475586,
+        "y": 36.45622253417969
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.277029037475586,
+        "y": 36.45622253417969
+      },
+      "to": {
+        "x": 13.824920654296875,
+        "y": 36.935340881347656
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.824920654296875,
+        "y": 36.935340881347656
+      },
+      "to": {
+        "x": 13.450822830200195,
+        "y": 37.339691162109375
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.450822830200195,
+        "y": 37.339691162109375
+      },
+      "to": {
+        "x": 13.210156440734863,
+        "y": 37.845584869384766
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.374154090881348,
+        "y": 36.32197952270508
+      },
+      "to": {
+        "x": 15.374154090881348,
+        "y": 36.32197952270508
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.374154090881348,
+        "y": 36.32197952270508
+      },
+      "to": {
+        "x": 14.864974021911621,
+        "y": 36.60314178466797
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.864974021911621,
+        "y": 36.60314178466797
+      },
+      "to": {
+        "x": 14.436113357543945,
+        "y": 36.95703887939453
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.436113357543945,
+        "y": 36.95703887939453
+      },
+      "to": {
+        "x": 14.014368057250977,
+        "y": 37.40953826904297
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.350504875183105,
+        "y": 51.21483612060547
+      },
+      "to": {
+        "x": 15.350504875183105,
+        "y": 51.21483612060547
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 15.350504875183105,
+        "y": 51.21483612060547
+      },
+      "to": {
+        "x": 14.834024429321289,
+        "y": 51.41112518310547
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.834024429321289,
+        "y": 51.41112518310547
+      },
+      "to": {
+        "x": 14.295259475708008,
+        "y": 51.64291000366211
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 14.295259475708008,
+        "y": 51.64291000366211
+      },
+      "to": {
+        "x": 13.70254898071289,
+        "y": 51.92036437988281
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 5,
+      "from": {
+        "x": 13.70254898071289,
+        "y": 51.92036437988281
+      },
+      "to": {
+        "x": 13.193660736083984,
+        "y": 52.21723556518555
+      },
+      "radius": 0.25,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": false,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 10.596921920776367,
+        "y": 22.976497650146484
+      },
+      "to": {
+        "x": 10.596921920776367,
+        "y": 22.976497650146484
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 10.596921920776367,
+        "y": 22.976497650146484
+      },
+      "to": {
+        "x": 10.782539367675781,
+        "y": 22.413372039794922
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 10.782539367675781,
+        "y": 22.413372039794922
+      },
+      "to": {
+        "x": 10.923904418945312,
+        "y": 21.806598663330078
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 10.923904418945312,
+        "y": 21.806598663330078
+      },
+      "to": {
+        "x": 10.951119422912598,
+        "y": 21.232177734375
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 10.951119422912598,
+        "y": 21.232177734375
+      },
+      "to": {
+        "x": 10.900973320007324,
+        "y": 20.654705047607422
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 11.020864486694336,
+        "y": 22.37759780883789
+      },
+      "to": {
+        "x": 11.020864486694336,
+        "y": 22.37759780883789
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 11.201791763305664,
+        "y": 22.657325744628906
+      },
+      "to": {
+        "x": 11.201791763305664,
+        "y": 22.657325744628906
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    },
+    {
+      "tool": 4,
+      "from": {
+        "x": 11.456212043762207,
+        "y": 22.864728927612305
+      },
+      "to": {
+        "x": 11.456212043762207,
+        "y": 22.864728927612305
+      },
+      "radius": 1.79365074634552,
+      "snowHeight": 2.5,
+      "noSideBanks": false,
+      "customLevel": true,
+      "surfaceHeight": 0.0,
+      "startJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "endJoin": {
+        "tangent": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "radius": 0.0
+      },
+      "joinRun": 0.0
+    }
+  ],
+  "version": 2,
+  "format": "DrivingPlayground.Layout",
+  "houseEnvironment": {
+    "version": 1,
+    "count": 5,
+    "snowAmount": 1.0
+  },
+  "hasStartPoint": true,
+  "startPoint": {
+    "x": 11.511919975280762,
+    "y": 0.06147221475839615,
+    "z": 15.782114028930664
+  }
+}

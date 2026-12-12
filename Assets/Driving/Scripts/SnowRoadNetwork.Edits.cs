@@ -6,7 +6,9 @@ namespace Driving
     internal sealed partial class SnowRoadNetwork
     {
         Color32[] authoredRoadPixels, junctionPixels;
-        byte[] footpathPixels;
+        // R is actual wear. G keeps the lateral profile so a fading tip never forms a snow ridge.
+        internal struct PathPixel { internal byte wear, profile; }
+        PathPixel[] footpathPixels;
         internal Texture2D Footpaths { get; private set; }
         float[] gradedHeights;
         float snowDepthMetres;
@@ -20,9 +22,9 @@ namespace Driving
             {
                 internal readonly Color32 field, road, junction;
                 internal readonly float height;
-                internal readonly byte footpath;
+                internal readonly PathPixel footpath;
 
-                internal TexelState(Color32 field, Color32 road, Color32 junction, float height, byte footpath)
+                internal TexelState(Color32 field, Color32 road, Color32 junction, float height, PathPixel footpath)
                 {
                     this.field = field;
                     this.road = road;
@@ -48,12 +50,37 @@ namespace Driving
             if (undo != null) undo.roadCount = roadSegments.Count;
             bool changed = false, changedRoads = false, changedJunctions = false, changedFootpaths = false;
             var turns = new List<GroundEdit>();
-            foreach (var edit in edits)
+            for (int i = 0; i < edits.Count; i++)
             {
+                var edit = edits[i];
                 if (edit == null || !DeformableSnow.WithinMap(edit.from.x, edit.from.y) ||
-                    !DeformableSnow.WithinMap(edit.to.x, edit.to.y) || !(edit.radius >= .5f && edit.radius <= 20f) ||
+                    !DeformableSnow.WithinMap(edit.to.x, edit.to.y) || !(edit.radius <= 20f) ||
+                    !(edit.radius >= (edit.tool == GroundTool.Footpath ? GroundEdit.MinFootpathWidth * .5f : .5f)) ||
                     (uint)edit.tool > (uint)GroundTool.Footpath) continue;
                 if (edit.tool == GroundTool.Road && (edit.to - edit.from).sqrMagnitude < .01f) continue;
+                if (edit.tool == GroundTool.Footpath)
+                {
+                    // A mouse-down stamp starts each saved stroke. Skip it for drags, retain single clicks.
+                    int last = i;
+                    float length = Vector2.Distance(edit.from, edit.to);
+                    while (last + 1 < edits.Count && edits[last + 1] is { tool: GroundTool.Footpath } next &&
+                           next.radius == edit.radius && next.from == edits[last].to && next.from != next.to &&
+                           DeformableSnow.WithinMap(next.to.x, next.to.y))
+                    {
+                        length += Vector2.Distance(next.from, next.to);
+                        last++;
+                    }
+                    if (i != last && edit.from == edit.to) i++;
+                    bool closed = edits[i].from == edits[last].to;
+                    float offset = 0f;
+                    for (int j = i; j <= last; j++)
+                    {
+                        Raster(edits[j], false, offset, closed ? 0f : length, j == i, j == last);
+                        offset += Vector2.Distance(edits[j].from, edits[j].to);
+                    }
+                    i = last;
+                    continue;
+                }
                 Raster(edit, false);
                 if (edit.tool != GroundTool.Road) continue;
 
@@ -80,12 +107,18 @@ namespace Driving
                 field.Apply(false, false);
             }
 
-            void Raster(GroundEdit edit, bool junction)
+            void Raster(GroundEdit edit, bool junction, float offset = 0f, float run = 0f,
+                bool first = false, bool last = false)
             {
-                float shoulder = edit.tool == GroundTool.Footpath ? Mathf.Min(.38f, edit.radius * .32f) : 0f;
+                float fade = Mathf.Clamp(edit.radius * 1.4f, 1.1f, 2.2f);
+                float tail = Mathf.Min(fade, run);
+                var direction = (edit.to - edit.from).normalized;
+                var start = first ? edit.from - direction * tail : edit.from;
+                var end = last ? edit.to + direction * tail : edit.to;
+                float shoulder = edit.tool == GroundTool.Footpath ? Mathf.Min(.10f, edit.radius * .11f) : 0f;
                 var padding = Vector2.one * (edit.radius + (edit.tool == GroundTool.Road ? 2.35f : shoulder));
-                var lo = Vector2.Min(edit.from, edit.to);
-                var hi = Vector2.Max(edit.from, edit.to);
+                var lo = Vector2.Min(start, end);
+                var hi = Vector2.Max(start, end);
                 if (edit.control.HasValue)
                 {
                     lo = Vector2.Min(lo, edit.control.Value);
@@ -97,9 +130,9 @@ namespace Driving
                 int x1 = Mathf.Clamp(Column(hi.x), 0, Width - 1);
                 int z0 = Mathf.Clamp(Row(lo.y), 0, Height - 1);
                 int z1 = Mathf.Clamp(Row(hi.y), 0, Height - 1);
-                var delta = edit.to - edit.from;
+                var delta = end - start;
                 float lengthSquared = delta.sqrMagnitude;
-                var heading = delta.normalized;
+                var heading = direction;
                 if (heading.x < 0 || (heading.x == 0 && heading.y < 0)) heading = -heading;
 
                 if (edit.tool == GroundTool.Road)
@@ -108,14 +141,14 @@ namespace Driving
                     else authoredRoadPixels ??= new Color32[pixels.Length];
                 }
 
-                if (edit.tool == GroundTool.Footpath) footpathPixels ??= new byte[pixels.Length];
+                if (edit.tool == GroundTool.Footpath) footpathPixels ??= new PathPixel[pixels.Length];
 
                 for (int z = z0; z <= z1; z++)
                 for (int x = x0; x <= x1; x++)
                 {
                     var p = new Vector2((x + .5f) * Texel - HalfWidth, (z + .5f) * Texel - HalfHeight);
-                    float along = lengthSquared > 0f ? Mathf.Clamp01(Vector2.Dot(p - edit.from, delta) / lengthSquared) : 0f;
-                    Vector2 centre = edit.from + along * delta;
+                    float along = lengthSquared > 0f ? Mathf.Clamp01(Vector2.Dot(p - start, delta) / lengthSquared) : 0f;
+                    Vector2 centre = start + along * delta;
                     Vector2 localHeading = heading;
                     if (edit.control.HasValue)
                     {
@@ -129,25 +162,47 @@ namespace Driving
                     var previousJunction = junctionPixels?[index] ?? default;
                     float previousHeight = gradedHeights?[index] ?? 0f;
                     var after = Paint(before, edit, p, distance, snowDepth, junction);
-                    byte oldPath = footpathPixels?[index] ?? 0;
+                    var oldPixel = footpathPixels?[index] ?? default;
+                    byte oldPath = oldPixel.wear;
+                    byte profile = oldPixel.profile;
                     byte path = oldPath;
                     if (edit.tool == GroundTool.Footpath && distance < edit.radius + shoulder)
                     {
-                        float noise = Mathf.PerlinNoise(p.x * 1.8f + 17f, p.y * 1.8f + 31f);
-                        float drift = Mathf.PerlinNoise(p.x * .95f + 81f, p.y * .95f + 7f);
-                        float radius = edit.radius + shoulder * Mathf.Clamp((drift - .5f) * 3f, -1f, 1f);
+                        // Keep the trough continuous, with small width changes over several steps.
+                        float drift = Mathf.PerlinNoise(p.x * .53f + 81f, p.y * .53f + 7f);
+                        float radius = edit.radius + shoulder * (2f * drift - 1f);
                         if (distance >= radius) continue;
-                        float worn = 1f - Ease(.32f + .2f * noise, 1f, distance / radius);
-                        path = System.Math.Max(oldPath, Channel(255f * worn));
-                        after.a = System.Math.Min(before.a, Channel(Mathf.Lerp(64f, 7f + 6f * noise, worn)));
+                        // Keep a narrow bed visible even when its centre falls between texels.
+                        float core = Mathf.Max(.30f * radius, .4f * Texel);
+                        float worn = 1f - Ease(core, radius, distance);
+                        float strength = 1f;
+                        if (run > 0f)
+                        {
+                            // Project past internal caps as well, so short overlapping segments
+                            // cannot stamp a full-strength disk back onto the end of a stroke.
+                            float station = offset + Vector2.Dot(p - edit.from, direction);
+                            float remaining = Mathf.Min(station, run - station);
+                            strength = Ease(-tail, Mathf.Min(fade, run * .45f), remaining);
+                        }
+                        path = Channel(255f * worn * strength);
+                        if (path <= oldPath) continue;
+                        profile = Channel(255f * worn);
+                        // Apply only the extra compression, including on raised roadside banks.
+                        float fraction = (path - oldPath) / (255f - oldPath);
+                        // Cut through the ploughed bank even as the dirt fades into the road.
+                        float edge = before.r * Reach / 255f - 4.65f;
+                        float bank = 1f - Ease(.65f, 1.8f, edge);
+                        fraction += bank * fraction * (1f - fraction);
+                        after.a = Channel(Mathf.Lerp(before.a, Mathf.Min(12f, before.a), fraction));
                     }
                     else if (oldPath != 0 && distance < edit.radius)
                     {
                         path = Channel(oldPath * Ease(.58f, 1f, distance / edit.radius));
+                        if (path == 0) profile = 0;
                     }
                     if (path != oldPath)
                     {
-                        footpathPixels[index] = path;
+                        footpathPixels[index] = new PathPixel { wear = path, profile = profile };
                         changedFootpaths = true;
                     }
                     bool changedHeight = UpdateGradedHeight(index, before, edit, p, distance, oldPath, path);
@@ -189,7 +244,7 @@ namespace Driving
                     }
                     bool changedField = !before.Equals(after);
                     if (!changedHeight && !changedField && !trackChanged && path == oldPath) continue;
-                    undo?.texels.TryAdd(index, new EditUndo.TexelState(before, previousRoad, previousJunction, previousHeight, oldPath));
+                    undo?.texels.TryAdd(index, new EditUndo.TexelState(before, previousRoad, previousJunction, previousHeight, oldPixel));
                     pixels[index] = after;
                     changed |= changedField;
                     MarkEditedTiles(p, touchedTiles, changedHeight && gradedHeights[index] != 0f, undo);
@@ -223,7 +278,7 @@ namespace Driving
         void UploadFootpaths()
         {
             if (!Footpaths)
-                Footpaths = new Texture2D(Width, Height, TextureFormat.R8, false, true) {
+                Footpaths = new Texture2D(Width, Height, TextureFormat.RG16, false, true) {
                     name = "Packed footpaths", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
                 };
             Footpaths.SetPixelData(footpathPixels, 0);

@@ -414,7 +414,21 @@ namespace Driving
             }
             float a=Sample(i),b=Sample(i+1);
             float c=Sample(i+Width),d=Sample(i+Width+1);
-            return Mathf.Lerp(Mathf.Lerp(a,b,u-ix),Mathf.Lerp(c,d,u-ix),v-iz);
+            float result=Mathf.Lerp(Mathf.Lerp(a,b,u-ix),Mathf.Lerp(c,d,u-ix),v-iz);
+            if (!render || footpathPixels == null || result <= 0f) return result;
+            // A low ridge of displaced powder. Sample after interpolation so even a narrow
+            // shoulder has a crest between texels. Keep the walking surface smooth.
+            var tl=footpathPixels[i];
+            var tr=footpathPixels[i+1];
+            var bl=footpathPixels[i+Width];
+            var br=footpathPixels[i+Width+1];
+            float SamplePath(float a,float b,float c,float d) =>
+                Mathf.Lerp(Mathf.Lerp(a,b,u-ix),Mathf.Lerp(c,d,u-ix),v-iz)/255f;
+            float profile=SamplePath(tl.profile,tr.profile,bl.profile,br.profile);
+            if (profile <= 0f || profile >= .48f) return result;
+            float strength=SamplePath(tl.wear,tr.wear,bl.wear,br.wear)/profile;
+            float ridge=Ease(0f,.14f,profile)*(1f-Ease(.14f,.48f,profile))*strength;
+            return result+Mathf.Min(result,.85f)*ridge*(.035f+.16f*Mathf.PerlinNoise(x*2f,z*2f));
         }
 
         // Outside the bank, blend back down to the district's original collision plane.

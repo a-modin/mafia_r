@@ -17,6 +17,15 @@ namespace Driving
             public string original, source, copyId;
             public int houseNumber, paintIndex;
             public bool hasPaint;
+            // Older layouts inherit each car's own scene or prefab setting.
+            public bool hasSnowCover, snowCovered;
+
+            public void CaptureSnow(GameObject root)
+            {
+                if (model != (int)Model.Car || !root.TryGetComponent<VehicleSnowCover>(out var cover)) return;
+                hasSnowCover = true;
+                snowCovered = cover.covered;
+            }
             public KhrushchevkaWorkshop.ModelSettings house;
             public BenchSettings bench;
             public StreetLampSettings lamp;
@@ -545,6 +554,9 @@ namespace Driving
                 item.bench.Apply(bench);
             if (item.hasPaint && placed.root.TryGetComponent<VehiclePaint>(out var paint))
                 paint.Apply(item.paintIndex);
+            if (item.model == (int)Model.Car && item.hasSnowCover &&
+                placed.root.TryGetComponent<VehicleSnowCover>(out var cover))
+                cover.covered = item.snowCovered;
         }
 
         void Remove(PlacedObject placed, bool keepForUndo = false)
@@ -631,6 +643,13 @@ namespace Driving
 
         void Save()
         {
+            // During a script reload Unity can discard the runtime tracking collections.
+            if (Application.isPlaying && objects.Count == 0)
+            {
+                savePending = false;
+                Debug.LogWarning("Список объектов двора пуст. Сохранение пропущено. Перезапусти сцену.");
+                return;
+            }
             var layout = CaptureLayout();
             PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(layout));
             PlayerPrefs.Save();
@@ -1041,6 +1060,18 @@ namespace Driving
             {
                 GUILayout.Space(6);
                 GUILayout.Label(SelectionLabel(selected));
+                if (selected.item.model == (int)Model.Car &&
+                    selected.root.TryGetComponent<VehicleSnowCover>(out var cover))
+                {
+                    bool covered = GUILayout.Toggle(cover.covered, "Машина покрыта снегом");
+                    if (covered != cover.covered)
+                    {
+                        RememberSettings(selected);
+                        cover.covered = covered;
+                        selected.item.CaptureSnow(selected.root);
+                        Save();
+                    }
+                }
                 if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house) && house.DrawModelSettings(false))
                 {
                     RememberSettings(selected);

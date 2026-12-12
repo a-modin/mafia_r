@@ -82,6 +82,36 @@ namespace Driving.Tests
             Assert.That(Vector3.Distance(beam.transform.position, beamRest), Is.LessThan(.001f));
         }
 
+        [TestCase(0)]
+        [TestCase(1)]
+        public void FrontCornerReleasesOnlyTheNearWheelWithRollingSpeed(int index)
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = Object.Instantiate(prefab).GetComponent<VehicleController>();
+            var damage = car.GetComponent<VehicleDamage>();
+            var visual = car.GetComponent<VehicleVisuals>().visuals[index];
+            Physics.SyncTransforms();
+            var hub = car.transform.InverseTransformPoint(visual.position);
+            var hit = hub + new Vector3(0f, .55f, .8f);
+            float speed = VehicleDamage.FrontCornerSpeed(hub, hit, 22f);
+            Assert.That(damage.WheelReleaseChance(speed, speed), Is.EqualTo(.91f).Within(.001f));
+            Assert.That(VehicleDamage.FrontCornerSpeed(hub, hit, 10f), Is.Zero);
+            Assert.That(VehicleDamage.FrontCornerSpeed(hub, new Vector3(0, hit.y, hit.z), 22f), Is.Zero);
+            Assert.That(VehicleDamage.FrontCornerSpeed(-hub, -hit, 22f), Is.Zero);
+            damage.wheelBreakChance = 1f;
+            damage.ApplyImpact(car.transform.TransformPoint(hit), -car.transform.forward, 22f);
+            Assert.That(car.wheels[index].enabled, Is.False);
+            Assert.That(car.wheels.Count(w => w.enabled), Is.EqualTo(3));
+            var loose = GameObject.Find(visual.name + " · detached").GetComponent<Rigidbody>();
+            float travel = Vector3.Dot(loose.linearVelocity, car.transform.forward);
+            Assert.That(travel, Is.GreaterThan(0f));
+            Assert.That(Vector3.Dot(loose.linearVelocity, car.transform.right) * hub.x, Is.Positive);
+            Assert.That(Vector3.Dot(loose.angularVelocity, car.transform.right) * car.wheels[index].radius,
+                Is.EqualTo(travel).Within(.01f));
+            damage.Restore();
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void WheelImpactMovesOrReleasesOnlyTheStruckWheelAndCanBeRepaired(bool detach)

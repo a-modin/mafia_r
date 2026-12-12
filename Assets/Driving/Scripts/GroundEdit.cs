@@ -15,6 +15,8 @@ namespace Driving
     [Serializable]
     internal sealed class GroundEdit
     {
+        internal const float MinFootpathWidth = .5f;
+
         public GroundTool tool;
         public Vector2 from, to;
         public float radius;

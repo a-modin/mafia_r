@@ -13,11 +13,21 @@ namespace Driving
         AudioClip engineStream, originalClip;
         AudioSource engineStart;
         AudioSource collisionSource, carBodyImpactSource, headlightBreakSource;
-        static AudioClip[] lightCollisions, heavyCollisions, headlightBreaks;
-        static AudioClip[] lightCarBodyImpacts, heavyCarBodyImpacts;
+        AudioSource hoodSource, windshieldSource;
+        static readonly System.Collections.Generic.Dictionary<string, AudioClip[]> impactBanks = new();
+        static AudioClip[] headlightBreaks;
+        const string PoleBank = ""; // Original Light/Heavy clips are at the bank root.
         int lastLightCollision = -1, lastHeavyCollision = -1, lastCollisionBand;
         int lastHeadlightBreak = -1;
         float nextCollisionAt;
+        // Leave room for simultaneous body, hood, windshield and lamp transients.
+        const float ImpactGain = .63f;
+        const float ImpactRange = 75f;
+        static readonly AnimationCurve ImpactRolloff = new AnimationCurve(
+            new Keyframe(0f, 1f), new Keyframe(3f / ImpactRange, 1f),
+            new Keyframe(12f / ImpactRange, .76f, -2f, -2f),
+            new Keyframe(30f / ImpactRange, .37f, -1.2f, -1.2f),
+            new Keyframe(60f / ImpactRange, .05f, -.4f, -.4f), new Keyframe(1f, 0f));
         const float MinimumCollisionSpeed = 1.25f, HeavyCollisionSpeed = 8f;
         internal const float GroundNormalLimit = .75f;
         static AudioClip engineStartClip;
@@ -73,13 +83,38 @@ namespace Driving
                 return 0;
             return speed >= HeavyCollisionSpeed ? 2 : 1;
         }
-        internal void PlayCollision(float speed, Vector3 point, Vector3 normal, Rigidbody otherBody)
+        static AudioClip[] ImpactBank(string folder)
+        {
+            if (!impactBanks.TryGetValue(folder, out var clips))
+                impactBanks[folder] = clips = Resources.LoadAll<AudioClip>("VAZ2107Impacts/" + folder);
+            return clips;
+        }
+        internal static string ImpactMaterial(Collider surface)
+        {
+            if (!surface) return "Wall";
+            if (surface.attachedRigidbody && surface.attachedRigidbody.TryGetComponent<VehicleController>(out _))
+                return "Car";
+            if (surface.GetComponentInParent<StreetLampImpact>() || surface.GetComponentInParent<KioskStreetLamp>())
+                return PoleBank;
+            for (var part = surface.transform; part; part = part.parent)
+            {
+                string name = part.name;
+                if (name.Equals("Pole", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith("street light", System.StringComparison.OrdinalIgnoreCase) ||
+                    name == "Фонарь" || name == "Столб") return PoleBank;
+                if (name.Contains("birch", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Tree", System.StringComparison.OrdinalIgnoreCase) || name == "Courtyard trees" || name == "Дерево") return "Tree";
+            }
+            return "Wall";
+        }
+        internal void PlayCollision(float speed, Vector3 point, Vector3 normal, Collider surface)
         {
             if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !IsZhiguli)
                 return;
             int band = ClassifyCollision(speed, normal);
             if (band == 0 || (Time.time < nextCollisionAt && band <= lastCollisionBand))
                 return;
+            var otherBody = surface ? surface.attachedRigidbody : null;
             // Both bodies get a callback when two Zhigulis collide. Play the shared hit once.
             if (otherBody && otherBody.TryGetComponent<VehicleAudio>(out var otherAudio) &&
                 otherAudio.isActiveAndEnabled && otherAudio.IsZhiguli &&
@@ -88,9 +123,8 @@ namespace Driving
                 return;
 
             bool heavy = band == 2;
-            var clips = heavy
-                ? heavyCollisions ??= Resources.LoadAll<AudioClip>("VAZ2107Impacts/Heavy")
-                : lightCollisions ??= Resources.LoadAll<AudioClip>("VAZ2107Impacts/Light");
+            string material = ImpactMaterial(surface);
+            var clips = ImpactBank(material + (heavy ? "Heavy" : "Light"));
             if (clips.Length == 0) return;
             ref int last = ref (heavy ? ref lastHeavyCollision : ref lastLightCollision);
             int index = Random.Range(0, last >= 0 ? Mathf.Max(1, clips.Length - 1) : clips.Length);
@@ -99,28 +133,41 @@ namespace Driving
             lastCollisionBand = band;
             nextCollisionAt = Time.time + .12f;
 
-            if (!collisionSource) collisionSource = CreateImpactSource("Collision audio");
+            if (!collisionSource)
+            {
+                collisionSource = CreateImpactSource("Collision audio");
+                // Only the main hit gets a tail, even when several damage layers play.
+                var reverb = collisionSource.gameObject.AddComponent<AudioReverbFilter>();
+                reverb.reverbPreset = AudioReverbPreset.User;
+                reverb.dryLevel = 0f;
+                reverb.room = -1600f;
+                reverb.roomHF = -900f;
+                reverb.reflectionsLevel = -1100f;
+                reverb.reverbLevel = -700f;
+                reverb.decayTime = .38f;
+                reverb.decayHFRatio = .6f;
+                reverb.reflectionsDelay = .025f;
+                reverb.reverbDelay = .015f;
+            }
             collisionSource.transform.position = point;
             float gain = heavy
                 ? Mathf.Lerp(.67f, .94f, Mathf.InverseLerp(HeavyCollisionSpeed, 18f, speed))
                 : Mathf.Lerp(.28f, .68f, Mathf.InverseLerp(MinimumCollisionSpeed, HeavyCollisionSpeed, speed));
             collisionSource.clip = clips[index];
-            collisionSource.volume = gain;
+            collisionSource.volume = material == PoleBank ? gain : ImpactGain * gain;
             collisionSource.Play();
 
-            if (otherBody && otherBody.TryGetComponent<VehicleController>(out _))
+            if (material != PoleBank)
                 PlayCarBodyImpact(point, heavy, index, gain);
         }
         void PlayCarBodyImpact(Vector3 point, bool heavy, int take, float gain)
         {
-            var clips = heavy
-                ? heavyCarBodyImpacts ??= Resources.LoadAll<AudioClip>("VAZ2107Impacts/CarBody/Heavy")
-                : lightCarBodyImpacts ??= Resources.LoadAll<AudioClip>("VAZ2107Impacts/CarBody/Light");
+            var clips = ImpactBank(heavy ? "CarBody/Heavy" : "CarBody/Light");
             if (clips.Length == 0) return;
             if (!carBodyImpactSource) carBodyImpactSource = CreateImpactSource("Car body impact audio");
             carBodyImpactSource.transform.position = point;
             carBodyImpactSource.clip = clips[take % clips.Length];
-            carBodyImpactSource.volume = gain * (heavy ? .49f : .40f);
+            carBodyImpactSource.volume = ImpactGain * gain * (heavy ? .78f : .44f);
             carBodyImpactSource.Play();
         }
         internal void PlayHeadlightBreak(Vector3 point, int newBrokenHeadlights)
@@ -135,9 +182,28 @@ namespace Driving
             lastHeadlightBreak = index;
             if (!headlightBreakSource) headlightBreakSource = CreateImpactSource("Headlight break audio");
             headlightBreakSource.transform.position = point;
-            headlightBreakSource.volume = newBrokenHeadlights > 1 ? .58f : .48f;
+            headlightBreakSource.volume = ImpactGain * (newBrokenHeadlights > 1 ? .42f : .34f);
             headlightBreakSource.clip = headlightBreaks[index];
             headlightBreakSource.Play();
+        }
+        internal void PlayHoodFold(Vector3 point, float dent)
+        {
+            PlayDamage(ref hoodSource, "Hood", point, Mathf.Lerp(.25f, .54f, Mathf.InverseLerp(.05f, .35f, dent)));
+        }
+        internal void PlayWindowBreak(Vector3 point, bool front)
+        {
+            PlayDamage(ref windshieldSource, "Windshield", point, front ? .49f : .32f);
+        }
+        void PlayDamage(ref AudioSource source, string bank, Vector3 point, float volume)
+        {
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !IsZhiguli) return;
+            var clips = ImpactBank(bank);
+            if (clips.Length == 0) return;
+            if (!source) source = CreateImpactSource(bank + " audio");
+            source.transform.position = point;
+            source.volume = ImpactGain * volume;
+            source.clip = clips[Random.Range(0, clips.Length)];
+            source.Play();
         }
         AudioSource CreateImpactSource(string sourceName)
         {
@@ -147,9 +213,10 @@ namespace Driving
             source.playOnAwake = false;
             source.spatialBlend = 1f;
             source.dopplerLevel = 0f;
-            source.minDistance = 8f;
-            source.maxDistance = 75f;
-            source.rolloffMode = AudioRolloffMode.Linear;
+            source.minDistance = 3f;
+            source.maxDistance = ImpactRange;
+            source.rolloffMode = AudioRolloffMode.Custom;
+            source.SetCustomCurve(AudioSourceCurveType.CustomRolloff, ImpactRolloff);
             return source;
         }
         void OnEnable()
@@ -206,7 +273,7 @@ namespace Driving
         internal static void SetPerspective(AudioSource source, VehicleAudio audio, bool occupied)
         {
             if (audio && (source == audio.collisionSource || source == audio.carBodyImpactSource ||
-                source == audio.headlightBreakSource)) return;
+                source == audio.headlightBreakSource || source == audio.hoodSource || source == audio.windshieldSource)) return;
             if (audio && (source == audio.loadedEngine || source == audio.idleEngine || source == audio.engineStart)
                 && audio.IsZhiguli)
             {
@@ -284,6 +351,8 @@ namespace Driving
             if (collisionSource) collisionSource.Stop();
             if (carBodyImpactSource) carBodyImpactSource.Stop();
             if (headlightBreakSource) headlightBreakSource.Stop();
+            if (hoodSource) hoodSource.Stop();
+            if (windshieldSource) windshieldSource.Stop();
             nextCollisionAt = 0f;
             if(idleEngine) idleEngine.Stop(); if(loadedEngine) loadedEngine.Stop();
             if (engineStream)

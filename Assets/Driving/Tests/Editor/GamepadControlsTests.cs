@@ -18,6 +18,21 @@ namespace Driving.Tests
         }
         T Field<T>(object frame,string name)=>(T)frame.GetType().GetField(name).GetValue(frame);
         void State(GamepadState state) { InputSystem.QueueStateEvent(pad,state); InputSystem.Update(); }
+        [Test] public void CombatAimIsIndependentOfRunningAndPersistsAtRest()
+        {
+            State(new GamepadState{leftStick=Vector2.left,rightStick=new Vector2(.6f,.6f),rightTrigger=1});
+            var frame=GamepadControls.Read(pad);
+            Assert.That(frame.Move.x,Is.LessThan(0));
+            Assert.That(frame.FireHeld,Is.True);
+            float scale=Mathf.Sin(60*Mathf.Deg2Rad);
+            var aim=CombatSandbox.StickDirection(frame.Look,Vector3.forward,scale);
+            Assert.That(aim.x,Is.GreaterThan(0));
+            Assert.That(aim.z*scale,Is.EqualTo(aim.x).Within(.001f));
+            State(new GamepadState{leftTrigger=1,leftStick=Vector2.down});
+            frame=GamepadControls.Read(pad);
+            Assert.That(frame.FireHeld,Is.False);
+            Assert.That(CombatSandbox.StickDirection(frame.Look,aim,scale),Is.EqualTo(aim));
+        }
         [Test] public void TriggersKeepGasAndBrakeSeparateWhenBothAreHeld()
         {
             State(new GamepadState{rightTrigger=.6f}); Assert.That(Field<float>(Read(),"Throttle"),Is.InRange(.4f,.7f));

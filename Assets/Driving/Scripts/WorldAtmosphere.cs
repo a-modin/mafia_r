@@ -40,7 +40,9 @@ namespace Driving
         internal void RegisterCopiedLamp(GameObject root)
         {
             var lamp = root.GetComponentInChildren<Light>(true);
-            if (!lamp || (streetLights != null && System.Array.IndexOf(streetLights, lamp) >= 0)) return;
+            if (!lamp || !lamp.transform.parent) return;
+            PracticeLotLighting.EnsureSolidShaft(lamp.transform.parent);
+            if (streetLights != null && System.Array.IndexOf(streetLights, lamp) >= 0) return;
             System.Array.Resize(ref streetLights, (streetLights?.Length ?? 0) + 1);
             streetLights[^1] = lamp;
             copiedLampsPending = true;

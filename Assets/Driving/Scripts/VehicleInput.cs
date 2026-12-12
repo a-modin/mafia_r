@@ -23,6 +23,7 @@ namespace Driving
         int accessDoor,accessPhase;
         bool accessEntering, enteringOpenDoor, accessDoorMissing;
         bool seatLoadApplied;
+        AudioSource seatAudio;
         float accessTime;
         bool DriverAtSeat => accessEntering && accessPhase == 1;
         VehicleController ControlledCar => vehicle ? vehicle : (DriverAtSeat ? accessCar : null);
@@ -478,14 +479,26 @@ namespace Driving
             }
             else if(accessPhase==2 && accessTime>=.35f) CancelAccess();
         }
-        static void PressDriverSeat(VehicleController car)
+        void PressDriverSeat(VehicleController car)
         {
+            var seat=car.transform.TransformPoint(new Vector3(-.56f,.35f,.25f));
+            if(Application.isPlaying)
+            {
+                if(!seatAudio)
+                {
+                    seatAudio=VehicleInteractions.CreateSpatialAudio(car.transform, "Driver seat audio");
+                    seatAudio.clip=Resources.Load<AudioClip>("VAZ2107Seat");
+                    seatAudio.volume=.224f;
+                }
+                seatAudio.transform.SetParent(car.transform,false);
+                seatAudio.transform.position=seat;
+                if(seatAudio.clip) seatAudio.Play();
+            }
             if(!car.body) return;
             // A parked preview can be kinematic until someone boards it. Wake it
             // at seat contact so the impulse is not lost until Enter finishes.
             if(car.body.isKinematic) car.body.isKinematic=false;
             car.body.WakeUp();
-            var seat=car.transform.TransformPoint(new Vector3(-.56f,.35f,.25f));
             car.body.AddForceAtPosition(-car.transform.up * (car.body.mass * .52f),seat,ForceMode.Impulse);
         }
         void CancelAccess(bool leaveDoorOpen = false)
@@ -560,7 +573,7 @@ namespace Driving
             {
                 var audio = car.GetComponent<VehicleAudio>();
                 foreach(var source in car.GetComponentsInChildren<AudioSource>())
-                    VehicleAudio.SetPerspective(source, audio, car == vehicle);
+                    if(source != seatAudio) VehicleAudio.SetPerspective(source, audio, car == vehicle);
             }
         }
         public void SwitchVehicle()

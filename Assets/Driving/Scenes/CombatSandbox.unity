@@ -150,6 +150,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Driving.Runtime::Driving.CombatSandbox
   mode: 1
   coverEnabled: 1
+  heroPrefab: {fileID: 919132149155446097, guid: 847b75f38aeaa48cb95ac491c6dc7e8a, type: 3}
+  heroController: {fileID: 9100000, guid: 4f83a00b61c1e4b52959b8bc7108672f, type: 2}
 --- !u!4 &1601776069
 Transform:
   m_ObjectHideFlags: 0

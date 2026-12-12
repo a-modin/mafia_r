@@ -303,6 +303,15 @@ namespace Driving
             if(!world || !world.snow) return false;
             powder=CreateSpray(label,limit,world.snow.GetComponent<ParticleSystemRenderer>().sharedMaterial,PowderGravity);
             powder.gameObject.AddComponent<SnowfallLighting>().GroundSpray=true;
+            if (powder == wheelPowder)
+            {
+                var fade = powder.colorOverLifetime;
+                fade.enabled = true;
+                var gradient = new Gradient();
+                gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                    new[] { new GradientAlphaKey(1f, .35f), new GradientAlphaKey(0f, 1f) });
+                fade.color = gradient;
+            }
             return true;
         }
 
@@ -390,27 +399,9 @@ namespace Driving
             },1);
         }
 
-        internal void ThrowWheelSpray(Vector3 origin,Vector3 velocity,bool dirt,int count,float jet = 0f)
+        internal void ThrowWheelSpray(Vector3 origin,Vector3 velocity,bool dirt,int count)
         {
             if(!WheelSprayEnabled || count<=0) return;
-            if (jet > 0f)
-            {
-                if (!EnsureSnowPowder(ref wheelPowder, "Wheelspin powder", 512)) return;
-                count = Mathf.Min(count, wheelPowder.main.maxParticles - wheelPowder.particleCount);
-                for (int i = 0; i < count; i++)
-                {
-                    float rise = Random.Range(1.9f, 3.3f) * Mathf.Sqrt(jet);
-                    var spread = Random.insideUnitCircle * .55f;
-                    wheelPowder.Emit(new ParticleSystem.EmitParams {
-                        position = origin + Vector3.up * .04f,
-                        velocity = velocity * Random.Range(.35f, .68f) + new Vector3(spread.x, rise, spread.y),
-                        startSize = Random.Range(.045f, .14f),
-                        startColor = dirt ? RoadDirt : new Color32(245, 248, 255, 225),
-                        startLifetime = 2f * rise / (9.81f * PowderGravity)
-                    }, 1);
-                }
-                return;
-            }
             var flying = WheelClods(dirt);
             count=Mathf.Min(count,flying.main.maxParticles-flying.particleCount);
             origin.y = SnowSurfaceY(new Vector2(origin.x,origin.z)) + .025f;
@@ -428,25 +419,30 @@ namespace Driving
             }
         }
 
-        internal void ThrowBurnoutSpray(Vector3 origin, Vector3 backward, Vector3 side, float spin, bool dirt, int count)
+        internal void ThrowSpinSpray(Vector3 origin, Vector3 backward, Vector3 outward, float spin, bool dirt, int count)
         {
+            if (!WheelSprayEnabled || count <= 0 || spin <= 0f) return;
+            bool hasPowder = EnsureSnowPowder(ref wheelPowder, "Wheelspin powder", 512);
             float strength = Mathf.Sqrt(spin);
+            // Packed road snow throws pale slush along with darker chunks of grit.
+            Color32 mist = dirt ? new Color32(193, 195, 191, 205) : new Color32(245, 248, 255, 225);
             for (int i = 0; i < count; i++)
             {
-                bool powder = Random.value < .65f && EnsureSnowPowder(ref wheelPowder, "Wheelspin powder", 512);
+                bool powder = hasPowder && Random.value < .88f;
                 var flying = powder ? wheelPowder : WheelClods(dirt);
                 if (flying.particleCount >= flying.main.maxParticles) continue;
 
                 float gravity = powder ? PowderGravity : 1f;
                 float launch = strength * Mathf.Sqrt(gravity);
-                float rise = Random.Range(2.8f, 3.8f) * launch;
+                float rise = Random.Range(1.6f, 4.1f) * launch;
+                float spread = powder ? Random.Range(-.55f, 2.1f) : Random.Range(-.25f, 1.25f);
                 var particle = new ParticleSystem.EmitParams {
-                    position = origin + Vector3.up * .035f + side * Random.Range(-.07f, .07f),
-                    velocity = backward * (Random.Range(2.8f, 3.6f) * launch)
-                        + Vector3.up * rise + side * Random.Range(-.15f, .15f),
+                    position = origin + Vector3.up * .05f + outward * Random.Range(-.09f, .09f),
+                    velocity = (backward * Random.Range(3.2f, 6.2f) + outward * spread) * launch
+                        + Vector3.up * rise,
                     startLifetime = 2f * rise / (9.81f * gravity),
-                    startSize = powder ? Random.Range(.18f, .30f) : Random.Range(.05f, .095f),
-                    startColor = powder && dirt ? (Color)RoadDirt : Color.white,
+                    startSize = powder ? Random.Range(.20f, .46f) : Random.Range(.055f, .115f),
+                    startColor = powder ? mist : (Color32)Color.white,
                     rotation3D = Random.insideUnitSphere * 180f
                 };
                 flying.Emit(particle, 1);
