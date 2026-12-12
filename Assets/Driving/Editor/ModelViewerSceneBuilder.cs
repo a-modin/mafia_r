@@ -27,6 +27,7 @@ namespace Driving.Editor
             var fill = new GameObject("Fill light").AddComponent<Light>(); fill.type = LightType.Directional; fill.intensity = .5f; fill.color = new Color(.72f,.82f,1f); fill.transform.rotation = Quaternion.Euler(25,145,0);
             var viewer = new GameObject("Model Viewer").AddComponent<ModelViewer>();
             var list = new List<ModelViewer.Entry>();
+            Add(list,"Автомобили","Mercedes W140 · пять спиц","Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab");
             Add(list,"Автомобили","Mercedes W140","Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
             Add(list,"Автомобили","Mercedes W140 · новый кузов","Assets/Driving/Models/MercedesW140/MercedesW140 Clean.prefab");
             Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");

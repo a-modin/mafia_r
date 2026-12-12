@@ -207,7 +207,7 @@ namespace Driving
             }
         }
         [SerializeField] Material snowClodMaterial;
-        ParticleSystem impactSnow,impactClods,tyreDirt,tyreSnow,wheelPowder;
+        ParticleSystem impactSnow,impactClods,impactDust,tyreDirt,tyreSnow,wheelPowder,driftGrains;
         struct Landing
         {
             public Vector3 point,rotation;
@@ -253,9 +253,10 @@ namespace Driving
             if(tyreDirt) tyreDirt.Clear();
             if(tyreSnow) tyreSnow.Clear();
             if(wheelPowder) wheelPowder.Clear();
+            if(driftGrains) driftGrains.Clear();
         }
         Mesh clodMesh;
-        float sprayRemainder,clodRemainder;
+        float sprayRemainder,clodRemainder,dustRemainder;
 
         ParticleSystem CreateSpray(string label,int limit,Material sharedMaterial,float gravity=1f)
         {
@@ -295,23 +296,38 @@ namespace Driving
             return mesh;
         }
         internal bool OnSnowRoad(Vector3 point) => network!=null && network.OnCarriageway(point.x,point.z);
+        internal bool DirtyAt(Vector3 point) => network != null && network.DirtyAt(point.x, point.z);
 
-        bool EnsureSnowPowder(ref ParticleSystem powder,string label,int limit)
+        bool EnsureSnowPowder(ref ParticleSystem powder, string label, int limit,
+            float gravity = PowderGravity, float fadeStart = 1f)
         {
             if(powder) return true;
             var world=FindFirstObjectByType<WorldAtmosphere>();
             if(!world || !world.snow) return false;
-            powder=CreateSpray(label,limit,world.snow.GetComponent<ParticleSystemRenderer>().sharedMaterial,PowderGravity);
+            powder=CreateSpray(label,limit,world.snow.GetComponent<ParticleSystemRenderer>().sharedMaterial,gravity);
             powder.gameObject.AddComponent<SnowfallLighting>().GroundSpray=true;
-            if (powder == wheelPowder)
-            {
-                var fade = powder.colorOverLifetime;
-                fade.enabled = true;
-                var gradient = new Gradient();
-                gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                    new[] { new GradientAlphaKey(1f, .35f), new GradientAlphaKey(0f, 1f) });
-                fade.color = gradient;
-            }
+            if (fadeStart < 1f) FadePowder(powder, fadeStart);
+            return true;
+        }
+
+        static void FadePowder(ParticleSystem powder, float fadeStart)
+        {
+            var fade = powder.colorOverLifetime;
+            fade.enabled = true;
+            var gradient = new Gradient();
+            gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(1f, fadeStart), new GradientAlphaKey(0f, 1f) });
+            fade.color = gradient;
+        }
+
+        bool EnsureDriftGrains()
+        {
+            if (driftGrains) return true;
+            if (!EnsureSnowPowder(ref driftGrains, "Drift grains", 768, fadeStart: .25f)) return false;
+            // Keep a firmer edge on the grains without changing wheelspin or snowfall.
+            var properties = new MaterialPropertyBlock();
+            properties.SetFloat("_FlakeFalloff", 1.15f);
+            driftGrains.GetComponent<ParticleSystemRenderer>().SetPropertyBlock(properties);
             return true;
         }
 
@@ -422,7 +438,7 @@ namespace Driving
         internal void ThrowSpinSpray(Vector3 origin, Vector3 backward, Vector3 outward, float spin, bool dirt, int count)
         {
             if (!WheelSprayEnabled || count <= 0 || spin <= 0f) return;
-            bool hasPowder = EnsureSnowPowder(ref wheelPowder, "Wheelspin powder", 512);
+            bool hasPowder = EnsureSnowPowder(ref wheelPowder, "Wheelspin powder", 1536, fadeStart: .35f);
             float strength = Mathf.Sqrt(spin);
             // Packed road snow throws pale slush along with darker chunks of grit.
             Color32 mist = dirt ? new Color32(193, 195, 191, 205) : new Color32(245, 248, 255, 225);
@@ -462,25 +478,47 @@ namespace Driving
             return flying;
         }
 
-        internal void ThrowDriftSpray(Vector3 origin, Vector3 lateralVelocity, bool dirt, int count)
+        internal void ThrowDriftSpray(Vector3 origin, Vector3 contactVelocity, Vector3 lateralVelocity, bool dirt, int count)
         {
-            if (!WheelSprayEnabled || count <= 0) return;
+            if (!WheelSprayEnabled || count <= 0 || lateralVelocity.sqrMagnitude <= .8f * .8f) return;
             var flying = WheelClods(dirt);
-            count = Mathf.Min(count, flying.main.maxParticles - flying.particleCount);
             float speed = lateralVelocity.magnitude;
             var side = lateralVelocity.normalized;
             var tangent = Vector3.Cross(Vector3.up, side).normalized;
-            float impact = BankImpact(speed);
-            float pace = Mathf.InverseLerp(.35f, 22f, speed);
+            // Emit in the moving contact frame. A world-space sideways velocity alone
+            // leaves the spray behind the wheel, especially in a fast, shallow drift.
+            float strength = Mathf.Sqrt(Mathf.InverseLerp(.8f, 5f, speed));
+            var carry = Vector3.Lerp(contactVelocity, lateralVelocity, .06f);
+            float kick = strength * Mathf.Lerp(4f, 8f, Mathf.InverseLerp(1f, 12f, speed));
+            // Keep individual grains visible instead of overlapping large, soft billboards.
+            int grains = Mathf.RoundToInt(count * 1.6f * strength);
+            if (grains > 0 && EnsureDriftGrains())
+            {
+                grains = Mathf.Min(grains, driftGrains.main.maxParticles - driftGrains.particleCount);
+                Color32 colour = dirt ? new Color32(142, 93, 58, 185) : new Color32(248, 250, 255, 215);
+                for (int i = 0; i < grains; i++)
+                {
+                    float rise = Random.Range(.85f, 2.1f) * strength;
+                    float launch = kick * Random.Range(.65f, 1.25f);
+                    driftGrains.Emit(new ParticleSystem.EmitParams {
+                        position = origin + side * .09f + tangent * Random.Range(-.14f, .14f) + Vector3.up * .05f,
+                        velocity = carry + side * launch + tangent * (Random.Range(-1.6f, 1.6f) * strength) + Vector3.up * rise,
+                        startLifetime = 2f * rise / (9.81f * PowderGravity),
+                        startSize = Random.Range(.055f, .135f) * strength,
+                        startColor = colour
+                    }, 1);
+                }
+            }
+            count = Mathf.Min(count, flying.main.maxParticles - flying.particleCount);
             for (int i = 0; i < count; i++)
             {
-                float launch = BankLaunch(speed, impact);
-                float rise = BankRise(pace, impact);
+                float launch = kick * Random.Range(.55f, 1f);
+                float rise = Random.Range(1f, 2.5f) * strength;
                 flying.Emit(new ParticleSystem.EmitParams {
                     position = origin + Vector3.up * .035f,
-                    velocity = side * launch + tangent * (Random.Range(-.2f, .2f) * launch) + Vector3.up * rise,
+                    velocity = carry + side * launch + tangent * (Random.Range(-.2f, .2f) * launch) + Vector3.up * rise,
                     startLifetime = 2f * rise / 9.81f,
-                    startSize = Random.Range(.035f, .085f),
+                    startSize = Random.Range(.025f, .065f),
                     rotation3D = Random.insideUnitSphere * 180f
                 }, 1);
             }
@@ -516,6 +554,7 @@ namespace Driving
             sprayRemainder -= powderCount;
             clodRemainder -= clodCount;
             if (powderCount + clodCount == 0 || !EnsureSnowPowder(ref impactSnow,"Vehicle snow powder",3200)) return;
+            ThrowImpactDust(contact, normal, speed, impact, volume);
             if (!impactClods) impactClods = CreateClods("Bumper snow clods", 480, ClodGravity);
             powderCount=Mathf.Min(powderCount,impactSnow.main.maxParticles-impactSnow.particleCount);
             clodCount=Mathf.Min(clodCount,impactClods.main.maxParticles-impactClods.particleCount);
@@ -546,6 +585,43 @@ namespace Driving
                 (clod ? impactClods : impactSnow).Emit(particle,1);
             }
         }
+        void ThrowImpactDust(Vector3 contact, Vector2 normal, float speed, float impact, float volume)
+        {
+            dustRemainder += volume * 9f;
+            int count = Mathf.FloorToInt(dustRemainder);
+            if (count == 0) return;
+            dustRemainder -= count;
+            if (!impactDust)
+            {
+                if (!EnsureSnowPowder(ref impactDust, "Impact snow dust", 384, gravity: .08f, fadeStart: .12f)) return;
+                var size = impactDust.sizeOverLifetime;
+                size.enabled = true;
+                size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, .55f, .75f, 1.5f));
+                var air = impactDust.limitVelocityOverLifetime;
+                air.enabled = true;
+                // Let dust clear the bumper before slowing it down as it expands.
+                air.drag = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0f, .65f, 16f));
+                air.multiplyDragByParticleVelocity = false;
+                air.multiplyDragByParticleSize = false;
+                air.dampen = 0f;
+            }
+            count = Mathf.Min(count, impactDust.main.maxParticles - impactDust.particleCount);
+            var forward = new Vector3(normal.x, 0f, normal.y);
+            var side = Vector3.Cross(Vector3.up, forward);
+            float strength = Mathf.Lerp(.35f, 1f, impact);
+            for (int i = 0; i < count; i++)
+            {
+                impactDust.Emit(new ParticleSystem.EmitParams {
+                    position = contact + Vector3.up * .08f + side * Random.Range(-.1f, .1f),
+                    velocity = forward * (speed * Random.Range(.98f, 1.34f))
+                        + (side * Random.Range(-4.5f, 4.5f) + Vector3.up * Random.Range(1.6f, 4.8f)) * strength,
+                    startSize = Random.Range(1.1f, 1.9f) * strength,
+                    startColor = new Color(1f, 1f, 1f, Random.Range(.24f, .4f)),
+                    startLifetime = Random.Range(.85f, 1.45f) * strength
+                }, 1);
+            }
+        }
+
         static int[] BuildCutIndices()
         {
             var result=new int[CutCells*CutCells*6];
@@ -586,6 +662,7 @@ namespace Driving
         void ClearPloughedSnow()
         {
             landingCredit=wheelCredit=0;
+            sprayRemainder=clodRemainder=dustRemainder=0f;
             foreach(var deposits in new[]{impactDeposits,tyreSnowDeposits,tyreDirtDeposits})
             {
                 deposits.pending.Clear();
@@ -594,8 +671,10 @@ namespace Driving
             }
             if(tyreSnow) Release(tyreSnow.gameObject);
             if(wheelPowder) Release(wheelPowder.gameObject);
+            if(driftGrains) Release(driftGrains.gameObject);
             if(tyreDirt) Release(tyreDirt.gameObject);
             if(impactClods) Release(impactClods.gameObject);
+            if(impactDust) Release(impactDust.gameObject);
             if(impactSnow) Release(impactSnow.gameObject);
             foreach(var pair in cutMeshes)
             {

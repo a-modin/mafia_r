@@ -14,11 +14,11 @@ namespace Driving.Tests
             EditorSceneManager.OpenScene(DrivingSceneBuilder.ScenePath);
             var cars=Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
             var driver=Object.FindFirstObjectByType<VehicleInput>();
-            Assert.That(cars.Length,Is.EqualTo(14));
-            Assert.That(Object.FindObjectsByType<WheelCollider>(FindObjectsSortMode.None).Length,Is.EqualTo(56));
+            Assert.That(cars.Length,Is.EqualTo(15));
+            Assert.That(Object.FindObjectsByType<WheelCollider>(FindObjectsSortMode.None).Length,Is.EqualTo(60));
             var models=cars.Select(c=>PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(c.gameObject)).ToArray();
             Assert.That(models.Count(path=>path=="Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"),Is.EqualTo(13));
-            Assert.That(models.Count(path=>path=="Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab"),Is.EqualTo(1));
+            Assert.That(models.Count(path=>path=="Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab"),Is.EqualTo(2));
             Assert.That(Object.FindObjectsByType<Camera>(FindObjectsSortMode.None).Length,Is.EqualTo(1));
             var ground=GameObject.Find("Ground").GetComponent<Renderer>();
             var asphalt=GameObject.Find("Asphalt").GetComponent<Renderer>();
@@ -35,7 +35,7 @@ namespace Driving.Tests
                     bool bankEngine=sound.engineBank && (source==sound.idleEngine || source==sound.loadedEngine);
                     if(bankEngine) Assert.That(source.clip.samples,Is.Positive);
                     else Assert.That(source.clip.length,Is.GreaterThan(1f));
-                    bool worldEngine = car.GetComponent<VehicleInteractions>().useZhiguliDrivingPose &&
+                    bool worldEngine = (car.GetComponent<VehicleInteractions>().useZhiguliDrivingPose || sound.ignitionClip) &&
                         (source == sound.loadedEngine || source == sound.idleEngine);
                     Assert.That(source.spatialBlend,Is.EqualTo(car == driver.vehicle && !worldEngine ? 0f : 1f));
                 }
@@ -63,13 +63,13 @@ namespace Driving.Tests
             Assert.That(colours.Count,Is.EqualTo(4));
             var inputs=Object.FindObjectsByType<VehicleInput>(FindObjectsSortMode.None);
             Assert.That(inputs.Length,Is.EqualTo(1));
-            Assert.That(Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None).Length,Is.EqualTo(13));
+            Assert.That(Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None).Length,Is.EqualTo(14));
             var rowPaints=cars.Where(c=>!c.GetComponent<TrafficDriver>()).Select(c=>c.GetComponent<VehiclePaint>()).Where(p=>p).ToArray();
             Assert.That(rowPaints.Select(p=>p.ColourName).Distinct().Count(),Is.EqualTo(6));
             foreach(var paint in rowPaints)
                 Assert.That(paint.GetComponentsInChildren<MeshRenderer>().Any(r=>r.sharedMaterials.Contains(paint.palette[paint.colourIndex])),Is.True);
-            Assert.That(cars.Count(c=>c.GetComponent<VehicleSnowCover>().covered),Is.EqualTo(7));
-            var parkedFleet=driver.vehicles.Take(14).ToArray();
+            Assert.That(cars.Count(c=>c.GetComponent<VehicleSnowCover>().covered),Is.EqualTo(8));
+            var parkedFleet=driver.vehicles.Take(15).ToArray();
             foreach(var parked in parkedFleet)
                 Assert.That(new SerializedObject(parked.GetComponent<VehicleInteractions>())
                     .FindProperty("startEngineOff").boolValue,Is.True);
@@ -80,13 +80,21 @@ namespace Driving.Tests
             var fire = Object.FindFirstObjectByType<ParkingFire>();
             Assert.That(fire, Is.Not.Null);
             Assert.That(fire.GetComponent<BoxCollider>().bounds.size, Is.EqualTo(Vector3.one));
-            Assert.That(Vector3.Distance(driver.walker.transform.position, driver.vehicle.transform.position), Is.InRange(1.4f, 2.1f));
+            var mercedes = cars.Single(c => c.GetComponent<VehicleSnowCover>().covered &&
+                PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(c.gameObject) ==
+                "Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab");
+            var entrance = GameObject.Find("Courtyard House 14").transform.TransformPoint(5.25f, 0f, -5.37f);
+            Assert.That(Vector3.Distance(mercedes.transform.position, entrance), Is.InRange(4f, 6f));
+            Assert.That(mercedes.GetComponent<VehicleInteractions>().AccessDoor(driver.walker.transform.position), Is.Zero);
+            Assert.That(Vector3.Distance(driver.walker.transform.position, mercedes.transform.position), Is.InRange(1.4f, 2.1f));
+            Assert.That(mercedes.GetComponent<VehicleAudio>().ignitionClip, Is.Not.Null);
+            Assert.That(mercedes.GetComponent<VehicleAudio>().useSharedImpactSounds, Is.True);
             Assert.That(cars.Min(c => Vector3.Distance(c.transform.position, fire.transform.position)), Is.GreaterThan(30f));
             var wall=GameObject.Find("Practice lot brick crash wall").GetComponent<BoxCollider>();
             Assert.That(wall.isTrigger,Is.False);
             var first=driver.vehicle;
             var follow=Object.FindFirstObjectByType<TopDownCamera>();
-            Assert.That(follow.target,Is.SameAs(first.transform));
+            Assert.That(follow.target,Is.SameAs(driver.walker.transform));
             var hud=Object.FindFirstObjectByType<DrivingHUD>();
             for(int i=1;i<=cars.Length;i++)
             {

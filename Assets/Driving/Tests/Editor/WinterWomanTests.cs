@@ -40,20 +40,24 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator GameStartsBesideWomanWhoWalksAnimatesAndTurnsAlongFacade()
+        public IEnumerator GameStartsAtMercedesWhileWomanWalksAnimatesAndTurnsAlongFacade()
         {
             EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
             var savedPlayer = Object.FindFirstObjectByType<VehicleInput>().walker;
             var spawn = savedPlayer.transform.position;
-            Assert.That(Vector3.Distance(spawn, new Vector3(13.5f, .08f, 36f)), Is.LessThan(.1f));
+            var mercedes = Object.FindFirstObjectByType<VehicleInput>().vehicles.Single(car =>
+                car && car.name.Contains("W140") && car.GetComponent<VehicleSnowCover>().covered);
+            Assert.That(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(mercedes),
+                Is.EqualTo("Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab"));
+            Assert.That(Vector3.Distance(spawn, mercedes.transform.TransformPoint(-1.75f, 0f, .4f)), Is.LessThan(.1f));
             yield return new EnterPlayMode();
             yield return null;
             var input = Object.FindFirstObjectByType<VehicleInput>();
             Assert.That(input.vehicle, Is.Null);
             Assert.That(input.walker.IsWalking, Is.True);
+            var expected = CourtyardObjectEditor.TryLoadStartPoint(out var custom) ? custom : spawn;
             Assert.That(Vector2.Distance(new Vector2(input.walker.transform.position.x, input.walker.transform.position.z),
-                new Vector2(13.5f, 36f)), Is.LessThan(.2f),
-                "Awake must preserve the courtyard spawn; actual=" + input.walker.transform.position);
+                new Vector2(expected.x, expected.z)), Is.LessThan(.2f), "Expected saved or default walking spawn");
             var walkers = Object.FindObjectsByType<WalkingPlayer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             Debug.Log("WINTER_WALKERS " + string.Join("; ", walkers.Select(w =>
                 w.name + " active=" + w.gameObject.activeInHierarchy + " position=" + w.transform.position +

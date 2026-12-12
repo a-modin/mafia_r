@@ -23,6 +23,106 @@ namespace Driving.Tests
             method.Invoke(follow,new[]{value});
         }
         void Step(int count=200) { for(int i=0;i<count;i++) follow.FollowStep(.02f); }
+        [Test]
+        public void FirstPersonIsOptInAndReturnsToThePreviousCamera()
+        {
+            Assert.That(follow.FirstPersonMode, Is.False);
+            Assert.That(follow.OverheadView, Is.True);
+            follow.SetTopDownPerspective(false);
+            float near = view.nearClipPlane;
+            follow.SetFirstPersonMode(true);
+            Assert.That(view.orthographic, Is.False);
+            Assert.That(follow.OverheadView, Is.False);
+            Assert.That(view.nearClipPlane, Is.LessThan(.1f));
+            follow.SetFirstPersonMode(false);
+            Assert.That(view.orthographic, Is.True);
+            Assert.That(view.nearClipPlane, Is.EqualTo(near));
+            follow.SetThirdPersonMode(true);
+            follow.SetFirstPersonMode(true);
+            Assert.That(follow.ThirdPersonMode, Is.False);
+            follow.SetFirstPersonMode(false);
+            Assert.That(follow.ThirdPersonMode, Is.True);
+            follow.SetOrbitMode(true);
+            follow.SetFirstPersonMode(true);
+            follow.SetFirstPersonMode(false);
+            Assert.That(follow.OrbitMode, Is.True);
+        }
+
+        [Test]
+        public void FirstPersonKeepsTheAnimatedBodyAndRestoresTheOriginalHeroMesh()
+        {
+            var walker = new GameObject("Walker").AddComponent<WalkingPlayer>();
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/TripoHero/Hero.fbx");
+            walker.visual = Object.Instantiate(prefab, walker.transform).transform;
+            walker.animator = walker.visual.GetComponent<Animator>();
+            var skin = walker.visual.GetComponentInChildren<SkinnedMeshRenderer>();
+            var original = skin.sharedMesh;
+            int indexCount = original.triangles.Length;
+            follow.target = walker.transform;
+            follow.targetBody = null;
+            follow.SetFirstPersonMode(true);
+            var body = skin.sharedMesh;
+            Assert.That(body, Is.Not.SameAs(original));
+            Assert.That(body.triangles.Length, Is.InRange(3, indexCount - 3));
+            Assert.That(skin.forceRenderingOff, Is.False);
+            Step(3);
+            Assert.That(skin.sharedMesh, Is.SameAs(body));
+            follow.SetFirstPersonMode(false);
+            Assert.That(skin.sharedMesh, Is.SameAs(original));
+            Assert.That(original.triangles.Length, Is.EqualTo(indexCount));
+        }
+
+        [Test]
+        public void FirstPersonTracksTheDriverAndRestoresTheHeadOutsideTheCar()
+        {
+            var walker = new GameObject("Hero").AddComponent<WalkingPlayer>();
+            walker.visual = new GameObject("Body").transform;
+            walker.visual.SetParent(walker.transform, false);
+            var head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            head.name = "Head";
+            head.transform.SetParent(walker.visual, false);
+            head.transform.localPosition = new Vector3(0f, 1.6f, 0f);
+            var renderer = head.GetComponent<Renderer>();
+            follow.target = walker.transform;
+            follow.targetBody = null;
+            follow.SetFirstPersonMode(true);
+            Assert.That(renderer.forceRenderingOff, Is.True);
+            Assert.That(view.transform.position.y, Is.InRange(1.55f, 1.8f));
+            follow.RotateOrbit(new Vector2(20, 5));
+            Step(1);
+            Assert.That(Vector3.Angle(walker.transform.forward, Vector3.ProjectOnPlane(view.transform.forward, Vector3.up)), Is.LessThan(.1f));
+            Assert.That(walker.transform.eulerAngles.y, Is.EqualTo(60f).Within(.1f));
+            follow.target = car.transform;
+            follow.targetBody = car;
+            follow.Boarding = true;
+            Step(1);
+            Assert.That(renderer.forceRenderingOff, Is.False);
+            walker.transform.SetParent(car.transform, false);
+            walker.transform.localPosition = new Vector3(-.4f, -.5f, .2f);
+            follow.Boarding = false;
+            Step(1);
+            Assert.That(renderer.forceRenderingOff, Is.True);
+            var seat = car.transform.InverseTransformPoint(view.transform.position);
+            Assert.That(seat.x, Is.EqualTo(-.4f).Within(.01f));
+            Assert.That(seat.y, Is.InRange(1f, 1.35f));
+            car.transform.SetPositionAndRotation(new Vector3(6, 2, 5), Quaternion.Euler(7, 123, -6));
+            follow.RotateOrbit(new Vector2(23, 0));
+            Step(1);
+            Assert.That(Vector3.Distance(view.transform.position, car.transform.TransformPoint(seat)), Is.LessThan(.001f));
+            follow.SetFreeMode(true);
+            Assert.That(renderer.forceRenderingOff, Is.False);
+            follow.SetFreeMode(false);
+            Assert.That(renderer.forceRenderingOff, Is.True);
+            walker.transform.SetParent(null);
+            follow.target = walker.transform;
+            follow.targetBody = null;
+            Step(1);
+            Assert.That(follow.EyeView, Is.True);
+            // EditMode does not dispatch MonoBehaviour lifecycle callbacks for this camera.
+            typeof(TopDownCamera).GetMethod("OnDisable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(follow, null);
+            Assert.That(renderer.forceRenderingOff, Is.False);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void IdleSwayStartsImmediatelyAndFadesWhenMoving(bool onFoot)

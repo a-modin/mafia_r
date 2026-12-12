@@ -78,6 +78,19 @@ namespace Driving
                     animator.enabled = true;
                     animator.Play("Idle", 0, 0f);
                     animator.Update(0f);
+                    // Switching directly to a W140 should give the same pose as entering through the door.
+                    if (panels.useW140DrivingPose && animator.runtimeAnimatorController)
+                    {
+                        var motion = animator.GetComponent<MixamoCarEntry>();
+                        if (!motion) motion = animator.gameObject.AddComponent<MixamoCarEntry>();
+                        float speed = animator.speed;
+                        if (motion.Begin(vehicle.transform, panels.panels[0], this, panels.driverSeatOffset))
+                        {
+                            motion.HoldDrivingPose();
+                            animator.speed = speed;
+                            return;
+                        }
+                    }
                     entry = animator.GetComponent<SedanEntryMotion>();
                     if (!entry) entry = animator.gameObject.AddComponent<SedanEntryMotion>();
                     entry.Begin(vehicle.transform, panels.panels[0], this, panels.driverSeatOffset);
@@ -183,7 +196,16 @@ namespace Driving
             var input = KeyboardMovement;
             bool shiftHeld=Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
             if(input.sqrMagnitude>0) Move(input,Time.deltaTime,shiftHeld);
-            else MoveWithStick(pad.Move,Camera.main?Camera.main.transform.rotation:Quaternion.identity,Time.deltaTime,pad.RunHeld);
+            else
+            {
+                var camera = Camera.main;
+                // In first person, turning toward a camera-relative stick would also
+                // turn the camera, causing continuous rotation when strafing.
+                bool strafe = camera && camera.TryGetComponent<TopDownCamera>(out var follow)
+                    && follow.EyeView && follow.target == transform;
+                MoveWithStick(pad.Move, camera ? camera.transform.rotation : Quaternion.identity,
+                    Time.deltaTime, pad.RunHeld, strafe);
+            }
         }
         void WalkPatrol(float dt)
         {
@@ -217,6 +239,8 @@ namespace Driving
             MoveWithStick(input,cameraRotation,deltaTime,false);
         }
         public void MoveWithStick(Vector2 input,Quaternion cameraRotation,float deltaTime,bool runHeld)
+            => MoveWithStick(input, cameraRotation, deltaTime, runHeld, false);
+        internal void MoveWithStick(Vector2 input,Quaternion cameraRotation,float deltaTime,bool runHeld,bool strafe)
         {
             if(!IsWalking||ControlsLocked||!controller||!controller.enabled) return;
             if(transform.position.y < -8f) { ReturnToSafeGround(); return; }
@@ -224,7 +248,7 @@ namespace Driving
             var yaw=Quaternion.Euler(0,cameraRotation.eulerAngles.y,0);
             var stick=Vector2.ClampMagnitude(input,1f);
             var movement=yaw*new Vector3(stick.x,0,stick.y);
-            if(movement.sqrMagnitude>.0001f)
+            if(!strafe && movement.sqrMagnitude>.0001f)
                 transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(movement),540f*deltaTime);
             ApplyMovement(movement,deltaTime,runHeld);
         }

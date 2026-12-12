@@ -23,7 +23,11 @@ namespace Driving.Tests
                 {
                     int count=0;
                     foreach(var batch in go.GetComponentsInChildren<ParticleSystem>())
+                    {
+                        // The drifting cloud evaporates and never contributes to deposits.
+                        if(batch.name=="Impact snow dust") continue;
                         if((batch.main.gravityModifier.constant!=0)==airborne) count+=batch.particleCount;
+                    }
                     return count;
                 }
                 Hit();
@@ -73,6 +77,99 @@ namespace Driving.Tests
             }
         }
 
+        [Test]
+        public void ImpactDustExpandsFadesAndDoesNotSettle()
+        {
+            var go = new GameObject("Bank impact");
+            var weather = new GameObject("Weather");
+            try
+            {
+                weather.AddComponent<WorldAtmosphere>().snow = weather.AddComponent<ParticleSystem>();
+                var snow = go.AddComponent<DeformableSnow>();
+                snow.SettlingDensity = 100;
+                snow.ThrowImpactSnow(Vector3.up, Vector2.up, 16f, .25f, 1f, true);
+                var dust = go.transform.Find("Impact snow dust").GetComponent<ParticleSystem>();
+                Assert.That(dust.particleCount, Is.Positive);
+                var sample = new ParticleSystem.Particle[1];
+                dust.GetParticles(sample);
+                var colour = sample[0].startColor;
+                Assert.That(colour.r, Is.EqualTo(255));
+                Assert.That(colour.g, Is.EqualTo(255));
+                Assert.That(colour.b, Is.EqualTo(255));
+                Assert.That(colour.a, Is.InRange(1, 127));
+                Assert.That(sample[0].velocity.z, Is.Positive);
+                Assert.That(sample[0].velocity.y, Is.Positive);
+                float size = sample[0].GetCurrentSize(dust);
+                dust.Simulate(.15f, false, false, true);
+                dust.GetParticles(sample);
+                Assert.That(sample[0].position.z, Is.GreaterThan(2f), "Keep up with the bumper during the initial burst");
+                Assert.That(sample[0].GetCurrentSize(dust), Is.GreaterThan(size));
+                Assert.That(dust.colorOverLifetime.color.Evaluate(1f).a, Is.Zero);
+                dust.Simulate(3f, false, false, true);
+                Assert.That(dust.particleCount, Is.Zero);
+                snow.SettleVehicleClods(3f);
+                int solids = go.transform.Find("Bumper snow clods").GetComponent<ParticleSystem>().particleCount
+                    + go.transform.Find("Vehicle snow powder").GetComponent<ParticleSystem>().particleCount;
+                Assert.That(go.transform.Find("Settled snow").GetComponent<ParticleSystem>().particleCount, Is.EqualTo(solids));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(weather);
+            }
+        }
+
+        [TestCase(true, -1f)]
+        [TestCase(false, 1f)]
+        public void DriftPowderFansOutWithTheSlideAndUsesTheContactColour(bool dirt, float direction)
+        {
+            var go = new GameObject("Drift");
+            var weather = new GameObject("Weather");
+            try
+            {
+                weather.AddComponent<WorldAtmosphere>().snow = weather.AddComponent<ParticleSystem>();
+                var snow = go.AddComponent<DeformableSnow>();
+                var side = new Vector3(3f, 0f, 4f).normalized * direction;
+                var forward = new Vector3(-4f, 0f, 3f).normalized;
+                var motion = forward * 19f + side * 6f;
+                snow.ThrowDriftSpray(Vector3.zero, motion, side * 6f, dirt, 12);
+                var powder = go.transform.Find("Drift grains").GetComponent<ParticleSystem>();
+                var properties = new MaterialPropertyBlock();
+                powder.GetComponent<ParticleSystemRenderer>().GetPropertyBlock(properties);
+                Assert.That(properties.GetFloat("_FlakeFalloff"), Is.InRange(.8f, 1.5f));
+                Assert.That(powder.particleCount, Is.InRange(12, 20), "At most a light scattering of grains per clod");
+                var particles = new ParticleSystem.Particle[powder.particleCount];
+                powder.GetParticles(particles);
+                foreach (var particle in particles)
+                {
+                    var relative = particle.velocity - motion;
+                    Assert.That(Vector3.Dot(side, relative), Is.GreaterThan(Mathf.Abs(Vector3.Dot(forward, relative))));
+                    Assert.That(particle.velocity.y, Is.Positive);
+                    Assert.That(particle.startSize, Is.InRange(.05f, .17f));
+                    Assert.That(particle.startLifetime, Is.LessThan(1f));
+                    var colour = particle.startColor;
+                    if (dirt)
+                    {
+                        Assert.That(colour.r, Is.GreaterThan(colour.g));
+                        Assert.That(colour.g, Is.GreaterThan(colour.b));
+                    }
+                    else Assert.That(Mathf.Min(colour.r, colour.g, colour.b), Is.GreaterThan(235));
+                }
+                powder.Simulate(.2f, false, false, true);
+                Assert.That(powder.GetParticles(particles), Is.EqualTo(particles.Length));
+                foreach (var particle in particles)
+                    Assert.That(Vector3.Dot(particle.position - motion * .2f, side), Is.GreaterThan(.5f));
+                snow.SetWheelSprayEnabled(false);
+                snow.ThrowDriftSpray(Vector3.zero, motion, side * 6f, dirt, 12);
+                Assert.That(powder.particleCount, Is.Zero);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(weather);
+            }
+        }
+
         [TestCase(true, -1f)]
         [TestCase(false, 1f)]
         public void DriftSprayFollowsSidewaysMotionAndExpires(bool dirt, float direction)
@@ -83,7 +180,9 @@ namespace Driving.Tests
                 var snow = go.AddComponent<DeformableSnow>();
                 snow.WheelSettlingDensity = 100;
                 var origin = new Vector3(3f, 4f, 5f);
-                snow.ThrowDriftSpray(origin, Vector3.right * (direction * 12f), dirt, 12);
+                var lateral = Vector3.right * (direction * 12f);
+                var motion = lateral + Vector3.back * 15f;
+                snow.ThrowDriftSpray(origin, motion, lateral, dirt, 12);
                 var spray = go.GetComponentInChildren<ParticleSystem>();
                 Assert.That(spray.name, Is.EqualTo(dirt ? "Wheel road dirt" : "Wheel snow"));
                 var particles = new ParticleSystem.Particle[12];
@@ -91,8 +190,10 @@ namespace Driving.Tests
                 foreach (var particle in particles)
                 {
                     Assert.That(particle.position.y, Is.GreaterThanOrEqualTo(origin.y));
-                    Assert.That(direction * particle.velocity.x, Is.InRange(8f, 13f));
+                    var relative = particle.velocity - motion;
+                    Assert.That(direction * relative.x, Is.GreaterThan(Mathf.Abs(relative.z)));
                     Assert.That(particle.velocity.y, Is.Positive);
+                    Assert.That(particle.startSize, Is.LessThan(.07f));
                 }
                 spray.Simulate(3f, false, false, true);
                 snow.SettleVehicleClods(3f);

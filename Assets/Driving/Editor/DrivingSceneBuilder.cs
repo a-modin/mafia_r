@@ -79,9 +79,9 @@ namespace Driving.Editor
             DistrictBuilder.Create();
             PrefabUtility.InstantiatePrefab(Resources.Load<GameObject>("Street litter"));
             var sedanPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
-            var mercedesPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
+            var mercedesPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab");
             string[] paints={"377 Мурена","107 Баклажан","215 Сафари","180 Гранат","456 Тёмно-синий","210 Примула","202 Снежно-белый"};
-            int[] colours={6,1,3,4,2,5,-1,4,2,1,3,4,2,5};
+            int[] colours={6,1,3,-1,2,5,4,4,2,1,3,4,2,5,-1};
             var palette=System.Array.ConvertAll(paints, colour=>AssetDatabase.LoadAssetAtPath<Material>(
                 "Assets/Driving/Materials/Vehicles/Colours/"+colour+".mat"));
             var cars=new System.Collections.Generic.List<VehicleController>();
@@ -97,14 +97,15 @@ namespace Driving.Editor
             }
             for(int i=0;i<colours.Length;i++)
             {
-                var parked=colours[i]<0 ? PlaceCar(mercedesPrefab,Vector3.zero,"Mercedes-Benz S 600 W140")
+                var parked=colours[i]<0 ? PlaceCar(mercedesPrefab,Vector3.zero,
+                    i == EntranceSpace ? "Mercedes-Benz S 600 W140 · house 14" : "Mercedes-Benz S 600 W140")
                     : Sedan(Vector3.zero,colours[i],i==0?"player":"parked");
                 ParkOnLot(parked,i);
                 cars.Add(parked);
             }
             var car=cars[0];
             Object.DestroyImmediate(car.GetComponent<ParkedVehicle>());
-            var driver=car.gameObject.AddComponent<VehicleInput>(); driver.vehicle=car; driver.startOnFoot=true;
+            var driver=car.gameObject.AddComponent<VehicleInput>(); driver.vehicle=car;
             var seeds=new TrafficDriver[4];
             for(int i=0;i<seeds.Length;i++)
             {
@@ -123,7 +124,8 @@ namespace Driving.Editor
             }
             CreateCrashWall();
             driver.vehicles=cars.ToArray();
-            driver.walker=CreateWalker(car.transform.TransformPoint(new Vector3(-1.7f, 0f, .4f)));
+            driver.walker=CreateWalker(cars[EntranceSpace].transform.position);
+            PlacePlayerAtMercedes(driver);
             var cube = Box("Burning parking cube", new Vector3(-72.85f, .5f, -134.4f), Vector3.one,
                 AssetDatabase.LoadAssetAtPath<Material>("Assets/Driving/Materials/Bench wood.mat"), true);
             cube.AddComponent<ParkingFire>();
@@ -143,7 +145,7 @@ namespace Driving.Editor
             camera.allowHDR=true; camera.gameObject.AddComponent<AudioListener>();
             camera.transform.rotation=Quaternion.Euler(60,TopDownCamera.StartingOnFootYaw,0);
             camera.transform.position=driver.walker.transform.position-camera.transform.forward*32;
-            var follow=camera.gameObject.AddComponent<TopDownCamera>(); follow.target=car.transform; follow.targetBody=car.body;
+            var follow=camera.gameObject.AddComponent<TopDownCamera>(); follow.target=driver.walker.transform; follow.targetBody=null;
             CourtyardPlaygroundBuilder.InstallObjectEditor(camera);
             AtmosphereBuilder.Create(sun,follow,driver.vehicles);
             var population=new GameObject("Traffic population").AddComponent<TrafficPopulation>(); population.driver=driver;
@@ -172,12 +174,32 @@ namespace Driving.Editor
             AssetDatabase.SaveAssets();
             Debug.Log("DRIVING_SCENE_READY: "+ScenePath);
         }
+        const int EntranceSpace = 14;
+
+        static void PlacePlayerAtMercedes(VehicleInput driver)
+        {
+            var mercedes = driver.vehicles[EntranceSpace].transform;
+            driver.startOnFoot = false;
+            driver.useSceneWalkingSpawn = true;
+            driver.walker.transform.SetPositionAndRotation(mercedes.TransformPoint(-1.75f, 0f, .4f),
+                Quaternion.LookRotation(mercedes.right));
+            PrefabUtility.RecordPrefabInstancePropertyModifications(driver.walker.transform);
+            EditorUtility.SetDirty(driver);
+        }
+
         internal static void ParkOnLot(VehicleController car,int space)
         {
             var lot=SnowRoadNetwork.PracticeLot;
             Vector3 position;
             Quaternion rotation;
-            if(space<5)
+            if(space == EntranceSpace)
+            {
+                // House 14, beside the third entrance. Keep the walkway and the pedestrian route clear.
+                var house = CourtyardHouseLayout.Houses[1];
+                position = house.position + Quaternion.Euler(0, house.yaw, 0) * new Vector3(1.45f, .08f, -8.6f);
+                rotation = Quaternion.Euler(0, house.yaw + 90f, 0);
+            }
+            else if(space<5)
             {
                 position=new Vector3(lot.center.x+105f+space*4.2f,.08f,lot.yMin+6f);
                 rotation=Quaternion.identity;
@@ -195,7 +217,7 @@ namespace Driving.Editor
             car.transform.SetPositionAndRotation(position,rotation);
             PrefabUtility.RecordPrefabInstancePropertyModifications(car.transform);
             var snow=car.GetComponent<VehicleSnowCover>();
-            snow.covered=space%2==0;
+            snow.covered=space == EntranceSpace || space%2==0;
             PrefabUtility.RecordPrefabInstancePropertyModifications(snow);
             var controls=new SerializedObject(car.GetComponent<VehicleInteractions>());
             controls.FindProperty("startEngineOff").boolValue=true;
@@ -208,9 +230,10 @@ namespace Driving.Editor
             if(EditorApplication.isPlayingOrWillChangePlaymode) return;
             EditorSceneManager.OpenScene(ScenePath);
             var driver=Object.FindFirstObjectByType<VehicleInput>();
-            if(!driver || driver.vehicles==null || driver.vehicles.Length<14)
+            if(!driver || driver.vehicles==null || driver.vehicles.Length<=EntranceSpace ||
+                !driver.vehicles[EntranceSpace].GetComponent<ParkedVehicle>())
                 throw new System.InvalidOperationException("The driving scene has no parked fleet.");
-            for(int i=0;i<14;i++) ParkOnLot(driver.vehicles[i],i);
+            for(int i=0;i<=EntranceSpace;i++) ParkOnLot(driver.vehicles[i],i);
             var population=Object.FindFirstObjectByType<TrafficPopulation>();
             if(population)
             {
@@ -226,8 +249,7 @@ namespace Driving.Editor
                     PrefabUtility.RecordPrefabInstancePropertyModifications(ai.transform);
                 }
             }
-            driver.walker.transform.position=driver.vehicles[0].transform.TransformPoint(-1.7f,0f,.4f);
-            PrefabUtility.RecordPrefabInstancePropertyModifications(driver.walker.transform);
+            PlacePlayerAtMercedes(driver);
             EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
             AssetDatabase.SaveAssets();
             Debug.Log("PARKED_CARS_ARRANGED");

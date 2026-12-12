@@ -43,8 +43,9 @@ namespace Driving
             Vector3 customSpawn = default;
             bool hasCustomSpawn = gameObject.scene.path == SceneModeSwitch.GamePath &&
                 CourtyardObjectEditor.TryLoadStartPoint(out customSpawn);
+            // A scene or layout spawn can start the walker without adding the fire demo cars.
             bool createPreview = startOnFoot;
-            if (hasCustomSpawn) startOnFoot = true;
+            if (hasCustomSpawn || useSceneWalkingSpawn) startOnFoot = true;
             if (!startOnFoot || !walker || !vehicle) return;
             var firstCar = vehicle;
             firstCar.ParkWithCurrentSteering();
@@ -70,7 +71,7 @@ namespace Driving
 
         internal void StartBesideKiosk(Transform kiosk)
         {
-            if (!startOnFoot || !useSceneWalkingSpawn || !walker || !walker.IsWalking || vehicle) return;
+            if (!firePreview || !startOnFoot || !useSceneWalkingSpawn || !walker || !walker.IsWalking || vehicle) return;
             Physics.SyncTransforms();
             foreach (float offset in new[] { 0f, .85f, -.85f, 1.65f, -1.65f })
             {
@@ -556,6 +557,7 @@ namespace Driving
                 camera.target = target;
                 camera.targetBody = body;
                 camera.Boarding = boarding;
+                camera.Driver = this;
             }
             var hud = FindInOwnScene<DrivingHUD>();
             if (hud) hud.vehicle = vehicle;

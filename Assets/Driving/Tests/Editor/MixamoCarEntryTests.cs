@@ -13,9 +13,9 @@ namespace Driving.Tests
         MixamoCarEntry entry;
         float duration;
 
-        void Create(string model, Vector3? start = null)
+        void Create(string model, Vector3? start = null, string variant = "Parked", bool enter = true)
         {
-            car = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Driving/Models/{model}/{model} Parked.prefab"));
+            car = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Driving/Models/{model}/{model} {variant}.prefab"));
             car.transform.SetPositionAndRotation(new Vector3(400, .65f, 400), Quaternion.Euler(0, 37, 0));
             car.GetComponent<Rigidbody>().isKinematic = true;
             panels = car.GetComponent<VehicleInteractions>();
@@ -30,12 +30,39 @@ namespace Driving.Tests
             walker.controller.enabled = false;
             walker.animator.Rebind();
             walker.animator.Update(0);
+            if (!enter) return;
             entry = hero.AddComponent<MixamoCarEntry>();
             Assert.That(entry.Begin(car.transform, panels.panels[0], walker, panels.driverSeatOffset), Is.True);
             duration = walker.animator.runtimeAnimatorController.animationClips.Single(c => c.name == "Entering Car").length;
         }
 
         float AtFrame(float frame) => entry.GripTime + (frame - 30f) * duration / 164f;
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void W140FiveSpokeDriverSitsAgainstTheBackrestAndFacesTheWheel(bool animated)
+        {
+            Create("MercedesW140", variant: "FiveSpoke", enter: animated);
+            if (animated) entry.Sample(AtFrame(164f));
+            walker.SitIn(car.GetComponent<VehicleController>(), null, entry);
+            Vector3 Local(HumanBodyBones bone) =>
+                car.transform.InverseTransformPoint(walker.animator.GetBoneTransform(bone).position);
+            var hip = Local(HumanBodyBones.Hips);
+            var head = Local(HumanBodyBones.Head);
+            Assert.That(hip.x, Is.InRange(-.44f, -.37f), "centre of the driver's cushion");
+            Assert.That(hip.z, Is.InRange(.21f, .26f));
+            Assert.That(head.x, Is.EqualTo(hip.x).Within(.025f));
+            Assert.That(head.z, Is.InRange(.03f, .10f), "clearance in front of the headrest");
+            Assert.That(Local(HumanBodyBones.LeftHand).x, Is.EqualTo(-.57f).Within(.025f));
+            Assert.That(Local(HumanBodyBones.RightHand).x, Is.EqualTo(-.27f).Within(.025f));
+            foreach (var foot in new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
+                Assert.That(Local(foot).z, Is.EqualTo(.99f).Within(.015f), "boot at pedals");
+
+            var exit = BlenderExitPlayback.Begin(walker, car.transform, panels);
+            Assert.That(Vector3.Distance(hip, Local(HumanBodyBones.Hips)), Is.LessThan(.002f));
+            exit.RestoreSeat();
+            Assert.That(Vector3.Distance(head, Local(HumanBodyBones.Head)), Is.LessThan(.002f));
+        }
 
         [TestCase("VAZ2107", -1.12f)]
         [TestCase("VAZ2107", -1.72f)]

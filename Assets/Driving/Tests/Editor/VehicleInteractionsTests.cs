@@ -65,6 +65,42 @@ namespace Driving.Tests
             Call("Advance",.5f); Assert.That(interactions.GetType().GetProperty("HazardLit").GetValue(interactions),Is.True);
             Call("SetHazards",false); Assert.That(interactions.GetType().GetProperty("HazardLit").GetValue(interactions),Is.False);
         }
+        [Test] public void W140WingRepeatersOnlyFlashWithHazards()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab");
+            var instance = UnityEngine.Object.Instantiate(prefab);
+            var controls = instance.GetComponent<VehicleInteractions>();
+            var effects = instance.GetComponent<VehicleEffects>();
+            var markers = Array.FindAll(instance.GetComponentsInChildren<Renderer>(),
+                r => r.name.StartsWith("SideMarker_"));
+            Assert.That(markers.Length, Is.EqualTo(2));
+            effects.nightAmount = 1f;
+            var block = new MaterialPropertyBlock();
+            void Check(float seconds, bool lit)
+            {
+                controls.Advance(seconds);
+                effects.UpdateEffects(seconds);
+                foreach (var marker in markers)
+                {
+                    marker.GetPropertyBlock(block, 0);
+                    if (block.isEmpty) marker.GetPropertyBlock(block);
+                    Assert.That(block.GetColor("_EmissionColor").maxColorComponent > 0f,
+                        Is.EqualTo(lit), marker.name);
+                }
+            }
+            Check(.1f, false);
+            controls.CycleHeadlights();
+            Assert.That(controls.ResolveHeadlights(false), Is.True);
+            Check(.1f, false);
+            controls.SetHazards(true);
+            Check(.1f, true);
+            Check(.5f, false);
+            Check(.5f, true);
+            controls.SetHazards(false);
+            Check(.1f, false);
+        }
+
         [Test] public void EngineOffStopsTorqueAndSmokeButPreservesBraking()
         {
             var engine=typeof(VehicleController).GetMethod("SetEngineRunning"); Assert.That(engine,Is.Not.Null,"Missing engine switch");

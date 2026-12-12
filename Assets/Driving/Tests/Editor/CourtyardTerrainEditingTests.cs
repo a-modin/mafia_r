@@ -6,6 +6,38 @@ namespace Driving.Tests
     public sealed class CourtyardTerrainEditingTests
     {
         [Test]
+        public void WheelSprayFollowsLocalWearAndSnowCover()
+        {
+            var network = new SnowRoadNetwork();
+            try
+            {
+                bool HasDirtAcross(float centre, float z, float halfWidth)
+                {
+                    for (float x = centre - halfWidth; x <= centre + halfWidth; x += .25f)
+                        if (network.DirtyAt(x, z)) return true;
+                    return false;
+                }
+                Assert.That(HasDirtAcross(5.5f, 0f, 4f), Is.True, "Courtyard ruts");
+                Assert.That(HasDirtAcross(RingRoad.HalfWidth, 0f, 8f), Is.True, "Ring road ruts");
+                var centre = new Vector2(110f, -140f);
+                void Paint(GroundTool tool) => network.ApplyEdits(new[] { new GroundEdit {
+                    tool = tool, from = centre, to = centre, radius = 1.1f, snowHeight = 1f
+                } });
+                Paint(GroundTool.ClearSnow);
+                Assert.That(network.DirtyAt(centre.x, centre.y), Is.True);
+                Assert.That(network.DirtyAt(centre.x + 1.5f, centre.y), Is.False, "Other wheel still on snow");
+                Paint(GroundTool.PileSnow);
+                Assert.That(network.DirtyAt(centre.x, centre.y), Is.False, "Paving under new snow");
+            }
+            finally
+            {
+                Object.DestroyImmediate(network.field);
+                Object.DestroyImmediate(network.oldTracks);
+                Object.DestroyImmediate(network.ringTracks);
+            }
+        }
+
+        [Test]
         public void LevellingParkingSnowPreservesItsSurroundingSurfaceColour()
         {
             var centre = new Vector2(110f, -140f);
@@ -13,6 +45,8 @@ namespace Driving.Tests
             try
             {
                 var before = ReadPoint(network, centre);
+                Assert.That(network.OnCarriageway(centre.x, centre.y), Is.True);
+                Assert.That(network.DirtyAt(centre.x, centre.y), Is.False, "Untouched parking snow");
                 network.ApplyEdits(new[] { new GroundEdit {
                     tool = GroundTool.LevelSurface, from = centre, to = centre, radius = 6f
                 } });
@@ -20,6 +54,7 @@ namespace Driving.Tests
                 Assert.That(after.r, Is.EqualTo(before.r), "Levelling must retain the surrounding paving/snow shading");
                 Assert.That(after.g, Is.EqualTo(before.g));
                 Assert.That(after.b, Is.Zero, "Levelling must not expose or stain the underlying paving");
+                Assert.That(network.DirtyAt(centre.x, centre.y), Is.False, "Levelled parking snow");
                 Assert.That(network.RenderLayerAt(centre.x, centre.y),
                     Is.EqualTo((.01f - DeformableSnow.Residual) / .296f).Within(.00001f));
             }
@@ -52,6 +87,7 @@ namespace Driving.Tests
                 network.ApplyEdits(new[] { road }, undo: roadUndo);
                 var built = ReadPoint(network, point);
                 Assert.That(built.g, Is.EqualTo(255));
+                Assert.That(network.DirtyAt(point.x, point.y), Is.True, "Worn lane");
                 Assert.That(network.FindRoadJoin(point, out _), Is.Not.Null);
                 var roadHeight = network.LayerAt(point.x, point.y);
                 var clearUndo = new SnowRoadNetwork.EditUndo();
@@ -64,6 +100,7 @@ namespace Driving.Tests
                 } }, undo: clearUndo);
                 var cleared = ReadPoint(network, point);
                 Assert.That(cleared.b, Is.EqualTo(255));
+                Assert.That(network.DirtyAt(point.x, point.y), Is.True, "Cleared paving");
 
                 var level = new GroundEdit
                 {
@@ -90,6 +127,7 @@ namespace Driving.Tests
                 Assert.That(network.LayerAt(point.x, point.y), Is.EqualTo(roadHeight));
                 Assert.That(network.FindRoadJoin(point, out _), Is.Not.Null);
                 network.UndoEdits(roadUndo);
+                Assert.That(network.DirtyAt(point.x, point.y), Is.False, "Restored snow");
                 Assert.That(ReadPoint(network, point), Is.EqualTo(initial));
                 Assert.That(network.FindRoadJoin(point, out _), Is.Null);
             }

@@ -17,7 +17,6 @@ namespace Driving.Editor
         public const string PrefabPath = Folder + "Winter Woman.prefab";
         public const string SceneName = "Winter woman · courtyard walk";
         public static readonly Vector3 PatrolCenter = new(10.9f, .08f, 42f);
-        public static readonly Vector3 PlayerSpawn = new(13.5f, .08f, 36f);
         public static Vector3[] PatrolRoute => new[] { new Vector3(12.7f, .08f, 68f), new Vector3(12.7f, .08f, -52f) };
 
         [MenuItem("Driving/Characters/Update winter woman route")]
@@ -51,7 +50,7 @@ namespace Driving.Editor
             AssetDatabase.SaveAssets();
             Directory.CreateDirectory("Artifacts/WinterPedestrian");
             File.WriteAllText("Artifacts/WinterPedestrian/install.txt",
-                $"Model: {ModelPath}\nPrefab: {PrefabPath}\nPatrol: Z -52..68, X 12.7\nPlayer: {PlayerSpawn}\n");
+                $"Model: {ModelPath}\nPrefab: {PrefabPath}\nPatrol: Z -52..68, X 12.7\n");
             Debug.Log("WINTER_WOMAN_INSTALLED");
         }
 
@@ -164,23 +163,6 @@ namespace Driving.Editor
             npc.name = SceneName;
             npc.transform.SetPositionAndRotation(PatrolCenter, Quaternion.identity);
             PrefabUtility.RecordPrefabInstancePropertyModifications(npc.transform);
-            var driver = Object.FindFirstObjectByType<VehicleInput>();
-            driver.startOnFoot = true;
-            driver.useSceneWalkingSpawn = true;
-            var player = driver.walker;
-            player.transform.SetPositionAndRotation(PlayerSpawn,
-                Quaternion.LookRotation(Vector3.ProjectOnPlane(PatrolCenter - PlayerSpawn, Vector3.up)));
-            PrefabUtility.RecordPrefabInstancePropertyModifications(player.transform);
-            EditorUtility.SetDirty(driver);
-            var follow = Object.FindFirstObjectByType<TopDownCamera>();
-            if (follow)
-            {
-                follow.target = player.transform;
-                follow.targetBody = null;
-                follow.transform.rotation = Quaternion.Euler(60, TopDownCamera.StartingOnFootYaw, 0);
-                follow.transform.position = PlayerSpawn - follow.transform.forward * follow.heightDistance;
-                EditorUtility.SetDirty(follow);
-            }
         }
     }
 }

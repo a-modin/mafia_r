@@ -2,7 +2,7 @@ using UnityEngine;
 namespace Driving
 {
     [RequireComponent(typeof(Camera))]
-    public sealed class TopDownCamera : MonoBehaviour
+    public sealed partial class TopDownCamera : MonoBehaviour
     {
         public Transform target;
         public Rigidbody targetBody;
@@ -23,7 +23,7 @@ namespace Driving
         const float HighSpeedHeightMetres = 35f;
         Vector3 drivingLead;
         float speedHeightBlend;
-        bool DrivingTopDown => targetBody && !Boarding && !OrbitMode && !CloseView;
+        bool DrivingTopDown => targetBody && !Boarding && !OrbitMode && !CloseView && !FirstPersonMode;
         float TopDownDistance
         {
             get
@@ -40,10 +40,11 @@ namespace Driving
         public bool startInThirdPerson;
         public float orbitDistance=9f;
         public float orbitSensitivity=3f;
-        public bool OrbitMode {get;private set;}
+        bool orbitMode, thirdPersonMode;
+        public bool OrbitMode => !FirstPersonMode && orbitMode;
         float ThirdPersonDistance=>targetBody?6.5f:2.5f;
-        public bool ThirdPersonMode {get;private set;}
-        bool CloseView=>ThirdPersonMode && target;
+        public bool ThirdPersonMode => !FirstPersonMode && thirdPersonMode;
+        bool CloseView => target && (ThirdPersonMode || (FirstPersonMode && !EyeView));
         Transform closeTarget;
         float closeYaw,closePitch,chaseYawVelocity;
         public bool FreeMode {get;private set;}
@@ -69,7 +70,7 @@ namespace Driving
         readonly Plane[] shadowViewPlanes = new Plane[6];
         Matrix4x4 shadowViewMatrix;
 
-        internal bool OverheadView => !FreeMode && !OrbitMode && !CloseView;
+        internal bool OverheadView => !FreeMode && !OrbitMode && !CloseView && !FirstPersonMode;
 
         internal bool LightReachesView(Light lamp)
         {
@@ -92,7 +93,7 @@ namespace Driving
         {
             view=GetComponent<Camera>();
             originalNearClip=view.nearClipPlane; originalFieldOfView=view.fieldOfView;
-            OrbitMode=false; view.orthographic=!PerspectiveTopDown;
+            orbitMode=false; view.orthographic=!PerspectiveTopDown;
             float baseHeight=Mathf.Max(.01f,heightDistance)*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
             vehicleHeightScale=Mathf.Clamp(startingHeightMetres/baseHeight,.2f,1.4f);
             walkingHeightScale=Mathf.Clamp(28f/baseHeight,.2f,1.4f);
@@ -150,7 +151,7 @@ namespace Driving
 
         void LateUpdate()
         {
-            if(FreeMode || !target) { idleTarget=null; if (FreeMode) ApplyBlastShake(); return; }
+            if(FreeMode || !target) { LeaveEyeView(); idleTarget=null; if (FreeMode) ApplyBlastShake(); return; }
             if(SceneModeSwitch.IsPaused) return;
             float dt=Time.deltaTime;
             FollowStep(dt);
@@ -184,8 +185,9 @@ namespace Driving
         }
         public void SetThirdPersonMode(bool enabled)
         {
+            if (enabled) SetFirstPersonMode(false);
             if(ThirdPersonMode==enabled) return;
-            ThirdPersonMode=enabled;
+            thirdPersonMode=enabled;
             closeTarget=null;
             if(FreeMode || !view || !target) return;
             if(CloseView) FollowStep(0f);
@@ -193,12 +195,13 @@ namespace Driving
         }
         public void SetOrbitMode(bool enabled)
         {
+            SetFirstPersonMode(false);
             SetThirdPersonMode(false);
             if(OrbitMode==enabled) return;
             if(!view) view=GetComponent<Camera>();
             if(enabled) orbitYaw=yaw;
             else { yaw=orbitYaw; topDownYawOffset=0f; yawVelocity=0; ReleaseCursor(); }
-            OrbitMode=enabled;
+            orbitMode=enabled;
             if(enabled) RestoreShadowDistance();
             view.orthographic=!enabled && !PerspectiveTopDown;
             view.nearClipPlane=enabled?.1f:originalNearClip;
@@ -214,11 +217,13 @@ namespace Driving
             FreeMode=enabled; FreeCameraActive=enabled;
             if(enabled)
             {
+                LeaveEyeView();
                 RestoreShadowDistance();
                 freeYaw=transform.eulerAngles.y;
                 freePitch=Mathf.DeltaAngle(0,transform.eulerAngles.x);
                 view.orthographic=false; view.fieldOfView=60f; view.nearClipPlane=.1f;
             }
+            else if (FirstPersonMode) FollowStep(0f);
             else
             {
                 view.nearClipPlane=OrbitMode?.1f:originalNearClip;
@@ -255,6 +260,13 @@ namespace Driving
         void UpdateProjection()
         {
             if(!view || FreeMode) return;
+            if (EyeView)
+            {
+                view.orthographic = false;
+                view.nearClipPlane = .035f;
+                view.fieldOfView = targetBody ? 58f : 68f;
+                return;
+            }
             view.nearClipPlane=CloseView || OrbitMode ? .1f : originalNearClip;
             if(CloseView || OrbitMode)
             {
@@ -286,6 +298,13 @@ namespace Driving
         public void RotateOrbit(Vector2 mouseDelta)
         {
             if(mouseDelta.sqrMagnitude>.0001f) recenterDelay=1.25f;
+            if (EyeView)
+            {
+                if (targetBody) eyeYaw = Mathf.Clamp(eyeYaw + mouseDelta.x * orbitSensitivity, -115f, 115f);
+                else if (mouseDelta.x != 0f) target.Rotate(Vector3.up, mouseDelta.x * orbitSensitivity, Space.World);
+                eyePitch = Mathf.Clamp(eyePitch - mouseDelta.y * orbitSensitivity, -65f, 75f);
+                return;
+            }
             if(CloseView)
             {
                 closeYaw+=mouseDelta.x*orbitSensitivity;
@@ -304,12 +323,18 @@ namespace Driving
         }
         public void FollowStep(float deltaTime)
         {
-            if(!target||!view) return;
+            if(!target || !view || FreeMode) { LeaveEyeView(); return; }
             if (!DrivingTopDown)
             {
                 drivingLead = Vector3.zero;
                 speedHeightBlend = 0f;
             }
+            if (EyeView)
+            {
+                FollowEyes(deltaTime);
+                return;
+            }
+            LeaveEyeView();
             if(CloseView)
             {
                 if(closeTarget!=target || (target.position-focus).sqrMagnitude>35f*35f)
@@ -455,19 +480,30 @@ namespace Driving
             dragging=false; Cursor.lockState=previousCursorLock; Cursor.visible=previousCursorVisible;
         }
         void OnEnable() { if(Application.isPlaying && view && !renderScaleActive) EnableRenderScale(); }
-        void OnDisable() { ReleaseCursor(); if(FreeMode) SetFreeMode(false); RestoreShadowDistance(); if(renderScaleActive) { ScalableBufferManager.ResizeBuffers(originalRenderWidth,originalRenderHeight); if(view) view.allowDynamicResolution=originalDynamicResolution; renderScaleActive=false; } }
+        void OnDisable()
+        {
+            ReleaseCursor();
+            if (FreeMode) FreeMode = FreeCameraActive = false;
+            LeaveEyeView();
+            RestoreShadowDistance();
+            if (!renderScaleActive) return;
+            ScalableBufferManager.ResizeBuffers(originalRenderWidth,originalRenderHeight);
+            if(view) view.allowDynamicResolution=originalDynamicResolution;
+            renderScaleActive=false;
+        }
         void OnApplicationFocus(bool focused) { if(!focused) ReleaseCursor(); }
         internal void DrawCameraSettings()
         {
             var panel=new Rect(0,44,340,146);
             float height=OrbitMode?orbitDistance*(.5f+.5f*heightScale)*Mathf.Sin(orbitPitch*Mathf.Deg2Rad):TopDownDistance*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
-            GUI.Label(new Rect(panel.x+15,panel.y+10,310,24),CloseView?"Дистанция камеры: "+ThirdPersonDistance.ToString("0.0")+" м":"Высота камеры: "+height.ToString("0.0")+" м");
-            bool cameraControlsEnabled=GUI.enabled; GUI.enabled=cameraControlsEnabled && !FreeMode && !CloseView;
-            SetHeightScale(GUI.HorizontalSlider(new Rect(panel.x+15,panel.y+40,310,20),heightScale,.2f,1.4f));
+            GUI.Label(new Rect(panel.x+15,panel.y+10,310,24),FirstPersonMode?"Камера на уровне глаз":CloseView?"Дистанция камеры: "+ThirdPersonDistance.ToString("0.0")+" м":"Высота камеры: "+height.ToString("0.0")+" м");
+            bool cameraControlsEnabled=GUI.enabled; GUI.enabled=cameraControlsEnabled && !FreeMode && !CloseView && !FirstPersonMode;
+            float scale = GUI.HorizontalSlider(new Rect(panel.x+15,panel.y+40,310,20),heightScale,.2f,1.4f);
+            if (GUI.enabled) SetHeightScale(scale);
             GUI.enabled=cameraControlsEnabled && !FreeMode;
             if(GUI.Button(new Rect(panel.x+15,panel.y+66,150,30),OrbitMode?"Вокруг: ВКЛ":"Вокруг: ВЫКЛ"))
                 SetOrbitMode(!OrbitMode);
-            bool oldEnabled=GUI.enabled; GUI.enabled=oldEnabled && !OrbitMode && !CloseView;
+            bool oldEnabled=GUI.enabled; GUI.enabled=oldEnabled && !OrbitMode && !CloseView && !FirstPersonMode;
             if(GUI.Button(new Rect(panel.x+175,panel.y+66,150,30),PerspectiveTopDown?"Перспектива":"Ортография"))
                 SetTopDownPerspective(!PerspectiveTopDown);
             GUI.enabled=oldEnabled;
@@ -477,6 +513,7 @@ namespace Driving
             GUI.enabled=cameraControlsEnabled && !FreeMode;
             if(GUI.Button(new Rect(15,freePanel.y+7,150,30),ThirdPersonMode?"3-е лицо: ВКЛ":"3-е лицо: ВЫКЛ"))
                 SetThirdPersonMode(!ThirdPersonMode);
+            SetFirstPersonMode(GUI.Toggle(new Rect(15,300,310,26), FirstPersonMode, "Вид от первого лица"));
             GUI.enabled=cameraControlsEnabled;
             if(GUI.Button(new Rect(175,freePanel.y+7,150,30),FreeMode?"Вернуть камеру · F":"Свободная камера · F")) SetFreeMode(!FreeMode);
             if(!FreeMode)

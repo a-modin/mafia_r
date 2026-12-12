@@ -23,6 +23,7 @@ namespace Driving
 
         // Relative to the car, independent of the authored hand and foot targets.
         Vector3 seatedBodyOffset;
+        float backrestAngle;
 
         Animator animator;
         WalkingPlayer walker;
@@ -95,7 +96,11 @@ namespace Driving
             if (animator.TryGetComponent<EntryFootLift>(out var footLift)) footLift.Weight = 0;
             driverDoor = door;
             bool vaz = vehicle.TryGetComponent<VehicleInteractions>(out var panels) && panels.useZhiguliDrivingPose;
-            seatedBodyOffset = new Vector3(0f, vaz ? -.025f : -.08f, .16f);
+            // The W140 backrest slopes away from the cushion. Settle the pelvis
+            // farther back without moving the wheel, door or pedal targets.
+            bool w140 = panels && panels.useW140DrivingPose;
+            seatedBodyOffset = new Vector3(0f, vaz ? -.025f : -.08f, w140 ? .105f : .16f);
+            backrestAngle = w140 ? 19f : 8f;
             // Underside of the exterior pull, measured from each closed door mesh.
             var handle = vaz ? new Vector3(-.061f, .115f, -.84f) : new Vector3(-.185f, .059f, -.93f);
             handleInDoor = door.InverseTransformPoint(door.position + car.rotation * handle);
@@ -277,7 +282,7 @@ namespace Driving
                 var leftContact = leftArm.EndPose;
                 var rightContact = rightArm.EndPose;
                 hips.position += car.TransformVector(bodyShift);
-                var recline = Quaternion.AngleAxis(-8f * Ease(frame, 116f, 145f), car.right);
+                var recline = Quaternion.AngleAxis(-backrestAngle * Ease(frame, 116f, 145f), car.right);
                 spine.rotation = recline * spine.rotation;
                 if (neck) neck.rotation = Quaternion.Inverse(recline) * neck.rotation;
 

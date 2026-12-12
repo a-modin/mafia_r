@@ -150,6 +150,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Driving.Runtime::Driving.ModelViewer
   entries:
   - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: Mercedes W140 · пять спиц
+    prefab: {fileID: 2191748584112223738, guid: 3293e705a7104603846d58947f26c511, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
     label: Mercedes W140
     prefab: {fileID: 2191748584112223738, guid: f6446b5f692d54a4a9ff3c427affad88, type: 3}
     supportsSandboxDamage: 0

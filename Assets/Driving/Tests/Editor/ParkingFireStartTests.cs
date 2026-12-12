@@ -25,7 +25,7 @@ namespace Driving.Tests
             Assert.That(active.Where(ai=>ai.waypoints==null).Select(ai=>ai.name),Is.Empty);
             Assert.That(active.Count(ai=>ai.waypoints[0].x<RingRoad.HalfWidth),Is.EqualTo(10));
             Assert.That(active.Count(ai=>ai.waypoints[0].x>RingRoad.HalfWidth),Is.EqualTo(10));
-            foreach(var parked in input.vehicles.Take(14))
+            foreach(var parked in input.vehicles.Take(15))
                 Assert.That(parked.EngineRunning,Is.False,parked.name);
             var starts=new Vector3[active.Length];
             for(int i=0;i<active.Length;i++) starts[i]=active[i].transform.position;

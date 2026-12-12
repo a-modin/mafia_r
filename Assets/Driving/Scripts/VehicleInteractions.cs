@@ -8,6 +8,8 @@ namespace Driving
         public bool useSedanEntryMotion;
         [Tooltip("Use the low roof rail and forward footwell of the VAZ-2107.")]
         public bool useZhiguliDrivingPose;
+        [Tooltip("Match the deeper seat and sloped backrest in the W140 FiveSpoke cabin.")]
+        public bool useW140DrivingPose;
         [Tooltip("Driver seat adjustment in vehicle-local metres")] public Vector3 driverSeatOffset;
         public float hoodOpenAngle=62f;
         public Transform[] panels=new Transform[0];
@@ -112,7 +114,7 @@ namespace Driving
         float[] progress;
         bool[] controlledPanels;
         readonly AudioSource[] doorAudio = new AudioSource[4];
-        static AudioClip doorOpenClip, doorCloseClip;
+        public AudioClip doorOpenClip, doorCloseClip;
         const float DoorAudioRange = 75f;
         // Unity's distance curves use a fraction of the maximum source distance.
         static readonly AnimationCurve DoorGain = new AnimationCurve(
@@ -542,10 +544,13 @@ namespace Driving
 
         void PlayDoorSound(int index,bool opening)
         {
-            if(!Application.isPlaying || !useZhiguliDrivingPose) return;
+            if(!Application.isPlaying) return;
             if (TryGetComponent<VehicleDamage>(out var damage) && damage.HasExploded) return;
-            if(!doorOpenClip) doorOpenClip=Resources.Load<AudioClip>("VAZ2107DoorOpen");
-            if(!doorCloseClip) doorCloseClip=Resources.Load<AudioClip>("VAZ2107DoorClose");
+            if (useZhiguliDrivingPose)
+            {
+                if(!doorOpenClip) doorOpenClip=Resources.Load<AudioClip>("VAZ2107DoorOpen");
+                if(!doorCloseClip) doorCloseClip=Resources.Load<AudioClip>("VAZ2107DoorClose");
+            }
             var clip=opening?doorOpenClip:doorCloseClip;
             if(!clip) return;
             if(!doorAudio[index])
@@ -581,7 +586,7 @@ namespace Driving
         {
             if (Car.EngineRunning || Car.EngineStarting) Car.SetEngineRunning(false);
             else if (useZhiguliDrivingPose) StartEngineWithHeadlights();
-            else Car.SetEngineRunning(true);
+            else Car.BeginIgnition();
         }
         public void Advance(float deltaTime)
         {

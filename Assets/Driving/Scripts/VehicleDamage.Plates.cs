@@ -35,6 +35,8 @@ namespace Driving
             if (plate.support == null)
             {
                 plate.support = panelState.panels.Find(p => p.filter.transform == plate.parent)
+                    ?? (useW140Panels ? panelState.panels.Find(p =>
+                        p.filter.name == (plate.front ? "Bumper_Front" : "Bumper_Rear")) : null)
                     ?? panelState.frontSupport
                     ?? panelState.panels.Find(p => p.filter.name == bumper ||
                         p.filter.name == (plate.front ? "Bumper_F" : "Bumper_R"))

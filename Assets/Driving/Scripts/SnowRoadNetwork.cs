@@ -20,6 +20,8 @@ namespace Driving
         readonly HashSet<Vector2Int> roadTiles=new HashSet<Vector2Int>();
         readonly HashSet<Vector2Int> surfaceTiles=new HashSet<Vector2Int>();
         public readonly Texture2D field, oldTracks, ringTracks;
+        readonly bool[,] wornStreets, wornRing;
+        const int WearBlock = 8;
         const float TrackTexelsPerMetre=14f;
         public readonly Vector4 trackMapping;
         readonly List<(List<Vector2> path,bool closed,float lane,int seed)> passes=new();
@@ -169,8 +171,9 @@ namespace Driving
             passes.Clear();
             oldTracks=new Texture2D(trackWidth,trackHeight,TextureFormat.RGBA32,true,true)
                 {name="Past wheel paths",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
+            wornStreets = WornLanes(wear, trackWidth, trackHeight);
             oldTracks.SetPixelData(wear,0); oldTracks.Apply(true,true); wear=null;
-            ringTracks=RingRoad.BuildTrafficTracks();
+            ringTracks=RingRoad.BuildTrafficTracks(out wornRing);
             // These channels are reserved for authored asphalt and snow overrides.
             for (int i = 0; i < pixels.Length; i++) { pixels[i].g = 0; pixels[i].b = 0; }
             ApplyEdits(edits, snowDepth: snowDepth);
@@ -383,6 +386,66 @@ namespace Driving
         {
             int col=Column(x),row=Row(z);
             return (uint)col<Width && (uint)row<Height && pixels[row*Width+col].r*(Reach/255f)<4.65f;
+        }
+
+        // DeformableSnow.shader uses mip 3 of the old tyre tracks for traffic wear.
+        // Keep only a coarse mask before discarding both full-resolution CPU textures.
+        internal static bool[,] WornLanes(Color32[] tracks, int width, int height)
+        {
+            var lanes = new bool[height / WearBlock, width / WearBlock];
+            for (int z = 0; z < height / WearBlock; z++)
+            for (int x = 0; x < width / WearBlock; x++)
+            {
+                int total = 0;
+                for (int j = 0; j < WearBlock; j++)
+                for (int i = 0; i < WearBlock; i++)
+                    total += tracks[(z * WearBlock + j) * width + x * WearBlock + i].r;
+                lanes[z, x] = total > .24f * 255f * WearBlock * WearBlock;
+            }
+            return lanes;
+        }
+
+        internal bool DirtyAt(float x, float z)
+        {
+            int col = Column(x), row = Row(z);
+            if ((uint)col >= Width || (uint)row >= Height) return false;
+            int index = row * Width + col;
+            var surface = pixels[index];
+            // The lot and freshly packed streets can look white even at residual depth.
+            // The blue channel exposes paving only where the snow has been cleared.
+            if (gradedHeights != null && gradedHeights[index] < 0f) return false;
+            if (surface.b > 127 && surface.a < 6) return true;
+            if (footpathPixels != null && footpathPixels[index].wear > 175) return true;
+            if (surface.a >= 36 || surface.r * (Reach / 255f) >= 4.65f) return false;
+            if (surface.g > 127 && authoredRoadPixels != null)
+            {
+                var track = authoredRoadPixels[index];
+                float halfWidth = track.a * (20f / 255f);
+                float lane = Mathf.Clamp(halfWidth * .46f, .75f, 2.25f);
+                float across = Mathf.Abs(track.r * (26f / 255f) - 13f);
+                if (Mathf.Abs(Mathf.Abs(across - lane) - Mathf.Min(.68f, halfWidth * .38f)) < .68f)
+                    return true;
+            }
+
+            // Match the straight and curved sections of the shader's unrolled ring.
+            const float radius = RingRoad.TurnRadius;
+            const float straightX = RingRoad.HalfWidth - radius, straightZ = RingRoad.HalfLength - radius;
+            float dx = Mathf.Abs(x) - straightX, dz = Mathf.Abs(z) - straightZ;
+            var arc = new Vector2(Mathf.Max(dx, 0f), Mathf.Max(dz, 0f));
+            float offset = arc.magnitude + Mathf.Min(Mathf.Max(dx, dz), 0f) - radius;
+            if (Mathf.Abs(offset) < RingRoad.RoadHalfWidth)
+            {
+                const float quarter = straightX + straightZ + radius * Mathf.PI * .5f;
+                float station = straightZ + Mathf.Min(dz, 0f) - Mathf.Min(dx, 0f) + radius * Mathf.Atan2(arc.y, arc.x);
+                if (x < 0f) station = 2f * quarter - station;
+                if (z < 0f) station = 4f * quarter - station;
+                int along = (int)(station / (4f * quarter) * wornRing.GetLength(1)) % wornRing.GetLength(1);
+                int across = (int)((.5f + .5f * offset / RingRoad.RoadHalfWidth) * wornRing.GetLength(0));
+                return wornRing[Mathf.Min(across, wornRing.GetLength(0) - 1), along];
+            }
+            int u = Mathf.FloorToInt((x - trackOrigin.x) * (TrackTexelsPerMetre / WearBlock));
+            int v = Mathf.FloorToInt((z - trackOrigin.y) * (TrackTexelsPerMetre / WearBlock));
+            return (uint)u < wornStreets.GetLength(1) && (uint)v < wornStreets.GetLength(0) && wornStreets[v, u];
         }
 
         public float LayerAt(float x,float z) => HeightAt(x,z,false);

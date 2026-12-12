@@ -44,7 +44,7 @@ namespace Driving
 
         // Unroll the ring into a narrow texture. X is distance around the entire circuit,
         // Y is distance across the road. Both the noise and the texture join at the seam.
-        internal static Texture2D BuildTrafficTracks()
+        internal static Texture2D BuildTrafficTracks(out bool[,] wornLanes)
         {
             const int stations = 4096, across = 256, drivers = 20;
             float length = 4f * (HalfWidth + HalfLength - 2f * TurnRadius) + 2f * Mathf.PI * TurnRadius;
@@ -97,6 +97,7 @@ namespace Driving
                 name = "Ring road traffic tracks", wrapModeU = TextureWrapMode.Repeat,
                 wrapModeV = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear
             };
+            wornLanes = SnowRoadNetwork.WornLanes(pixels, stations, across);
             texture.SetPixelData(pixels, 0);
             texture.Apply(true, true);
             return texture;

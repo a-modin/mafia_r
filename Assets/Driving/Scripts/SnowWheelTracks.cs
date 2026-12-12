@@ -66,10 +66,9 @@ namespace Driving
                     connected[i] = false;
                     continue;
                 }
-                bool freshSnow = onSnowMap && !snow.OnSnowRoad(hit.point);
                 var motion=Vector3.ProjectOnPlane(vehicle.body.GetPointVelocity(hit.point),hit.normal);
                 float speed=motion.magnitude;
-                if (speed > .08f) UpdateTreadSnow(i, freshSnow, speed * Time.fixedDeltaTime);
+                if (speed > .08f) UpdateTreadSnow(i, onSnowMap && !snow.OnSnowRoad(hit.point), speed * Time.fixedDeltaTime);
                 var side=hit.sidewaysDir.normalized;
                 float lateral=Vector3.Dot(motion,side);
                 // Use the steered tyre's contact frame, including the motion from body yaw.
@@ -99,12 +98,13 @@ namespace Driving
                 if(snow.WheelSprayEnabled && (onSnowMap || jet > 0f || slide > 0f || burnout && spin > 0f))
                 {
                     float slip=Mathf.Max(spin,slide);
-                    bool spinning = burnout || (jet > 0f && slide <= 0f);
-                    float rate = burnout ? 160f * spin : Mathf.Min(speed,15f)*1.5f + slip*48f
+                    bool spinning = slide <= 0f && (burnout || jet > 0f);
+                    float rate = burnout && spinning ? 160f * spin : Mathf.Min(speed,15f)*1.5f + slip*48f
                         + jet * (spinning ? 96f : 16f);
                     sprayCarry[i] += rate * Time.fixedDeltaTime;
                     int count=Mathf.FloorToInt(sprayCarry[i]);
                     sprayCarry[i]-=count;
+                    bool dirt = count > 0 && (!onSnowMap || snow.DirtyAt(hit.point));
                     if (count > 0 && spinning)
                     {
                         // Drive torque can briefly drop to zero during a burnout shift.
@@ -114,21 +114,21 @@ namespace Driving
                         var origin = hit.point + backward * (wheel.radius * .7f);
                         if (DeformableSnow.WithinMap(origin.x, origin.z))
                             origin.y = Mathf.Max(origin.y, snow.SnowSurfaceY(GroundPoint(origin)));
-                        snow.ThrowSpinSpray(origin, backward, outward, spin, !freshSnow, count);
+                        snow.ThrowSpinSpray(origin, backward, outward, spin, dirt, count);
                     }
                     else if (count > 0 && slide > 0f)
                     {
                         var origin = hit.point;
-                        if (freshSnow)
+                        if (onSnowMap)
                             origin.y = Mathf.Max(origin.y, snow.SnowSurfaceY(GroundPoint(origin)));
-                        snow.ThrowDriftSpray(origin, side * lateral, !freshSnow, count);
+                        snow.ThrowDriftSpray(origin, motion, side * lateral, dirt, count);
                     }
                     else if(count>0)
                     {
                         var outward=i%2==0 ? -side : side;
                         var kick=motion*.5f+outward*(1f+slip)+side*lateral*.3f
                             -hit.forwardDir*(Mathf.Sign(wheel.motorTorque)*spin*5f);
-                        snow.ThrowWheelSpray(hit.point,new Vector3(kick.x,0,kick.z),!freshSnow,count);
+                        snow.ThrowWheelSpray(hit.point,new Vector3(kick.x,0,kick.z),dirt,count);
                     }
                 }
                 if (!onSnowMap) { connected[i]=false; continue; }

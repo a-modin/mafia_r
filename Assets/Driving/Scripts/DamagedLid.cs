@@ -14,6 +14,7 @@ namespace Driving
         [SerializeField] HingeJoint hinge;
         [SerializeField] VehicleGrime finish;
         [SerializeField] bool canTearOff;
+        [SerializeField] Vector3 edgeDirection;
         [SerializeField] float hingeDamage;
         internal BoxCollider Shape => shape;
         [field: SerializeField] internal bool Detached { get; private set; }
@@ -49,8 +50,12 @@ namespace Driving
             lid.angularVelocity = chassis.angularVelocity;
 
             hinge = loose.AddComponent<HingeJoint>();
-            hinge.axis = source.InverseTransformDirection(chassis.transform.right);
-            hinge.anchor = Vector3.zero; // Both imported lids pivot at their forward edge.
+            // The W140 hood opens from the grille, the 2107 hood opens from the cowl.
+            var forward = chassis.transform.forward;
+            float side = Vector3.Dot(source.TransformVector(bounds.center), forward) > 0f ? 1f : -1f;
+            edgeDirection = source.InverseTransformDirection(forward * side);
+            hinge.axis = source.InverseTransformDirection(-side * chassis.transform.right);
+            hinge.anchor = Vector3.zero;
             hinge.connectedBody = chassis;
             hinge.autoConfigureConnectedAnchor = false;
             hinge.connectedAnchor = chassis.transform.InverseTransformPoint(source.position);
@@ -69,7 +74,7 @@ namespace Driving
                 TearOff();
                 return;
             }
-            var freeEdge = bounds.center - Vector3.forward * bounds.extents.z;
+            var freeEdge = bounds.center + Vector3.Scale(edgeDirection, bounds.extents);
             float edgeSpeed = canTearOff ? Mathf.Min(speed * .085f, 1.15f) : Mathf.Clamp(speed * .2f, 1.5f, 4f);
             float impulse = lid.mass * edgeSpeed;
             lid.AddForceAtPosition(chassis.transform.up * impulse, lid.transform.TransformPoint(freeEdge), ForceMode.Impulse);

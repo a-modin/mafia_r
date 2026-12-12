@@ -18,7 +18,7 @@ namespace Driving.Editor
             var editor = camera.GetComponent<CourtyardObjectEditor>();
             if (!editor) editor = camera.gameObject.AddComponent<CourtyardObjectEditor>();
             editor.ConfigureCars(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"),
-                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab"));
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab"));
             editor.Configure(
                 AssetDatabase.LoadAssetAtPath<GameObject>(BenchPath),
                 AssetDatabase.LoadAssetAtPath<GameObject>(DomeFolder + "ClimbingDome.fbx"),

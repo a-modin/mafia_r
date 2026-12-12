@@ -8,6 +8,8 @@ namespace Driving
         public AudioSource idleEngine;
         public AudioSource loadedEngine;
         public EngineSoundBank engineBank;
+        public AudioClip ignitionClip;
+        public bool useSharedImpactSounds;
         EngineLoopMixer mixer;
         EngineAudioOutput engineOutput;
         AudioClip engineStream, originalClip;
@@ -30,7 +32,7 @@ namespace Driving
             new Keyframe(60f / ImpactRange, .05f, -.4f, -.4f), new Keyframe(1f, 0f));
         const float MinimumCollisionSpeed = 1.25f, HeavyCollisionSpeed = 8f;
         internal const float GroundNormalLimit = .75f;
-        static AudioClip engineStartClip;
+        static AudioClip zhiguliStart;
         const float IgnitionGain = 1.15f;
         const float IgnitionCatch = .53f;
         const float EngineRange = 75f;
@@ -44,6 +46,8 @@ namespace Driving
             new Keyframe(30f / EngineRange, (4500f - 10f) / 21990f, -.45f, -.45f),
             new Keyframe(1f, (1600f - 10f) / 21990f));
         bool IsZhiguli => TryGetComponent<VehicleInteractions>(out var controls) && controls.useZhiguliDrivingPose;
+        bool HasImpactSounds => useSharedImpactSounds || IsZhiguli;
+        internal bool SpatialEngine => ignitionClip || IsZhiguli;
         public AudioSource tireSlip;
         public AudioSource brakeFriction;
         [Range(0,1)] public float engineVolume=0.38f;
@@ -52,9 +56,14 @@ namespace Driving
         [Min(0)] public float slipThreshold=0.18f;
         public float PlayEngineStart()
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || !IsZhiguli) return 0f;
-            if (!engineStartClip) engineStartClip = Resources.Load<AudioClip>("VAZ2107EngineStart");
-            if (!engineStartClip) return 0f;
+            if (!Application.isPlaying || !isActiveAndEnabled) return 0f;
+            var clip = ignitionClip;
+            if (!clip && IsZhiguli)
+            {
+                if (!zhiguliStart) zhiguliStart = Resources.Load<AudioClip>("VAZ2107EngineStart");
+                clip = zhiguliStart;
+            }
+            if (!clip) return 0f;
             if (!engineStart)
             {
                 var sound = new GameObject("Engine start audio");
@@ -65,13 +74,13 @@ namespace Driving
                 engineStart.playOnAwake = false;
                 if (engineSource) engineStart.outputAudioMixerGroup = engineSource.outputAudioMixerGroup;
                 ApplyEngineDistance(engineStart);
-                engineStart.clip = engineStartClip;
             }
+            engineStart.clip = clip;
             if (loadedEngine) loadedEngine.volume = 0f;
             if (idleEngine) idleEngine.volume = 0f;
             engineStart.volume = engineVolume * IgnitionGain;
             engineStart.Play();
-            return engineStartClip.length * IgnitionCatch;
+            return clip.length * IgnitionCatch;
         }
         public void StopEngineStart()
         {
@@ -109,15 +118,15 @@ namespace Driving
         }
         internal void PlayCollision(float speed, Vector3 point, Vector3 normal, Collider surface)
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !IsZhiguli)
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !HasImpactSounds)
                 return;
             int band = ClassifyCollision(speed, normal);
             if (band == 0 || (Time.time < nextCollisionAt && band <= lastCollisionBand))
                 return;
             var otherBody = surface ? surface.attachedRigidbody : null;
-            // Both bodies get a callback when two Zhigulis collide. Play the shared hit once.
+            // Both vehicles get a callback. Play the shared hit once.
             if (otherBody && otherBody.TryGetComponent<VehicleAudio>(out var otherAudio) &&
-                otherAudio.isActiveAndEnabled && otherAudio.IsZhiguli &&
+                otherAudio.isActiveAndEnabled && otherAudio.HasImpactSounds &&
                 otherBody.TryGetComponent<VehicleDamage>(out var otherDamage) && otherDamage.isActiveAndEnabled &&
                 otherAudio.GetInstanceID() < GetInstanceID())
                 return;
@@ -172,7 +181,7 @@ namespace Driving
         }
         internal void PlayHeadlightBreak(Vector3 point, int newBrokenHeadlights)
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !IsZhiguli)
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !HasImpactSounds)
                 return;
             headlightBreaks ??= Resources.LoadAll<AudioClip>("VAZ2107Impacts/Headlight");
             if (headlightBreaks.Length == 0) return;
@@ -196,7 +205,7 @@ namespace Driving
         }
         void PlayDamage(ref AudioSource source, string bank, Vector3 point, float volume)
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !IsZhiguli) return;
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !HasImpactSounds) return;
             var clips = ImpactBank(bank);
             if (clips.Length == 0) return;
             if (!source) source = CreateImpactSource(bank + " audio");
@@ -247,7 +256,7 @@ namespace Driving
                 StartLoop(loadedEngine);
             }
             StartLoop(tireSlip); StartLoop(brakeFriction);
-            if (IsZhiguli)
+            if (SpatialEngine)
             {
                 // Attach after EngineAudioOutput so the filter receives the rendered engine signal.
                 if (loadedEngine) ApplyEngineDistance(loadedEngine);
@@ -275,7 +284,7 @@ namespace Driving
             if (audio && (source == audio.collisionSource || source == audio.carBodyImpactSource ||
                 source == audio.headlightBreakSource || source == audio.hoodSource || source == audio.windshieldSource)) return;
             if (audio && (source == audio.loadedEngine || source == audio.idleEngine || source == audio.engineStart)
-                && audio.IsZhiguli)
+                && audio.SpatialEngine)
             {
                 SetEngineRolloff(source);
                 return;

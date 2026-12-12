@@ -175,6 +175,7 @@ namespace Driving.Tests
         }
 
         [TestCase("VAZ2107/VAZ2107 Parked")]
+        [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
         [TestCase("MercedesW140/MercedesW140 Parked")]
         public void CarRendersAudibleLoopsAcrossTheDrivableRange(string prefab)
         {
