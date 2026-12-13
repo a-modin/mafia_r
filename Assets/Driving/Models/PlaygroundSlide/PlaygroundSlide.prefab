@@ -95,7 +95,7 @@ PrefabInstance:
     - target: {fileID: -7511558181221131132, guid: 2fc570f89684e4a29a6e60cd36889f8a, type: 3}
       propertyPath: 'm_Materials.Array.data[0]'
       value: 
-      objectReference: {fileID: 2100000, guid: a9584dbde05747c9a7d2a0a4b5c9762a, type: 2}
+      objectReference: {fileID: 2100000, guid: 53bf03af34bb4eddb548196a069c00ac, type: 2}
     - target: {fileID: 919132149155446097, guid: 2fc570f89684e4a29a6e60cd36889f8a, type: 3}
       propertyPath: m_Name
       value: PlaygroundSlide

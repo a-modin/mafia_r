@@ -365,11 +365,44 @@ namespace Driving.Tests
             Assert.That(center.y,Is.EqualTo(.5f).Within(.01f));
             Assert.That(view.orthographic,Is.False);
         }
+        [TestCase(0, true)]
+        [TestCase(0, false)]
+        [TestCase(1, true)]
+        [TestCase(1, false)]
+        [TestCase(2, true)]
+        [TestCase(2, false)]
+        public void HouseNeverHidesTargetAndOriginalViewReturns(int mode, bool onFoot)
+        {
+            if (onFoot) follow.targetBody = null;
+            if (mode == 1) follow.SetThirdPersonMode(true);
+            if (mode == 2) follow.SetOrbitMode(true);
+            Step();
+            var original = view.transform.position;
+            var heading = view.transform.rotation;
+            var house = new GameObject("Courtyard house").AddComponent<BoxCollider>();
+            house.size = new Vector3(42f, 14.9f, 11f);
+            house.transform.position = new Vector3(0f, 7.45f, -6.85f);
+            var subject = follow.target.position + Vector3.up;
+            Physics.SyncTransforms();
+            Assert.IsTrue(Physics.Linecast(subject, original));
+            Step(1);
+            Assert.IsFalse(Physics.Linecast(subject, view.transform.position));
+            Assert.Greater(view.transform.position.z, -1.2f);
+            Assert.Greater(Vector3.Distance(view.transform.position, subject), 1.8f);
+            Assert.Greater(Vector3.Dot(view.transform.forward, (subject - view.transform.position).normalized), .97f);
+            Object.DestroyImmediate(house.gameObject);
+            Step(1);
+            Assert.Greater(Vector3.Distance(original, view.transform.position), .1f);
+            Step(40);
+            Assert.Less(Vector3.Distance(original, view.transform.position), .001f);
+            Assert.Less(Quaternion.Angle(heading, view.transform.rotation), .01f);
+        }
+
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]
         [TestCase(true, true)]
-        public void ObstacleBetweenCameraAndTargetKeepsSelectedPose(bool orbit, bool onFoot)
+        public void SmallObstacleBetweenCameraAndTargetKeepsSelectedPose(bool orbit, bool onFoot)
         {
             if (onFoot) follow.targetBody = null;
             else car.gameObject.AddComponent<BoxCollider>().size = new Vector3(2, 2, 4);

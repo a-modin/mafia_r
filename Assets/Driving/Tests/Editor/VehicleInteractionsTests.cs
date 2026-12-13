@@ -101,6 +101,61 @@ namespace Driving.Tests
             Check(.1f, false);
         }
 
+        [TestCase("VAZ2107/VAZ2107 Legacy")]
+        [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
+        public void MovingTriplesJetAndFillsTheWakeInBothDirections(string model)
+        {
+            var prefab=UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/"+model+".prefab");
+            var effects=UnityEngine.Object.Instantiate(prefab).GetComponent<VehicleEffects>();
+            var vehicle=effects.vehicle;
+            typeof(VehicleEffects).GetMethod("Awake",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(effects,null);
+            vehicle.SetEngineRunning(true);
+            var layers=effects.exhaust.GetComponentsInChildren<ParticleSystem>();
+            Assert.That(layers.Length,Is.EqualTo(2));
+            var plume=layers[1];
+            Assert.That(plume.main.simulationSpace,Is.EqualTo(ParticleSystemSimulationSpace.World));
+            Assert.That(plume.inheritVelocity.mode,Is.EqualTo(ParticleSystemInheritVelocityMode.Initial));
+            Assert.That(plume.GetComponent<Renderer>().sharedMaterial.shader.name,Is.EqualTo("Driving/Exhaust Vapour"));
+            float Rate(float speed)
+            {
+                vehicle.body.linearVelocity=vehicle.transform.forward*speed;
+                effects.UpdateEffects(.02f);
+                return effects.exhaust.emission.rateOverTime.constant;
+            }
+            Assert.That(Rate(.05f),Is.EqualTo(10f));
+            Assert.That(plume.emission.rateOverDistance.constant,Is.Zero);
+            Assert.That(Rate(2f),Is.EqualTo(30f));
+            Assert.That(plume.emission.rateOverDistance.constant,Is.Positive);
+            vehicle.SetInput(1f,0f,false);
+            var tick=typeof(VehicleController).GetMethod("FixedUpdate",BindingFlags.Instance|BindingFlags.NonPublic);
+            for(int i=0;i<20;i++) tick.Invoke(vehicle,null);
+            Assert.That(Rate(0),Is.EqualTo(21f));
+            Assert.That(Rate(5),Is.EqualTo(63f));
+            Assert.That(Rate(-5),Is.EqualTo(63f));
+            Assert.That(plume.emission.rateOverDistance.constant,Is.Positive);
+            float accelerating=plume.emission.rateOverTime.constant;
+            effects.UpdateEffects(1f);
+            Assert.That(plume.emission.rateOverTime.constant,Is.LessThan(accelerating));
+            Assert.That(Rate(25),Is.EqualTo(63f));
+            Assert.That(plume.main.startSize.constantMax,Is.InRange(.65f,1f));
+            Assert.That(plume.main.startLifetime.constantMax,Is.InRange(.15f,.21f));
+            Assert.That(plume.main.startColor.color.a,Is.LessThan(.5f));
+            float perMetre=plume.emission.rateOverDistance.constant;
+            Assert.That(perMetre,Is.GreaterThanOrEqualTo(5f),"Keep gaps below 20 cm at 90 km/h");
+            float peakCount=(25f*perMetre+accelerating)*plume.main.startLifetime.constantMax;
+            Assert.That(plume.main.maxParticles,Is.GreaterThan(peakCount));
+            var main=effects.exhaust.main;
+            Assert.That(main.maxParticles,Is.GreaterThanOrEqualTo(Mathf.CeilToInt(63f*main.startLifetime.constantMax)));
+            vehicle.SetEngineRunning(false);
+            Assert.That(Rate(5),Is.Zero);
+            Assert.That(plume.emission.rateOverTime.constant,Is.Zero);
+            Assert.That(plume.emission.rateOverDistance.constant,Is.Zero);
+            plume.Emit(4);
+            Assert.That(plume.particleCount,Is.Positive);
+            effects.ClearExhaust();
+            Assert.That(plume.particleCount,Is.Zero);
+        }
+
         [Test] public void EngineOffStopsTorqueAndSmokeButPreservesBraking()
         {
             var engine=typeof(VehicleController).GetMethod("SetEngineRunning"); Assert.That(engine,Is.Not.Null,"Missing engine switch");
@@ -117,6 +172,30 @@ namespace Driving.Tests
             engine.Invoke(car,new object[]{true}); car.body.linearVelocity=Vector3.zero; car.SetInput(1,0,false); tick.Invoke(car,null); effect.UpdateEffects(.1f);
             Assert.That(car.wheels[2].motorTorque,Is.GreaterThan(0)); Assert.That(effect.exhaust.emission.rateOverTime.constant,Is.GreaterThan(0));
         }
+        [Test] public void HeroBreathStaysAtTheFaceAndStopsInTheCabin()
+        {
+            const string folder="Assets/Driving/Models/TripoHero/";
+            var walker=new GameObject("Hero").AddComponent<WalkingPlayer>();
+            var model=UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(folder+"Hero.fbx");
+            walker.visual=UnityEngine.Object.Instantiate(model,walker.transform).transform;
+            walker.visual.localScale=Vector3.one*1.8f;
+            walker.animator=walker.visual.GetComponent<Animator>();
+            walker.animator.runtimeAnimatorController=UnityEditor.AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder+"Hero.controller");
+            var head=walker.animator.GetBoneTransform(HumanBodyBones.Head);
+            var rest=head.rotation;
+            head.Rotate(30,45,0,Space.World);
+            typeof(WalkingPlayer).GetMethod("Awake",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(walker,null);
+            head.rotation=rest;
+            var mouth=head.GetComponentInChildren<ParticleSystem>().transform;
+            var offset=mouth.position-head.position;
+            Assert.That(offset.z,Is.InRange(.12f,.16f));
+            Assert.That(Mathf.Abs(offset.y),Is.LessThan(.03f));
+            walker.SitIn(car,null);
+            Assert.That(mouth.gameObject.activeInHierarchy,Is.False);
+            walker.SetWalking(true,Vector3.right*3);
+            Assert.That(mouth.gameObject.activeInHierarchy,Is.True);
+        }
+
         [Test] public void EntryAndExitWaitForDoorBeforeTransferringPlayer()
         {
             AddInteractions();

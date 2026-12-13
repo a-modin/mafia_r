@@ -12,6 +12,37 @@ namespace Driving.Tests
     {
         const string PrefabPath = "Assets/Driving/Models/WinterWoman/Winter Woman.prefab";
 
+        [TestCase(PrefabPath)]
+        [TestCase("Assets/Driving/Models/WinterWoman/Resources/BoxingGrandma.prefab")]
+        public void BreathFollowsHeadAndDissipatesBetweenExhales(string path)
+        {
+            var walker = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(path)).GetComponent<WalkingPlayer>();
+            try
+            {
+                var mist = ColdBreath.Attach(walker);
+                Assert.That(ColdBreath.Attach(walker), Is.SameAs(mist));
+                var mouth = mist.transform;
+                var head = mouth.parent;
+                Assert.That(head.name, Is.EqualTo("Head"));
+                var offset = mouth.position - head.position;
+                Assert.That(Vector3.Dot(offset, walker.transform.forward), Is.InRange(.09f, .15f));
+                head.Rotate(0, 60, 0, Space.World);
+                Assert.That(Vector3.Angle(mouth.position - head.position, offset), Is.GreaterThan(55));
+                Assert.That(mist.main.simulationSpace, Is.EqualTo(ParticleSystemSimulationSpace.World));
+                Assert.That(mist.GetComponent<Renderer>().sharedMaterial.shader.name, Is.EqualTo("Driving/SoftSmoke"));
+                mist.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                var main = mist.main;
+                Assert.That(main.startSize.constantMin, Is.EqualTo(.126f).Within(.0001f));
+                Assert.That(main.startSize.constantMax, Is.EqualTo(.196f).Within(.0001f));
+                main.startDelay = 0;
+                mist.Simulate(.5f);
+                Assert.That(mist.particleCount, Is.GreaterThan(0));
+                mist.Simulate(1.6f, false, false);
+                Assert.That(mist.particleCount, Is.Zero);
+            }
+            finally { Object.DestroyImmediate(walker.gameObject); }
+        }
+
         [Test]
         public void ImportedWomanHasTexturedSkinOriginalLoopingWalkAndHumanScale()
         {

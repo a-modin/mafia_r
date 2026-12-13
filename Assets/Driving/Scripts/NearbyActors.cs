@@ -74,6 +74,7 @@ namespace Driving
         static bool Protected(GameObject actor, VehicleInput player) => player &&
             ((player.vehicle && actor == player.vehicle.gameObject) ||
              (player.walker && actor == player.walker.gameObject) ||
+             (player.opponent && actor == player.opponent.gameObject) ||
              (player.TransitionVehicle && actor == player.TransitionVehicle.gameObject));
 
         bool CloseOrVisible(GameObject actor, Camera view, Vector3 focus, float distance)

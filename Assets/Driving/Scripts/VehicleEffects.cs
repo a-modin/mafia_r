@@ -1,7 +1,7 @@
 using UnityEngine;
 namespace Driving
 {
-    public sealed class VehicleEffects : MonoBehaviour
+    public sealed partial class VehicleEffects : MonoBehaviour
     {
         public VehicleController vehicle;
         public Renderer[] runningLenses;
@@ -18,16 +18,7 @@ namespace Driving
         static readonly int Emission=Shader.PropertyToID("_EmissionColor");
         static readonly int Tint=Shader.PropertyToID("_Color");
         void Awake() { block=new MaterialPropertyBlock(); damage=GetComponent<VehicleDamage>();
-            if(exhaust)
-            {
-                var fade=exhaust.colorOverLifetime;
-                var density=new Gradient();
-                density.SetKeys(new[]{new GradientColorKey(Color.gray,0),new GradientColorKey(Color.gray,1)},
-                    new[]{new GradientAlphaKey(.72f*1.15f,0),new GradientAlphaKey(.42f*1.15f,.22f),new GradientAlphaKey(0,1)});
-                fade.color=density;
-                var shape=exhaust.shape;
-                shape.radius=.012f;
-            }
+            if(exhaust) ConfigureExhaust();
             if(reverseLights!=null) foreach(var lamp in reverseLights) if(lamp) lamp.range=2.2f;
         }
         void LateUpdate() => UpdateEffects(Time.deltaTime);
@@ -63,13 +54,7 @@ namespace Driving
             { if(damage&&damage.IsLampBroken(lens)) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
             if(reverseLights!=null) for(int i=0;i<reverseLights.Length;i++) if(reverseLights[i])
                 reverseLights[i].intensity=(damage&&reverseLenses!=null&&i<reverseLenses.Length&&damage.IsLampBroken(reverseLenses[i]))?0:reverse*.35f;
-            if(exhaust)
-            {
-                var emission=exhaust.emission;
-                // Allow small suspension movements while the wheels are at rest.
-                bool stopped=vehicle.SpeedKph<0.3f;
-                emission.rateOverTime=vehicle.EngineRunning && stopped ? Mathf.Lerp(10f,21f,vehicle.EngineLoad) : 0f;
-            }
+            if(exhaust) UpdateExhaust(deltaTime);
         }
         static void EnsureEmission(Renderer[] lenses)
         {
@@ -84,6 +69,7 @@ namespace Driving
         }
         public void ClearExhaust()
         {
+            surge = previousLoad = 0f;
             if(exhaust) exhaust.Clear(true);
         }
     }

@@ -122,6 +122,7 @@ namespace Driving
 
             var car = ai.vehicle;
             car.ResetVehicle();
+            if (!driver || car != driver.vehicle) car.AssignTrafficWear(Random.value);
             car.SetEngineRunning(true);
             var position = point + Vector3.up * SpawnHeight(car);
             car.transform.SetPositionAndRotation(position, rotation);
@@ -139,7 +140,12 @@ namespace Driving
             if(pool.Count==0&&seeds!=null)
             {
                 pool.AddRange(seeds);
-                foreach(var seed in pool) seed.vehicle.CaptureSpawnPose();
+                foreach (var seed in pool)
+                {
+                    seed.vehicle.CaptureSpawnPose();
+                    if (!useRingTraffic && seed.gameObject.activeSelf && (!driver || seed.vehicle != driver.vehicle))
+                        seed.vehicle.AssignTrafficWear(Random.value);
+                }
                 if(useRingTraffic)
                     for(int i=0;i<pool.Count;i++)
                     {

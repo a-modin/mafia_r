@@ -42,14 +42,14 @@ namespace Driving
             var welded = new Dictionary<Vector3Int, int>();
             var rim = new Dictionary<(int, int), (int from, int to, int uses)>();
             var kiosk = accumulationSurface ? GetComponentInParent<KioskSnowWear>() : null;
-            int Vertex(Vector3 p)
+            int Vertex(Vector3 p, float thickness = 1f)
             {
                 var key = Vector3Int.RoundToInt(p * 10000f);
                 if (welded.TryGetValue(key, out var index)) return index;
                 index = surface.Count;
                 welded.Add(key, index);
                 var point = origin + p;
-                accumulation.Add(kiosk ? kiosk.ShapeRoof(ref point) : Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
+                accumulation.Add(kiosk ? kiosk.ShapeRoof(ref point) : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
                 surface.Add(toLocal.MultiplyPoint3x4(point));
                 return index;
             }
@@ -58,6 +58,36 @@ namespace Driving
             {
                 var key = a < b ? (a, b) : (b, a);
                 rim[key] = rim.TryGetValue(key, out var edge) ? (edge.from, edge.to, edge.uses + 1) : (a, b, 1);
+            }
+
+            void Triangle(int ia, int ib, int ic)
+            {
+                triangles.Add(ia);
+                triangles.Add(ib);
+                triangles.Add(ic);
+                Edge(ia, ib);
+                Edge(ib, ic);
+                Edge(ic, ia);
+            }
+
+            // The slide bed is made of full-width triangles. Clip each at both
+            // sides of the worn lane, tapering the snow down to the exposed steel.
+            int[] strip = null;
+            void SlideEdge(Vector3 a, Vector3 b, Vector3 c, float side)
+            {
+                int n = 0;
+                float Distance(Vector3 p) => side * (p.x - .025f) - (.19f + .014f * Mathf.Sin(p.z * 13f + side));
+                void Clip(Vector3 p, Vector3 q)
+                {
+                    float d = Distance(p), e = Distance(q);
+                    if (d >= 0) strip[n++] = Vertex(transform.TransformVector(p));
+                    if ((d >= 0) != (e >= 0))
+                        strip[n++] = Vertex(transform.TransformVector(Vector3.Lerp(p, q, d / (d - e))), .08f);
+                }
+                Clip(a, b);
+                Clip(b, c);
+                Clip(c, a);
+                for (int i = 2; i < n; i++) Triangle(strip[0], strip[i - 1], strip[i]);
             }
 
             foreach (var filter in accumulationSurface ? new[] { accumulationSurface } : GetComponentsInChildren<MeshFilter>())
@@ -70,6 +100,8 @@ namespace Driving
                 var toWorld = filter.transform.localToWorldMatrix;
                 for (int i = 0; i < points.Length; i++) points[i] = toWorld.MultiplyPoint3x4(points[i]) - origin;
                 bool mirrored = toWorld.determinant < 0f;
+                bool slide = renderer.sharedMaterial && renderer.sharedMaterial.GetTag("SnowProfile", false) == "slide";
+                if (slide) strip ??= new int[4];
                 var faces = source.triangles;
                 for (int i = 0; i < faces.Length; i += 3)
                 {
@@ -78,13 +110,22 @@ namespace Driving
                     Vector3 normal = Vector3.Cross(b - a, c - a).normalized;
                     if (normal.y < .54f) continue;
 
-                    int ia = Vertex(a), ib = Vertex(b), ic = Vertex(c);
-                    triangles.Add(ia);
-                    triangles.Add(ib);
-                    triangles.Add(ic);
-                    Edge(ia, ib);
-                    Edge(ib, ic);
-                    Edge(ic, ia);
+                    if (slide)
+                    {
+                        var u = toLocal.MultiplyVector(a);
+                        var v = toLocal.MultiplyVector(b);
+                        var w = toLocal.MultiplyVector(c);
+                        // The first stair ends at z = -.84. Rails don't span the bed.
+                        if (u.z > -.82f && v.z > -.82f && w.z > -.82f &&
+                            (u.x < -.2f || v.x < -.2f || w.x < -.2f) &&
+                            (u.x > .2f || v.x > .2f || w.x > .2f))
+                        {
+                            SlideEdge(u, v, w, -1f);
+                            SlideEdge(u, v, w, 1f);
+                            continue;
+                        }
+                    }
+                    Triangle(Vertex(a), Vertex(b), Vertex(c));
                 }
             }
 

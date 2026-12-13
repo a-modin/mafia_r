@@ -11,7 +11,7 @@ namespace Driving
         struct Boot
         {
             public Transform ankle,toe,knee,hip;
-            public Vector3 lastFront,lastAnkle,lastKnee,lastHip;
+            public Vector3 lastFront,lastAnkle,lastKnee,lastHip,lastPrint;
             public bool sampled,planted;
         }
         Boot leftBoot,rightBoot;
@@ -99,7 +99,9 @@ namespace Driving
             var heel=contact-axis*.09f;
             front.y=ground.point.y+Mathf.Max(0,toe.y-baseY-.055f);
             heel.y=ground.point.y+Mathf.Max(0,ankle.y-baseY-.13f);
-            if(walker.MovementAmount>.01f)
+            bool combatMovement=walker.InGuard && boot.sampled &&
+                Vector3.ProjectOnPlane(front-boot.lastFront,Vector3.up).sqrMagnitude>.000004f;
+            if(walker.MovementAmount>.01f || combatMovement)
             {
                 float waist=walker.controller.bounds.size.y*.55f;
                 // Cut up to the rounded toe in the current animation pose, including during swing.
@@ -115,19 +117,28 @@ namespace Driving
             if(boot.knee) boot.lastKnee=boot.knee.position;
             if(boot.hip) boot.lastHip=boot.hip.position;
             bool down=ankle.y-baseY<.16f && toe.y-baseY<.10f;
-            if(!boot.sampled) { boot.sampled=true; boot.planted=down; return; }
+            if(!boot.sampled) { boot.sampled=true; boot.planted=down; boot.lastPrint=ground.point; return; }
             if(boot.planted)
             {
                 if(ankle.y-baseY>.20f || toe.y-baseY>.145f) boot.planted=false;
+                else if(walker.InGuard && down &&
+                    Vector3.ProjectOnPlane(ground.point-boot.lastPrint,Vector3.up).sqrMagnitude>.01f)
+                {
+                    snow.PressPlantedBoot(ground.point,toe-ankle,walker.controller.bounds.size.y*.55f);
+                    snow.StampBoot(ground.point,toe-ankle,isLeft);
+                    boot.lastPrint=ground.point;
+                    FootprintCount++;
+                }
                 return;
             }
             if(!down) return;
             boot.planted=true;
-            if(walker.MovementAmount<=.01f) return;
+            if(walker.MovementAmount<=.01f && !combatMovement) return;
             // Audio samples the surface before this boot compacts it.
             FootPlanted?.Invoke(ground.point);
             snow.PressPlantedBoot(ground.point,toe-ankle,walker.controller.bounds.size.y*.55f);
             snow.StampBoot(ground.point,toe-ankle,isLeft);
+            boot.lastPrint=ground.point;
             FootprintCount++;
         }
         public void RecordPose(DeformableSnow snow,Vector3 position,Quaternion facing,bool grounded)

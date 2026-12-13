@@ -14,10 +14,41 @@ namespace Driving
         internal const float GrowthSeconds = 4f;
         internal static float Strength(float age) => Mathf.SmoothStep(.25f, 1f, age / GrowthSeconds);
 
+        internal static bool TryIgniteEngine(Transform vent, CarFirePreview preview = null) =>
+            FireVolume.TryCreate(vent, new VehicleFireSource(vent, preview), "Engine bay flames");
+
+        internal const float WheelBurnSeconds = 7f;
+        internal static void IgniteWheel(Rigidbody wheel)
+        {
+            Vector3 centre = wheel.transform.InverseTransformPoint(wheel.worldCenterOfMass);
+            if (!FireVolume.TryCreate(wheel.transform, new WheelFireSource(wheel), "Огонь колеса", WheelBurnSeconds))
+            {
+                var flames = EngineFire.Create(wheel.transform, centre, "Огонь колеса");
+                var flameMain = flames.main;
+                flameMain.simulationSpace = ParticleSystemSimulationSpace.World;
+                flameMain.startSize = new ParticleSystem.MinMaxCurve(.24f, .42f);
+                Destroy(flames.gameObject, WheelBurnSeconds);
+            }
+            var smoke = HoodSmoke.Create(wheel.transform, centre, out var material);
+            smoke.name = "Дым колеса";
+            smoke.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            HoodSmoke.SetSeverity(smoke, true, false);
+            var main = smoke.main;
+            main.loop = false;
+            main.duration = WheelBurnSeconds + 2f;
+            main.stopAction = ParticleSystemStopAction.Destroy;
+            var shape = smoke.shape;
+            shape.scale = Vector3.one * .15f;
+            var emission = smoke.emission;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(15f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
+            smoke.Play();
+            Destroy(material, main.duration + main.startLifetime.constantMax + 1f);
+        }
+
         internal static void Ignite(ParticleSystem hoodSmoke)
         {
             hoodSmoke.gameObject.AddComponent<GroundAsh>().strength = .5f;
-            if (!FireVolume.TryIgniteEngine(hoodSmoke.transform))
+            if (!TryIgniteEngine(hoodSmoke.transform))
                 Create(hoodSmoke.transform, Vector3.zero, "Engine bay flames", onVehicle: true);
         }
 

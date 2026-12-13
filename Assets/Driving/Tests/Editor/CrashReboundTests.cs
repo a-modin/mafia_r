@@ -1,6 +1,5 @@
 using System.Collections;
 using NUnit.Framework;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -36,8 +35,8 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator SedanDoesNotReboundFromCrashWall()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.DamagePath);
             yield return new EnterPlayMode();
+            yield return SceneManager.LoadSceneAsync(SceneModeSwitch.DamagePath);
             var arena = Object.FindFirstObjectByType<DamagePlayground>();
             var car = arena.driver.vehicle;
             var wall = GameObject.Find("Brick crash wall · 100 m").GetComponent<Collider>();

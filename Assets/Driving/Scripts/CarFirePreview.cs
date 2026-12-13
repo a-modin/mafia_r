@@ -13,7 +13,6 @@ namespace Driving
         GroundAsh groundAsh;
         Transform viewer;
         VehicleDamage damage;
-        float flameBurstStarted = float.NegativeInfinity;
         const float WreckFlameSeconds = 20f;
         float wreckStarted;
         bool wreckBurning;
@@ -89,7 +88,6 @@ namespace Driving
         {
             wreckStarted = Time.time;
             wreckBurning = true;
-            flameBurstStarted = Time.unscaledTime;
             SetLevel(100f);
             var volume = burner.GetComponentInChildren<FireVolume>();
             if (volume) volume.PulseCabin();
@@ -131,7 +129,6 @@ namespace Driving
         internal void ResetExplosion()
         {
             if (!damage.HasExploded) return;
-            flameBurstStarted = float.NegativeInfinity;
             damage.Restore();
             GetComponent<VehicleInteractions>().CloseAll();
             var chassis = GetComponent<Rigidbody>();
@@ -156,6 +153,10 @@ namespace Driving
         void LateUpdate()
         {
             if (firelights == null) return;
+            // A short pale flash gives way to the warmer light of the burning wreck.
+            float age = Time.time - wreckStarted;
+            float flash = wreckBurning ? 1f - Mathf.SmoothStep(0f, 1f, age / .23f) : 0f;
+            float afterglow = wreckBurning ? 1f - Mathf.SmoothStep(0f, 1f, age / .9f) : 0f;
             for (int i = 0; i < firelights.Length; i++)
             {
                 float weight = i == 0 ? Mathf.Clamp01(Level/10f) : Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(i==3 ? .5f : 0f, i==3 ? 1f : .65f,Spread));
@@ -163,11 +164,11 @@ namespace Driving
                 lamp.enabled = weight > 0f;
                 float flicker = .90f + .20f*Mathf.PerlinNoise(Time.time*5f,i*1.7f);
                 lamp.range = Mathf.Lerp(5.5f,12f,Spread);
-                float burstAge = Time.unscaledTime - flameBurstStarted;
-                float burst = (i == 1 || i == 2) ? 1f - Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.22f,1.35f,burstAge)) : 0f;
+                float burst = (i == 1 || i == 2) ? .6f * flash + .4f * afterglow : 0f;
+                lamp.color = Color.Lerp(new Color(1f,.48f,.17f), new Color(1f,.82f,.58f), flash);
                 lamp.range += 4f*burst;
                 var position = lamp.transform.localPosition;
-                position.y = (i == 0 ? .86f : i == 3 ? .67f : .54f) + .45f * Spread;
+                position.y = (i == 0 ? .86f : i == 3 ? .67f : .54f) + .45f * Spread + .65f * burst;
                 lamp.transform.localPosition = position;
                 lamp.intensity = weight * .5f * (Mathf.Lerp(1.9f,3.15f,Spread) + 7.5f*burst) * flicker;
             }
@@ -207,7 +208,7 @@ namespace Driving
                     AddFirelight(new Vector3(.97f,.54f,.1f)),
                     AddFirelight(new Vector3(0,.67f,-1.86f))
                 };
-                if (!FireVolume.TryIgniteEngine(burner.transform,this))
+                if (!EngineFire.TryIgniteEngine(burner.transform,this))
                 {
                     EngineFire.Create(burner.transform, Vector3.up * .4f, "Огонь машины", onVehicle: true);
                     fallbackSmoke = HoodSmoke.Create(burner.transform,Vector3.up*.75f,out smokeMaterial);

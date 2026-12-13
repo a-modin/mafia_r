@@ -6,6 +6,8 @@ namespace Driving
         public VehicleController vehicle;
         public VehicleController[] vehicles;
         public WalkingPlayer walker;
+        internal BoxingOpponent opponent;
+        bool spawnOpponent;
         internal CarFirePreview firePreview;
         public bool startOnFoot;
         [Tooltip("Keep the walking player's saved scene position instead of starting beside the fire-preview car.")]
@@ -40,6 +42,7 @@ namespace Driving
         BlenderExitPlayback exitPlayback;
         void Awake()
         {
+            if (vehicle) VehicleAntenna.Install(vehicle, primary: true);
             Vector3 customSpawn = default;
             bool hasCustomSpawn = gameObject.scene.path == SceneModeSwitch.GamePath &&
                 CourtyardObjectEditor.TryLoadStartPoint(out customSpawn);
@@ -91,6 +94,7 @@ namespace Driving
 
         void Start()
         {
+            spawnOpponent = gameObject.scene.path == SceneModeSwitch.GamePath;
             if (walker && walker.animator && walker.animator.isHuman) CarAccessClips.Preload();
             if (!startOnFoot && vehicle && walker) Enter(vehicle);
         }
@@ -98,6 +102,12 @@ namespace Driving
         void Update()
         {
             if(SceneModeSwitch.IsPaused) return;
+            // Wait for the courtyard layout to place the player at the saved starting point.
+            if (spawnOpponent && walker && walker.IsWalking && !walker.ControlsLocked && !IsTransitioning)
+            {
+                opponent = BoxingOpponent.Spawn(this);
+                spawnOpponent = !opponent;
+            }
             if(IsTransitioning)
             {
                 AdvanceBoardingInput(Time.deltaTime, GamepadControls.Current);
@@ -221,7 +231,7 @@ namespace Driving
 
         VehicleController NearestVehicle()
         {
-            if(!walker||walker.IsFallen||vehicles==null) return null;
+            if(!walker||walker.IsFallen||walker.ControlsLocked||vehicles==null) return null;
             VehicleController nearest=null; float distance=3.2f;
             foreach(var car in vehicles)
             {

@@ -6,6 +6,7 @@ Shader "Driving/Winter Sky"
         _ZenithColor ("Zenith", Color) = (.21,.23,.27,1)
         _SunDirection ("Direction to sun", Vector) = (0,1,0,0)
         _SunColor ("Sun", Color) = (0,0,0,1)
+        _SunGlow ("Clear sky glow", Range(0,1)) = 0
     }
     SubShader
     {
@@ -33,6 +34,7 @@ Shader "Driving/Winter Sky"
             }
 
             float3 _HorizonColor, _ZenithColor, _SunDirection, _SunColor;
+            float _SunGlow;
 
             float4 frag(SkyVertex input) : SV_Target
             {
@@ -40,7 +42,10 @@ Shader "Driving/Winter Sky"
                 // City light on low cloud falls off quickly just above the skyline.
                 float horizonGlow = exp2(-5.0 * max(direction.y, 0.0));
                 float3 sky = lerp(_ZenithColor, _HorizonColor, horizonGlow);
-                float sunDisk = smoothstep(.99975, .9999, dot(direction, _SunDirection));
+                float alignment = dot(direction, _SunDirection);
+                float sunDisk = smoothstep(.99975, .9999, alignment);
+                float glow = .24 * exp2(24 * (alignment - 1)) + .65 * exp2(420 * (alignment - 1));
+                sky = lerp(sky, float3(1, .98, .94), _SunGlow * glow);
                 return float4(sky + _SunColor * sunDisk, 1);
             }
             ENDCG

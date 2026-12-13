@@ -14,6 +14,7 @@ RWTexture3D<float> NextSolid, NextDivergence, NextPressure;
 int3 Grid;
 float Cell, Dt, Clock;
 float3 GridMin, GridShift;
+float3 EmitterHalfSize;
 int ObstacleCount;
 float4x4 SourceToCar;
 float4 Windshield, RearGlass;
@@ -175,6 +176,12 @@ void Transport(uint3 id : SV_DispatchThreadID)
     }
     float flameBed = saturate(1.0 - pow(abs(bedCoords.x)/bedHalfWidth, 5.0) - pow(abs(bedCoords.y)/bedHalfLength, 5.0));
     float source = flameBed * bedHeight * tongues * sqrt(SourceStrength);
+    if (EmitterHalfSize.x > 0)
+    {
+        float3 q = abs(pos) / max(EmitterHalfSize, .001);
+        float mask = saturate(1 - dot(q*q, q*q));
+        source = mask * tongues * sqrt(SourceStrength);
+    }
     // In moving air the shorter exposed bed must still supply the burning engine's fuel flux.
     source *= lerp(1.0, min(3.0,.48/bedHalfLength),airflow);
     if (PreviewLevel >= 0 && (DamageFire == 0 || PreviewLevel > 10))
@@ -206,12 +213,24 @@ void Transport(uint3 id : SV_DispatchThreadID)
             source = (ends + 2.6*cabin)*tongues*sqrt(SourceStrength);
         if (CabinPulse > 0)
         {
-            float opening = (1-smoothstep(.76,1.22,abs(p.x))) *
-                            (1-smoothstep(.74,1.22,abs(p.z+.12))) *
-                            (1-smoothstep(.22,.52,abs(p.y-1.21)));
-            float pulse = CabinPulse * opening;
-            source += 10*pulse*tongues;
-            v += Dt*pulse*(side*cross(CarUp,CarForward)*33 + CarUp*12);
+            // The window jets feed a single rising cap above the roof. Work in
+            // gravity-aligned grid space so it still rises as the car tilts.
+            float age = 1-CabinPulse;
+            float expansion = 1-CabinPulse*CabinPulse*CabinPulse;
+            float radius = .55 + .94*expansion;
+            float3 q = (pos - float3(0,1.13+1.02*age,0)) / radius;
+            q.y *= 1.34;
+            // Broad folds travel with the expanding surface. Keep the core connected.
+            float fold = sin(4*q.x+2*q.z+t)*cos(4*q.y-2*q.z)
+                       + .58*sin(6*q.z-3*q.x-2*t)*cos(5*q.y+q.x);
+            float edge = length(q) + .145*fold + .09*(tongues-.7);
+            float cap = 1-smoothstep(.63,1.08,edge);
+            float surge = cap * smoothstep(0,.56,CabinPulse);
+            source += surge*(.28 + .68*tongues);
+            gas.x = max(gas.x, surge*(.92 + 1.06*CabinPulse));
+            // Lift the centre, then roll the rim outward into cooler smoke.
+            v.xz += Dt*surge*q.xz*12*CabinPulse;
+            v.y += Dt*surge*(9-6*dot(q.xz,q.xz));
         }
     }
     if (WindowCount > 0 && PreviewLevel > 0)

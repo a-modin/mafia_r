@@ -66,6 +66,7 @@ namespace Driving
         internal bool WindshieldBroken => windshield != null && windshield.broken;
         GlassDebris debris;
         int leftHingeVertex, rightHingeVertex;
+        int antennaVertex = -1;
         void FixedUpdate() => panelState.damagedHood?.ApplyAirflow();
         Vector3 hoodVentPosition;
         int bayRearVertex, bayFrontVertex;
@@ -598,7 +599,7 @@ namespace Driving
                 if (!part.Contains("Glass_") && !part.StartsWith("Bumper snow ") &&
                     !part.StartsWith("SideMarker_") && !part.StartsWith("Indicator ") &&
                     !(part is "TailLight_L" or "TailLight_R" or "Headlight" or "Tail light" or "Reverse light" or
-                        "Front bumper" or "Rear bumper" or "Sloped hatch glass")) continue;
+                        "Front bumper" or "Rear bumper" or "Sloped hatch glass" or VehicleAntenna.PartName)) continue;
                 hiddenBlastParts.Add(renderer.gameObject);
                 renderer.gameObject.SetActive(false);
             }
@@ -946,7 +947,7 @@ namespace Driving
             if (HasExploded || BurningPercent > 0f)
             {
                 if (!HasExploded) CharWheel(loose, false);
-                FireVolume.IgniteWheel(rigid);
+                EngineFire.IgniteWheel(rigid);
             }
             return rigid;
         }
@@ -1136,6 +1137,13 @@ namespace Driving
                     panel.mesh.RecalculateBounds();
                     SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
                     if (endCrush && snowCover) snowCover.BendPanel(view, panel.part, crush);
+                    if (panel == panelState.frontSupport && GetComponentInChildren<VehicleAntenna>() is { } antenna)
+                    {
+                        if (antennaVertex < 0)
+                            antennaVertex = ClosestVertex(panel, transform.TransformPoint(VehicleAntenna.Mount));
+                        var offset = panel.vertices[antennaVertex] - panel.rest[antennaVertex];
+                        antenna.transform.localPosition = VehicleAntenna.Mount + toCar.MultiplyVector(offset);
+                    }
                 }
                 if (newHoodDent >= .05f && TryGetComponent<VehicleAudio>(out var hoodAudio))
                     hoodAudio.PlayHoodFold(view.TransformPoint(panel.mesh.bounds.center), newHoodDent);
@@ -1273,6 +1281,7 @@ namespace Driving
         {
             if (HasExploded || additional <= 0f || engineStage == EngineStage.Burning) return;
             engineDamage = Mathf.Min(IgnitionDamage, engineDamage + additional);
+            if (TryGetComponent<VehicleController>(out var car)) car.ApplyEngineDamage(engineDamage);
             var stage = engineDamage >= IgnitionDamage ? EngineStage.IgnitionPending : engineDamage >= .30f ? EngineStage.BlackSmoke :
                 engineDamage >= .12f ? EngineStage.Smoking :
                 engineDamage >= .04f ? EngineStage.Wisp : EngineStage.Clear;
@@ -1422,11 +1431,17 @@ namespace Driving
             foreach (var entry in wheelFinishes)
                 if (entry.renderer) entry.renderer.sharedMaterials = entry.slots;
             wheelFinishes.Clear();
-            if (TryGetComponent<VehicleController>(out var vehicle)) vehicle.EquipmentDisabled = false;
+            if (TryGetComponent<VehicleController>(out var vehicle))
+            {
+                vehicle.EquipmentDisabled = false;
+                vehicle.RepairEngine();
+            }
             foreach (var entry in blastHousings) if (entry.housing) entry.housing.enabled = entry.visible;
             blastHousings.Clear();
             foreach (var part in hiddenBlastParts) if (part) part.SetActive(true);
             hiddenBlastParts.Clear();
+            if (GetComponentInChildren<VehicleAntenna>(true) is { } antenna)
+                antenna.transform.localPosition = VehicleAntenna.Mount;
             panelState.damagedTrunk?.Release(true);
             panelState.damagedTrunk = null;
             panelState.damagedHood?.Release(true);

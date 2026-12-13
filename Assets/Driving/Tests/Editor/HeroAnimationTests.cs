@@ -7,6 +7,173 @@ namespace Driving.Tests
 {
     public class HeroAnimationTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StrikeSwingOccursOnceBeforeContactEvenWithoutTarget(bool kick)
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"));
+            try
+            {
+                var rig = hero.GetComponent<Animator>();
+                rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+                rig.Rebind();
+                rig.Update(0f);
+                var strike = new HeroPunch(rig, kick ? StrikeKind.Kick : StrikeKind.Punch);
+                int swings = 0, contacts = 0;
+                for (int i = 0; i < 40; i++)
+                {
+                    rig.Update(1f / 60f);
+                    strike.Advance(1f / 60f, false);
+                    if (strike.StrikeSwing) { swings++; Assert.That(contacts, Is.Zero); }
+                    if (strike.ContactBone) contacts++;
+                }
+                Assert.That(swings, Is.EqualTo(1));
+                Assert.That(contacts, Is.EqualTo(1));
+            }
+            finally { Object.DestroyImmediate(hero); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BoxingAlternatesFromGuardAndReturnsToLocomotion(bool running)
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            var clip = Resources.Load<AnimationClip>("Boxing");
+            Assert.That(clip && clip.humanMotion && !clip.isLooping, Is.True);
+            Assert.That(AssetDatabase.GetAssetPath(clip), Is.EqualTo(folder + "Resources/Boxing.fbx"));
+            var rightClip = Resources.Load<AnimationClip>("BoxingRight");
+            Assert.That(rightClip && rightClip.humanMotion && !rightClip.isLooping, Is.True);
+            var bounce = Resources.Load<AnimationClip>("BoxingBounce");
+            Assert.That(bounce && bounce.humanMotion && bounce.isLooping, Is.True);
+            float contact = 13f / clip.frameRate;
+            var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"));
+            try
+            {
+                hero.transform.localScale = Vector3.one * 1.8f;
+                hero.transform.SetPositionAndRotation(new Vector3(4, 1, -3), Quaternion.Euler(0, 117, 0));
+                var rig = hero.GetComponent<Animator>();
+                rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+                rig.applyRootMotion = false;
+                rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                rig.Rebind();
+                rig.SetFloat("Speed", running ? 1 : 0);
+                rig.SetBool("Running", running);
+                rig.SetFloat("RunBlend", 1);
+                for (int i = 0; i < 50; i++) rig.Update(1f / 60);
+                var strike = new HeroPunch(rig);
+                var wrist = rig.GetBoneTransform(HumanBodyBones.LeftHand);
+                var elbow = rig.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+                var knuckle = rig.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+                var foot = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
+                var rearFoot = rig.GetBoneTransform(HumanBodyBones.RightFoot);
+                var forward = hero.transform.forward;
+                var start = hero.transform.position;
+                rig.Update(contact);
+                var support = foot.position;
+                var rear = rearFoot.position;
+                Assert.That(strike.Advance(contact, running), Is.False);
+                Assert.That(Vector3.Dot(wrist.position - start, forward), Is.GreaterThan(.55f));
+                Assert.That(Vector3.Angle(wrist.position - elbow.position, knuckle.position - wrist.position),
+                    Is.LessThan(3f), "The wrist should stay straight through contact.");
+                if (running)
+                {
+                    Assert.That(Vector3.Distance(foot.position, support), Is.LessThan(.001f));
+                    Assert.That(Vector3.Distance(rearFoot.position, rear), Is.LessThan(.001f));
+                }
+                else
+                {
+                    Assert.That(Vector3.Dot(foot.position - support, forward), Is.GreaterThan(.5f));
+                    Assert.That(Vector3.Dot(rear - rearFoot.position, forward), Is.GreaterThan(.1f));
+                }
+                Assert.That(hero.transform.position, Is.EqualTo(start));
+                Assert.That(Vector3.Angle(hero.transform.forward, forward), Is.LessThan(.1f));
+
+                var hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+                float lowest = float.MaxValue, highest = float.MinValue;
+                void GuardFrame(float dt)
+                {
+                    rig.Update(dt);
+                    var stride = foot.position;
+                    Assert.That(strike.Advance(dt, running), Is.False);
+                    if (running) Assert.That(Vector3.Distance(foot.position, stride), Is.LessThan(.001f));
+                    Assert.That(wrist.position.y - hips.position.y, Is.GreaterThan(.28f));
+                    Assert.That(Vector3.Dot(wrist.position - start, forward), Is.LessThan(.55f));
+                    Assert.That(hero.transform.position, Is.EqualTo(start));
+                    lowest = Mathf.Min(lowest, hips.position.y);
+                    highest = Mathf.Max(highest, hips.position.y);
+                }
+                GuardFrame(clip.length - contact + .001f);
+                for (int frame = 0; frame < 30; frame++) GuardFrame(1f / 30);
+                if (!running) Assert.That(highest - lowest, Is.GreaterThan(.035f));
+
+                var otherWrist = rig.GetBoneTransform(HumanBodyBones.RightHand);
+                strike.Strike();
+                rig.Update(.24f);
+                var stride = foot.position;
+                Assert.That(strike.Advance(.24f, running), Is.False);
+                Assert.That(Vector3.Dot(otherWrist.position - wrist.position, forward), Is.GreaterThan(.45f));
+                if (running) Assert.That(Vector3.Distance(foot.position, stride), Is.LessThan(.001f));
+                GuardFrame(.3f);
+                strike.Strike();
+                strike.LeaveGuard();
+                rig.Update(.30f);
+                var relaxed = wrist.position;
+                Assert.That(strike.Advance(.30f, running), Is.True);
+                Assert.That(wrist.position, Is.EqualTo(relaxed));
+            }
+            finally { Object.DestroyImmediate(hero); }
+        }
+
+        [Test]
+        public void RapidPressesGiveFourAlternatingHitsThenTwoSecondsOfGuard()
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"));
+            try
+            {
+                hero.transform.localScale = Vector3.one * 1.8f;
+                var rig = hero.GetComponent<Animator>();
+                rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+                rig.applyRootMotion = false;
+                rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                rig.Rebind();
+                rig.Update(0f);
+                var left = rig.GetBoneTransform(HumanBodyBones.LeftHand);
+                var right = rig.GetBoneTransform(HumanBodyBones.RightHand);
+                var lead = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
+                var rear = rig.GetBoneTransform(HumanBodyBones.RightFoot);
+                var boxing = new HeroPunch(rig);
+                const float dt = 1f / 60;
+                for (int frame = 1; frame <= 260; frame++)
+                {
+                    // Two taps arrive before the opening arm retracts.
+                    if (frame == 10 || frame == 20 || frame == 84) boxing.Strike();
+                    rig.Update(dt);
+                    var relaxed = left.position;
+                    bool finished = boxing.Advance(dt, false);
+                    if (frame == 26 || frame == 75)
+                        Assert.That(left.position.z - right.position.z, Is.GreaterThan(.45f));
+                    if (frame == 46 || frame == 104)
+                        Assert.That(right.position.z - left.position.z, Is.GreaterThan(.45f));
+                    if (frame >= 26 && frame < 235)
+                        Assert.That(lead.position.z, Is.GreaterThan(rear.position.z));
+                    if (frame >= 120 && frame < 235)
+                    {
+                        Assert.That(left.position.y, Is.GreaterThan(1.15f));
+                        Assert.That(right.position.y, Is.GreaterThan(1.15f));
+                        Assert.That(Mathf.Max(left.position.z, right.position.z), Is.LessThan(.5f));
+                    }
+                    if (!finished) continue;
+                    Assert.That(frame * dt, Is.InRange(4.2f, 4.3f));
+                    Assert.That(left.position, Is.EqualTo(relaxed));
+                    return;
+                }
+                Assert.Fail("Idle guard did not release the animator.");
+            }
+            finally { Object.DestroyImmediate(hero); }
+        }
+
         [Test]
         public void RunStartsGentlyThenReachesFullSpeedAndResetsOnStop()
         {

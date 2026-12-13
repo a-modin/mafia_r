@@ -56,7 +56,7 @@ namespace Driving
             if (showControls)
             {
                 if(GamepadControls.Connected) GUI.Label(new Rect(30,h-98,w-280,28),"R3 — камера · R1 — авто · ↑ свет · ← аварийка · ↓ двигатель · → закрыть всё",small);
-                GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"W/S — вперёд/назад  A/D — поворот  Shift — бег  E — сесть  R — вернуть героя",small);
+                GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · L2 — блок · □ — рукой · L1 — ногой · ○ — выйти из стойки · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"W/S — вперёд/назад  A/D — поворот  Shift — бег  E — сесть  R — вернуть героя",small);
                 GUI.Label(new Rect(30,h-44,w-280,24),driver&&!string.IsNullOrEmpty(driver.Hint)?driver.Hint:"E — сесть в ближайшую машину или выйти.",small);
             }
             GUI.matrix=previousMatrix; GUI.color=previousColor;
@@ -83,6 +83,15 @@ namespace Driving
         static readonly string[] DoorLabels={"Передняя Л","Передняя П","Задняя Л","Задняя П","Капот","Багажник"};
         internal void DrawVehicleControls()
         {
+            if (driver && driver.walker && !driver.vehicle)
+            {
+                var walker = driver.walker;
+                bool previous = GUI.enabled;
+                GUI.enabled = previous && walker.IsWalking && !driver.IsTransitioning && !SceneModeSwitch.IsPaused;
+                if (GUI.Button(new Rect(15,325,310,23), walker.IsBurning ? "Потушить персонажа" : "Поджечь персонажа"))
+                    walker.ToggleFire();
+                GUI.enabled = previous;
+            }
             var controls = ControlTarget();
             if (driver && driver.firePreview && driver.firePreview.PlayerNearby && !driver.vehicle &&
                 (!controls || controls.gameObject == driver.firePreview.gameObject))

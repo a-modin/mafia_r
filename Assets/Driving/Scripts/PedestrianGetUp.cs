@@ -16,7 +16,7 @@ namespace Driving
         readonly float standingHeight;
         float elapsed;
 
-        public PedestrianGetUp(WalkingPlayer walker, WalkerRagdoll physics, Vector3 ground)
+        public PedestrianGetUp(WalkingPlayer walker, WalkerRagdoll physics, Vector3 ground, Transform rival = null)
         {
             root = walker.transform;
             animator = walker.animator;
@@ -25,6 +25,7 @@ namespace Driving
             var shoulders = animator.GetBoneTransform(RightUpperArm).position - animator.GetBoneTransform(LeftUpperArm).position;
             faceUp = Vector3.Cross(shoulders, torso).y >= 0f;
             var facing = Vector3.ProjectOnPlane(faceUp ? -torso : torso, Vector3.up);
+            if (rival) facing = Vector3.ProjectOnPlane(rival.position - ground, Vector3.up);
             if (facing.sqrMagnitude < .005f) facing = root.forward;
             var hipPose = new Pose(hips.position, hips.rotation);
             for (int i = 0; i < (int)LastBone; i++)

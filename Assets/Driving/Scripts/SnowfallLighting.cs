@@ -49,7 +49,7 @@ namespace Driving
             target.SetPropertyBlock(block);
             if(Application.isPlaying && world.snow && world.snow.gameObject==gameObject)
             {
-                float rate=world.snowEnabled ? world.SnowfallRate : 0f;
+                float rate=world.SnowfallActive ? world.SnowfallRate : 0f;
                 if(fineSnow==null && count>0 && rate>0f) fineSnow=new LightSnowFlurries(world.snow,Limit);
                 fineSnow?.Draw(selected,count,beams,focus,rate,block);
             }

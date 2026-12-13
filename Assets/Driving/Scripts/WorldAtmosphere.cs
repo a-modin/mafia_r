@@ -8,6 +8,8 @@ namespace Driving
         public bool runClock;
         public static readonly Color HalogenColour=new Color(1f,0.72f,0.35f);
         public bool snowEnabled=true;
+        public bool ClearWeather { get; private set; }
+        internal bool SnowfallActive => !ClearWeather && snowEnabled && currentSnowfallRate > 0f;
         public const float MaxSnowfallRate=10000f;
         public const float DefaultSnowfallRate=1000f;
         // The slider belongs to the running session. Older scenes can contain a different saved rate.
@@ -225,7 +227,7 @@ namespace Driving
                 copiedLampsPending = false;
                 ConfigureLampOptics();
             }
-            if (snowEnabled && currentSnowfallRate > 0f)
+            if (SnowfallActive)
             {
                 glassSnowClock += Time.deltaTime * currentSnowfallRate / DefaultSnowfallRate;
                 Shader.SetGlobalFloat(GlassSnowClock, glassSnowClock);
@@ -234,7 +236,11 @@ namespace Driving
             if(Mathf.Abs(hour-appliedHour)>0.01f) ApplyLighting();
             else UpdateStreetLights(Time.time);
         }
-        void OnDisable() => Shader.SetGlobalFloat(GlassSnowClock, 0f);
+        void OnDisable()
+        {
+            Shader.SetGlobalFloat(GlassSnowClock, 0f);
+            Shader.SetGlobalFloat("_ClearSunlight", 0f);
+        }
 
         void LateUpdate()
         {
@@ -282,6 +288,16 @@ namespace Driving
             if (headlightHalos) headlightHalos.Initialize(headlights, true);
             ApplyLighting();
         }
+        public void SetClearWeather(bool clear)
+        {
+            if (ClearWeather == clear) return;
+            ClearWeather = clear;
+            // Keep the user's snowfall settings for the return to overcast weather.
+            ApplySnowfall();
+            nextReflection = nextEnvironmentUpdate = 0f;
+            ApplyLighting();
+        }
+
         public void SetSnowEnabled(bool enabled)
         {
             snowEnabled=enabled;
@@ -333,13 +349,13 @@ namespace Driving
             var emission=snow.emission; emission.rateOverTime=currentSnowfallRate;
             var main=snow.main;
             main.maxParticles=Mathf.Max(main.maxParticles,Mathf.CeilToInt(MaxSnowfallRate*main.startLifetime.constantMax));
-            if(snowEnabled && currentSnowfallRate>0) { if(!snow.isPlaying) snow.Play(true); }
+            if(SnowfallActive) { if(!snow.isPlaying) snow.Play(true); }
             else snow.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
             if (nearSnow)
             {
                 var nearEmission = nearSnow.emission;
                 nearEmission.rateOverTime = 48f * currentSnowfallRate / MaxSnowfallRate;
-                if (snowEnabled && currentSnowfallRate > 0)
+                if (SnowfallActive)
                 {
                     if (!nearSnow.isPlaying) nearSnow.Play(false);
                 }
@@ -366,27 +382,42 @@ namespace Driving
             float day=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-0.15f,0.35f,altitude));
             NightAmount = 1f - day;
             float evening=1f-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,0.5f,altitude));
+            float clearDay = ClearWeather ? day : 0f;
+            Shader.SetGlobalFloat("_ClearSunlight", sun && altitude > 0f ? clearDay : 0f);
             if(sun)
             {
-                sun.transform.rotation=Quaternion.Euler((hour-6)*15f,-35,0);
-                sun.color=Color.Lerp(new Color(1f,0.53f,0.29f),new Color(1f,0.94f,0.84f),1-evening);
-                sun.intensity=Mathf.Max(0,altitude)*0.5f;
+                // Keep the original clock for lamps and twilight. A low winter arc
+                // lets the sun reach vertical walls even at midday.
+                sun.transform.rotation = ClearWeather && altitude > 0f
+                    ? Quaternion.Euler(25f * altitude, 132f + (hour - 12f) * 8f, 0f)
+                    : Quaternion.Euler((hour-6)*15f,-35,0);
+                Color noon = ClearWeather ? new Color(1f,.92f,.79f) : new Color(1f,.94f,.84f);
+                sun.color=Color.Lerp(new Color(1f,0.53f,0.29f),noon,1-evening);
+                sun.intensity = ClearWeather
+                    ? .81f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .75f, altitude))
+                    : Mathf.Max(0,altitude)*0.5f;
                 sun.enabled=altitude>0;
             }
             if(moon) { moon.intensity=(1-day)*0.20f; moon.transform.rotation=Quaternion.Euler(48,140,0); }
             RenderSettings.ambientMode=AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor=Color.Lerp(new Color(0.21f,0.25f,0.32f),new Color(0.61f,0.69f,0.8f)*0.65f,day);
-            RenderSettings.ambientEquatorColor=Color.Lerp(new Color(0.15f,0.18f,0.23f),new Color(0.35f,0.4f,0.48f)*0.65f,day);
-            RenderSettings.ambientGroundColor=Color.Lerp(new Color(0.10f,0.115f,0.14f),new Color(0.2f,0.23f,0.27f)*0.65f,day);
+            Color skyLight = ClearWeather ? new Color(.48f,.56f,.66f) : new Color(.61f,.69f,.8f)*.65f;
+            Color horizonLight = ClearWeather ? new Color(.43f,.51f,.64f) : new Color(.35f,.4f,.48f)*.65f;
+            Color bounce = ClearWeather ? new Color(.46f,.49f,.55f) : new Color(.2f,.23f,.27f)*.65f;
+            RenderSettings.ambientSkyColor=Color.Lerp(new Color(.21f,.25f,.32f),skyLight,day);
+            RenderSettings.ambientEquatorColor=Color.Lerp(new Color(.15f,.18f,.23f),horizonLight,day);
+            RenderSettings.ambientGroundColor=Color.Lerp(new Color(.10f,.115f,.14f),bounce,day);
             RenderSettings.fog=false;
             RenderSettings.fogColor=Color.Lerp(new Color(0.055f,0.085f,0.14f),Color.Lerp(new Color(0.64f,0.7f,0.77f),new Color(0.67f,0.53f,0.46f),evening*0.35f),day);
             RenderSettings.reflectionIntensity=Mathf.Lerp(0.45f,1.15f,day);
             if(sky)
             {
                 RenderSettings.skybox=sky;
+                Color horizon = ClearWeather ? new Color(.68f,.84f,1f) : new Color(.78f,.81f,.84f);
+                Color zenith = ClearWeather ? new Color(.19f,.48f,.86f) : new Color(.47f,.58f,.70f);
                 sky.SetColor("_HorizonColor", Color.Lerp(new Color(.39f,.37f,.37f),
-                    Color.Lerp(new Color(.78f,.81f,.84f), new Color(.88f,.70f,.60f), evening), day));
-                sky.SetColor("_ZenithColor", Color.Lerp(new Color(.21f,.23f,.27f), new Color(.47f,.58f,.70f), day));
+                    Color.Lerp(horizon, new Color(.88f,.70f,.60f), evening), day));
+                sky.SetColor("_ZenithColor", Color.Lerp(new Color(.21f,.23f,.27f), zenith, day));
+                sky.SetFloat("_SunGlow", clearDay * (1f - evening));
                 if (sun) sky.SetVector("_SunDirection", -sun.transform.forward);
                 sky.SetColor("_SunColor", sun && sun.enabled ? sun.color * day : Color.black);
             }
@@ -593,11 +624,15 @@ namespace Driving
             GUI.Label(new Rect(15,122,310,24),"Снег на зданиях и объектах · "+Mathf.RoundToInt(houseSnowAmount*100)+"%");
             float amount=Mathf.Round(GUI.HorizontalSlider(new Rect(15,144,310,18),houseSnowAmount,0,1)*100)/100;
             if(!Mathf.Approximately(amount,houseSnowAmount)) SetHouseSnowAmount(amount);
-            bool enabled=GUI.Toggle(new Rect(15,161,310,24),snowEnabled,"Снегопад");
-            if(enabled!=snowEnabled) SetSnowEnabled(enabled);
+            bool controlsEnabled = GUI.enabled;
+            GUI.enabled = controlsEnabled && !ClearWeather;
+            bool enabled=GUI.Toggle(new Rect(15,161,310,24),snowEnabled && !ClearWeather,
+                ClearWeather ? "Снегопад выключен · ясная погода" : "Снегопад");
+            if(!ClearWeather && enabled!=snowEnabled) SetSnowEnabled(enabled);
             GUI.Label(new Rect(15,186,310,24),"Снежинки · "+Mathf.RoundToInt(currentSnowfallRate)+" / с");
             float rate=Mathf.Round(GUI.HorizontalSlider(new Rect(15,208,310,18),currentSnowfallRate,0,MaxSnowfallRate)/10)*10;
-            if(rate!=currentSnowfallRate) SetSnowfallRate(rate);
+            if(!ClearWeather && rate!=currentSnowfallRate) SetSnowfallRate(rate);
+            GUI.enabled = controlsEnabled;
             if(!groundSnow) return;
             groundSnow.SetSettlingEnabled(GUI.Toggle(new Rect(15,227,153,24),
                 groundSnow.SettlingEnabled,"Снег после удара"));
@@ -636,8 +671,9 @@ namespace Driving
                     foreach (var house in houses)
                         if (house) house.SetLitWindows(selectedPercent / 100f);
             }
+            SetClearWeather(GUI.Toggle(new Rect(15,271,150,24), ClearWeather, "Ясная погода"));
             if (cameraFinish)
-                cameraFinish.SetWinterTwilight(GUI.Toggle(new Rect(15,271,310,24),
+                cameraFinish.SetWinterTwilight(GUI.Toggle(new Rect(170,271,155,24),
                     cameraFinish.WinterTwilight, "Зимние сумерки"));
             if(!traffic) return;
             bool controlsEnabled = GUI.enabled;

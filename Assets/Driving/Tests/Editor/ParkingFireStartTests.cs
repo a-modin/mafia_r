@@ -497,6 +497,35 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator CabinFlashFormsOneHotCapAboveTheRoof()
+        {
+            if (!FireVolume.Supported || !SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires GPU readback");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = Object.Instantiate(prefab, Vector3.zero, Quaternion.identity);
+            car.GetComponent<VehicleDamage>().Explode(0);
+            var volume = car.GetComponentInChildren<FireVolume>();
+            volume.enabled = false;
+            // Sample the crown relative to the emitter, 0.6 m above the chassis origin.
+            float Heat(float x, float y)
+            {
+                var centre = new Vector3(x, y, 0f);
+                var half = new Vector3(.14f, .14f, .2f);
+                return FireVolumeTests.MeanGas(volume, centre - half, centre + half).r;
+            }
+            for (int i = 0; i < 8; i++) volume.Step();
+            float middle = Heat(0f, 1.55f);
+            Assert.That(middle, Is.GreaterThan(1f), "The two window jets must meet above the roof.");
+            foreach (float x in new[] { -.85f, .85f })
+                Assert.That(Heat(x, 1.55f), Is.InRange(.6f, middle * 1.3f));
+            float early = Heat(0f, 2.85f);
+            for (int i = 0; i < 10; i++) volume.Step();
+            Assert.That(Heat(0f, 2.85f), Is.GreaterThan(early + .2f), "The crown should rise.");
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator ExplosionLeavesHeroStandingAndCreatesAnExpandingRing()
         {
             EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
@@ -654,7 +683,7 @@ namespace Driving.Tests
                 var wheelMesh = wheelFire.transform.parent.GetComponentInChildren<MeshRenderer>();
                 Assert.That(wheelMesh.sharedMaterial.name, Is.EqualTo("Обугленный металл"));
             }
-            float end = Time.time + FireVolume.WheelBurnSeconds + .3f;
+            float end = Time.time + EngineFire.WheelBurnSeconds + .3f;
             while (Time.time < end) yield return null;
             Assert.That(wheelSmoke && wheelSmoke.isPlaying);
             float displacement = Vector3.Dot(neighbour.position - neighbourStart, outward);

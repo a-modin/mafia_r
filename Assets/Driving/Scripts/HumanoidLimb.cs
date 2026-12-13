@@ -39,6 +39,18 @@ namespace Driving
 
         public Pose EndPose => new Pose(end.position, end.rotation);
 
+        // Rotate both segments onto the same line without changing bone lengths.
+        public void Extend(Vector3 direction, float weight)
+        {
+            if (weight <= 0f) return;
+            var originalUpper = upper.rotation;
+            var originalLower = lower.localRotation;
+            upper.rotation = Quaternion.FromToRotation(lower.position - upper.position, direction) * upper.rotation;
+            lower.rotation = Quaternion.FromToRotation(end.position - lower.position, direction) * lower.rotation;
+            upper.rotation = Quaternion.Slerp(originalUpper, upper.rotation, weight);
+            lower.localRotation = Quaternion.Slerp(originalLower, lower.localRotation, weight);
+        }
+
         // Move the shoulder while preserving the wrist contact and the elbow's bend plane.
         public void KeepContact(Pose contact, Vector3 relaxedBend, float relax, float weight)
         {

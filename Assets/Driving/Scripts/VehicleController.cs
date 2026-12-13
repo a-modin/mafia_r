@@ -61,6 +61,7 @@ namespace Driving
             bool wasStarting = EngineStarting;
             ignitionRemaining = 0f;
             engineRunning = running;
+            ResetMisfire();
             ResetTransmission();
             if (TryGetComponent<VehicleAudio>(out var audio))
             {
@@ -324,7 +325,7 @@ namespace Driving
         bool initialized;
 
         void Awake() { Initialize(); InstallPlates(); }
-        void Start() { Initialize(); CaptureSpawnPose(); }
+        void Start() { Initialize(); CaptureSpawnPose(); VehicleAntenna.Install(this); }
         void Initialize()
         {
             if (!body) body = GetComponent<Rigidbody>();
@@ -371,6 +372,7 @@ namespace Driving
         void FixedUpdate()
         {
             AdvanceIgnition(Time.fixedDeltaTime);
+            AdvanceMisfire(Time.fixedDeltaTime);
             if (!initialized) Initialize();
             if (wheels == null || wheels.Length != 4 || !body) return;
             for(int i=0;i<4;i++) if(!wheels[i]) return;
@@ -415,7 +417,7 @@ namespace Driving
             BrakeAmount=brake;
             float limit=drive>=0 ? maxSpeedKph : reverseMaxKph;
             float powerFade=1f-Mathf.InverseLerp(limit*0.82f,limit,Mathf.Abs(speed)*3.6f);
-            float torque = TransmissionTorque(drive, dt) * powerFade;
+            float torque = TransmissionTorque(drive, dt) * powerFade * EnginePower;
             float steerAngle=steering*Mathf.Lerp(lowSpeedSteer,highSpeedSteer,Mathf.InverseLerp(0,90,SpeedKph));
             float slidingRearGrip = Mathf.Lerp(1f, lockedWheelGrip, rearGripBlend);
             var snow = DeformableSnow.Active;
@@ -499,10 +501,13 @@ namespace Driving
             foreach(var wheel in wheels) if(wheel && wheel.enabled)
             { wheel.motorTorque=0; wheel.brakeTorque=0; wheel.steerAngle=0; }
             DrivenWheelSpeedKph = 0f;
-            ResetTransmission();
             BrakeBurnout=false; BrakeAmount=0f; impactRecovery=0;
             var effects=GetComponent<VehicleEffects>(); if(effects) effects.ClearExhaust();
-            var damage=GetComponent<VehicleDamage>(); if(damage) damage.Restore();
+            if (TryGetComponent<VehicleDamage>(out var damage)) damage.Restore();
+            else RepairEngine();
+            // Restore clears EquipmentDisabled, which determines the starting gear.
+            ResetTransmission();
+            GetComponentInChildren<VehicleAntenna>()?.ResetMotion();
             var marks=GetComponent<TireMarks>(); if(marks) marks.BreakTrails();
             if (TryGetComponent<VehicleBloodMarks>(out var blood)) blood.Clear();
             body.WakeUp();

@@ -50,9 +50,55 @@ namespace Driving.Tests
             State(new GamepadState{leftStick=new Vector2(.7f,0),rightStick=new Vector2(-.5f,.4f)});
             Assert.That(Field<Vector2>(Read(),"Move").x,Is.InRange(.4f,.95f)); Assert.That(Field<Vector2>(Read(),"Look").x,Is.LessThan(-.1f));
         }
+        [Test] public void CircleLeavesGuardWithoutThrowingAnotherPunch()
+        {
+            State(new GamepadState().WithButton(GamepadButton.East));
+            var frame = GamepadControls.Read(pad);
+            Assert.That(frame.LeaveGuardPressed, Is.True);
+            Assert.That(frame.PunchPressed, Is.False);
+            InputSystem.Update();
+            Assert.That(GamepadControls.Read(pad).LeaveGuardPressed, Is.False);
+        }
+        [Test] public void LeftTriggerKeepsBlockHeldAndReleasesWithoutChangingPedals()
+        {
+            State(new GamepadState { leftTrigger = 1f });
+            Assert.IsTrue(GamepadControls.Read(pad).BlockHeld);
+            InputSystem.Update();
+            Assert.IsTrue(GamepadControls.Read(pad).BlockHeld);
+            Assert.That(GamepadControls.Read(pad).Throttle, Is.EqualTo(-1f));
+            State(new GamepadState { leftTrigger = .03f });
+            Assert.IsFalse(GamepadControls.Read(pad).BlockHeld);
+        }
+        [Test] public void SquarePunchesOncePerPress()
+        {
+            var square = new GamepadState().WithButton(GamepadButton.West);
+            State(square);
+            Assert.That(GamepadControls.Read(pad).PunchPressed, Is.True);
+            Assert.IsFalse(GamepadControls.Read(pad).KickPressed);
+            InputSystem.Update();
+            Assert.That(GamepadControls.Read(pad).PunchPressed, Is.False);
+            State(new GamepadState());
+            Assert.That(GamepadControls.Read(pad).PunchPressed, Is.False);
+            State(square);
+            Assert.That(GamepadControls.Read(pad).PunchPressed, Is.True);
+        }
+        [Test] public void LeftShoulderKicksOncePerPressWithoutEnteringACar()
+        {
+            var shoulder = new GamepadState().WithButton(GamepadButton.LeftShoulder);
+            State(shoulder);
+            var frame = GamepadControls.Read(pad);
+            Assert.IsTrue(frame.KickPressed);
+            Assert.IsFalse(frame.EnterPressed || frame.PunchPressed || frame.BlockHeld || frame.NextCarPressed);
+            InputSystem.Update();
+            Assert.IsFalse(GamepadControls.Read(pad).KickPressed);
+            State(new GamepadState());
+            State(shoulder);
+            Assert.IsTrue(GamepadControls.Read(pad).KickPressed);
+        }
         [Test] public void TriangleIsOnePressAndCrossIsHeldHandbrake()
         {
             State(new GamepadState().WithButton(GamepadButton.North).WithButton(GamepadButton.South));
+            Assert.IsFalse(GamepadControls.Read(pad).KickPressed);
             Assert.That(Field<bool>(Read(),"EnterPressed"),Is.True); Assert.That(Field<bool>(Read(),"Handbrake"),Is.True);
             InputSystem.Update(); Assert.That(Field<bool>(Read(),"EnterPressed"),Is.False); Assert.That(Field<bool>(Read(),"Handbrake"),Is.True);
         }

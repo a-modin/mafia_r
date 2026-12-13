@@ -24,11 +24,12 @@ Material:
     serializedVersion: 3
     m_TexEnvs: []
     m_Ints: []
-    m_Floats: []
+    m_Floats:
+    - _SunGlow: 1
     m_Colors:
-    - _HorizonColor: {r: 0.39, g: 0.37, b: 0.37, a: 1}
-    - _SunColor: {r: 0, g: 0, b: 0, a: 1}
-    - _SunDirection: {r: -0, g: -1, b: -0.000000029802322, a: 0}
-    - _ZenithColor: {r: 0.21, g: 0.23, b: 0.27, a: 1}
+    - _HorizonColor: {r: 0.68, g: 0.84, b: 1, a: 1}
+    - _SunColor: {r: 1, g: 0.92, b: 0.79, a: 1}
+    - _SunDirection: {r: -0.6735179, g: 0.4226183, b: 0.6064384, a: 0}
+    - _ZenithColor: {r: 0.19, g: 0.48, b: 0.86, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

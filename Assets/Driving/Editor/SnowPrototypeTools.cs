@@ -107,7 +107,7 @@ namespace Driving.Editor
                         {
                             car.body.linearVelocity=car.transform.forward*speed;
                             effects.UpdateEffects(0);
-                            float expected=car.EngineRunning && speed==0 ? Mathf.Lerp(10,21,car.EngineLoad) : 0;
+                            float expected=car.EngineRunning ? Mathf.Lerp(10,21,car.EngineLoad)*(speed==0 ? 1 : 3) : 0;
                             if(!Mathf.Approximately(smoke.emission.rateOverTime.constant,expected))
                                 throw new System.Exception("Unexpected exhaust rate at "+speed+" m/s");
                         }

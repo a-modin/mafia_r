@@ -10,7 +10,7 @@ namespace Driving
         {
             public Vector2 Move, Look;
             public float Throttle, Brake;
-            public bool FireHeld, ReloadPressed, RestartPressed;
+            public bool FireHeld, ReloadPressed, RestartPressed, PunchPressed, KickPressed, LeaveGuardPressed, BlockHeld;
             public bool Handbrake, EnterPressed, OrbitPressed, ResetPressed, NextCarPressed, RunHeld;
             public bool LightsPressed, HazardsPressed, EnginePressed, CloseAllPressed;
         }
@@ -28,6 +28,10 @@ namespace Driving
                 RestartPressed = pad.buttonSouth.wasPressedThisFrame,
                 FireHeld = pad.rightTrigger.isPressed,
                 ReloadPressed = pad.buttonWest.wasPressedThisFrame,
+                PunchPressed = pad.buttonWest.wasPressedThisFrame,
+                KickPressed = pad.leftShoulder.wasPressedThisFrame,
+                BlockHeld = pad.leftTrigger.isPressed,
+                LeaveGuardPressed = pad.buttonEast.wasPressedThisFrame,
                 Move = pad.leftStick.ReadValue(), Look = pad.rightStick.ReadValue(),
                 Throttle = gas > 0 ? gas : -brake,
                 Brake = gas > 0 ? brake : 0f,

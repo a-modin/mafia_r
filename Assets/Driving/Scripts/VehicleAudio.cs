@@ -310,7 +310,7 @@ namespace Driving
             float speed=vehicle.SpeedKph;
             float load=vehicle.EngineLoad*(1f-vehicle.BrakeAmount);
             float rpm = vehicle.EngineRpm;
-            float runningVolume = engineVolume;
+            float runningVolume = engineVolume * Mathf.Lerp(.22f, 1f, vehicle.Combustion);
             if (engineStart && engineStart.isPlaying && !vehicle.EngineRunning && !vehicle.EngineStarting) StopEngineStart();
             bool starting = engineStart && engineStart.isPlaying;
             if (starting)

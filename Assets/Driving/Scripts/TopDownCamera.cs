@@ -249,7 +249,10 @@ namespace Driving
             Vector3 movement=transform.right*x+transform.forward*z+Vector3.up*y;
             const float speed = 12f;
             bool boost = pad.RunHeld || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            transform.position += Vector3.ClampMagnitude(movement, 1f) * (speed * (boost ? 5f : 1f)) * Time.unscaledDeltaTime;
+            var step = Vector3.ClampMagnitude(movement, 1f) * (speed * (boost ? 5f : 1f)) * Time.unscaledDeltaTime;
+            if (BuildingBetween(transform.position, step, out var wall))
+                step = Vector3.ClampMagnitude(step, Mathf.Max(0f, wall.distance - .1f));
+            transform.position += step;
         }
         public void SetTopDownPerspective(bool enabled)
         {
@@ -375,7 +378,7 @@ namespace Driving
                 }
                 recenterDelay=Mathf.Max(0,recenterDelay-deltaTime);
                 UpdateProjection();
-                Place();
+                Place(deltaTime);
                 return;
             }
             closeTarget=null;
@@ -416,7 +419,7 @@ namespace Driving
                 yaw=Mathf.SmoothDampAngle(yaw,target.eulerAngles.y+topDownYawOffset,ref yawVelocity,Mathf.Max(0.05f,rotationSmoothTime),Mathf.Max(1f,maximumRotationSpeed),deltaTime);
             else yawVelocity=0;
             UpdateProjection();
-            Place();
+            Place(deltaTime);
             UpdateShadowDistance();
         }
         void UpdateShadowDistance()
@@ -449,21 +452,92 @@ namespace Driving
             QualitySettings.shadowResolution=originalShadowResolution;
             originalShadowDistance=null;
         }
-        void Place()
+        void Place(float dt = 0f)
         {
-            if(CloseView || OrbitMode)
+            if (!target) return;
+            bool close = CloseView || OrbitMode;
+            var angle = close ? (CloseView ? Quaternion.Euler(closePitch, closeYaw, 0) : Quaternion.Euler(orbitPitch, orbitYaw, 0))
+                              : Quaternion.Euler(TopDownPitch, yaw, 0f);
+            float lift = close ? (CloseView ? 1.1f : .85f) : 0f;
+            var pivot = focus + Vector3.up * lift + (DrivingTopDown ? drivingLead : Vector3.zero);
+            float distance = close ? (CloseView ? ThirdPersonDistance : orbitDistance * (.5f + .5f * heightScale)) : TopDownDistance;
+            var desired = pivot - angle * Vector3.forward * distance;
+
+            // Follow lag and car look-ahead can put the smoothed focus on the far side
+            // of a wall. Always check the sight line from the actual subject.
+            var anchor = target.position + Vector3.up * (close ? lift : 1f);
+            var ray = desired - anchor;
+            float limit = 1f;
+            Vector3 slide = Vector3.zero;
+            if (BuildingBetween(anchor, ray, out var wall))
             {
-                var angle=CloseView?Quaternion.Euler(closePitch,closeYaw,0):Quaternion.Euler(orbitPitch,orbitYaw,0);
-                var pivot=focus+Vector3.up*(CloseView?1.1f:.85f);
-                var direction=-(angle*Vector3.forward);
-                float distance=CloseView?ThirdPersonDistance:orbitDistance*(.5f+.5f*heightScale);
-                transform.SetPositionAndRotation(pivot+direction*distance,angle);
+                // The courtyard's balcony slabs project beyond the solid wall collider.
+                float margin = wall.collider.bounds.size.y > 6f ? 1.12f : .27f;
+                float approach = Mathf.Max(.15f, Vector3.Dot(-ray.normalized, wall.normal));
+                limit = Mathf.Clamp01((wall.distance - margin / approach) / ray.magnitude);
+                if (Mathf.Abs(wall.normal.y) < .2f)
+                {
+                    // Leave space under overhanging balconies even at point-blank range.
+                    float gap = Vector3.Dot(anchor - wall.point, wall.normal);
+                    float extra = Mathf.Max(0f, margin + .16f - gap);
+                    slide = wall.normal * (close ? extra : extra * 2f);
+                    if (close)
+                    {
+                        // Look along the facade when there is no room behind the player.
+                        // Keep the chosen shoulder while orbiting past the wall normal.
+                        var side = Vector3.Cross(Vector3.up, wall.normal).normalized;
+                        if (wallSide == 0f) wallSide = Mathf.Sign(Vector3.Dot(ray, side));
+                        float blend = Mathf.SmoothStep(1f, 0f, limit / .6f);
+                        slide += side * (wallSide * blend * (targetBody ? 4f : 2f));
+                    }
+                }
             }
-            else
+            else wallSide = 0f;
+            // Retract immediately, then ease back to the chosen view as the wall clears.
+            clearFraction = dt > 0f ? Mathf.Min(limit, clearFraction + dt * 2.8f) : limit;
+            wallSlide = dt > 0f ? Vector3.MoveTowards(wallSlide, slide, dt * 14f) : slide;
+            if (clearFraction < 1f)
             {
-                var angle=Quaternion.Euler(TopDownPitch,yaw,0f);
-                transform.SetPositionAndRotation(focus+(DrivingTopDown ? drivingLead : Vector3.zero)-angle*Vector3.forward*TopDownDistance,angle);
+                var offset = ray * clearFraction;
+                // At a corner, prefer a higher view over moving through the next wall.
+                if (wallSlide.sqrMagnitude > .001f && !BuildingBetween(anchor, offset + wallSlide, out _))
+                    offset += wallSlide;
+                // Trade horizontal distance for height to avoid pushing into the character.
+                float minimum = close ? Mathf.Min(distance, targetBody ? 5f : 2.35f) : ray.magnitude;
+                float horizontal = new Vector2(offset.x, offset.z).magnitude;
+                if (horizontal < minimum)
+                    offset.y = Mathf.Max(offset.y, Mathf.Sqrt(minimum * minimum - horizontal * horizontal));
+                desired = anchor + offset;
+                var forward = Vector3.Lerp(anchor, pivot, clearFraction) - desired;
+                if (!close || Vector3.ProjectOnPlane(forward, Vector3.up).sqrMagnitude < .001f)
+                    angle = Quaternion.Euler(Mathf.Lerp(89.9f, TopDownPitch, clearFraction), angle.eulerAngles.y, 0f);
+                else angle = Quaternion.LookRotation(forward);
             }
+            transform.SetPositionAndRotation(desired, angle);
+        }
+
+        float clearFraction = 1f;
+        float wallSide;
+        Vector3 wallSlide;
+        RaycastHit[] buildingHits = new RaycastHit[16];
+        bool BuildingBetween(Vector3 start, Vector3 step, out RaycastHit nearest)
+        {
+            nearest = default;
+            float length = step.magnitude;
+            if (length < .0001f) return false;
+            int count;
+            while ((count = Physics.SphereCastNonAlloc(start, .16f, step / length, buildingHits, length,
+                       ~0, QueryTriggerInteraction.Ignore)) == buildingHits.Length)
+                System.Array.Resize(ref buildingHits, buildingHits.Length * 2);
+            for (int i = 0; i < count; i++)
+            {
+                var hit = buildingHits[i];
+                if (hit.rigidbody || hit.collider is CharacterController || (nearest.collider && hit.distance >= nearest.distance)) continue;
+                var size = hit.collider.bounds.size;
+                if (size.y < 2.1f || Mathf.Max(size.x, size.z) < 1.5f) continue;
+                nearest = hit;
+            }
+            return nearest.collider;
         }
         bool PointerOverControls()
         {
