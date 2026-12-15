@@ -36,7 +36,7 @@ namespace Driving
                 var patches = counterTiles[tile];
                 patches.Remove(patch);
                 if (patches.Count == 0) counterTiles.Remove(tile);
-                dirtyBoots.Add(tile);
+                InvalidateBootMesh(tile);
             }
         }
 
@@ -53,7 +53,7 @@ namespace Driving
                 patches.Add(patch);
                 patch.tiles.Add(tile);
                 bootTiles.Add(tile);
-                dirtyBoots.Add(tile);
+                InvalidateBootMesh(tile);
             }
         }
 

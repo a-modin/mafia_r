@@ -165,16 +165,23 @@ namespace Driving
             }
         }
 
+        static Rect PanelRect(out float scale)
+        {
+            const float width = 320f;
+            const float height = 197f;
+            scale = Mathf.Min(1.5f, Screen.width / (width + 24f));
+            scale = Mathf.Min(scale, Mathf.Max(1f, Screen.height - 100f) / (height + 16f));
+            return new Rect((Screen.width / scale - width) * .5f, Screen.height / scale - height - 16f, width, height);
+        }
+
+        internal bool PointerOverPanel(Vector2 pixel) => PanelRect(out var scale).Contains(pixel / scale);
+
         void OnGUI()
         {
             if (!SceneModeSwitch.InterfaceVisible) return;
-            const float width = 320f;
-            const float height = 197f;
-            float scale = Mathf.Min(1.5f, Screen.width / (width + 24f));
-            scale = Mathf.Min(scale, Mathf.Max(1f, Screen.height - 100f) / (height + 16f));
+            var panel = PanelRect(out var scale);
             var previousMatrix = GUI.matrix;
             GUI.matrix = previousMatrix * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
-            var panel = new Rect((Screen.width / scale - width) * .5f, Screen.height / scale - height - 16f, width, height);
             GUI.Box(panel, GUIContent.none);
             int count = Slider(panel, 4, $"Пешеходы на полигоне   {activeCount} / {MaxPedestrians}", activeCount, MaxPedestrians);
             if (count != activeCount) SetCount(count);

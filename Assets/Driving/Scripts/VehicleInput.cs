@@ -94,6 +94,7 @@ namespace Driving
 
         void Start()
         {
+            if (walker && walker.TryGetComponent<FootstepAudio>(out var steps)) steps.UsePlayerRange();
             spawnOpponent = gameObject.scene.path == SceneModeSwitch.GamePath;
             if (walker && walker.animator && walker.animator.isHuman) CarAccessClips.Preload();
             if (!startOnFoot && vehicle && walker) Enter(vehicle);
@@ -107,6 +108,11 @@ namespace Driving
             {
                 opponent = BoxingOpponent.Spawn(this);
                 spawnOpponent = !opponent;
+            }
+            if (walker)
+            {
+                opponent = BoxingOpponent.Nearest(this);
+                walker.Opponent = opponent;
             }
             if(IsTransitioning)
             {
@@ -585,7 +591,9 @@ namespace Driving
             {
                 var audio = car.GetComponent<VehicleAudio>();
                 foreach(var source in car.GetComponentsInChildren<AudioSource>())
-                    if(source != seatAudio) VehicleAudio.SetPerspective(source, audio, car == vehicle);
+                    // The seated walker is temporarily parented to the vehicle.
+                    if(source != seatAudio && !(walker && source.transform.IsChildOf(walker.transform)))
+                        VehicleAudio.SetPerspective(source, audio, car == vehicle);
             }
         }
         public void SwitchVehicle()

@@ -24,6 +24,108 @@ namespace Driving.Tests
         }
         void Step(int count=200) { for(int i=0;i<count;i++) follow.FollowStep(.02f); }
         [Test]
+        public void OverheadMouseRotatesWithoutDraggingAndKeepsPitch()
+        {
+            follow.targetBody = null;
+            Step();
+            var start = view.transform.eulerAngles;
+            follow.ApplyMouseLook(new Vector2(10, 20), 0f);
+            Step();
+            Assert.That(Mathf.DeltaAngle(start.y, view.transform.eulerAngles.y), Is.EqualTo(10 * follow.orbitSensitivity).Within(.01f));
+            Assert.That(view.transform.eulerAngles.x, Is.EqualTo(start.x).Within(.01f));
+        }
+
+        [TestCase(true, 0f)]
+        [TestCase(false, 0f)]
+        [TestCase(false, 30f)]
+        public void WheelZoomKeepsPerspectiveThroughoutEachFrame(bool onFoot, float speed)
+        {
+            if (onFoot) follow.targetBody = null;
+            car.linearVelocity = Vector3.forward * speed;
+            Step(400);
+            float fov = view.fieldOfView;
+            float start = view.transform.position.y;
+            foreach (float scroll in new[] { 4f, -3f, 2f, -3f })
+            {
+                float before = view.transform.position.y;
+                follow.ApplyMouseLook(Vector2.zero, scroll);
+                for (int i = 0; i < 45; i++)
+                {
+                    Step(1);
+                    Assert.That(view.fieldOfView, Is.EqualTo(fov).Within(.001f), $"Scroll {scroll}, frame {i}");
+                    if (i == 0) Assert.That(Mathf.Abs(view.transform.position.y - before), Is.LessThan(before * .1f));
+                }
+                Assert.That((before - view.transform.position.y) * Mathf.Sign(scroll), Is.GreaterThan(.1f));
+            }
+            Assert.That(view.transform.position.y, Is.EqualTo(start).Within(.01f));
+        }
+
+        [Test]
+        public void ScrollZoomUsesSeparateWalkingAndVehicleScalesAndRespectsLimits()
+        {
+            float carScale = follow.HeightScale;
+            follow.targetBody = null;
+            Step();
+            float walkingScale = follow.HeightScale;
+            float height = view.transform.position.y;
+            follow.ApplyMouseLook(Vector2.zero, 1);
+            Step();
+            Assert.That(view.transform.position.y, Is.LessThan(height));
+            follow.ApplyMouseLook(Vector2.zero, -1);
+            Assert.That(follow.HeightScale, Is.EqualTo(walkingScale).Within(.001f));
+            follow.ApplyMouseLook(Vector2.zero, 100);
+            Assert.That(follow.HeightScale, Is.EqualTo(.2f));
+            follow.targetBody = car;
+            Assert.That(follow.HeightScale, Is.EqualTo(carScale));
+            follow.ApplyMouseLook(Vector2.zero, -100);
+            Assert.That(follow.HeightScale, Is.EqualTo(1.4f));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void DeveloperViewsIgnoreOverheadZoom(bool first)
+        {
+            if (first) follow.SetFirstPersonMode(true);
+            else follow.SetThirdPersonMode(true);
+            float scale = follow.HeightScale;
+            follow.ApplyMouseLook(Vector2.right, 1);
+            Assert.That(follow.HeightScale, Is.EqualTo(scale));
+        }
+
+        [Test]
+        public void DrivingLimitsReflectionCaptureWithoutChangingTheMainCamera()
+        {
+            var world = new GameObject("Weather").AddComponent<WorldAtmosphere>();
+            var probe = new GameObject("Local reflections").AddComponent<ReflectionProbe>();
+            probe.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
+            probe.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.ViaScripting;
+            probe.farClipPlane = 180f;
+            probe.shadowDistance = 100f;
+            world.reflections = probe;
+            world.follow = follow;
+            float viewRange = view.farClipPlane;
+            float shadowDistance = QualitySettings.shadowDistance;
+            var update = typeof(WorldAtmosphere).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
+            update.Invoke(world, null);
+            Assert.That(probe.farClipPlane, Is.InRange(20f, 25f));
+            Assert.That(probe.shadowDistance, Is.Zero);
+            Assert.That(view.farClipPlane, Is.EqualTo(viewRange));
+            Assert.That(QualitySettings.shadowDistance, Is.EqualTo(shadowDistance));
+
+            follow.targetBody = null;
+            update.Invoke(world, null);
+            Assert.That(probe.farClipPlane, Is.EqualTo(180f));
+            Assert.That(probe.shadowDistance, Is.EqualTo(100f));
+
+            probe.farClipPlane = 12f;
+            follow.targetBody = car;
+            update.Invoke(world, null);
+            Assert.That(probe.farClipPlane, Is.EqualTo(12f), "Keep shorter authored capture distances.");
+            typeof(WorldAtmosphere).GetMethod("OnDisable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(world, null);
+            Assert.That(probe.shadowDistance, Is.EqualTo(100f));
+        }
+
+        [Test]
         public void FirstPersonIsOptInAndReturnsToThePreviousCamera()
         {
             Assert.That(follow.FirstPersonMode, Is.False);

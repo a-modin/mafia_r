@@ -24,8 +24,7 @@ namespace Driving
 
         internal static IReadOnlyList<GroundEdit> LoadSavedGroundEdits()
         {
-            if (!PlayerPrefs.HasKey(SaveKey)) return null;
-            try { return JsonUtility.FromJson<Layout>(PlayerPrefs.GetString(SaveKey))?.terrain; }
+            try { return ReadCurrentLayout<Layout>()?.terrain; }
             catch (ArgumentException) { return null; }
         }
 

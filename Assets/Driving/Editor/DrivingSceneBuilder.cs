@@ -161,6 +161,8 @@ namespace Driving.Editor
             SnowPrototypeTools.Install();
             if (AssetDatabase.LoadAssetAtPath<GameObject>(WinterWomanInstaller.PrefabPath))
                 WinterWomanInstaller.PlaceInScene();
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(GopnikInstaller.PrefabPath))
+                GopnikInstaller.PlaceInScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
             EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(),ScenePath);
             var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
             scenes.RemoveAll(scene => scene.path == SceneModeSwitch.RagdollPath || scene.path == ScenePath || scene.path == SceneModeSwitch.ViewerPath ||

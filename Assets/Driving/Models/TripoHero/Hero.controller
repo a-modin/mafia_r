@@ -61,7 +61,7 @@ AnimatorState:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Idle
-  m_Speed: 0
+  m_Speed: 1
   m_CycleOffset: 0
   m_Transitions:
   - {fileID: -5837500225483544819}
@@ -74,7 +74,7 @@ AnimatorState:
   m_MirrorParameterActive: 0
   m_CycleOffsetParameterActive: 0
   m_TimeParameterActive: 0
-  m_Motion: {fileID: -5097121600575731516, guid: b0abf6ead0f8403282a6819327fc4060, type: 3}
+  m_Motion: {fileID: -203655887218126122, guid: 06064eb3693b7453ebdf55feeb1c1566, type: 3}
   m_Tag: 
   m_SpeedParameter: 
   m_MirrorParameter: 

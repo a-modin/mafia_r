@@ -7,6 +7,48 @@ namespace Driving.Tests
 {
     public class HeroAnimationTests
     {
+        [Test]
+        public void WeightShiftIdleLoopsInPlaceAndTransitionsToWalking()
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(folder + "Hero.controller");
+            var idle = controller.layers[0].stateMachine.states.Single(s => s.state.name == "Idle").state;
+            var clip = idle.motion as AnimationClip;
+            Assert.That(AssetDatabase.GetAssetPath(clip), Is.EqualTo(folder + "Weight Shift.fbx"));
+            Assert.That(clip.humanMotion && clip.isLooping, Is.True);
+            Assert.That(idle.speed, Is.EqualTo(1f));
+            var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"));
+            try
+            {
+                var rig = hero.GetComponent<Animator>();
+                rig.runtimeAnimatorController = controller;
+                rig.applyRootMotion = false;
+                rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                rig.Rebind();
+                rig.Update(0f);
+                var start = hero.transform.position;
+                var hand = rig.GetBoneTransform(HumanBodyBones.LeftHand);
+                var initialHand = hand.position;
+                float maxMotion = 0f;
+                for (int i = 0; i < 120; i++)
+                {
+                    rig.Update(clip.length / 60f);
+                    maxMotion = Mathf.Max(maxMotion, Vector3.Distance(initialHand, hand.position));
+                }
+                Assert.That(rig.GetCurrentAnimatorStateInfo(0).IsName("Idle"), Is.True);
+                Assert.That(rig.GetCurrentAnimatorStateInfo(0).normalizedTime, Is.GreaterThan(1.9f));
+                Assert.That(maxMotion, Is.GreaterThan(.005f), "Idle must animate the hero.");
+                Assert.That(Vector3.Distance(start, hero.transform.position), Is.LessThan(.001f));
+                rig.SetFloat("Speed", 1f);
+                for (int i = 0; i < 30; i++) rig.Update(1f / 60f);
+                Assert.That(rig.GetCurrentAnimatorStateInfo(0).IsName("Walk"), Is.True);
+                rig.SetFloat("Speed", 0f);
+                for (int i = 0; i < 30; i++) rig.Update(1f / 60f);
+                Assert.That(rig.GetCurrentAnimatorStateInfo(0).IsName("Idle"), Is.True);
+            }
+            finally { Object.DestroyImmediate(hero); }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void StrikeSwingOccursOnceBeforeContactEvenWithoutTarget(bool kick)

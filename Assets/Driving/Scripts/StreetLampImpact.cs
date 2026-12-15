@@ -340,8 +340,52 @@ namespace Driving
             cap.enabled = false;
         }
 
+        float soot;
+        Vector3 sootDirection;
+        Material sootyFinish;
+        readonly List<(MeshRenderer renderer, Material original)> coatedParts = new();
+
+        internal void DepositSoot(Vector3 source, float exposure)
+        {
+            if (exposure <= 0f || soot >= 1f) return;
+            var towardFire = Vector3.ProjectOnPlane(source - transform.position, Vector3.up);
+            if (towardFire.sqrMagnitude < .0001f) return;
+            if (!sootyFinish)
+            {
+                var model = transform.Find("Imported lamp visual");
+                if (!model) return;
+                foreach (var part in model.GetComponentsInChildren<MeshRenderer>())
+                {
+                    if (!part.sharedMaterial) continue;
+                    // The imported post uses one shared atlas. Keep other posts clean.
+                    if (!sootyFinish)
+                    {
+                        sootyFinish = new Material(part.sharedMaterial);
+                        sootyFinish.shader = Resources.Load<Shader>("StreetLampSoot");
+                        sootyFinish.SetVector("_Foot", transform.position);
+                    }
+                    coatedParts.Add((part, part.sharedMaterial));
+                    part.sharedMaterial = sootyFinish;
+                }
+                if (!sootyFinish) return;
+            }
+            // Weight the direction by deposited soot so a moving flame doesn't flip the stain.
+            float added = Mathf.Min(1f - soot, .08f * exposure);
+            sootDirection += towardFire.normalized * added;
+            soot += added;
+            sootyFinish.SetVector("_TowardFire", sootDirection.normalized);
+            sootyFinish.SetFloat("_Soot", soot);
+        }
+
         void OnDestroy()
         {
+            foreach (var part in coatedParts)
+                if (part.renderer && part.renderer.sharedMaterial == sootyFinish)
+                    part.renderer.sharedMaterial = part.original;
+            if (sootyFinish)
+            {
+                if (Application.isPlaying) Destroy(sootyFinish); else DestroyImmediate(sootyFinish);
+            }
             if (sparkMaterial) Destroy(sparkMaterial);
             foreach (var skin in skins)
             {

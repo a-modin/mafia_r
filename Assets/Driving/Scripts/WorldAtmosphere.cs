@@ -15,13 +15,12 @@ namespace Driving
         // The slider belongs to the running session. Older scenes can contain a different saved rate.
         float currentSnowfallRate=DefaultSnowfallRate;
         int settingsTab;
-        bool settingsHadCar;
-        static readonly string[] DrivingTabs={"Снег","Мир","Камера","Авто","Ходовая","Графика"};
+        bool showHandling;
         [System.NonSerialized] bool mirrorWindows;
         MaterialPropertyBlock windowFinish;
         static readonly int GlassSnowClock = Shader.PropertyToID("_GlassSnowClock");
         float glassSnowClock;
-        static readonly string[] SettingsTabs={"Снег","Мир","Камера","Авто","Графика"};
+        static readonly string[] SettingsTabs={"Снег","Мир","Камера","Авто","Аудио","Графика"};
         CameraFinish cameraFinish;
         StreetLightShadows streetShadows;
         StreetLampOptics lampOptics;
@@ -80,6 +79,9 @@ namespace Driving
         Vector3 lastReflectionPosition;
         const float ReflectionTravelMetres = 12f;
         const float ReflectionRefreshSeconds = 15f;
+        const float DrivingReflectionRange = 22f;
+        ReflectionProbe limitedProbe;
+        float originalReflectionRange, originalReflectionShadows;
         const float NearbyHeadlightRange = 40f;
         KhrushchevkaWorkshop[] houses=new KhrushchevkaWorkshop[CourtyardHouseLayout.Houses.Length];
         int houseCount=CourtyardHouseLayout.DefaultHouseCount;
@@ -94,9 +96,30 @@ namespace Driving
         }
         internal int ConfiguredHouseCount => houseCount;
         MaterialPropertyBlock emission;
+        AudioSource winterBreeze;
+
+        void PlayWinterBreeze()
+        {
+            if (gameObject.scene.path != SceneModeSwitch.GamePath) return;
+            if (!winterBreeze)
+            {
+                var clip = Resources.Load<AudioClip>("QuietWinterBreeze");
+                if (!clip) return;
+                winterBreeze = gameObject.AddComponent<AudioSource>();
+                GameAudio.Route(winterBreeze, SoundGroup.Wind);
+                winterBreeze.playOnAwake = false;
+                winterBreeze.clip = clip;
+                winterBreeze.loop = true;
+                winterBreeze.spatialBlend = 0f;
+                winterBreeze.volume = .035f;
+            }
+            winterBreeze.Play();
+        }
+
         void OnEnable()
         {
             if(!Application.isPlaying) return;
+            PlayWinterBreeze();
             Shader.SetGlobalFloat(GlassSnowClock, glassSnowClock);
             streetShadows=GetComponent<StreetLightShadows>();
             if(!streetShadows) streetShadows=gameObject.AddComponent<StreetLightShadows>();
@@ -222,6 +245,7 @@ namespace Driving
         }
         void Update()
         {
+            if (!Input.GetMouseButton(0)) GameAudio.SaveChanges();
             if (copiedLampsPending)
             {
                 copiedLampsPending = false;
@@ -238,13 +262,38 @@ namespace Driving
         }
         void OnDisable()
         {
+            GameAudio.SaveChanges();
+            if (winterBreeze) winterBreeze.Stop();
+            SetDrivingReflectionProbe(null);
             Shader.SetGlobalFloat(GlassSnowClock, 0f);
             Shader.SetGlobalFloat("_ClearSunlight", 0f);
+        }
+
+        void SetDrivingReflectionProbe(ReflectionProbe probe)
+        {
+            if (limitedProbe == probe) return;
+            if (limitedProbe)
+            {
+                limitedProbe.farClipPlane = originalReflectionRange;
+                limitedProbe.shadowDistance = originalReflectionShadows;
+            }
+            limitedProbe = probe;
+            if (probe)
+            {
+                // Even one cubemap face can redraw the whole district during a drive.
+                // Keep local reflections live without rendering a second set of shadows.
+                originalReflectionRange = probe.farClipPlane;
+                originalReflectionShadows = probe.shadowDistance;
+                probe.farClipPlane = Mathf.Min(originalReflectionRange, DrivingReflectionRange);
+                probe.shadowDistance = 0f;
+            }
+            nextReflection = 0f;
         }
 
         void LateUpdate()
         {
             FollowWeather();
+            SetDrivingReflectionProbe(follow && follow.targetBody ? reflections : null);
             if(!reflections) return;
             bool updateReflections = UseRealtimeReflections;
             if(reflections.enabled != updateReflections)
@@ -524,17 +573,8 @@ namespace Driving
             GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
             GUI.BeginGroup(SettingsRect(scale),GUI.skin.box);
             var car = hud && hud.driver ? hud.driver.vehicle : null;
-            bool hasCar=car;
-            if(hasCar!=settingsHadCar)
-            {
-                if(settingsHadCar && settingsTab==5) settingsTab=4;
-                else if(!settingsHadCar && settingsTab==4) settingsTab=5;
-                else if(settingsHadCar && settingsTab==4) settingsTab=3;
-                settingsHadCar=hasCar;
-            }
-            var tabs = hasCar ? DrivingTabs : SettingsTabs;
-            if (settingsTab >= tabs.Length) settingsTab = 3;
-            settingsTab=GUI.Toolbar(new Rect(10,10,320,30),settingsTab,tabs);
+            if (!car) showHandling = false;
+            settingsTab=GUI.Toolbar(new Rect(10,10,320,30),settingsTab,SettingsTabs);
             switch(settingsTab)
             {
                 case 0: DrawSnowSettings(); break;
@@ -543,14 +583,17 @@ namespace Driving
                     if(follow) follow.DrawCameraSettings();
                     break;
                 case 3:
+                    if (car && GUI.Button(new Rect(15,325,310,23), showHandling ? "Назад к управлению авто" : "Ходовая"))
+                        showHandling = !showHandling;
+                    if (car && showHandling) { DrawHandlingSettings(car); break; }
                     if(hud) hud.DrawVehicleControls();
                     bool mirror=GUI.Toggle(new Rect(15,257,160,27),mirrorWindows,"Зеркальные стёкла");
                     if(mirror!=mirrorWindows) SetMirrorWindows(mirror);
                     if(hud) hud.DrawSpeedometerSetting(new Rect(180,257,145,27));
                     break;
                 case 4:
-                    if(car) DrawHandlingSettings(car);
-                    else DrawQualitySettings();
+                    var walker = hud && hud.driver ? hud.driver.walker : null;
+                    GameAudio.DrawSettings(walker ? walker.GetComponent<FootstepAudio>() : null);
                     break;
                 case 5:
                     DrawQualitySettings();

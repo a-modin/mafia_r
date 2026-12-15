@@ -1,0 +1,6 @@
+Fotsteg på asfalt.wav — Ryding (Zoom H4)
+https://freesound.org/people/Ryding/sounds/94343/
+CC0 1.0 — https://creativecommons.org/publicdomain/zero/1.0/
+Source used: https://cdn.freesound.org/previews/94/94343_981397-hq.mp3
+12 mono 48 kHz PCM16 excerpts for Assets/Driving/Audio/Resources/AsphaltSteps.
+Trim points, EQ, fades and gain: Tools/ZhiguliAudio/build_asphalt_steps.py

@@ -33,6 +33,20 @@ namespace Driving.Tests
             PlayerPrefs.Save();
         }
 
+        [Test]
+        public void FreshPlayerUsesBundledPathsAndStartUntilACustomLayoutIsSaved()
+        {
+            Assert.That(CourtyardObjectEditor.TryLoadStartPoint(out _), Is.True);
+            Assert.That(CourtyardObjectEditor.LoadSavedGroundEdits(),
+                Has.Some.Matches<GroundEdit>(edit => edit.tool == GroundTool.Footpath));
+            Assert.That(PlayerPrefs.HasKey(SaveKey), Is.False);
+
+            // An intentionally empty courtyard is a valid edit, not a first launch.
+            PlayerPrefs.SetString(SaveKey, "{\"version\":2,\"items\":[],\"terrain\":[],\"hasStartPoint\":false}");
+            Assert.That(CourtyardObjectEditor.TryLoadStartPoint(out _), Is.False);
+            Assert.That(CourtyardObjectEditor.LoadSavedGroundEdits(), Is.Empty);
+        }
+
         // Removing live-setting capture or automatic dirty detection must break these round trips.
         [TestCase(false, "Update")]
         [TestCase(true, "Update")]

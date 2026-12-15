@@ -387,13 +387,22 @@ namespace Driving
         [Serializable]
         sealed class StartingPosition { public bool hasStartPoint; public Vector3 startPoint; }
 
+        // The editor and standalone players have separate PlayerPrefs. Spawn, snow and
+        // objects initialize independently, so all three must select the same layout.
+        static T ReadCurrentLayout<T>() where T : class
+        {
+            string json = PlayerPrefs.HasKey(SaveKey)
+                ? PlayerPrefs.GetString(SaveKey)
+                : Resources.Load<TextAsset>("DefaultCourtyard")?.text;
+            return string.IsNullOrEmpty(json) ? null : JsonUtility.FromJson<T>(json);
+        }
+
         internal static bool TryLoadStartPoint(out Vector3 point)
         {
             point = default;
-            if (!PlayerPrefs.HasKey(SaveKey)) return false;
             try
             {
-                var saved = JsonUtility.FromJson<StartingPosition>(PlayerPrefs.GetString(SaveKey));
+                var saved = ReadCurrentLayout<StartingPosition>();
                 if (saved == null || !saved.hasStartPoint || !ValidStartPoint(saved.startPoint)) return false;
                 point = saved.startPoint;
                 return true;
@@ -403,9 +412,8 @@ namespace Driving
 
         void Restore()
         {
-            if (!PlayerPrefs.HasKey(SaveKey)) return;
             Layout saved;
-            try { saved = JsonUtility.FromJson<Layout>(PlayerPrefs.GetString(SaveKey)); }
+            try { saved = ReadCurrentLayout<Layout>(); }
             catch (ArgumentException) { status = "Не удалось прочитать сохранённую расстановку"; return; }
             if (saved?.items == null) return;
             // An explicit marker distinguishes a saved zero from a missing legacy object.

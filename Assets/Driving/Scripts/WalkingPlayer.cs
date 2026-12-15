@@ -17,9 +17,16 @@ namespace Driving
         bool HasPatrol => patrolOffset != Vector2.zero || patrolWaypoints is { Length: >= 2 };
         bool walkingOutbound;
         float blockedTime;
+        WalkingRoute route;
+        internal Vector3 RouteStep(Vector3 destination, Transform target, float dt) =>
+            (route ??= new WalkingRoute()).Next(controller, destination, target, dt);
         public float walkSpeed=3.3f;
         public float runSpeed=4f;
         public float turnSpeed=180f;
+        [Tooltip("Maximum facing speed for camera-relative player movement, in degrees per second.")]
+        [Min(1f)] public float playerTurnSpeed = 330f;
+        const float TurnRampTime = .08f;
+        float angularSpeed;
         [Tooltip("Minimum speed toward the player required to knock them down (m/s).")]
         [Min(.1f)] public float knockdownSpeed = 2.5f;
         [Tooltip("Minimum vehicle speed into the pedestrian (m/s).")]
@@ -31,12 +38,18 @@ namespace Driving
         WalkerRagdoll ragdoll;
         PedestrianGetUp getUp;
         HeroPunch punch;
+        RelaxedHands relaxedHands;
+        Animator handRig;
+        RuntimeAnimatorController handController;
         AudioSource punchWhooshSource;
         static AudioClip[] punchWhooshes;
         int lastPunchWhoosh = -1;
+        internal SparringArena Arena { get; set; }
         internal bool InGuard => punch != null && !punch.RecoveryOnly;
         internal BoxingOpponent Opponent { get; set; }
-        Quaternion? keyboardRunHeading;
+        const float DodgeDuration = .2f;
+        float dodgeTime, dodgeCooldown;
+        Vector3 dodgeDirection;
         internal bool Blocking => InGuard && punch.Blocking;
         internal bool Staggered => punch != null && punch.Staggered;
         internal float ContactAge => punch?.ContactAge ?? 0f;
@@ -81,7 +94,8 @@ namespace Driving
         float falling,phase;
         void ResetRun()
         {
-            keyboardRunHeading = null;
+            angularSpeed = 0f;
+            dodgeTime = dodgeCooldown = 0f;
             runProgress=0;
             IsRunning=false;
             if(animator) { animator.SetFloat("RunBlend",0); animator.SetBool("Running",false); animator.SetFloat("Speed",0); }
@@ -100,6 +114,7 @@ namespace Driving
 
         void Awake()
         {
+            if (!TryGetComponent<FootstepAudio>(out _)) gameObject.AddComponent<FootstepAudio>();
             breath = ColdBreath.Attach(this);
             if (breath) breath.gameObject.SetActive(!seated);
         }
@@ -198,6 +213,7 @@ namespace Driving
             ControlsLocked=false;
             if(visual) visual.gameObject.SetActive(walking);
             if(animator && walking) { animator.SetFloat("Speed",0); animator.SetBool("Running",false); }
+            route?.Reset();
             if(walking) { safePosition=position; walkingOutbound=true; patrolWaypoint=0; blockedTime=0; }
             controller.enabled=walking;
         }
@@ -269,31 +285,69 @@ namespace Driving
                 return;
             }
             if (TopDownCamera.FreeCameraActive) { punch?.HoldBlock(false); return; }
+            dodgeCooldown = Mathf.Max(0f, dodgeCooldown - Time.deltaTime);
             var pad=GamepadControls.Current;
             if(ControlsLocked && !IsFallen) return;
             if(Input.GetKeyDown(KeyCode.R)||pad.ResetPressed) { ReturnToSafeGround(); return; }
             if(IsFallen) return;
+            var camera = Camera.main;
+            var follow = camera ? camera.GetComponent<TopDownCamera>() : null;
+            var input = KeyboardMovement;
+            if (Arena)
+                input += new Vector2((Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.LeftArrow) ? 1 : 0),
+                    (Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.DownArrow) ? 1 : 0));
+            bool keyboard = input.sqrMagnitude > 0f;
+            if (keyboard)
+            {
+                pad.Move = input;
+                pad.RunHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            }
+            bool gameplay = Arena ? Arena.ReadControls() : follow && follow.GameplayMouse;
+            if (gameplay)
+            {
+                pad.PunchPressed |= Input.GetMouseButtonDown(0);
+                pad.BlockHeld |= Input.GetMouseButton(1);
+                pad.KickPressed |= Input.GetKeyDown(KeyCode.Q);
+            }
             HandleBoxingInput(pad);
+            if (Arena && gameplay) Arena.ApplyAim(pad.Move);
             if (Staggered && punch.SteppingBack)
             {
+                dodgeTime = 0f;
                 ApplyMovement(Vector3.zero, Time.deltaTime, false);
                 return;
             }
-            var input = KeyboardMovement;
-            bool shiftHeld=Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
-            if(input.sqrMagnitude>0) Move(input,Time.deltaTime,shiftHeld);
+            bool strafe = follow && follow.EyeView && follow.target == transform;
+            var rotation = camera ? camera.transform.rotation : transform.rotation;
+            bool dodge = gameplay && Input.GetKeyDown(KeyCode.Space) && InGuard;
+            if (keyboard || dodgeTime > 0f || dodge)
+                MoveKeyboard(input, rotation, Time.deltaTime, keyboard && pad.RunHeld, strafe, dodge);
             else
-            {
-                var camera = Camera.main;
-                // In first person, turning toward a camera-relative stick would also
-                // turn the camera, causing continuous rotation when strafing.
-                bool strafe = camera && camera.TryGetComponent<TopDownCamera>(out var follow)
-                    && follow.EyeView && follow.target == transform;
-                keyboardRunHeading = null;
-                MoveWithStick(pad.Move, camera ? camera.transform.rotation : Quaternion.identity,
-                    Time.deltaTime, pad.RunHeld, strafe);
-            }
+                MoveWithStick(pad.Move, rotation, Time.deltaTime, pad.RunHeld, strafe);
         }
+
+        internal void MoveKeyboard(Vector2 input, Quaternion cameraRotation, float dt, bool run,
+            bool strafe, bool dodge)
+        {
+            // Guard steps follow the opponent. Breaking away immediately restores screen axes.
+            if (!InGuard || run || Staggered) dodgeTime = 0f;
+            else if (dodge && dodgeCooldown <= 0f && !Attacking)
+            {
+                if (input == Vector2.zero) input = Vector2.down;
+                var basis = Arena ? Quaternion.Euler(0, cameraRotation.eulerAngles.y, 0) : transform.rotation;
+                dodgeDirection = basis * new Vector3(input.x, 0, input.y).normalized;
+                dodgeTime = DodgeDuration;
+                dodgeCooldown = .65f;
+            }
+            if (dodgeTime > 0f)
+            {
+                ApplyMovement(dodgeDirection, dt, false);
+                dodgeTime = Mathf.Max(0f, dodgeTime - dt);
+                return;
+            }
+            MoveWithStick(input, !Arena && InGuard && !run ? transform.rotation : cameraRotation, dt, run, strafe);
+        }
+
         internal void HandleBoxingInput(GamepadControls.Frame pad)
         {
             if (!IsWalking || ControlsLocked || !animator || !animator.isHuman || !animator.isActiveAndEnabled) return;
@@ -329,28 +383,26 @@ namespace Driving
             delta.y = 0;
             if (delta.magnitude < .15f || blockedTime > .6f)
             {
+                route?.Reset();
                 if (hasWaypoints) patrolWaypoint = (patrolWaypoint + 1) % patrolWaypoints.Length;
                 else walkingOutbound = !walkingOutbound;
                 blockedTime = 0;
                 return;
             }
-            var direction = delta.normalized;
+            var step = RouteStep(target, null, dt);
+            var direction = step.normalized * Mathf.Clamp01(step.magnitude / (walkSpeed * dt));
             MoveWithStick(new Vector2(direction.x, direction.z), Quaternion.identity, dt, false);
             blockedTime = Vector3.Dot(GroundVelocity, direction) < walkSpeed * .25f ? blockedTime + dt : 0;
         }
+        // Scripted movement uses the actor’s own heading. Player input uses the camera.
         public void Move(Vector2 input,float deltaTime) => Move(input,deltaTime,false);
         internal void Move(Vector2 input,float deltaTime,bool runHeld)
         {
             if(!IsWalking||ControlsLocked||!controller||!controller.enabled) return;
             if(transform.position.y < -8f) { ReturnToSafeGround(); return; }
-            // In guard A/D circle the opponent. Keep the initial axes for the
-            // whole sprint so holding Shift+A doesn't turn into a spin.
-            if (!runHeld || input.sqrMagnitude <= .0001f) keyboardRunHeading = null;
-            if (InGuard || keyboardRunHeading.HasValue)
+            if (InGuard)
             {
-                var heading = keyboardRunHeading ?? transform.rotation;
-                MoveWithStick(input, heading, deltaTime, runHeld);
-                if (IsRunning) keyboardRunHeading = heading;
+                MoveKeyboard(input, transform.rotation, deltaTime, runHeld, false, false);
                 return;
             }
             transform.Rotate(0,Mathf.Clamp(input.x,-1,1)*turnSpeed*deltaTime,0,Space.World);
@@ -371,9 +423,32 @@ namespace Driving
             var yaw=Quaternion.Euler(0,cameraRotation.eulerAngles.y,0);
             var stick=Vector2.ClampMagnitude(input,1f);
             var movement=yaw*new Vector3(stick.x,0,stick.y);
-            if(!strafe && (runHeld || !InGuard) && movement.sqrMagnitude>.0001f)
-                transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(movement),540f*deltaTime);
+            if (strafe || (InGuard && !runHeld) || movement.sqrMagnitude <= .0001f)
+                angularSpeed = 0f;
+            else if (stationaryPedestrian || HasPatrol)
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(movement), 540f * deltaTime);
+            else
+                movement *= TurnTowardMovement(movement, deltaTime);
             ApplyMovement(movement,deltaTime,runHeld);
+        }
+
+        float TurnTowardMovement(Vector3 movement, float dt)
+        {
+            float yaw = transform.eulerAngles.y;
+            float targetYaw = Mathf.Atan2(movement.x, movement.z) * Mathf.Rad2Deg;
+            float delta = Mathf.DeltaAngle(yaw, targetYaw);
+            float angle = Mathf.Abs(delta);
+            float acceleration = playerTurnSpeed / TurnRampTime;
+            // Brake within the remaining angle, and never carry momentum into an opposite turn.
+            if (angularSpeed * delta < 0f) angularSpeed = 0f;
+            float limit = Mathf.Min(playerTurnSpeed, Mathf.Sqrt(2f * acceleration * angle));
+            angularSpeed = Mathf.MoveTowards(angularSpeed, Mathf.Sign(delta) * limit, acceleration * dt);
+            float step = Mathf.Min(angle, Mathf.Abs(angularSpeed) * dt);
+            transform.rotation = Quaternion.Euler(0f, yaw + Mathf.Sign(delta) * step, 0f);
+            if (step >= angle) angularSpeed = 0f;
+
+            // Keep input aligned with the screen, shortening the stride during a reversal.
+            return Mathf.SmoothStep(1f, .15f, Mathf.InverseLerp(45f, 145f, angle - step));
         }
         void ApplyMovement(Vector3 movement,float deltaTime,bool runHeld)
         {
@@ -387,7 +462,9 @@ namespace Driving
             runProgress=moving ? Mathf.MoveTowards(runProgress,runHeld?1f:0f,
                 dt/Mathf.Max(.05f,runHeld?runAccelerationTime:runDecelerationTime)) : 0;
             float speed = Mathf.Lerp(walkSpeed, runSpeed, runProgress);
-            if (InGuard && !stationaryPedestrian && !runHeld && moving)
+            if (dodgeTime > 0f)
+                speed = 4.5f * Mathf.Min(1f, dodgeTime / Mathf.Max(dt, .0001f));
+            else if (InGuard && !stationaryPedestrian && !runHeld && moving)
                 speed = Mathf.Min(speed, punch.StepSpeed(transform.InverseTransformDirection(movement)));
             var step = movement * (speed * dt);
             float requested=step.magnitude;
@@ -630,16 +707,27 @@ namespace Driving
             punchWhooshes ??= Resources.LoadAll<AudioClip>("BoxingHits/Whoosh");
             if (punchWhooshes.Length == 0) return;
             if (!punchWhooshSource)
-            {
-                punchWhooshSource = gameObject.AddComponent<AudioSource>();
-                punchWhooshSource.playOnAwake = false;
-                punchWhooshSource.spatialBlend = 1f;
-                punchWhooshSource.minDistance = 8f;
-                punchWhooshSource.maxDistance = 55f;
-                punchWhooshSource.dopplerLevel = 0f;
-            }
+                punchWhooshSource = CreateStrikeSource("Strike swing", .2f);
             lastPunchWhoosh = FootstepAudio.NextTake(punchWhooshes.Length, lastPunchWhoosh);
-            punchWhooshSource.PlayOneShot(punchWhooshes[lastPunchWhoosh], .65f);
+            punchWhooshSource.PlayOneShot(punchWhooshes[lastPunchWhoosh]);
+        }
+
+        internal AudioSource CreateStrikeSource(string label, float volume)
+        {
+            var emitter = new GameObject(label);
+            emitter.transform.SetParent(transform, false);
+            emitter.transform.localPosition = Vector3.up * 1.2f;
+            var source = emitter.AddComponent<AudioSource>();
+            GameAudio.Route(source, SoundGroup.Combat);
+            source.playOnAwake = false;
+            source.spatialBlend = 1f;
+            source.dopplerLevel = 0f;
+            source.volume = volume;
+            // Keep strikes audible from the overhead camera (~32 m), silent beyond 50 m.
+            source.minDistance = 2f;
+            source.maxDistance = 50f;
+            source.rolloffMode = AudioRolloffMode.Linear;
+            return source;
         }
 
         internal void LateUpdate()
@@ -655,6 +743,32 @@ namespace Driving
         internal void AdvancePose(float dt)
         {
             AdvancePunch(dt);
+            if (IsWalking && !ControlsLocked && !IsFallen && punch == null && animator &&
+                animator.isActiveAndEnabled && animator.isHuman)
+            {
+                if (handRig != animator || handController != animator.runtimeAnimatorController)
+                {
+                    handRig = animator;
+                    handController = animator.runtimeAnimatorController;
+                    relaxedHands = handController && handController.name == "Hero" &&
+                        animator.avatar.name is "HeroAvatar" or "GopnikAvatar"
+                        ? new RelaxedHands(animator) : null;
+                }
+                if (relaxedHands != null)
+                {
+                    var state = animator.GetCurrentAnimatorStateInfo(0);
+                    float idle = state.IsName("Idle") ? 1f : 0f;
+                    float walk = state.IsName("Walk") ? 1f : 0f;
+                    if (animator.IsInTransition(0))
+                    {
+                        var next = animator.GetNextAnimatorStateInfo(0);
+                        float blend = animator.GetAnimatorTransitionInfo(0).normalizedTime;
+                        idle = Mathf.Lerp(idle, next.IsName("Idle") ? 1f : 0f, blend);
+                        walk = Mathf.Lerp(walk, next.IsName("Walk") ? 1f : 0f, blend);
+                    }
+                    relaxedHands.Apply(idle, walk);
+                }
+            }
             ragdoll?.ApplyPose();
             if (getUp == null || !getUp.Advance(boxingRival ? dt * 1.55f : dt)) return;
             getUp.Finish();

@@ -4,6 +4,39 @@ namespace Driving
 {
     internal static class HoodSmoke
     {
+        // A steep rise at the windshield flattens out above the roof.
+        static float CabinLift(float distanceBehindVent)
+        {
+            float t = Mathf.Clamp01(distanceBehindVent / .85f);
+            return .85f * t * (2f - t);
+        }
+
+        internal static void GuideOverCabin(ParticleSystem system, ParticleSystem.Particle[] particles)
+        {
+            int count = system.GetParticles(particles);
+            var emitter = system.transform;
+            Vector3 vent = emitter.TransformPoint(system.shape.position);
+            if (LiftParticles(particles, count, vent, emitter.up, -emitter.forward))
+                system.SetParticles(particles, count);
+        }
+
+        internal static bool LiftParticles(ParticleSystem.Particle[] particles, int count,
+            Vector3 vent, Vector3 up, Vector3 back)
+        {
+            bool changed = false;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 offset = particles[i].position - vent;
+                float distance = Vector3.Dot(offset, back);
+                if (distance <= 0f || distance > 6f) continue;
+                float lift = CabinLift(distance) - Vector3.Dot(offset, up);
+                if (lift <= 0f) continue;
+                particles[i].position += up * lift;
+                changed = true;
+            }
+            return changed;
+        }
+
         // World-space particles keep drifting after the car has moved past them.
         internal static ParticleSystem Create(Transform car, Vector3 ventPosition, out Material material)
         {

@@ -26,7 +26,10 @@ Shader "Driving/Exhaust Vapour"
                 o.uvHeight = float3(v.uv * 2 - 1, mul(unity_ObjectToWorld, v.vertex).y);
                 // Evaluate the nearby lamps once per vertex, including their spot cones.
                 float3 light = ShadeVertexLightsFull(v.vertex, float3(0,1,0), 4, true);
-                o.color.rgb = v.color.rgb * min(float3(.36,.40,.46) + .55 * light, .95);
+                // Vapour scatters sky and lamp light. Remove the ambient term
+                // already included by ShadeVertexLightsFull before adding the sky.
+                float3 direct = max(0, light - UNITY_LIGHTMODEL_AMBIENT.rgb);
+                o.color.rgb = v.color.rgb * saturate(1.25 * unity_AmbientSky.rgb + .32 * direct);
                 o.color.a = v.color.a * smoothstep(.12, .65, length(UnityObjectToViewPos(v.vertex)));
                 UNITY_TRANSFER_FOG(o,o.pos);
                 return o;

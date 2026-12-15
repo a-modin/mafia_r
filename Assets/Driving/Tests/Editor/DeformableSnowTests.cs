@@ -304,6 +304,53 @@ namespace Driving.Tests
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
         }
+        [Test] public void SlidingOnDenseSnowUpdatesLocalReliefFasterThanRebuildingTheTrail()
+        {
+            var go = new GameObject("Close combat footprints");
+            try
+            {
+                var snow = go.AddComponent<DeformableSnow>();
+                snow.SetGrooveDetail(1);
+                var centre = new Vector3(2.5f, 0, 2.5f);
+                for (int i = 0; i < 40; i++)
+                {
+                    var direction = Quaternion.Euler(0, i * 9f, 0) * Vector3.forward;
+                    snow.StampBoot(centre + direction, direction, i % 2 == 0);
+                }
+                snow.Flush();
+                var mesh = go.transform.Find("Snow 0,0").GetComponent<MeshFilter>().sharedMesh;
+                int initialCount = mesh.vertexCount;
+                var times = new double[7];
+                for (int i = 0; i < times.Length; i++)
+                {
+                    var point = centre + Vector3.right * (.11f * i);
+                    snow.PressPlantedBoot(point, Vector3.forward, 1f);
+                    snow.StampBoot(point, Vector3.forward, true);
+                    snow.Flush();
+                    times[i] = snow.LastUpdateMilliseconds;
+                }
+                Assert.That(mesh.vertexCount, Is.GreaterThan(initialCount));
+                var updated = new System.Collections.Generic.Dictionary<Vector3,Vector3>();
+                var vertices = mesh.vertices;
+                var normals = mesh.normals;
+                for (int i = 0; i < vertices.Length; i++) updated.Add(vertices[i], normals[i]);
+                snow.SetGrooveDetail(0);
+                snow.Flush();
+                snow.SetGrooveDetail(1);
+                snow.Flush();
+                Array.Sort(times);
+                Assert.That(times[3], Is.LessThan(snow.LastUpdateMilliseconds * .5),
+                    "A short slide should not reprocess all previous footprints.");
+                vertices = mesh.vertices;
+                normals = mesh.normals;
+                Assert.That(updated.Count, Is.EqualTo(vertices.Length));
+                for (int i = 0; i < vertices.Length; i++)
+                    if (!updated.TryGetValue(vertices[i], out var normal) || normal != normals[i])
+                        Assert.Fail($"Local relief differs from a full rebuild at {vertices[i]}.");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         [Test] public void PlantedBootCutsHeelAndToeAndRetainsSoleRelief()
         {
             var go=new GameObject("Planted boot");

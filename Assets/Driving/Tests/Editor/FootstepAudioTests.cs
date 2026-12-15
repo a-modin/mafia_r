@@ -10,11 +10,11 @@ namespace Driving.Tests
     public sealed class FootstepAudioTests
     {
         [Test]
-        public void SnowBanksProvideShortVariedStepsWithoutImmediateRepeats()
+        public void FootstepBanksProvideShortVariedStepsWithoutImmediateRepeats()
         {
-            foreach (string band in new[] { "Loose", "Packed" })
+            foreach (string band in new[] { "SnowFootsteps/Loose", "SnowFootsteps/Packed", "SnowTakes", "AsphaltSteps" })
             {
-                var clips = Resources.LoadAll<AudioClip>("SnowFootsteps/" + band);
+                var clips = Resources.LoadAll<AudioClip>(band);
                 Assert.That(clips.Length, Is.GreaterThanOrEqualTo(6));
                 foreach (var clip in clips)
                 {
@@ -30,6 +30,38 @@ namespace Driving.Tests
                     previous = next;
                 }
             }
+        }
+
+        [UnityTest]
+        public IEnumerator StartingOnFootKeepsStepsInRangeOfTheOverheadListener()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var input = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
+            var hero = input.walker;
+            var listener = UnityEngine.Object.FindFirstObjectByType<AudioListener>();
+            Assert.That(hero.IsWalking, Is.True);
+            Assert.That(input.vehicle, Is.Null);
+            hero.enabled = false;
+            int voices = 0;
+            for (int frame = 0; frame < 90 && voices < 2; frame++)
+            {
+                hero.Move(Vector2.up, .02f);
+                yield return null;
+                voices = 0;
+                foreach (var source in hero.GetComponentsInChildren<AudioSource>())
+                {
+                    if (!source.clip || source.name != "Footstep audio") continue;
+                    voices++;
+                    float distance = Vector3.Distance(listener.transform.position, source.transform.position);
+                    Assert.That(source.spatialBlend, Is.EqualTo(1f));
+                    Assert.That(source.volume, Is.GreaterThan(0f));
+                    Assert.That(source.maxDistance, Is.GreaterThan(distance), $"Listener at {distance} m");
+                }
+            }
+            Assert.That(voices, Is.GreaterThanOrEqualTo(2), "First and subsequent steps before boarding.");
+            yield return new ExitPlayMode();
         }
 
         [UnityTest]
@@ -60,18 +92,52 @@ namespace Driving.Tests
                 walker.enabled = false; // Drive the real controller deterministically, without keyboard input.
                 walker.SetWalking(true, new Vector3(80, .02f, 80));
                 Physics.SyncTransforms();
-                AudioSource emitter = null;
-                for (int i = 0; i < 40 && !emitter; i++)
+                var emitter = hero.GetComponentInChildren<AudioSource>();
+                Assert.That(emitter, Is.Not.Null, "Prepare the source before movement.");
+                Assert.That(emitter.isPlaying, Is.False);
+                for (int i = 0; i < 20; i++)
+                {
+                    walker.Move(Vector2.up, .02f);
+                    bool grounded = walker.controller.isGrounded;
+                    yield return null;
+                    if (grounded) break;
+                }
+                Assert.That(emitter.clip, Is.Not.Null, "Queue the first step on grounded movement.");
+                Assert.That(hero.GetComponent<FootstepAudio>().delayMs, Is.EqualTo(370f));
+                Assert.That(emitter.spatialBlend, Is.EqualTo(1f));
+                Assert.That(emitter.volume, Is.InRange(.001f, .04f));
+                Assert.That(emitter.GetComponent<AudioLowPassFilter>().cutoffFrequency, Is.EqualTo(850f).Within(1f));
+                Assert.That(emitter.clip.name, Does.Match(@"^Snow\d+$"));
+                var contact = emitter.transform.position;
+                walker.Move(Vector2.up, .02f);
+                yield return null;
+                Assert.That(Vector3.Distance(emitter.transform.position, contact), Is.LessThan(.001f));
+                // Model the residual layer of a cleared tile without baking the full road map.
+                // ClearingSnowExposesAsphaltAtTheEditedPoint separately tests the terrain edit.
+                using (var layer = new UnityEditor.SerializedObject(snow))
+                {
+                    layer.FindProperty("snowHeight").floatValue = DeformableSnow.Residual;
+                    layer.ApplyModifiedPropertiesWithoutUndo();
+                }
+                Assert.That(FootstepAudio.SurfaceAt(snow, contact), Is.EqualTo(FootstepAudio.Surface.Asphalt));
+                yield return new WaitForSecondsRealtime(.43f);
+                Assert.That(emitter.isPlaying, Is.True, "Snow step should play after the delay.");
+                AudioSource pavement = null;
+                for (int i = 0; i < 20 && !pavement; i++)
                 {
                     walker.Move(Vector2.up, .02f);
                     yield return null;
-                    emitter = hero.GetComponentInChildren<AudioSource>();
+                    foreach (var voice in hero.GetComponentsInChildren<AudioSource>())
+                        if (voice.clip && voice.clip.name.StartsWith("Asphalt"))
+                            pavement = voice;
                 }
-                Assert.That(emitter, Is.Not.Null, "A grounded foot plant should create the audio emitter.");
-                Assert.That(emitter.isPlaying, Is.True);
-                Assert.That(emitter.spatialBlend, Is.EqualTo(1f));
+                Assert.That(pavement, Is.Not.Null, "Cleared ground must play a sole step.");
+                Assert.That(pavement.spatialBlend, Is.EqualTo(1f));
                 walker.SetWalking(false, hero.transform.position);
                 yield return null;
+                Assert.That(pavement.clip, Is.Null, "Cancel the queued asphalt step on entering the car.");
+                yield return new WaitForSecondsRealtime(.2f);
+                Assert.That(pavement.isPlaying, Is.False);
                 Assert.That(emitter.isPlaying, Is.False, "Sitting in a car must silence footsteps.");
             }
             finally
@@ -140,7 +206,7 @@ namespace Driving.Tests
         }
 
         [Test]
-        public void ClearingSnowSilencesSnowStepsAtTheEditedPoint()
+        public void ClearingSnowExposesAsphaltAtTheEditedPoint()
         {
             var root = new GameObject("Edited snow audio");
             root.SetActive(false);
@@ -155,7 +221,7 @@ namespace Driving.Tests
                 snow.ApplyTerrainEdits(new[] { new GroundEdit { tool = GroundTool.ClearSnow,
                     from = point, to = point, radius = 3f } });
                 Assert.That(FootstepAudio.SurfaceAt(snow, new Vector3(point.x, 0, point.y)),
-                    Is.EqualTo(FootstepAudio.Surface.None));
+                    Is.EqualTo(FootstepAudio.Surface.Asphalt));
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }

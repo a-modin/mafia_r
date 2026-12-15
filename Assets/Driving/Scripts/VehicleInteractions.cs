@@ -531,6 +531,7 @@ namespace Driving
             var sound=new GameObject(label);
             sound.transform.SetParent(parent,false);
             var source=sound.AddComponent<AudioSource>();
+            GameAudio.Route(source, SoundGroup.Doors);
             source.playOnAwake=false;
             source.spatialBlend=1f;
             source.minDistance=3f;
@@ -557,7 +558,7 @@ namespace Driving
             {
                 doorAudio[index]=CreateSpatialAudio(panels[index], "Door audio");
             }
-            doorAudio[index].PlayOneShot(clip);
+            doorAudio[index].PlayOneShot(clip, .35f);
         }
         // Detaching hides the mounted leaf. Its loose physics copy can disappear independently.
         public bool IsDoorDetached(int index) =>

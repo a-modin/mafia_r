@@ -8,6 +8,31 @@ namespace Driving.Tests
 {
     public sealed class CollisionAudioTests
     {
+        [UnityTest]
+        public IEnumerator ExplosionAndFireHavePlayableSpatialAudio()
+        {
+            yield return new EnterPlayMode();
+            var car = new GameObject("Fire audio test");
+            var damage = car.AddComponent<VehicleDamage>();
+            damage.SetPreviewFireLevel(20, true);
+            VehicleAudio.PlayExplosion(car.transform.position);
+            yield return null;
+            var blast = GameObject.Find("Car explosion").GetComponent<AudioSource>();
+            Assert.That(blast.isPlaying);
+            Assert.That(blast.spatialBlend, Is.EqualTo(1f));
+            var fire = car.transform.Find("Vehicle fire").GetComponent<AudioSource>();
+            Assert.That(fire.loop && fire.isPlaying);
+            Assert.That(fire.volume, Is.Positive);
+            VehicleAudio.SetPerspective(fire, null, true);
+            Assert.That(fire.spatialBlend, Is.EqualTo(1f));
+            damage.SetPreviewFireLevel(0);
+            yield return null;
+            Assert.That(fire.isPlaying, Is.False);
+            Object.Destroy(car);
+            Object.Destroy(blast.gameObject);
+            yield return new ExitPlayMode();
+        }
+
         [TestCase(0f, 0, false)]
         [TestCase(1.24f, 0, false)]
         [TestCase(1.25f, 1, false)]

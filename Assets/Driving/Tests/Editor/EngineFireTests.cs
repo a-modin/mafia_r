@@ -8,6 +8,22 @@ namespace Driving.Tests
 {
     public class EngineFireTests
     {
+        [Test]
+        public void HoodSmokeClearsWindshieldAndRoofWithoutPullingHigherSmokeDown()
+        {
+            var vent = new Vector3(7f, 1f, -3f);
+            var particles = new ParticleSystem.Particle[4];
+            particles[0].position = vent;
+            particles[1].position = vent + Vector3.right * .4f;
+            particles[2].position = vent + Vector3.right * 2f;
+            particles[3].position = particles[2].position + Vector3.up * 2f;
+            Assert.IsTrue(HoodSmoke.LiftParticles(particles, 4, vent, Vector3.up, Vector3.right));
+            Assert.AreEqual(vent, particles[0].position);
+            Assert.That(particles[1].position.y - vent.y, Is.InRange(.5f, .75f));
+            Assert.That(particles[2].position.y - vent.y, Is.GreaterThan(.8f));
+            Assert.AreEqual(vent.y + 2f, particles[3].position.y);
+        }
+
         [UnityTest]
         public IEnumerator ManualIgnitionGoesFromWispsToBlackSmokeThenFire()
         {

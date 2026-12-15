@@ -61,7 +61,7 @@ namespace Driving
                 dirty.Add(tile);
             }
             stampingMilliseconds+=(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/System.Diagnostics.Stopwatch.Frequency;
-            dirtyBoots.UnionWith(bootTiles);
+            foreach (var tile in bootTiles) InvalidateBootMesh(tile);
             Flush();
         }
         [System.Serializable] public struct SurfacePatch
@@ -317,7 +317,7 @@ namespace Driving
             var started=System.Diagnostics.Stopwatch.GetTimestamp();
             foreach(var tile in dirty)
             {
-                if(tile.bootMesh && network==null) dirtyBoots.Add(tile);
+                if(tile.bootMesh && network==null) InvalidateBootMesh(tile);
                 if(tile.hasTracks && (network!=null || tile.hasSkidMarks)) UpdateTrackMask(tile);
                 if(network!=null && tile.hasTracks)
                 {
@@ -400,6 +400,7 @@ namespace Driving
         void ReleaseSurface()
         {
             counters.Clear(); counterTiles.Clear();
+            System.Array.Clear(bootCaches, 0, bootCaches.Length);
             ClearPloughedSnow(); soles.Clear(); dirtyBoots.Clear(); bootTiles.Clear(); pendingDetail.Clear();
             foreach(var tile in tiles.Values) { Release(tile.mesh); Release(tile.bootMesh); Release(tile.mask); if(tile.filter) Release(tile.filter.gameObject); }
             foreach (var support in bankSupports.Values) support.Release();
@@ -471,6 +472,7 @@ namespace Driving
                 mesh.SetNormals(normals);
                 mesh.RecalculateBounds();
             }
+            public BootMeshCache bootCache;
             public Mesh bootMesh;
             public byte[,] bootBlocks;
             public Texture2D mask;

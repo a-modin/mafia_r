@@ -18,11 +18,53 @@ namespace Driving
             GrooveDetail=level;
             pendingDetail.UnionWith(bootTiles);
         }
-        // Scratch buffers are shared by successive tile rebuilds.
-        readonly List<Vector3> positions=new(),shading=new(),sourceVertices=new(),sourceNormals=new();
-        readonly List<Color> tint=new(),sourceColors=new();
-        readonly List<int> indices=new(),sourceIndices=new();
-        readonly Dictionary<Vector3,int> vertexCache=new();
+        // Four recent tiles cover both fighters even at a tile corner.
+        // Older trails retain only their rendered mesh and the original sparse depth samples.
+        sealed class BootMeshCache
+        {
+            public Tile owner;
+            public float soleStep, trailStep;
+            public bool refine;
+            public readonly bool[] changed = new bool[BootBlocks * BootBlocks];
+            public readonly List<BootVertex> basis = new();
+            public readonly List<Vector3> positions = new(), shading = new();
+            public readonly List<Color> tint = new();
+            public readonly List<int> indices = new();
+            public readonly List<int> coarseTriangles = new();
+            public readonly Dictionary<Vector3,int> vertices = new();
+
+            public void Reset(Tile tile, float sole, float trail)
+            {
+                if (owner != null) owner.bootCache = null;
+                owner = tile;
+                tile.bootCache = this;
+                soleStep = sole;
+                trailStep = trail;
+                basis.Clear();
+                positions.Clear();
+                shading.Clear();
+                tint.Clear();
+                indices.Clear();
+                coarseTriangles.Clear();
+                vertices.Clear();
+            }
+        }
+
+        readonly BootMeshCache[] bootCaches = new BootMeshCache[4];
+        int nextBootCache;
+        readonly List<Vector3> sourceVertices=new(),sourceNormals=new();
+        readonly List<Color> sourceColors=new();
+        readonly List<int> sourceIndices=new();
+        readonly List<int> pendingTriangles = new();
+        void InvalidateBootMesh(Tile tile)
+        {
+            if (tile.bootCache != null)
+            {
+                tile.bootCache.owner = null;
+                tile.bootCache = null;
+            }
+            dirtyBoots.Add(tile);
+        }
         readonly Dictionary<Vector2Int,float> walkingGrooves=new();
         readonly Dictionary<Vector2Int,float> soles=new();
         readonly HashSet<Tile> dirtyBoots=new();
@@ -77,8 +119,18 @@ namespace Driving
                 if(!tiles.TryGetValue(new Vector2Int(tx,tz),out var tile)) continue;
                 tile.bootBlocks??=new byte[BootBlocks,BootBlocks];
                 int bx=i-tx*BootBlocks,bz=j-tz*BootBlocks;
-                if(planted) tile.bootBlocks[bx,bz]=2;
-                else if(tile.bootBlocks[bx,bz]==0) tile.bootBlocks[bx,bz]=1;
+                byte level = planted ? (byte)2 : (byte)1;
+                bool refine = tile.bootBlocks[bx,bz] < level;
+                if (refine) tile.bootBlocks[bx,bz] = level;
+                var cache = tile.bootCache;
+                if (cache != null)
+                {
+                    cache.refine |= refine;
+                    // Neighbouring vertices sample the print too, for normals and powder.
+                    for (int z = Mathf.Max(0,bz-1); z <= Mathf.Min(BootBlocks-1,bz+1); z++)
+                    for (int x = Mathf.Max(0,bx-1); x <= Mathf.Min(BootBlocks-1,bx+1); x++)
+                        cache.changed[z * BootBlocks + x] = true;
+                }
                 bootTiles.Add(tile);dirtyBoots.Add(tile);
             }
         }
@@ -211,15 +263,50 @@ namespace Driving
                 bootTiles.Remove(tile);
                 return;
             }
-            source.GetVertices(sourceVertices);source.GetNormals(sourceNormals);
-            source.GetColors(sourceColors);source.GetTriangles(sourceIndices,0);
-            positions.Clear();shading.Clear();tint.Clear();indices.Clear();vertexCache.Clear();
+            float trailMeshStep=GrooveDetail==0 ? .09f : GrooveDetail==2 ? .032f : .052f;
+            float soleMeshStep=trailMeshStep*.35f;
+            var camera = Application.isPlaying ? Camera.main : null;
+            if (camera)
+            {
+                var centre = tile.filter.transform.TransformPoint(new Vector3(TileSize * .5f, 0f, TileSize * .5f));
+                float depth = Mathf.Max(camera.nearClipPlane, Vector3.Dot(centre - camera.transform.position, camera.transform.forward));
+                float viewHeight = camera.orthographic ? camera.orthographicSize * 2f
+                    : depth * 2f * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+                // Sub-pixel sole triangles add rebuild cost without visible tread detail.
+                float screenStep = Mathf.Min(.16f, viewHeight * 2f / Mathf.Max(1, camera.pixelHeight));
+                soleMeshStep = Mathf.Max(soleMeshStep, screenStep);
+                trailMeshStep = Mathf.Max(trailMeshStep, screenStep);
+            }
+            var cache = tile.bootCache;
+            // Perspective depth changes with every small camera movement. Keep the same
+            // subdivision until the projected size changes appreciably.
+            bool rebuild = cache == null || Mathf.Abs(cache.soleStep - soleMeshStep) > .1f * cache.soleStep
+                || Mathf.Abs(cache.trailStep - trailMeshStep) > .1f * cache.trailStep;
+            if (cache == null)
+            {
+                cache = bootCaches[nextBootCache] ??= new BootMeshCache();
+                nextBootCache = (nextBootCache + 1) % bootCaches.Length;
+            }
+            if (rebuild) cache.Reset(tile, soleMeshStep, trailMeshStep);
+            soleMeshStep = cache.soleStep;
+            trailMeshStep = cache.trailStep;
+            var indices = cache.indices;
+            var basis = cache.basis;
             float ox=tile.x*TileSize,oz=tile.z*TileSize;
             int Block(float coord)=>Mathf.Clamp(Mathf.FloorToInt(coord*BootBlocks/TileSize),0,BootBlocks-1);
             int Emit(BootVertex v)
             {
-                if(vertexCache.TryGetValue(v.p,out int index)) return index;
-                index=positions.Count;vertexCache.Add(v.p,index);
+                if (cache.vertices.TryGetValue(v.p,out int index)) return index;
+                index = basis.Count;
+                cache.vertices.Add(v.p,index);
+                basis.Add(v);
+                cache.positions.Add(default);
+                cache.shading.Add(default);
+                cache.tint.Add(default);
+                return index;
+            }
+            void Deform(int index, BootVertex v)
+            {
                 float x=v.p.x+ox,z=v.p.z+oz;
                 float d=BootDepth(x,z);
                 float ground=VisualBaseHeight(x,z);
@@ -265,24 +352,11 @@ namespace Driving
                         v.color.r=Mathf.Max(v.color.r,d/MaximumDepth);
                     }
                 }
-                positions.Add(v.p);shading.Add(v.n.normalized);tint.Add(v.color);
-                return index;
+                cache.positions[index] = v.p;
+                cache.shading[index] = v.n.normalized;
+                cache.tint[index] = v.color;
             }
-            float trailMeshStep=GrooveDetail==0 ? .09f : GrooveDetail==2 ? .032f : .052f;
-            float soleMeshStep=trailMeshStep*.35f;
-            var camera = Application.isPlaying ? Camera.main : null;
-            if (camera)
-            {
-                var centre = tile.filter.transform.TransformPoint(new Vector3(TileSize * .5f, 0f, TileSize * .5f));
-                float depth = Mathf.Max(camera.nearClipPlane, Vector3.Dot(centre - camera.transform.position, camera.transform.forward));
-                float viewHeight = camera.orthographic ? camera.orthographicSize * 2f
-                    : depth * 2f * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
-                // Sub-pixel sole triangles add rebuild cost without visible tread detail.
-                float screenStep = Mathf.Min(.16f, viewHeight * 2f / Mathf.Max(1, camera.pixelHeight));
-                soleMeshStep = Mathf.Max(soleMeshStep, screenStep);
-                trailMeshStep = Mathf.Max(trailMeshStep, screenStep);
-            }
-            void Triangle(BootVertex a,BootVertex b,BootVertex c)
+            void Triangle(BootVertex a,BootVertex b,BootVertex c,int replace = -1)
             {
                 var lo=Vector3.Min(a.p,Vector3.Min(b.p,c.p));var hi=Vector3.Max(a.p,Vector3.Max(b.p,c.p));
                 bool split=false;
@@ -303,15 +377,62 @@ namespace Driving
                     float ab=(b.p-a.p).sqrMagnitude,bc=(c.p-b.p).sqrMagnitude,ca=(a.p-c.p).sqrMagnitude;
                     if(bc>ab && bc>=ca) { var t=a;a=b;b=c;c=t; }
                     else if(ca>ab && ca>bc) { var t=c;c=b;b=a;a=t; }
-                    var m=BootVertex.Mid(a,b);Triangle(a,m,c);Triangle(m,b,c);return;
+                    var m=BootVertex.Mid(a,b);
+                    // Reuse the parent triangle's slot for its first child.
+                    Triangle(a,m,c,replace);
+                    Triangle(m,b,c);
+                    return;
                 }
-                indices.Add(Emit(a));indices.Add(Emit(b));indices.Add(Emit(c));
+                if (span > soleMeshStep) cache.coarseTriangles.Add(replace < 0 ? indices.Count : replace);
+                if (replace < 0)
+                {
+                    indices.Add(Emit(a)); indices.Add(Emit(b)); indices.Add(Emit(c));
+                }
+                else
+                {
+                    indices[replace] = Emit(a);
+                    indices[replace+1] = Emit(b);
+                    indices[replace+2] = Emit(c);
+                }
             }
-            BootVertex Read(int i)=>new BootVertex{p=sourceVertices[i],n=sourceNormals[i],color=sourceColors.Count>i?sourceColors[i]:Color.black};
-            for(int i=0;i<sourceIndices.Count;i+=3) Triangle(Read(sourceIndices[i]),Read(sourceIndices[i+1]),Read(sourceIndices[i+2]));
+            int previousCount = basis.Count;
+            int previousIndices = indices.Count;
+            if (rebuild)
+            {
+                source.GetVertices(sourceVertices);source.GetNormals(sourceNormals);
+                source.GetColors(sourceColors);source.GetTriangles(sourceIndices,0);
+                BootVertex Read(int i)=>new BootVertex{p=sourceVertices[i],n=sourceNormals[i],color=sourceColors.Count>i?sourceColors[i]:Color.black};
+                for(int i=0;i<sourceIndices.Count;i+=3) Triangle(Read(sourceIndices[i]),Read(sourceIndices[i+1]),Read(sourceIndices[i+2]));
+            }
+            else if (cache.refine)
+            {
+                // Marks can only increase resolution. Finished sole triangles never split again.
+                pendingTriangles.Clear();
+                pendingTriangles.AddRange(cache.coarseTriangles);
+                cache.coarseTriangles.Clear();
+                foreach (int i in pendingTriangles)
+                    Triangle(basis[indices[i]], basis[indices[i+1]], basis[indices[i+2]], i);
+            }
+            for (int i = 0; i < basis.Count; i++)
+            {
+                var v = basis[i];
+                if (i >= previousCount || cache.changed[Block(v.p.z) * BootBlocks + Block(v.p.x)])
+                    Deform(i, v);
+            }
+            cache.refine = false;
+            System.Array.Clear(cache.changed, 0, cache.changed.Length);
             if(!tile.bootMesh) {tile.bootMesh=new Mesh{name="Snow with boot impressions"};tile.bootMesh.MarkDynamic();}
-            var mesh=tile.bootMesh;mesh.Clear();mesh.indexFormat=positions.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16;
-            mesh.SetVertices(positions);mesh.SetNormals(shading);mesh.SetColors(tint);mesh.SetTriangles(indices,0);
+            var mesh = tile.bootMesh;
+            bool topologyChanged = rebuild || indices.Count != previousIndices;
+            if (topologyChanged)
+            {
+                mesh.Clear();
+                mesh.indexFormat = basis.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            }
+            mesh.SetVertices(cache.positions);
+            mesh.SetNormals(cache.shading);
+            mesh.SetColors(cache.tint);
+            if (topologyChanged) mesh.SetTriangles(indices,0);
             tile.filter.sharedMesh=mesh;
         }
     }

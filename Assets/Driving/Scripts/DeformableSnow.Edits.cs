@@ -93,7 +93,7 @@ namespace Driving
                 if (tile.mesh) tile.ApplyRoadHeight(MaximumDepth);
                 tile.filter.sharedMesh = tile.mesh ? tile.mesh : flat;
                 RebuildBank(key);
-                if (tile.bootMesh) dirtyBoots.Add(tile);
+                if (tile.bootMesh) InvalidateBootMesh(tile);
             }
             FlushBootMeshes();
         }

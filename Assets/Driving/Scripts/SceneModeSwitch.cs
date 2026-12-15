@@ -14,6 +14,7 @@ namespace Driving
 
         public const string BenchWorkshopPath = "Assets/Driving/Scenes/BenchWorkshop.unity";
 
+        public const string SparringPath = "Assets/Driving/Scenes/SparringArena.unity";
         public const string CombatPath = "Assets/Driving/Scenes/CombatSandbox.unity";
 
         public const string RagdollPath = "Assets/Driving/Scenes/RagdollPlayground.unity";
@@ -21,8 +22,8 @@ namespace Driving
 
         public static bool InterfaceVisible { get; private set; } = true;
         public static bool IsPaused { get; private set; }
-        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath };
-        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест" };
+        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath };
+        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -72,9 +73,23 @@ namespace Driving
         {
             get
             {
-                float width = Paths.Length * Mathf.Min(100, Screen.width * .14f) + (Paths.Length - 1) * 4;
+                float width = Mathf.Min(Screen.width - 8f, Paths.Length * 100 + (Paths.Length - 1) * 4);
                 return new Rect((Screen.width - width) / 2, 12, width, 57);
             }
+        }
+
+        static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-54), 138,42);
+        static Rect ShowFpsRect => new Rect(12,12,80,28);
+        static Rect ToggleRect => new Rect((Screen.width - 160f) / 2f, 72f, 160f, 28f);
+
+        internal bool PointerOverControls(Vector2 pixel)
+        {
+            if (showFPS && FpsRect.Contains(pixel)) return true;
+            if (!InterfaceVisible) return false;
+            var buttons = ToggleRect;
+            buttons.xMin -= 155f;
+            buttons.xMax += 155f;
+            return ToolbarArea.Contains(pixel) || buttons.Contains(pixel) || (!showFPS && ShowFpsRect.Contains(pixel));
         }
 
         void OnGUI()
@@ -82,13 +97,13 @@ namespace Driving
             if (showFPS)
             {
                 fpsStyle ??=new GUIStyle(GUI.skin.label) { fontSize=28,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter };
-                var fpsRect=new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-54), 138,42);
+                var fpsRect=FpsRect;
                 GUI.Box(fpsRect,GUIContent.none);
                 if (GUI.Button(fpsRect, DisplayFPS > 0 ? $"{DisplayFPS:0} FPS" : "FPS …", fpsStyle)) showFPS = false;
             }
             if (!InterfaceVisible) return;
-            if (!showFPS && GUI.Button(new Rect(12,12,80,28),"FPS")) showFPS = true;
-            var toggleRect = new Rect((Screen.width - 160f) / 2f, 72f, 160f, 28f);
+            if (!showFPS && GUI.Button(ShowFpsRect,"FPS")) showFPS = true;
+            var toggleRect = ToggleRect;
             if (loadingPath == null && GUI.Button(new Rect(toggleRect.x - 155, 72, 150, 28), IsPaused ? "Продолжить · P" : "Пауза · P"))
                 SetPaused(!IsPaused);
             if (GUI.Button(toggleRect, "Скрыть интерфейс · H"))
@@ -155,11 +170,12 @@ namespace Driving
         {
             SetPaused(false);
             requestedPath = null;
-            if (SceneManager.GetActiveScene().path == RagdollPath)
+            var active = SceneManager.GetActiveScene().path;
+            if (active == RagdollPath || active == SparringPath)
             {
                 // Load a fresh round while the other modes retain their suspended scenes.
-                loadingPath = RagdollPath;
-                SceneManager.LoadSceneAsync(RagdollPath, LoadSceneMode.Additive);
+                loadingPath = active;
+                SceneManager.LoadSceneAsync(active, LoadSceneMode.Additive);
                 return;
             }
             parkedRoots.Clear();
@@ -193,7 +209,8 @@ namespace Driving
         {
             if (scene.path != loadingPath) return;
             var previous = SceneManager.GetActiveScene();
-            if (mode == LoadSceneMode.Additive && previous.path == RagdollPath && scene.path == RagdollPath)
+            if (mode == LoadSceneMode.Additive && previous.path == scene.path &&
+                (scene.path == RagdollPath || scene.path == SparringPath))
             {
                 Suspend(previous);
                 SceneManager.SetActiveScene(scene);

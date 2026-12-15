@@ -18,6 +18,17 @@ namespace Driving
             if (strength <= 0 || Time.time < nextDeposit) return;
             nextDeposit = Time.time + .4f;
             Vector3 source = transform.TransformPoint(localSource);
+            // A post can have several colliders. Deposit once per post and tick.
+            const float radius = 3.6f;
+            var coated = new HashSet<StreetLampImpact>();
+            foreach (var hit in Physics.OverlapSphere(source, radius, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (!hit.attachedRigidbody || !hit.attachedRigidbody.TryGetComponent<StreetLampImpact>(out var post)
+                    || !coated.Add(post)) continue;
+                float range = Vector3.Distance(source, post.transform.position);
+                post.DepositSoot(source, strength * Mathf.InverseLerp(radius, 2f, range));
+            }
+
             int count = Physics.RaycastNonAlloc(source + Vector3.up, Vector3.down, hits, 5f, ~0, QueryTriggerInteraction.Ignore);
             float distance = float.PositiveInfinity;
             RaycastHit floor = default;

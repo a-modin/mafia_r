@@ -115,6 +115,7 @@ namespace Driving
             view.orthographic=true; view.orthographicSize=10;
             view.gameObject.AddComponent<AudioListener>();
             audioSource=gameObject.AddComponent<AudioSource>();
+            GameAudio.Route(audioSource, SoundGroup.Combat);
             shotSound=CreateShotSound();
             view.backgroundColor=new Color(.12f,.16f,.21f); view.clearFlags=CameraClearFlags.SolidColor;
             var light=new GameObject("Arena light").AddComponent<Light>();

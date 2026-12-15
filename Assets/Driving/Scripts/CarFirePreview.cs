@@ -215,7 +215,7 @@ namespace Driving
                     HoodSmoke.SetSeverity(fallbackSmoke,true,false);
                 }
             }
-            damage.SetPreviewFireLevel(fallbackSmoke ? 0f : Level);
+            damage.SetPreviewFireLevel(Level, fallbackSmoke);
             LateUpdate();
             if (!fallbackSmoke) return;
             fallbackSmoke.transform.localPosition = new Vector3(0,.75f,Mathf.Lerp(1.5f,-.1f,Spread));

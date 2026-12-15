@@ -10,7 +10,7 @@ namespace Driving
         readonly RaycastHit[] groundHits = new RaycastHit[24];
         Mesh mesh;
         Material material, scrapMaterial;
-        internal static int BlastScrapCount => Mathf.RoundToInt(180 * FireGraphicsQuality.ExplosionDebrisScale);
+        internal static int BlastScrapCount => 3 * Mathf.RoundToInt(180 * FireGraphicsQuality.ExplosionDebrisScale);
         internal static int BlastGlassCount => Mathf.RoundToInt(60 * FireGraphicsQuality.ExplosionDebrisScale);
 
         internal void ScatterScrap(Transform car, Vector3 inheritedVelocity)

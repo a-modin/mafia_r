@@ -105,6 +105,56 @@ namespace Driving.Tests
             walker.Move(Vector2.down,0.2f);
             Assert.That(Vector3.Dot(walker.transform.position-before,forward),Is.LessThan(-0.5f));
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void KeyboardDiagonalUsesCameraYawAndPreservesFirstPersonHeading(bool firstPerson)
+        {
+            var walker = new GameObject("Hero").AddComponent<WalkingPlayer>();
+            walker.GetComponent<CharacterController>().center = Vector3.up;
+            walker.SetWalking(true, Vector3.up * .04f);
+            walker.transform.rotation = Quaternion.Euler(0, 90, 0);
+            Physics.SyncTransforms();
+            var camera = Quaternion.Euler(60, 90, 0);
+            var direction = (Vector3.right + Vector3.back).normalized;
+            for (int i = 0; i < 12; i++)
+                walker.MoveKeyboard(Vector2.one, camera, .02f, false, firstPerson, false);
+            Assert.That(Vector3.Distance(walker.GroundVelocity, direction * walker.walkSpeed), Is.LessThan(.01f));
+            Assert.That(Vector3.Dot(walker.transform.forward, firstPerson ? Vector3.right : direction), Is.GreaterThan(.999f));
+        }
+
+        [TestCase(30)]
+        [TestCase(60)]
+        [TestCase(120)]
+        public void KeyboardReversalEasesIntoTurnAndShortensStride(int fps)
+        {
+            var walker = new GameObject("Hero").AddComponent<WalkingPlayer>();
+            walker.GetComponent<CharacterController>().center = Vector3.up;
+            walker.SetWalking(true, Vector3.up * .04f);
+            Physics.SyncTransforms();
+            float dt = 1f / fps;
+            float previous = 180f;
+            for (int frame = 1; frame <= fps; frame++)
+            {
+                walker.MoveKeyboard(Vector2.down, Quaternion.identity, dt, false, false, false);
+                float remaining = Vector3.Angle(walker.transform.forward, Vector3.back);
+                Assert.That(remaining, Is.LessThanOrEqualTo(previous + .01f));
+                if (frame == 1)
+                {
+                    Assert.That(previous - remaining, Is.InRange(.01f, walker.playerTurnSpeed * dt * .5f));
+                    Assert.That(walker.GroundVelocity.z, Is.InRange(-.25f * walker.walkSpeed, -.01f));
+                }
+                if (frame == fps / 3) Assert.That(remaining, Is.InRange(70f, 95f));
+                if (remaining < .1f)
+                {
+                    Assert.That(frame * dt, Is.InRange(.54f, .68f));
+                    Assert.That(walker.GroundVelocity.z, Is.EqualTo(-walker.walkSpeed).Within(.01f));
+                    return;
+                }
+                previous = remaining;
+            }
+            Assert.Fail("The player did not complete the turn.");
+        }
+
         [Test] public void StickMovesInCameraDirectionRegardlessOfPlayerHeading()
         {
             var walker=new GameObject("Hero").AddComponent<WalkingPlayer>();
@@ -115,6 +165,8 @@ namespace Driving.Tests
             walker.MoveWithStick(Vector2.up,Quaternion.Euler(60,90,0),.2f);
             Assert.That(walker.transform.position.x,Is.GreaterThan(.5f));
             Assert.That(Mathf.Abs(walker.transform.position.z),Is.LessThan(.02f));
+            Assert.That(Vector3.Angle(walker.transform.forward, Vector3.right), Is.InRange(20f, 30f));
+            walker.MoveWithStick(Vector2.up, Quaternion.Euler(60,90,0), .2f);
             Assert.That(Vector3.Dot(walker.transform.forward,Vector3.right),Is.GreaterThan(.99f));
             var before=walker.transform.position;
             walker.MoveWithStick(Vector2.right*.5f,Quaternion.Euler(60,90,0),.2f);

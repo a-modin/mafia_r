@@ -655,7 +655,7 @@ namespace Driving
                 mesh.RecalculateNormals();
                 mesh.RecalculateBounds();
             }
-            foreach(var tile in dirtyCuts) if(tile.bootMesh) dirtyBoots.Add(tile);
+            foreach(var tile in dirtyCuts) if(tile.bootMesh) InvalidateBootMesh(tile);
             if(dirtyCuts.Count>0) FlushBootMeshes();
             dirtyCuts.Clear();
         }

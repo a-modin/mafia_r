@@ -235,6 +235,10 @@ namespace Driving.Tests
             }
             Assert.IsFalse(fighter.Blocking);
             Assert.That(retreat, Is.EqualTo(.27f).Within(.015f));
+            var sound = fighter.transform.Find("Strike impact").GetComponent<AudioSource>();
+            Assert.That(sound.spatialBlend, Is.EqualTo(1f));
+            Assert.That(sound.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
+            Assert.That(sound.volume, Is.InRange(.01f, .4f));
             Assert.AreEqual(0, fighter.HitsTaken);
             Assert.IsNull(opponent.Blood);
             Frames(45);
@@ -519,7 +523,8 @@ namespace Driving.Tests
             opponent.Advance(Dt);
             Assert.IsTrue(hero.Blocking);
             pad.Move = Vector2.down;
-            for (int i = 0; i < 10; i++)
+            // Allow the full eased half-turn before checking that stopping preserves heading.
+            for (int i = 0; i < Mathf.CeilToInt(.7f / Dt); i++)
             {
                 hero.HandleBoxingInput(pad);
                 hero.MoveWithStick(pad.Move, Quaternion.identity, Dt, pad.RunHeld);
@@ -535,19 +540,33 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void DodgeRequiresGuardAndDefaultsToOneShortBackstep()
+        {
+            BindHero();
+            var start = hero.transform.position;
+            void Step(bool pressed) => hero.MoveKeyboard(Vector2.zero, Quaternion.identity, Dt, false, false, pressed);
+            Step(true);
+            Assert.That(hero.transform.position.z, Is.EqualTo(start.z).Within(.01f));
+            hero.HoldBlock(true);
+            for (int i = 0; i < 12; i++) Step(i == 0 || i == 8);
+            Assert.That(start.z - hero.transform.position.z, Is.EqualTo(.9f).Within(.03f));
+            Assert.IsTrue(hero.Blocking);
+        }
+
+        [Test]
         public void KeyboardCirclesInGuardAndCanSprintSidewaysWithoutSpinning()
         {
             BindHero();
             hero.Strike();
             var start = hero.transform.position;
-            hero.Move(Vector2.right, Dt);
+            hero.MoveKeyboard(Vector2.right, Quaternion.Euler(0, 90, 0), Dt, false, false, false);
             opponent.Advance(Dt);
             Assert.That(hero.transform.position.x, Is.GreaterThan(start.x));
             Assert.That(hero.transform.forward.x, Is.Negative);
             var right = hero.transform.right;
             for (int i = 0; i < 15; i++)
             {
-                hero.Move(Vector2.right, Dt, true);
+                hero.MoveKeyboard(Vector2.right, Quaternion.identity, Dt, true, false, false);
                 opponent.Advance(Dt);
                 Assert.IsTrue(hero.IsRunning);
                 Assert.IsFalse(hero.InGuard);

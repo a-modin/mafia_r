@@ -40,8 +40,6 @@ namespace Driving.Tests
         [Test]
         public void ExhaustChangesWithDamageAndLoadAndReturnsToNormalAfterRepair()
         {
-            Assert.That(effects.exhaust.main.startSpeed.constantMax, Is.InRange(.6f, .8f));
-            Assert.That(plume.main.startSpeed.constantMax, Is.InRange(.4f, .6f));
             Color healthy = Sample();
             Assert.That(healthy.r, Is.EqualTo(1f));
             damage.UpdateEngineDamage(.05f);

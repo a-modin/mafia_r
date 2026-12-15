@@ -103,7 +103,7 @@ namespace Driving.Tests
 
         [TestCase("VAZ2107/VAZ2107 Legacy")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
-        public void MovingTriplesJetAndFillsTheWakeInBothDirections(string model)
+        public void MovingDilutesExhaustWithoutBuildingASolidTrail(string model)
         {
             var prefab=UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/"+model+".prefab");
             var effects=UnityEngine.Object.Instantiate(prefab).GetComponent<VehicleEffects>();
@@ -113,7 +113,12 @@ namespace Driving.Tests
             var layers=effects.exhaust.GetComponentsInChildren<ParticleSystem>();
             Assert.That(layers.Length,Is.EqualTo(2));
             var plume=layers[1];
+            var main=effects.exhaust.main;
+            Assert.That(main.simulationSpace,Is.EqualTo(ParticleSystemSimulationSpace.Local));
+            Assert.That(main.startSpeed.constantMax,Is.InRange(.1f,.22f));
+            Assert.That(plume.main.startSpeed.constantMax,Is.InRange(.15f,.28f));
             Assert.That(plume.main.simulationSpace,Is.EqualTo(ParticleSystemSimulationSpace.World));
+            Assert.That(plume.inheritVelocity.enabled,Is.True);
             Assert.That(plume.inheritVelocity.mode,Is.EqualTo(ParticleSystemInheritVelocityMode.Initial));
             Assert.That(plume.GetComponent<Renderer>().sharedMaterial.shader.name,Is.EqualTo("Driving/Exhaust Vapour"));
             float Rate(float speed)
@@ -124,28 +129,37 @@ namespace Driving.Tests
             }
             Assert.That(Rate(.05f),Is.EqualTo(10f));
             Assert.That(plume.emission.rateOverDistance.constant,Is.Zero);
-            Assert.That(Rate(2f),Is.EqualTo(30f));
+            Assert.That(Rate(2f),Is.EqualTo(10f));
             Assert.That(plume.emission.rateOverDistance.constant,Is.Positive);
             vehicle.SetInput(1f,0f,false);
             var tick=typeof(VehicleController).GetMethod("FixedUpdate",BindingFlags.Instance|BindingFlags.NonPublic);
             for(int i=0;i<20;i++) tick.Invoke(vehicle,null);
             Assert.That(Rate(0),Is.EqualTo(21f));
-            Assert.That(Rate(5),Is.EqualTo(63f));
-            Assert.That(Rate(-5),Is.EqualTo(63f));
+            Assert.That(Rate(5),Is.EqualTo(21f));
+            Assert.That(Rate(-5),Is.EqualTo(21f));
             Assert.That(plume.emission.rateOverDistance.constant,Is.Positive);
             float accelerating=plume.emission.rateOverTime.constant;
             effects.UpdateEffects(1f);
             Assert.That(plume.emission.rateOverTime.constant,Is.LessThan(accelerating));
-            Assert.That(Rate(25),Is.EqualTo(63f));
-            Assert.That(plume.main.startSize.constantMax,Is.InRange(.65f,1f));
-            Assert.That(plume.main.startLifetime.constantMax,Is.InRange(.15f,.21f));
+            Assert.That(Rate(25),Is.EqualTo(21f));
+            Assert.That(plume.main.startSize.constantMax,Is.InRange(.85f,1.2f));
+            // At 90 km/h the cloud should stay close at first, then disperse
+            // within a short puff even for the slowest inherited speed.
+            float lifetime=plume.main.startLifetime.constantMax;
+            float inherited=plume.inheritVelocity.curve.constantMin;
+            var drag=plume.velocityOverLifetime.speedModifier;
+            Assert.That(inherited*drag.Evaluate(.1f),Is.GreaterThan(.85f));
+            Assert.That(drag.Evaluate(1f),Is.LessThan(.65f));
+            float distance=0f;
+            for(int i=0;i<20;i++)
+                distance+=(25f*(1f-inherited*drag.Evaluate((i+.5f)/20f))+plume.main.startSpeed.constantMax)*lifetime/20f;
+            Assert.That(distance,Is.InRange(.6f,1.6f));
             Assert.That(plume.main.startColor.color.a,Is.LessThan(.5f));
             float perMetre=plume.emission.rateOverDistance.constant;
-            Assert.That(perMetre,Is.GreaterThanOrEqualTo(5f),"Keep gaps below 20 cm at 90 km/h");
+            Assert.That(25f*perMetre,Is.InRange(0f,11f),"Distance emission should stay sparse at highway speed");
             float peakCount=(25f*perMetre+accelerating)*plume.main.startLifetime.constantMax;
             Assert.That(plume.main.maxParticles,Is.GreaterThan(peakCount));
-            var main=effects.exhaust.main;
-            Assert.That(main.maxParticles,Is.GreaterThanOrEqualTo(Mathf.CeilToInt(63f*main.startLifetime.constantMax)));
+            Assert.That(main.maxParticles,Is.GreaterThanOrEqualTo(Mathf.CeilToInt(21f*main.startLifetime.constantMax)));
             vehicle.SetEngineRunning(false);
             Assert.That(Rate(5),Is.Zero);
             Assert.That(plume.emission.rateOverTime.constant,Is.Zero);

@@ -72,7 +72,7 @@ namespace Driving
                 sound.transform.SetParent(engineSource ? engineSource.transform : transform, false);
                 engineStart = sound.AddComponent<AudioSource>();
                 engineStart.playOnAwake = false;
-                if (engineSource) engineStart.outputAudioMixerGroup = engineSource.outputAudioMixerGroup;
+                GameAudio.Route(engineStart, SoundGroup.Engine);
                 ApplyEngineDistance(engineStart);
             }
             engineStart.clip = clip;
@@ -214,11 +214,38 @@ namespace Driving
             source.clip = clips[Random.Range(0, clips.Length)];
             source.Play();
         }
-        AudioSource CreateImpactSource(string sourceName)
+        static AudioClip explosionClip, fireClip;
+        internal static void PlayExplosion(Vector3 point)
+        {
+            if (!Application.isPlaying || SceneModeSwitch.IsPaused) return;
+            if (!explosionClip) explosionClip = Resources.Load<AudioClip>("CarExplosion01");
+            if (!explosionClip) explosionClip = Resources.Load<AudioClip>("VehicleBlast");
+            if (!explosionClip) { Debug.LogError("Missing vehicle explosion audio"); return; }
+            // Keep the blast at the point of ignition even if the wreck moves or despawns.
+            var source = CreateSpatialSource("Car explosion", null, SoundGroup.Explosion);
+            source.transform.position = point;
+            source.clip = explosionClip;
+            source.volume = .65f;
+            source.priority = 48;
+            source.Play();
+            Destroy(source.gameObject, explosionClip.length + .1f);
+        }
+        internal static AudioSource CreateFireLoop(Transform car)
+        {
+            if (!fireClip) fireClip = Resources.Load<AudioClip>("VehicleFireLoop");
+            var source = CreateSpatialSource("Vehicle fire", car, SoundGroup.Fire);
+            source.clip = fireClip;
+            source.loop = true;
+            source.volume = 0f;
+            return source;
+        }
+        AudioSource CreateImpactSource(string sourceName) => CreateSpatialSource(sourceName, transform, SoundGroup.Impacts);
+        static AudioSource CreateSpatialSource(string sourceName, Transform parent, SoundGroup group)
         {
             var emitter = new GameObject(sourceName);
-            emitter.transform.SetParent(transform, false);
+            emitter.transform.SetParent(parent, false);
             var source = emitter.AddComponent<AudioSource>();
+            GameAudio.Route(source, group);
             source.playOnAwake = false;
             source.spatialBlend = 1f;
             source.dopplerLevel = 0f;
@@ -230,6 +257,10 @@ namespace Driving
         }
         void OnEnable()
         {
+            GameAudio.Route(idleEngine, SoundGroup.Engine);
+            GameAudio.Route(loadedEngine, SoundGroup.Engine);
+            GameAudio.Route(tireSlip, SoundGroup.Tires);
+            GameAudio.Route(brakeFriction, SoundGroup.Tires);
             if (engineBank && loadedEngine)
             {
                 if (idleEngine) idleEngine.Stop();
@@ -281,6 +312,7 @@ namespace Driving
         }
         internal static void SetPerspective(AudioSource source, VehicleAudio audio, bool occupied)
         {
+            if (fireClip && source.clip == fireClip) return;
             if (audio && (source == audio.collisionSource || source == audio.carBodyImpactSource ||
                 source == audio.headlightBreakSource || source == audio.hoodSource || source == audio.windshieldSource)) return;
             if (audio && (source == audio.loadedEngine || source == audio.idleEngine || source == audio.engineStart)
@@ -344,9 +376,12 @@ namespace Driving
                         slip=Mathf.Max(slip,Mathf.Max(Mathf.Abs(hit.sidewaysSlip),Mathf.Abs(hit.forwardSlip)));
             float moving=Mathf.InverseLerp(2,12,Mathf.Max(speed,vehicle.DrivenWheelSpeedKph));
             float sliding=Mathf.InverseLerp(slipThreshold,0.8f,slip)*moving;
-            SetSound(tireSlip,tireVolume*sliding,Mathf.Lerp(0.85f,1.15f,Mathf.Clamp01(speed/90f)));
+            // Older prefabs muted these recordings at the source. Only opt in via the audio menu.
+            float tires = GameAudio.TiresEnabled ? (tireVolume > 0 ? tireVolume : .3f) : 0f;
+            float brakes = GameAudio.TiresEnabled ? (brakeVolume > 0 ? brakeVolume : .18f) : 0f;
+            SetSound(tireSlip,tires*sliding,Mathf.Lerp(0.85f,1.15f,Mathf.Clamp01(speed/90f)));
             float braking=vehicle.BrakeAmount*Mathf.InverseLerp(2,30,speed);
-            SetSound(brakeFriction,brakeVolume*braking*(1f-0.6f*sliding),Mathf.Lerp(0.8f,1.2f,speed/120f));
+            SetSound(brakeFriction,brakes*braking*(1f-0.6f*sliding),Mathf.Lerp(0.8f,1.2f,speed/120f));
         }
         static void SetSound(AudioSource source,float volume,float pitch)
         {

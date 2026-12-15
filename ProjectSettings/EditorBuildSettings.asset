@@ -26,5 +26,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Driving/Scenes/CombatSandbox.unity
     guid: 89e02618575fe41ed90680e17342a66e
+  - enabled: 1
+    path: Assets/Driving/Scenes/SparringArena.unity
+    guid: 52258dd7b38a4a4093914df188448eef
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0
