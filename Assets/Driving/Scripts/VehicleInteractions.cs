@@ -11,6 +11,8 @@ namespace Driving
         [Tooltip("Match the deeper seat and sloped backrest in the W140 FiveSpoke cabin.")]
         public bool useW140DrivingPose;
         [Tooltip("Driver seat adjustment in vehicle-local metres")] public Vector3 driverSeatOffset;
+        [Tooltip("Optional wheel hub for matching the Blender driving pose to the rim.")]
+        public Transform driverWheel;
         public float hoodOpenAngle=62f;
         public Transform[] panels=new Transform[0];
         public Transform[] windows=new Transform[0];

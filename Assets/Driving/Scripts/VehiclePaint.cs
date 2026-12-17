@@ -5,16 +5,34 @@ namespace Driving
     {
         public Material[] palette;
         public int colourIndex;
+        [SerializeField] Material lightbarPaint;
+        [SerializeField] VehicleLightbar lightbar;
+        public VehicleLightbar Lightbar => lightbar && lightbar.gameObject.activeSelf ? lightbar : null;
+
         public string ColourName=>palette!=null&&palette.Length>0&&palette[colourIndex%palette.Length]?palette[colourIndex%palette.Length].name.Replace("VAZ2106 Paint ",""):"";
         public void Apply(int index)
         {
             if(palette==null||palette.Length==0) return;
             colourIndex=((index%palette.Length)+palette.Length)%palette.Length;
+            if (lightbar)
+            {
+                bool fitted = lightbarPaint && palette[colourIndex] == lightbarPaint;
+                if (!fitted) lightbar.SetFlashing(false);
+                lightbar.gameObject.SetActive(fitted);
+            }
             foreach(var renderer in GetComponentsInChildren<MeshRenderer>(true))
             {
                 var materials=renderer.sharedMaterials; bool changed=false;
-                for(int i=0;i<materials.Length;i++) if(materials[i]&&(materials[i].name=="Factory White"||materials[i].name.StartsWith("VAZ2106 Paint ")))
-                { materials[i]=palette[colourIndex]; changed=true; }
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    var current = materials[i];
+                    if (!current) continue;
+                    // Model-specific palettes use the factory colour code and name directly.
+                    if (System.Array.IndexOf(palette, current) < 0 && current.name != "Factory White" &&
+                        !current.name.StartsWith("VAZ2106 Paint ")) continue;
+                    materials[i] = palette[colourIndex];
+                    changed = true;
+                }
                 if(changed) renderer.sharedMaterials=materials;
             }
         }

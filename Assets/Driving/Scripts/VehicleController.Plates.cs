@@ -38,6 +38,11 @@ namespace Driving
                 var panels = GetComponent<VehicleInteractions>()?.panels;
                 Mount(false, .786f, 2.586f, panels is { Length: > 5 } ? panels[5] : null);
             }
+            else if (imported && transform.Find("VAZ2109 Visual"))
+            {
+                Mount(true, .410f, 2.026f);
+                Mount(false, .632f, 1.931f);
+            }
             else if (imported)
             {
                 Mount(true, .427f, 2.082f);

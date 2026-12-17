@@ -87,16 +87,86 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator StartsInSparringAndCanSwitchToTheGameAndBack()
+        {
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
+            yield return new EnterPlayMode();
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            Assert.That(arena, Is.Not.Null);
+            var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
+            switcher.SwitchTo(SceneModeSwitch.GamePath);
+            yield return WaitFor(SceneModeSwitch.GamePath);
+            Assert.IsTrue(Object.FindFirstObjectByType<VehicleInput>().walker.IsWalking);
+            switcher.SwitchTo(SceneModeSwitch.SparringPath);
+            yield return WaitFor(SceneModeSwitch.SparringPath);
+            Assert.IsTrue(arena.isActiveAndEnabled);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator StreetTabKeepsThePlanAndDriveWhenReturningFromSparring()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            Assert.That(Application.CanStreamedLevelBeLoaded(SceneModeSwitch.StreetWorkshopPath), Is.True);
+            var pad = InputSystem.AddDevice<Gamepad>();
+            try
+            {
+                InputSystem.QueueStateEvent(pad, new GamepadState(GamepadButton.Select));
+                yield return WaitFor(SceneModeSwitch.StreetWorkshopPath);
+            }
+            finally { InputSystem.RemoveDevice(pad); }
+            yield return null;
+            var workshop = Object.FindFirstObjectByType<Streets.StreetWorkshop>();
+            Assert.That(arena.isActiveAndEnabled, Is.False);
+            Assert.That(Camera.main, Is.EqualTo(workshop.view));
+            Assert.That(modes.PointerOverControls(SceneModeSwitch.ToolbarArea.center), Is.True);
+            Assert.That(workshop.plan.items, Is.Empty);
+            Assert.That(workshop.plan.cover, Is.EqualTo(Streets.Cover.Dry));
+            var road = new Streets.Street(Streets.Feature.Road, new Vector2(0,-30), new Vector2(0,30)) { wear = .31f };
+            workshop.Replace(new Streets.StreetPlan { items = { road } });
+            workshop.StartDrive(road);
+            yield return null;
+            var car = workshop.GetComponentInChildren<VehicleController>();
+            Assert.That(car, Is.Not.Null);
+
+            modes.SwitchTo(SceneModeSwitch.SparringPath);
+            yield return WaitFor(SceneModeSwitch.SparringPath);
+            Assert.That(arena.isActiveAndEnabled, Is.True);
+            Assert.That(car.isActiveAndEnabled, Is.False);
+            modes.SwitchTo(SceneModeSwitch.StreetWorkshopPath);
+            yield return WaitFor(SceneModeSwitch.StreetWorkshopPath);
+            Assert.That(workshop.plan.items[0].wear, Is.EqualTo(.31f));
+            Assert.That(car.isActiveAndEnabled, Is.True);
+            workshop.StopDrive();
+            modes.RestartGame();
+            float deadline = Time.realtimeSinceStartup + 15;
+            while (workshop && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(workshop == null, Is.True);
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.StreetWorkshopPath));
+            yield return null;
+            Assert.That(Object.FindFirstObjectByType<Streets.StreetWorkshop>().plan.items, Is.Empty);
+            modes.SwitchTo(SceneModeSwitch.SparringPath);
+            yield return WaitFor(SceneModeSwitch.SparringPath);
+            Assert.That(arena.isActiveAndEnabled, Is.True);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator ModesKeepTheirOwnStateAcrossSwitches()
         {
             Assert.That(EditorSceneManager.playModeStartScene, Is.Not.Null);
-            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.GamePath));
+            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.SparringPath));
             EditorSceneManager.OpenScene(SceneModeSwitch.WorkshopPath);
             yield return new EnterPlayMode();
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             Assert.That(switcher, Is.Not.Null);
-            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.GamePath));
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.GamePath));
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
             yield return null;
             switcher.SwitchTo(SceneModeSwitch.ViewerPath);
             yield return WaitFor(SceneModeSwitch.ViewerPath);
@@ -230,7 +300,7 @@ namespace Driving.Tests
             switcher.SwitchTo(SceneModeSwitch.GamePath);
             yield return WaitFor(SceneModeSwitch.GamePath);
             Assert.That(gameState.activeSelf, Is.True);
-            Assert.That(SceneManager.sceneCount, Is.EqualTo(5));
+            Assert.That(SceneManager.sceneCount, Is.EqualTo(6));
             switcher.SwitchTo(SceneModeSwitch.BenchWorkshopPath);
             yield return WaitFor(SceneModeSwitch.BenchWorkshopPath);
             Assert.That(benchWorkshop.bench.paintWear, Is.EqualTo(.73f));
@@ -517,6 +587,45 @@ namespace Driving.Tests
                 Assert.That(spot.intensity, Is.Zero);
             }
             finally { Object.DestroyImmediate(fixture); }
+        }
+
+        [UnityTest]
+        public IEnumerator DrivingPlaygroundsShareSparringSurfaceAndCrashDriverCanWalk()
+        {
+            yield return new EnterPlayMode();
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            foreach (string path in new[] { SceneModeSwitch.SparringPath, SceneModeSwitch.RagdollPath,
+                         SceneModeSwitch.DamagePath, SceneModeSwitch.RagdollPath })
+            {
+                modes.SwitchTo(path);
+                yield return WaitFor(path);
+                for (int i = 0; i < 5; i++) yield return null;
+                var view = Camera.main;
+                var floor = view.GetComponent<ArenaFloorReflection>().floorRenderer;
+                var light = Object.FindObjectsByType<Light>(FindObjectsSortMode.None)
+                    .Single(l => l.type == LightType.Directional && l.enabled);
+                Assert.That(Quaternion.Angle(light.transform.rotation, Quaternion.Euler(55,-35,0)), Is.LessThan(.1f));
+                Assert.That(light.intensity, Is.EqualTo(1.15f).Within(.001f));
+                Assert.That(light.shadows, Is.EqualTo(LightShadows.Soft));
+                Assert.That(RenderSettings.ambientMode, Is.EqualTo(AmbientMode.Skybox));
+                Assert.That(floor.sharedMaterial.shader, Is.EqualTo(Resources.Load<Shader>("SparringFloor")));
+                Assert.That(floor.GetComponent<Collider>().bounds.max.y, Is.EqualTo(0f).Within(.001f));
+                Assert.IsFalse(floor.forceRenderingOff);
+                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
+                    Assert.IsTrue(floor.sharedMaterial.GetTexture("_Reflection") is RenderTexture { useMipMap: true });
+                if (path != SceneModeSwitch.DamagePath) continue;
+                var driver = Object.FindFirstObjectByType<DamagePlayground>().driver;
+                Assert.IsTrue(driver.ExitVehicle());
+                var walker = driver.walker;
+                Assert.That(view.GetComponent<TopDownCamera>().target, Is.EqualTo(walker.transform));
+                Assert.IsTrue(walker.IsWalking && walker.animator.isActiveAndEnabled);
+                var start = walker.transform.position;
+                for (int i = 0; i < 30; i++)
+                    walker.MoveWithStick(Vector2.up, Quaternion.identity, 1f / 30f, false, true);
+                Assert.That(walker.transform.position.z - start.z, Is.EqualTo(1.5f).Within(.05f));
+                Assert.That(walker.runSpeed, Is.EqualTo(5f));
+            }
+            yield return new ExitPlayMode();
         }
 
         static IEnumerator WaitFor(string path)

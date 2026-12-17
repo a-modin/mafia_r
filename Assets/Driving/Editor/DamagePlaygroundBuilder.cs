@@ -52,7 +52,7 @@ namespace Driving.Editor
             SessionState.SetBool("Driving.DamagePlayground.Validate", false);
             try { ValidatePlaying(); }
             catch (Exception e) { File.WriteAllText(Output + "result.txt", e.ToString()); Debug.LogException(e); }
-            finally { EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.GamePath); }
+            finally { EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.SparringPath); }
         }
 
         [MenuItem("Driving/Damage/Build crash test playground")]
@@ -65,23 +65,14 @@ namespace Driving.Editor
             try
             {
                 if (!AssetDatabase.IsValidFolder(Materials)) AssetDatabase.CreateFolder("Assets/Driving/Materials", "DamagePlayground");
-                RenderSettings.ambientMode = AmbientMode.Trilight;
-                RenderSettings.ambientSkyColor = new Color(.65f, .75f, .9f);
-                RenderSettings.ambientEquatorColor = new Color(.5f, .54f, .59f);
-                RenderSettings.ambientGroundColor = new Color(.28f, .28f, .26f);
+                RenderSettings.ambientMode = AmbientMode.Skybox;
                 RenderSettings.fog = false;
-                var sky = Material("Day sky", "Skybox/Procedural", Color.white);
-                sky.SetFloat("_AtmosphereThickness", 1f);
-                sky.SetFloat("_Exposure", 1.2f);
-                RenderSettings.skybox = sky;
                 var sun = new GameObject("Daylight sun").AddComponent<Light>();
-                sun.type = LightType.Directional; sun.intensity = 1.3f;
-                sun.color = new Color(1f, .96f, .88f); sun.shadows = LightShadows.Soft;
-                sun.transform.rotation = Quaternion.Euler(50, -30, 0);
-                RenderSettings.sun = sun;
-                var asphalt = Material("Dry asphalt", "Standard", new Color(.19f, .2f, .21f));
-                asphalt.SetFloat("_Glossiness", .12f);
-                Box("Dry test ground", new Vector3(0, -.25f, 55), new Vector3(120, .5f, 190), asphalt);
+                sun.type = LightType.Directional; sun.intensity = 1.15f;
+                sun.color = Color.white; sun.shadows = LightShadows.Soft;
+                sun.transform.rotation = Quaternion.Euler(55, -35, 0);
+                var floor = Box("Dry test ground", new Vector3(0, -.25f, 55), new Vector3(120, .5f, 190),
+                    Resources.Load<Material>("ArenaFloor"));
                 var paint = Material("Lane paint", "Standard", new Color(.85f, .83f, .7f));
                 foreach (float x in new[] { -5f, 5f })
                     Box("Lane edge", new Vector3(x, .006f, 50), new Vector3(.12f, .012f, 130), paint, false);
@@ -104,7 +95,9 @@ namespace Driving.Editor
                 BrickKhrushchevkaBuilder.ApplyBrickUVs(wall, wallPosition, wallSize);
 
                 var camera = new GameObject("Main Camera").AddComponent<Camera>();
-                camera.tag = "MainCamera"; camera.clearFlags = CameraClearFlags.Skybox;
+                camera.tag = "MainCamera"; camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(.075f, .085f, .095f);
+                camera.gameObject.AddComponent<ArenaFloorReflection>().floorRenderer = floor.GetComponent<Renderer>();
                 camera.nearClipPlane = .1f; camera.farClipPlane = 500;
                 camera.gameObject.AddComponent<AudioListener>();
                 var follow = camera.gameObject.AddComponent<TopDownCamera>(); follow.target = player.transform; follow.targetBody = player.body;
@@ -144,7 +137,9 @@ namespace Driving.Editor
             var root = new GameObject("Driver");
             var controller = root.AddComponent<CharacterController>();
             controller.height = 1.8f; controller.radius = .29f; controller.center = Vector3.up * .9f; controller.enabled = false;
+            controller.stepOffset = .22f; controller.skinWidth = .025f;
             var walker = root.AddComponent<WalkingPlayer>(); walker.controller = controller;
+            walker.walkSpeed = 1.5f; walker.runSpeed = 5f;
             var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"), root.transform);
             hero.transform.localScale = Vector3.one * 1.8f;
             walker.visual = hero.transform; walker.animator = hero.GetComponent<Animator>();

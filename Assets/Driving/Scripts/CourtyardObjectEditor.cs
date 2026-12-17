@@ -85,12 +85,22 @@ namespace Driving
         readonly List<Item> deferredCopies = new();
         Item clipboard;
         int nextHouseNumber = 30;
-        const string VazSource = "catalog:vaz2107", MercedesSource = "catalog:w140";
-        [SerializeField] GameObject vazPrefab, mercedesPrefab;
+        enum EditorTab { Objects, Cars, Terrain }
+        static readonly string[] EditorTabs = { "Объекты", "Машины", "Дороги и снег" };
+        EditorTab activeTab;
+        bool terrainMode => activeTab == EditorTab.Terrain;
+
+        const string VazSource = "catalog:vaz2107", Vaz2106Source = "catalog:vaz2106", MercedesSource = "catalog:w140";
+        [SerializeField] GameObject vazPrefab, vaz2106Prefab, mercedesPrefab;
         string carSource;
         bool hasStartPoint;
         Vector3 startPoint;
-        internal void ConfigureCars(GameObject vaz, GameObject mercedes) { vazPrefab = vaz; mercedesPrefab = mercedes; }
+        internal void ConfigureCars(GameObject vaz2107, GameObject vaz2106, GameObject mercedes)
+        {
+            vazPrefab = vaz2107;
+            vaz2106Prefab = vaz2106;
+            mercedesPrefab = mercedes;
+        }
         Transform houses;
         bool worldObjectsDirty;
         readonly List<PlacedObject> objects = new();
@@ -193,6 +203,7 @@ namespace Driving
             CaptureHouseEnvironment();
             houses = GameObject.Find("Khrushchevka courtyard")?.transform;
             if (vazPrefab) copySources[VazSource] = vazPrefab;
+            if (vaz2106Prefab) copySources[Vaz2106Source] = vaz2106Prefab;
             if (mercedesPrefab) copySources[MercedesSource] = mercedesPrefab;
             Restore();
             // Old layouts stored only the kiosk pose, with its lamp parented to it.
@@ -718,7 +729,7 @@ namespace Driving
         }
 
         static Rect ToggleRect => new(16, 112, 200, 28);
-        static Rect PanelRect => new(16, 144, 280, Mathf.Max(72, Mathf.Min(375, Screen.height - 154)));
+        static Rect PanelRect => new(16, 144, 340, Mathf.Max(72, Mathf.Min(375, Screen.height - 154)));
         internal bool MenuOpen => enabled && open && cameraMode && cameraMode.FreeMode && SceneModeSwitch.InterfaceVisible;
         internal bool PointerOverMenu(Vector2 pointer) => enabled && cameraMode && cameraMode.FreeMode &&
             SceneModeSwitch.InterfaceVisible && (ToggleRect.Contains(pointer) || open && PanelRect.Contains(pointer));
@@ -1031,12 +1042,12 @@ namespace Driving
             if (GUILayout.Button("Сохранить JSON")) ExportLayout();
             if (GUILayout.Button("Открыть JSON")) ImportLayout();
             GUILayout.EndHorizontal();
-            bool terrainTab = GUILayout.Toolbar(terrainMode ? 1 : 0, EditorTabs) == 1;
-            if (terrainTab != terrainMode)
+            var nextTab = (EditorTab)GUILayout.Toolbar((int)activeTab, EditorTabs);
+            if (nextTab != activeTab)
             {
                 EndGrab(cancel: false);
                 CancelTerrainAction();
-                terrainMode = terrainTab;
+                activeTab = nextTab;
                 tool = Tool.Select;
                 status = null;
                 scroll = Vector2.zero;
@@ -1048,21 +1059,29 @@ namespace Driving
                 GUILayout.EndArea();
                 return;
             }
-            if (GUILayout.Button("Точка старта игрока"))
+            if (activeTab == EditorTab.Cars)
             {
-                tool = Tool.StartPoint;
-                status = "Кликни по земле, где герой появится при запуске";
+                GUILayout.Label("Добавить на карту");
+                if (vazPrefab && GUILayout.Button("ВАЗ-2107")) ChooseCar(VazSource);
+                if (vaz2106Prefab && GUILayout.Button("ВАЗ-2106")) ChooseCar(Vaz2106Source);
+                if (mercedesPrefab && GUILayout.Button("Mercedes W140")) ChooseCar(MercedesSource);
             }
-            GUILayout.Label("Добавить на карту");
-            if (vazPrefab && GUILayout.Button("Машина · ВАЗ-2107")) ChooseCar(VazSource);
-            if (mercedesPrefab && GUILayout.Button("Машина · Mercedes W140")) ChooseCar(MercedesSource);
-            foreach (var option in PlaceableModels)
-                if (PlacementPrefab(option) && GUILayout.Button(ModelNames[(int)option]))
+            else
+            {
+                if (GUILayout.Button("Точка старта игрока"))
                 {
-                    model = option;
-                    tool = Tool.Place;
-                    status = null;
+                    tool = Tool.StartPoint;
+                    status = "Кликни по земле, где герой появится при запуске";
                 }
+                GUILayout.Label("Добавить на карту");
+                foreach (var option in PlaceableModels)
+                    if (PlacementPrefab(option) && GUILayout.Button(ModelNames[(int)option]))
+                    {
+                        model = option;
+                        tool = Tool.Place;
+                        status = null;
+                    }
+            }
 
             if (selected != null && selected.root && selected.root.activeInHierarchy)
             {

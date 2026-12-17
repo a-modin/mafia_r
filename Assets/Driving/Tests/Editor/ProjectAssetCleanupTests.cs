@@ -18,7 +18,7 @@ namespace Driving.Tests
             var viewer = Object.FindFirstObjectByType<ModelViewer>();
             Assert.That(viewer, Is.Not.Null);
             Assert.That(viewer.entries.Select(entry => entry.label), Is.EquivalentTo(new[] {
-                "ВАЗ-2107", "Mercedes W140 · пять спиц", "Mercedes W140", "Mercedes W140 · новый кузов", "Герой", "Кирпичная хрущёвка",
+                "ВАЗ-2107", "ВАЗ-2106", "ВАЗ-2109", "Mercedes W140 · пять спиц", "Mercedes W140", "Mercedes W140 · новый кузов", "Герой", "Кирпичная хрущёвка",
                 "Песочница", "Качели-лодочка", "Разрушенная кирпичная стена", "Трансформаторная подстанция", "Ларёк Продукты",
                 "Зимняя берёза 1", "Зимняя берёза 2", "Зимняя берёза 3"
             }));
@@ -36,6 +36,8 @@ namespace Driving.Tests
         }
 
         [TestCase("VAZ2107/VAZ2107 Parked.prefab")]
+        [TestCase("VAZ2106/VAZ2106 Parked.prefab")]
+        [TestCase("VAZ2109/VAZ2109 Parked.prefab")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke.prefab")]
         [TestCase("MercedesW140/MercedesW140 Parked.prefab")]
         [TestCase("MercedesW140/MercedesW140 Clean.prefab")]

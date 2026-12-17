@@ -175,13 +175,18 @@ namespace Driving
             if (clips.Length == 0) return;
             if (!carBodyImpactSource) carBodyImpactSource = CreateImpactSource("Car body impact audio");
             carBodyImpactSource.transform.position = point;
-            carBodyImpactSource.clip = clips[take % clips.Length];
+            carBodyImpactSource.clip = clips[take < 0 ? Random.Range(0, clips.Length) : take % clips.Length];
             carBodyImpactSource.volume = ImpactGain * gain * (heavy ? .78f : .44f);
             carBodyImpactSource.Play();
         }
-        internal void PlayHeadlightBreak(Vector3 point, int newBrokenHeadlights)
+        internal void PlayBodyStrike(Vector3 point, bool kick)
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !HasImpactSounds)
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused) return;
+            PlayCarBodyImpact(point, false, -1, kick ? 1.25f : .86f);
+        }
+        internal void PlayHeadlightBreak(Vector3 point, int newBrokenHeadlights, bool strike = false)
+        {
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || (!strike && !HasImpactSounds))
                 return;
             headlightBreaks ??= Resources.LoadAll<AudioClip>("VAZ2107Impacts/Headlight");
             if (headlightBreaks.Length == 0) return;
@@ -199,13 +204,13 @@ namespace Driving
         {
             PlayDamage(ref hoodSource, "Hood", point, Mathf.Lerp(.25f, .54f, Mathf.InverseLerp(.05f, .35f, dent)));
         }
-        internal void PlayWindowBreak(Vector3 point, bool front)
+        internal void PlayWindowBreak(Vector3 point, bool front, bool strike = false)
         {
-            PlayDamage(ref windshieldSource, "Windshield", point, front ? .49f : .32f);
+            PlayDamage(ref windshieldSource, "Windshield", point, front ? .49f : .32f, strike);
         }
-        void PlayDamage(ref AudioSource source, string bank, Vector3 point, float volume)
+        void PlayDamage(ref AudioSource source, string bank, Vector3 point, float volume, bool strike = false)
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !HasImpactSounds) return;
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || (!strike && !HasImpactSounds)) return;
             var clips = ImpactBank(bank);
             if (clips.Length == 0) return;
             if (!source) source = CreateImpactSource(bank + " audio");

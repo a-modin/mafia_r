@@ -7,7 +7,6 @@ namespace Driving
         public VehicleController[] vehicles;
         public WalkingPlayer walker;
         internal BoxingOpponent opponent;
-        bool spawnOpponent;
         internal CarFirePreview firePreview;
         public bool startOnFoot;
         [Tooltip("Keep the walking player's saved scene position instead of starting beside the fire-preview car.")]
@@ -95,7 +94,6 @@ namespace Driving
         void Start()
         {
             if (walker && walker.TryGetComponent<FootstepAudio>(out var steps)) steps.UsePlayerRange();
-            spawnOpponent = gameObject.scene.path == SceneModeSwitch.GamePath;
             if (walker && walker.animator && walker.animator.isHuman) CarAccessClips.Preload();
             if (!startOnFoot && vehicle && walker) Enter(vehicle);
         }
@@ -103,13 +101,7 @@ namespace Driving
         void Update()
         {
             if(SceneModeSwitch.IsPaused) return;
-            // Wait for the courtyard layout to place the player at the saved starting point.
-            if (spawnOpponent && walker && walker.IsWalking && !walker.ControlsLocked && !IsTransitioning)
-            {
-                opponent = BoxingOpponent.Spawn(this);
-                spawnOpponent = !opponent;
-            }
-            if (walker)
+            if (walker && !walker.Arena)
             {
                 opponent = BoxingOpponent.Nearest(this);
                 walker.Opponent = opponent;
@@ -235,7 +227,7 @@ namespace Driving
         static bool UnsafeToBoard(VehicleController car) =>
             car.TryGetComponent<VehicleDamage>(out var damage) && (damage.HasExploded || damage.BurningPercent > 0f);
 
-        VehicleController NearestVehicle()
+        internal VehicleController NearestVehicle()
         {
             if(!walker||walker.IsFallen||walker.ControlsLocked||vehicles==null) return null;
             VehicleController nearest=null; float distance=3.2f;

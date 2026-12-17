@@ -7,6 +7,175 @@ namespace Driving.Tests
 {
     public class HeroAnimationTests
     {
+        [TestCase(1.1f, 60, 40, false, .18f, .22f)]
+        [TestCase(1.5f, 30, 20, false, .25f, .29f)]
+        [TestCase(1.5f, 120, 80, false, .25f, .29f)]
+        [TestCase(1.5f, 60, 3, false, .02f, .08f)]
+        [TestCase(1.5f, 30, 45, true, 1.05f, 1.15f)]
+        [TestCase(1.1f, 60, 90, true, 1.05f, 1.15f)]
+        [TestCase(1.5f, 120, 180, true, 1.05f, 1.15f)]
+        public void ReleaseFinishesStrideAndSlowsAnimation(float speed, int fps, int frames,
+            bool run, float minDistance, float maxDistance)
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            float dt = 1f / fps;
+            var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"));
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                ground.transform.position = new Vector3(0f, 99.5f, 0f);
+                ground.transform.localScale = new Vector3(30f, 1f, 30f);
+                var rig = hero.GetComponent<Animator>();
+                rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+                rig.applyRootMotion = false;
+                rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                rig.Rebind();
+                rig.Update(0);
+                var walker = hero.AddComponent<WalkingPlayer>();
+                walker.animator = rig;
+                walker.walkSpeed = speed;
+                walker.runSpeed = 5f;
+                walker.controller = walker.GetComponent<CharacterController>();
+                walker.controller.center = Vector3.up;
+                walker.SetWalking(true, Vector3.up * 100.04f);
+                Physics.SyncTransforms();
+                for (int i = 0; i < frames; i++)
+                {
+                    walker.MoveWithStick(Vector2.up, Quaternion.identity, dt, run);
+                    rig.Update(dt);
+                }
+                float releaseZ = hero.transform.position.z;
+                var ankle = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
+                var lastStride = ankle.position;
+                walker.MoveWithStick(Vector2.zero, Quaternion.identity, 0f, false);
+                rig.Update(0f);
+                Assert.Less(Vector3.Distance(lastStride, ankle.position), .001f, "Release snapped the foot");
+                float previous = run ? walker.runSpeed : speed;
+                for (int i = 0; i < fps / 2; i++)
+                {
+                    walker.MoveWithStick(Vector2.zero, Quaternion.Euler(0, 90, 0), dt, false);
+                    rig.Update(dt);
+                    walker.AdvancePose(dt);
+                    float current = walker.GroundVelocity.z;
+                    Assert.That(current, Is.InRange(-.001f, previous + .001f));
+                    if (i == 0) Assert.Greater(current, previous * .5f);
+                    Assert.AreEqual(current / (run ? walker.runSpeed : speed), walker.MovementAmount, .01f);
+                    previous = current;
+                }
+                Assert.That(hero.transform.position.z - releaseZ, Is.InRange(minDistance, maxDistance));
+                Assert.AreEqual(0f, hero.transform.position.x, .001f);
+                Assert.IsTrue(rig.GetCurrentAnimatorStateInfo(0).IsName("Idle") && !rig.IsInTransition(0));
+            }
+            finally
+            {
+                Object.DestroyImmediate(hero);
+                Object.DestroyImmediate(ground);
+            }
+        }
+
+        [TestCase(20)]
+        [TestCase(40)]
+        [TestCase(60)]
+        [TestCase(90)]
+        [TestCase(110)]
+        [TestCase(130)]
+        [TestCase(90, true)]
+        [TestCase(90, false, true)]
+        [TestCase(98, false, true)]
+        [TestCase(106, false, true)]
+        [TestCase(114, false, true)]
+        [TestCase(98, true, true)]
+        [TestCase(98, false, true, true)]
+        public void StopPlantsOneFootAndSettlesWithoutSnapping(int releaseFrame, bool restart = false, bool run = false, bool strike = false)
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            const float dt = 1f / 60f;
+            var root = new GameObject("Stopping walker");
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                ground.transform.position = new Vector3(0f, 99.5f, 0f);
+                ground.transform.localScale = new Vector3(30f, 1f, 30f);
+                var walker = root.AddComponent<WalkingPlayer>();
+                walker.walkSpeed = 1.5f;
+                walker.runSpeed = 5f;
+                walker.controller = root.GetComponent<CharacterController>();
+                walker.controller.center = Vector3.up * .9f;
+                walker.controller.height = 1.8f;
+                walker.controller.minMoveDistance = 0f;
+                walker.controller.skinWidth = .025f;
+                walker.visual = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"), root.transform).transform;
+                walker.visual.localScale = Vector3.one * 1.8f;
+                var rig = walker.animator = walker.visual.GetComponent<Animator>();
+                rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+                rig.applyRootMotion = false;
+                rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                rig.Rebind();
+                rig.Update(0f);
+                walker.SetWalking(true, Vector3.up * 100.04f);
+                Physics.SyncTransforms();
+                void Frame(Vector2 input)
+                {
+                    walker.MoveWithStick(input, Quaternion.identity, dt, run && input != Vector2.zero);
+                    rig.Update(dt);
+                    walker.AdvancePose(dt);
+                }
+                for (int i = 0; i < releaseFrame; i++) Frame(Vector2.up);
+                var left = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
+                var right = rig.GetBoneTransform(HumanBodyBones.RightFoot);
+                var hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+                var startL = left.position;
+                var startR = right.position;
+                float driftL = 0f, driftR = 0f, maxLateStep = 0f;
+                for (int i = 0; i < 48; i++)
+                {
+                    var l = left.position;
+                    var r = right.position;
+                    float previousHipY = hips.position.y;
+                    if (strike && i == 6)
+                    {
+                        float z = root.transform.position.z;
+                        walker.Strike();
+                        Frame(Vector2.zero);
+                        Assert.IsTrue(walker.Attacking);
+                        Assert.AreEqual(z, root.transform.position.z, .001f);
+                        return;
+                    }
+                    if (restart && i == 6)
+                    {
+                        Frame(run ? Vector2.right : Vector2.up);
+                        Assert.Greater(run ? walker.GroundVelocity.x : walker.GroundVelocity.z, 1f);
+                        Assert.Less(Vector3.Distance(l, left.position), .09f, "Left foot snapped on restart");
+                        Assert.Less(Vector3.Distance(r, right.position), .09f, "Right foot snapped on restart");
+                        return;
+                    }
+                    Frame(Vector2.zero);
+                    if (run) Assert.Less(Mathf.Abs(hips.position.y - previousHipY), .04f, "Pelvis snapped during landing");
+                    // At speed the first foot may be airborne. Check the next plant.
+                    if (run && i == 15)
+                    {
+                        startL = left.position;
+                        startR = right.position;
+                    }
+                    if (run ? i >= 15 && i < 22 : i < 8)
+                    {
+                        driftL = Mathf.Max(driftL, Mathf.Abs(left.position.z - startL.z));
+                        driftR = Mathf.Max(driftR, Mathf.Abs(right.position.z - startR.z));
+                    }
+                    if (i >= (run ? 27 : 20))
+                        maxLateStep = Mathf.Max(maxLateStep, Mathf.Max(Vector3.Distance(l, left.position), Vector3.Distance(r, right.position)));
+                }
+                Assert.Less(Mathf.Min(driftL, driftR), .025f, "Both feet slid during braking");
+                Assert.Less(maxLateStep, .045f, "Foot snapped into idle after movement stopped");
+                Assert.IsTrue(rig.GetCurrentAnimatorStateInfo(0).IsName("Idle"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(ground);
+            }
+        }
+
         [Test]
         public void WeightShiftIdleLoopsInPlaceAndTransitionsToWalking()
         {
@@ -172,8 +341,10 @@ namespace Driving.Tests
         {
             const string folder = "Assets/Driving/Models/TripoHero/";
             var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"));
+            int capacity = FightSettings.StaminaCapacity;
             try
             {
+                FightSettings.StaminaCapacity = 4;
                 hero.transform.localScale = Vector3.one * 1.8f;
                 var rig = hero.GetComponent<Animator>();
                 rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
@@ -185,35 +356,58 @@ namespace Driving.Tests
                 var right = rig.GetBoneTransform(HumanBodyBones.RightHand);
                 var lead = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
                 var rear = rig.GetBoneTransform(HumanBodyBones.RightFoot);
-                var boxing = new HeroPunch(rig);
+                var boxing = hero.AddComponent<WalkingPlayer>();
+                boxing.animator = rig;
+                boxing.SetWalking(true, Vector3.zero);
+                boxing.Strike();
                 const float dt = 1f / 60;
-                for (int frame = 1; frame <= 260; frame++)
+                int hits = 0, guardStart = 0, release = 0;
+                for (int frame = 1; frame <= 320; frame++)
                 {
                     // Two taps arrive before the opening arm retracts.
                     if (frame == 10 || frame == 20 || frame == 84) boxing.Strike();
                     rig.Update(dt);
                     var relaxed = left.position;
-                    bool finished = boxing.Advance(dt, false);
-                    if (frame == 26 || frame == 75)
-                        Assert.That(left.position.z - right.position.z, Is.GreaterThan(.45f));
-                    if (frame == 46 || frame == 104)
-                        Assert.That(right.position.z - left.position.z, Is.GreaterThan(.45f));
-                    if (frame >= 26 && frame < 235)
+                    boxing.AdvancePose(dt);
+                    // Use the contact frame of each swing, even if the combo cadence changes.
+                    if (boxing.ContactBone)
+                    {
+                        float reach = left.position.z - right.position.z;
+                        Assert.That(hits % 2 == 0 ? reach : -reach, Is.GreaterThan(.45f));
+                        hits++;
+                    }
+                    if (hits > 0 && boxing.InGuard)
                         Assert.That(lead.position.z, Is.GreaterThan(rear.position.z));
-                    if (frame >= 120 && frame < 235)
+                    if (hits == 4 && !boxing.Attacking && guardStart == 0) guardStart = frame;
+                    if (guardStart > 0 && boxing.InGuard)
                     {
                         Assert.That(left.position.y, Is.GreaterThan(1.15f));
                         Assert.That(right.position.y, Is.GreaterThan(1.15f));
                         Assert.That(Mathf.Max(left.position.z, right.position.z), Is.LessThan(.5f));
                     }
-                    if (!finished) continue;
-                    Assert.That(frame * dt, Is.InRange(4.2f, 4.3f));
-                    Assert.That(left.position, Is.EqualTo(relaxed));
+                    if (boxing.InGuard) continue;
+                    Assert.AreEqual(4, hits);
+                    if (release == 0)
+                    {
+                        release = frame;
+                        Assert.That((release - guardStart) * dt, Is.EqualTo(2f).Within(dt));
+                    }
+                    if (frame - release == 18) Assert.Greater(left.position.y, relaxed.y + .12f);
+                    if (frame - release < 48) continue;
+                    // WalkingPlayer adds the relaxed arm pose on top of the raw idle clip.
+                    var settled = left.position;
+                    rig.Update(0f);
+                    new RelaxedHands(rig).Apply(1f, 0f);
+                    Assert.Less(Vector3.Distance(settled, left.position), .001f);
                     return;
                 }
                 Assert.Fail("Idle guard did not release the animator.");
             }
-            finally { Object.DestroyImmediate(hero); }
+            finally
+            {
+                FightSettings.StaminaCapacity = capacity;
+                Object.DestroyImmediate(hero);
+            }
         }
 
         [Test]

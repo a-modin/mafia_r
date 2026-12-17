@@ -29,7 +29,7 @@ namespace Driving.Tests {
     Assert.That(camera.HeightScale,Is.EqualTo(walkingScale));
     Assert.That(walker.controller.enabled,Is.False,"The character must not push the car during entry.");
     Assert.That(camera.target,Is.EqualTo(car.transform)); Assert.That(camera.targetBody,Is.EqualTo(car.body));
-    typeof(VehicleInput).GetMethod("CancelAccess",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(input,null);
+    typeof(VehicleInput).GetMethod("CancelAccess",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(input,new object[] { false });
     Assert.That(walker.animator.speed,Is.EqualTo(1f));
     Assert.That(walker.controller.enabled,Is.True,"Cancel must restore collision.");
     Assert.That(walker.ControlsLocked,Is.False); Assert.That(camera.target,Is.EqualTo(walker.transform));

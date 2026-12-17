@@ -32,7 +32,7 @@ namespace Driving
         enum Layer { Body, GlassDrift, GlassFilm, SideGlass }
         Layer[] layers;
         SettlingMesh[] settling;
-        float lastSettle = -1f;
+        float lastSettle = -1f, lastGlassSettle = -1f;
 
         // Each car owns only the meshes that actually start settling.
         sealed class SettlingMesh
@@ -121,7 +121,8 @@ namespace Driving
         // At this noise threshold the continuous coat has become isolated patches.
         // Calibrated from the area of each pane under the procedural snow mask.
         [SerializeField] Vector3 glassThresholds = new(.555f, .557f, .51f); // windscreen, rear, side
-        const float GlassClearSeconds = 720f;
+        const float GlassClearSeconds = 12f;
+        const float GlassFilmAt = .25f;
         float glassWear;
         const float MeltSeconds = 2.5f;
         float heatTime;
@@ -136,11 +137,15 @@ namespace Driving
         float LossFor(int i)
         {
             float melt = MeltFor(i);
-            if (layers[i] == Layer.SideGlass) return melt;
-            float cleared = Mathf.InverseLerp(ThinLayerAt, 1f, lost);
-            return Mathf.Max(melt, layers[i] == Layer.GlassFilm
-                ? Mathf.Lerp(cleared * patchThreshold[i], 1f, glassWear * glassWear)
-                : cleared);
+            if (layers[i] == Layer.Body)
+                return Mathf.Max(melt, Mathf.InverseLerp(ThinLayerAt, 1f, lost));
+            if (layers[i] == Layer.GlassDrift) return melt;
+
+            // The last thin dusting belongs to VehicleGlass and its wiper map, not these caps.
+            float t = layers[i] == Layer.SideGlass ? glassWear : Mathf.InverseLerp(GlassFilmAt, 1f, glassWear);
+            float cleared = t < .65f ? patchThreshold[i] * (t / .65f)
+                : Mathf.Lerp(patchThreshold[i], 1f, (t - .65f) / .35f);
+            return t >= 1f ? 1f : Mathf.Max(melt, cleared);
         }
 
         Rigidbody body;
@@ -341,7 +346,7 @@ namespace Driving
         {
             var progress = wipeProgress;
             // Before the drift settles, expose the contact film only behind the blade.
-            progress.w = cap == windshieldFilm && lost < ThinLayerAt ? 1f : 0f;
+            progress.w = cap == windshieldFilm && glassWear < GlassFilmAt ? 1f : 0f;
             if (cap == windshieldDrift) progress.z = progress.x;
             finish.SetVector(WipeProgress, progress);
         }
@@ -363,7 +368,7 @@ namespace Driving
                 if (layers[i] != Layer.SideGlass || !cap || !panels[i] || !panels[i].enabled ||
                     !cap.gameObject.activeInHierarchy || !cap.transform.IsChildOf(door)) continue;
                 float before = 1f - sideSnowLost[i];
-                float remaining = before * (1f - MeltFor(i));
+                float remaining = before * (1f - LossFor(i));
                 if (remaining <= 0f) continue;
                 float after = before * .5f;
                 if (after < .01f) after = 0f;
@@ -458,40 +463,51 @@ namespace Driving
                 foreach (var mesh in settling) mesh?.Repair();
         }
 
-        void ShedSnow(Vector3 velocity, float dt)
+        void SettleLayer(Layer layer, float settle, ref float previous)
+        {
+            if (settle <= previous || (settle - previous < .012f && settle < 1f)) return;
+            settling ??= new SettlingMesh[caps.Length];
+            for (int i = 0; i < caps.Length; i++)
+            {
+                if (!caps[i] || layers[i] != layer) continue;
+                var filter = caps[i].GetComponent<MeshFilter>();
+                if (!filter.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2)) continue;
+                settling[i] ??= new SettlingMesh(filter);
+                settling[i].SetThicknessLoss(settle);
+            }
+            previous = settle;
+        }
+
+        internal void ShedSnow(Vector3 velocity, float dt)
         {
             var travel = Vector3.ProjectOnPlane(velocity, Vector3.up);
             float speed = travel.magnitude;
-            if (speed < SnowTrailStartSpeed) return;
-
-            // The cap settles over 24 metres. The remaining film takes another 144.
-            float capRate = Mathf.Min(speed / 48f, 1f / 6.4f);
-            float capTime = Mathf.Min(dt, Mathf.Max(0f, ThinLayerAt - lost) / capRate);
-            float afterCap = lost + capTime * capRate;
-            float filmRate = capRate / 6f;
-            float filmTime = Mathf.Min(dt - capTime, (1f - afterCap) / filmRate);
-            float particlesPerSecond = Mathf.Lerp(140f, 1250f, Mathf.InverseLerp(SnowTrailStartSpeed, SnowTrailPeakSpeed, speed));
-            emissionRemainder += (capTime + filmTime / 6f) * particlesPerSecond * Mathf.Lerp(1f, .3f, lost);
-            glassWear = Mathf.Min(1f, glassWear + (dt - capTime - filmTime) / GlassClearSeconds);
-            lost = Mathf.Min(1f, afterCap + filmTime * filmRate);
-            float settle = Mathf.Clamp01(lost / ThinLayerAt);
-            if (settle > lastSettle && (settle - lastSettle >= .012f || settle == 1f))
+            if (dt <= 0f || speed < .1f || glassWear >= 1f) return;
+            float glassTime = dt;
+            bool sheddingBody = lost < 1f;
+            if (sheddingBody)
             {
-                settling ??= new SettlingMesh[caps.Length];
-                for (int i = 0; i < caps.Length; i++)
-                {
-                    if (!caps[i] || (layers[i] != Layer.Body && layers[i] != Layer.GlassDrift)) continue;
-                    var filter = caps[i].GetComponent<MeshFilter>();
-                    if (!filter.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2)) continue;
-                    settling[i] ??= new SettlingMesh(filter);
-                    settling[i].SetThicknessLoss(settle);
-                }
-                lastSettle = settle;
+                if (speed < SnowTrailStartSpeed) return;
+                float capRate = Mathf.Min(speed / 48f, 1f / 6.4f);
+                float capTime = Mathf.Min(dt, Mathf.Max(0f, ThinLayerAt - lost) / capRate);
+                float afterCap = lost + capTime * capRate;
+                float filmRate = capRate / 6f;
+                float filmTime = Mathf.Min(dt - capTime, (1f - afterCap) / filmRate);
+                float particlesPerSecond = Mathf.Lerp(140f, 1250f, Mathf.InverseLerp(SnowTrailStartSpeed, SnowTrailPeakSpeed, speed));
+                emissionRemainder += (capTime + filmTime / 6f) * particlesPerSecond * Mathf.Lerp(1f, .3f, lost);
+                lost = Mathf.Min(1f, afterCap + filmTime * filmRate);
+                SettleLayer(Layer.Body, Mathf.Clamp01(lost / ThinLayerAt), ref lastSettle);
+                glassTime -= capTime + filmTime;
+            }
+            if (lost >= 1f && glassTime > 0f)
+            {
+                glassWear = Mathf.Min(1f, glassWear + glassTime * Mathf.Clamp01(speed / SnowTrailStartSpeed) / GlassClearSeconds);
+                SettleLayer(Layer.GlassDrift, Mathf.Clamp01(glassWear / GlassFilmAt), ref lastGlassSettle);
             }
             for (int i = 0; i < caps.Length; i++)
             {
                 var cap = caps[i];
-                if (!cap || layers[i] == Layer.SideGlass) continue;
+                if (!cap || (layers[i] == Layer.Body ? !sheddingBody : glassWear <= 0f)) continue;
                 cap.GetPropertyBlock(finish);
                 finish.SetFloat(SnowLost, LossFor(i));
                 if (cap == windshieldFilm) SetWipeProperties(cap);
@@ -678,9 +694,9 @@ namespace Driving
                 // Broken glass keeps its transform but disables the pane renderer.
                 bool layerVisible = layers[i] switch
                 {
-                    Layer.SideGlass => sideSnowLost[i] < 1f,
-                    Layer.GlassDrift => lost < ThinLayerAt,
-                    Layer.GlassFilm => (lost >= ThinLayerAt || (caps[i] == windshieldFilm && wipeProgress.x > 0f)) && LossFor(i) < 1f,
+                    Layer.SideGlass => sideSnowLost[i] < 1f && LossFor(i) < 1f,
+                    Layer.GlassDrift => glassWear < GlassFilmAt,
+                    Layer.GlassFilm => (glassWear >= GlassFilmAt || (caps[i] == windshieldFilm && wipeProgress.x > 0f)) && LossFor(i) < 1f,
                     _ => LossFor(i) < 1f
                 };
                 bool visible = covered && !traffic && MeltFor(i) < 1f && layerVisible && panels[i] && panels[i].enabled;

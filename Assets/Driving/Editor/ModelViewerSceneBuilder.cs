@@ -31,6 +31,8 @@ namespace Driving.Editor
             Add(list,"Автомобили","Mercedes W140","Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
             Add(list,"Автомобили","Mercedes W140 · новый кузов","Assets/Driving/Models/MercedesW140/MercedesW140 Clean.prefab");
             Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            Add(list,"Автомобили","ВАЗ-2106","Assets/Driving/Models/VAZ2106/VAZ2106 Parked.prefab");
+            Add(list,"Автомобили","ВАЗ-2109","Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
             Add(list,"Персонажи","Герой","Assets/Driving/Models/TripoHero/Hero.fbx", "Assets/Driving/Models/TripoHero/Hero_WalkSource.fbx", "Assets/Driving/Models/TripoHero/Fast Run.fbx");
             Add(list,"Окружение","Кирпичная хрущёвка","Assets/Driving/Models/BrickKhrushchevka/Brick Khrushchevka.prefab");
             var wall = Add(list,"Окружение","Разрушенная кирпичная стена",RuinedBrickWallInstaller.PrefabPath);

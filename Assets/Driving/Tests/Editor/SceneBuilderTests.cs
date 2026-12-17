@@ -14,8 +14,8 @@ namespace Driving.Tests
             EditorSceneManager.OpenScene(DrivingSceneBuilder.ScenePath);
             var cars=Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
             var driver=Object.FindFirstObjectByType<VehicleInput>();
-            Assert.That(cars.Length,Is.EqualTo(15));
-            Assert.That(Object.FindObjectsByType<WheelCollider>(FindObjectsSortMode.None).Length,Is.EqualTo(60));
+            Assert.That(cars.Length,Is.EqualTo(17));
+            Assert.That(Object.FindObjectsByType<WheelCollider>(FindObjectsSortMode.None).Length,Is.EqualTo(68));
             var models=cars.Select(c=>PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(c.gameObject)).ToArray();
             Assert.That(models.Count(path=>path=="Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"),Is.EqualTo(13));
             Assert.That(models.Count(path=>path=="Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab"),Is.EqualTo(2));
@@ -63,16 +63,40 @@ namespace Driving.Tests
             Assert.That(colours.Count,Is.EqualTo(4));
             var inputs=Object.FindObjectsByType<VehicleInput>(FindObjectsSortMode.None);
             Assert.That(inputs.Length,Is.EqualTo(1));
-            Assert.That(Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None).Length,Is.EqualTo(14));
+            Assert.That(Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None).Length,Is.EqualTo(16));
             var rowPaints=cars.Where(c=>!c.GetComponent<TrafficDriver>()).Select(c=>c.GetComponent<VehiclePaint>()).Where(p=>p).ToArray();
-            Assert.That(rowPaints.Select(p=>p.ColourName).Distinct().Count(),Is.EqualTo(6));
+            Assert.That(rowPaints.Select(p=>p.ColourName).Distinct().Count(),Is.EqualTo(7));
             foreach(var paint in rowPaints)
                 Assert.That(paint.GetComponentsInChildren<MeshRenderer>().Any(r=>r.sharedMaterials.Contains(paint.palette[paint.colourIndex])),Is.True);
             Assert.That(cars.Count(c=>c.GetComponent<VehicleSnowCover>().covered),Is.EqualTo(8));
-            var parkedFleet=driver.vehicles.Take(15).ToArray();
+            var samaras = cars.Where(c => PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(c.gameObject) ==
+                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab").ToArray();
+            Assert.That(samaras, Has.Length.EqualTo(2));
+            var gathering = Object.FindFirstObjectByType<GopnikGathering>();
+            Assert.That(gathering.driver, Is.SameAs(driver));
+            Assert.That(driver.walker.animator.isHuman, Is.True);
+            Assert.That(driver.walker.animator.runtimeAnimatorController, Is.Not.Null);
+            Assert.That(gathering.prefab.GetComponent<GopnikResident>(), Is.Not.Null);
+            Assert.That(samaras, Does.Contain(gathering.car));
+            Assert.That(driver.vehicles, Does.Contain(gathering.car));
+            Assert.That(gathering.car.GetComponent<VehiclePaint>().ColourName, Is.EqualTo("105 Франкония"));
+            var samara = samaras.Single(c => c != gathering.car);
+            Assert.That(driver.vehicles, Does.Contain(samara));
+            Assert.That(samara.frontWheelDrive, Is.True);
+            Assert.That(Vector3.Distance(samara.transform.position, driver.walker.transform.position), Is.InRange(2f, 5f));
+            var panels = samara.GetComponent<VehicleInteractions>().panels;
+            Assert.That(panels, Has.Length.EqualTo(6));
+            Assert.That(panels, Has.None.Null);
+            // Lamps move when the yard layout loads. The car must clear the initial pole too.
+            Physics.SyncTransforms();
+            var chassis = samara.GetComponent<BoxCollider>();
+            var overlaps = Physics.OverlapBox(samara.transform.TransformPoint(chassis.center), chassis.size * .5f,
+                samara.transform.rotation, ~0, QueryTriggerInteraction.Ignore);
+            Assert.That(overlaps.Where(c => !c.transform.IsChildOf(samara.transform)), Is.Empty);
+            var parkedFleet=driver.vehicles.Where(c=>!c.GetComponent<TrafficDriver>()).ToArray();
             foreach(var parked in parkedFleet)
                 Assert.That(new SerializedObject(parked.GetComponent<VehicleInteractions>())
-                    .FindProperty("startEngineOff").boolValue,Is.True);
+                    .FindProperty("startEngineOff").boolValue,Is.EqualTo(parked != gathering.car));
             Assert.That(parkedFleet.Count(c=>SnowRoadNetwork.PracticeLot.Contains(
                 new Vector2(c.transform.position.x,c.transform.position.z))),Is.EqualTo(5));
             Assert.That(parkedFleet.Count(c=>Mathf.Abs(c.transform.position.x-10.5f)<.1f),Is.EqualTo(5));

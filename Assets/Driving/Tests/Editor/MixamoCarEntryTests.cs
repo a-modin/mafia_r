@@ -40,6 +40,45 @@ namespace Driving.Tests
 
         [TestCase(true)]
         [TestCase(false)]
+        public void SamaraDriverMatchesSeatAndWheelAndStartsExitWithoutSnapping(bool animated)
+        {
+            Create("VAZ2109", enter: false);
+            var rig = walker.animator;
+            if (animated)
+            {
+                entry = rig.gameObject.AddComponent<MixamoCarEntry>();
+                Assert.That(entry.Begin(car.transform, panels.panels[0], walker, panels.driverSeatOffset, useBlender: true));
+                entry.Sample(10f);
+            }
+            walker.SitIn(car.GetComponent<VehicleController>(), null, entry);
+            Vector3 Local(HumanBodyBones bone) =>
+                car.transform.InverseTransformPoint(rig.GetBoneTransform(bone).position);
+            var hip = Local(HumanBodyBones.Hips);
+            Assert.That(hip.z, Is.EqualTo(.036f).Within(.003f));
+            var hub = car.transform.InverseTransformPoint(panels.driverWheel.position);
+            Assert.That(hub.y, Is.EqualTo(.793f).Within(.001f));
+            foreach (var finger in new[] { HumanBodyBones.LeftMiddleDistal, HumanBodyBones.RightMiddleDistal })
+            {
+                // A curled fingertip should reach the tilted rim, not float above it.
+                var delta = Local(finger) - hub;
+                var axis = new Vector3(0, .136f, -.338f).normalized;
+                Assert.That(Mathf.Abs(Vector3.Dot(delta, axis)), Is.LessThan(.032f));
+                Assert.That(Vector3.ProjectOnPlane(delta, axis).magnitude, Is.EqualTo(.174f).Within(.025f));
+            }
+            var head = rig.GetBoneTransform(HumanBodyBones.Head);
+            var facing = head.rotation;
+            var exit = BlenderExitPlayback.Begin(walker, car.transform, panels);
+            Assert.That(Vector3.Distance(hip, Local(HumanBodyBones.Hips)), Is.LessThan(.002f));
+            Assert.That(Quaternion.Angle(head.rotation, facing), Is.LessThan(.1f));
+            exit.Sample(.12f);
+            exit.RestoreSeat();
+            Assert.That(Quaternion.Angle(head.rotation, facing), Is.LessThan(.1f));
+            CarAccessClips.EntryBody.SampleAnimation(rig.gameObject, CarAccessClips.EntryBody.length);
+            Assert.That(Quaternion.Angle(Quaternion.AngleAxis(17f, car.transform.right) * head.rotation, facing), Is.LessThan(.1f));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
         public void W140FiveSpokeDriverSitsAgainstTheBackrestAndFacesTheWheel(bool animated)
         {
             Create("MercedesW140", variant: "FiveSpoke", enter: animated);
@@ -356,6 +395,8 @@ namespace Driving.Tests
                 {
                     if ((bones[i] == rig.GetBoneTransform(HumanBodyBones.Spine) || bones[i] == rig.GetBoneTransform(HumanBodyBones.Neck)) && t * 164f >= 145f)
                         Assert.That(Quaternion.Angle(rotations[i], bones[i].localRotation), Is.EqualTo(8f).Within(.1f), "resting against backrest");
+                    else if (bones[i] == rig.GetBoneTransform(HumanBodyBones.Head) && t * 164f >= 142f)
+                        Assert.That(Quaternion.Angle(rotations[i], bones[i].localRotation), Is.EqualTo(9f).Within(.1f), "look down the road");
                     else if ((t * 164f <= 60f || !legBones.Contains(bones[i])) && (t * 164f <= 87f || !arms.Contains(bones[i])))
                         Assert.That(Quaternion.Angle(rotations[i], bones[i].localRotation), Is.LessThan(.1f), bones[i].name);
                     if (bones[i] != hips || t * 164f <= 72f)

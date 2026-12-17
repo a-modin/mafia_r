@@ -27,7 +27,7 @@ namespace Driving
 
         Animator animator;
         WalkingPlayer walker;
-        Transform car, driverDoor, hips, spine, neck, shoulder, upperArm, elbow, hand, knuckles, gripPoint;
+        Transform car, driverDoor, hips, spine, neck, head, shoulder, upperArm, elbow, hand, knuckles, gripPoint;
         HumanoidLimb leftArm, rightArm, fingerReach;
         FootPlant leftFoot, rightFoot;
         Vector3 handleInDoor, insideWristInDoor, wheelWristFromHip;
@@ -80,7 +80,7 @@ namespace Driving
             if (useBlender)
             {
                 if (animator.TryGetComponent<EntryFootLift>(out var lift)) lift.Weight = 0;
-                blender = new BlenderEntryPlayback(walker, car, door, clip, doorClip, doorAlreadyOpen, doorMissing);
+                blender = new BlenderEntryPlayback(walker, car, door, clip, doorClip, doorAlreadyOpen, doorMissing, seatOffset.z);
                 Sample(0);
                 return true;
             }
@@ -109,6 +109,7 @@ namespace Driving
             gripHip = walker.transform.InverseTransformPoint(hips.position);
             spine = animator.GetBoneTransform(HumanBodyBones.Spine);
             neck = animator.GetBoneTransform(HumanBodyBones.Neck);
+            head = animator.GetBoneTransform(HumanBodyBones.Head);
             shoulder = animator.GetBoneTransform(HumanBodyBones.LeftShoulder);
             upperArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
             elbow = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
@@ -288,6 +289,7 @@ namespace Driving
 
                 var tuckedElbow = car.TransformDirection(new Vector3(.18f, -1f, -.30f));
                 float atWheel = Ease(frame, 125f, 142f);
+                if (head) head.rotation = Quaternion.AngleAxis(9f * atWheel, car.right) * head.rotation;
                 leftArm.KeepContact(leftContact, tuckedElbow, .65f * atWheel, Ease(frame, 87f, 92f));
                 rightArm.KeepContact(rightContact, -car.up - .30f * car.forward, .65f * atWheel, atWheel);
             }

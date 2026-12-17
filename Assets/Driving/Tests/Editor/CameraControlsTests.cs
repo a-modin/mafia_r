@@ -23,13 +23,20 @@ namespace Driving.Tests
             method.Invoke(follow,new[]{value});
         }
         void Step(int count=200) { for(int i=0;i<count;i++) follow.FollowStep(.02f); }
-        [Test]
-        public void OverheadMouseRotatesWithoutDraggingAndKeepsPitch()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void OverheadMouseRotatesOnlyDuringWheelDragAndKeepsPitch(bool onFoot)
         {
-            follow.targetBody = null;
+            if (onFoot) follow.targetBody = null;
             Step();
             var start = view.transform.eulerAngles;
-            follow.ApplyMouseLook(new Vector2(10, 20), 0f);
+            var motion = new Vector2(10, 20);
+            follow.ApplyMouseLook(motion, 0f);
+            Step();
+            Assert.That(Mathf.DeltaAngle(start.y, view.transform.eulerAngles.y), Is.EqualTo(0f).Within(.01f));
+            follow.ApplyMouseLook(motion, 0f, wheelDrag: true);
+            Step();
+            follow.ApplyMouseLook(-motion, 0f);
             Step();
             Assert.That(Mathf.DeltaAngle(start.y, view.transform.eulerAngles.y), Is.EqualTo(10 * follow.orbitSensitivity).Within(.01f));
             Assert.That(view.transform.eulerAngles.x, Is.EqualTo(start.x).Within(.01f));
@@ -325,13 +332,13 @@ namespace Driving.Tests
             }
             finally { Object.DestroyImmediate(view.gameObject); QualitySettings.shadowDistance=previous; }
         }
-        [Test] public void WalkingUsesTwentyEightMetresAndRestoresDrivingHeight()
+        [Test] public void WalkingUsesTwentyFiveMetresAndRestoresDrivingHeight()
         {
             Step(); Assert.That(view.transform.position.y,Is.EqualTo(26f).Within(.01f));
             follow.SetHeightScale(.9f); Step();
             float driving=view.transform.position.y;
             follow.targetBody=null; Step();
-            Assert.That(view.transform.position.y,Is.EqualTo(28f).Within(.01f));
+            Assert.That(view.transform.position.y,Is.EqualTo(25f).Within(.01f));
             follow.SetHeightScale(.55f);
             follow.targetBody=car; Step();
             Assert.That(view.transform.position.y,Is.EqualTo(driving).Within(.01f));

@@ -103,9 +103,16 @@ namespace Driving.Editor
                 ParkOnLot(parked,i);
                 cars.Add(parked);
             }
+            var samara = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
+            cars.Add(PlaceCar(samara, new Vector3(12.25f, .08f, -30.24f), "VAZ-2109 · Франкония · house 14"));
             var car=cars[0];
             Object.DestroyImmediate(car.GetComponent<ParkedVehicle>());
             var driver=car.gameObject.AddComponent<VehicleInput>(); driver.vehicle=car;
+            var gathering = new GameObject("Гопники у девятки").AddComponent<GopnikGathering>();
+            gathering.driver = driver;
+            gathering.prefab = AssetDatabase.LoadAssetAtPath<GameObject>(GopnikInstaller.PrefabPath).GetComponent<BoxingOpponent>();
+            gathering.car = PlaceSamaraBySecondEntrance(samara);
+            cars.Add(gathering.car);
             var seeds=new TrafficDriver[4];
             for(int i=0;i<seeds.Length;i++)
             {
@@ -172,11 +179,22 @@ namespace Driving.Editor
             scenes.Insert(2, new EditorBuildSettingsScene(SceneModeSwitch.ViewerPath, true));
             scenes.Insert(3, new EditorBuildSettingsScene(SceneModeSwitch.WorkshopPath, true));
             scenes.Insert(4, new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
+            scenes.RemoveAll(scene => scene.path == SceneModeSwitch.SparringPath);
+            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.SparringPath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
             AssetDatabase.SaveAssets();
             Debug.Log("DRIVING_SCENE_READY: "+ScenePath);
         }
         const int EntranceSpace = 14;
+
+        static VehicleController PlaceSamaraBySecondEntrance(GameObject prefab)
+        {
+            var car = PlaceCar(prefab, new Vector3(11.15f, .08f, -17.15f), "VAZ-2109 · Вишнёвая · подъезд 2");
+            var controls = new SerializedObject(car.GetComponent<VehicleInteractions>());
+            controls.FindProperty("startEngineOff").boolValue = false;
+            controls.ApplyModifiedPropertiesWithoutUndo();
+            return car;
+        }
 
         static void PlacePlayerAtMercedes(VehicleInput driver)
         {
@@ -381,24 +399,23 @@ namespace Driving.Editor
             controller.center=Vector3.up*0.9f; controller.stepOffset=0.22f; controller.skinWidth=0.025f;
             controller.slopeLimit=45f; controller.enabled=false;
             var walker=root.AddComponent<WalkingPlayer>(); walker.controller=controller;
-            var visual=new GameObject("Character visual").transform; visual.SetParent(root.transform,false); walker.visual=visual;
-            var jacket=Mat("Player jacket",new Color(0.035f,0.038f,0.045f),0.1f);
-            var trousers=Mat("Player trousers",new Color(0.025f,0.028f,0.035f),0.05f);
-            var skin=Mat("Player skin",new Color(0.67f,0.48f,0.34f),0.15f);
-            ChildBox(visual,"Torso",new Vector3(0,1.12f,0),new Vector3(0.46f,0.6f,0.28f),jacket);
-            var head=Primitive("Head",PrimitiveType.Sphere,new Vector3(0,1.64f,0),new Vector3(0.3f,0.34f,0.3f),skin,false); head.transform.SetParent(visual,false);
-            walker.legs=new Transform[2]; walker.arms=new Transform[2];
-            for(int i=0;i<2;i++)
-            {
-                float side=i==0?-1:1;
-                var leg=new GameObject("Leg pivot").transform; leg.SetParent(visual,false); leg.localPosition=new Vector3(side*0.13f,0.83f,0); walker.legs[i]=leg;
-                ChildBox(leg,"Leg",new Vector3(0,-0.36f,0),new Vector3(0.18f,0.72f,0.2f),trousers);
-                ChildBox(leg,"Shoe",new Vector3(0,-0.74f,0.055f),new Vector3(0.19f,0.13f,0.31f),rubber);
-                var arm=new GameObject("Arm pivot").transform; arm.SetParent(visual,false); arm.localPosition=new Vector3(side*0.31f,1.36f,0); walker.arms[i]=arm;
-                ChildBox(arm,"Arm",new Vector3(0,-0.24f,0),new Vector3(0.15f,0.48f,0.18f),jacket);
-                ChildBox(arm,"Hand",new Vector3(0,-0.51f,0),new Vector3(0.13f,0.14f,0.14f),skin);
-            }
-            visual.gameObject.SetActive(false); return walker;
+            // The courtyard needs the same humanoid contact bones as the sparring arena.
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            var hero = (GameObject)PrefabUtility.InstantiatePrefab(
+                AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"), root.transform);
+            hero.name = "Tripo hero visual";
+            hero.transform.localScale = Vector3.one * 1.8f;
+            walker.walkSpeed = 1.5f;
+            walker.runSpeed = 5f;
+            walker.visual = hero.transform;
+            walker.animator = hero.GetComponent<Animator>();
+            walker.animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+            walker.animator.applyRootMotion = false;
+            hero.SetActive(false);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(hero);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(hero.transform);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(walker.animator);
+            return walker;
         }
         static void CreateLuxuryBody(Transform root)
         {
@@ -645,7 +662,7 @@ namespace Driving.Editor
                     if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     DrivingSceneBuilder.Build();
                 }
-                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.GamePath);
+                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.SparringPath);
             };
         }
     }

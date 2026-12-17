@@ -31,7 +31,10 @@ namespace Driving
         float TopDownDistance => heightDistance * SpeedLift * displayedScale;
         internal bool Boarding {get;set;}
         bool WalkingTopDown=>target && (!targetBody || Boarding) && !OrbitMode;
-        float heightScale=>WalkingTopDown?walkingHeightScale:vehicleHeightScale;
+        readonly FightCamera fightCamera = new();
+        bool FightView => OverheadView && !targetBody && fightCamera.Active;
+        float heightScale => FightView ? fightCamera.Distance / heightDistance :
+            WalkingTopDown ? walkingHeightScale : vehicleHeightScale;
         public bool startInThirdPerson;
         public float orbitDistance=9f;
         public float orbitSensitivity=3f;
@@ -54,10 +57,13 @@ namespace Driving
         bool captured, cursorMode;
         SceneModeSwitch navigation;
         PlaygroundPopulation population;
-        internal const string OverheadHint = "Мышь — обзор · Колесо — зум · Alt — курсор";
+        internal const string OverheadHint = "Зажми колесо — обзор · Прокрутка — зум";
         static bool CursorRequested => Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
-        internal bool GameplayMouse => captured && !FreeMode && Application.isFocused &&
-            !CursorRequested && !Input.GetKeyDown(KeyCode.Escape) && Cursor.lockState == CursorLockMode.Locked;
+        bool PointerInWorld => view && view.pixelRect.Contains(Input.mousePosition) && !PointerOverControls();
+        internal bool GameplayMouse => !FreeMode && !SceneModeSwitch.IsPaused && Application.isFocused &&
+            !cursorMode && !CursorRequested && !Input.GetKeyDown(KeyCode.Escape) &&
+            (OverheadView ? !captured && !Input.GetMouseButton(2) && PointerInWorld
+                          : captured && Cursor.lockState == CursorLockMode.Locked);
         float recenterDelay;
         Transform idleTarget;
         Vector3 lastIdlePosition;
@@ -100,7 +106,7 @@ namespace Driving
             orbitMode=false; view.orthographic=!PerspectiveTopDown;
             float baseHeight=Mathf.Max(.01f,heightDistance)*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
             vehicleHeightScale=Mathf.Clamp(startingHeightMetres/baseHeight,.2f,1.4f);
-            walkingHeightScale=Mathf.Clamp(28f/baseHeight,.2f,1.4f);
+            walkingHeightScale=Mathf.Clamp(25f/baseHeight,.2f,1.4f);
             highSpeedLift = Mathf.Max(1f, HighSpeedHeightMetres / (baseHeight * vehicleHeightScale));
             displayedScale = heightScale;
             unscaledSize = WalkingTopDown ? walkingSize : restingSize;
@@ -134,18 +140,35 @@ namespace Driving
                 ReleaseCursor();
                 return;
             }
+            if (OverheadView)
+            {
+                if (!Input.GetMouseButton(2) || !dragging) ReleaseCursor();
+                if (!dragging)
+                {
+                    if (!PointerInWorld) return;
+                    if (Input.GetMouseButtonDown(2))
+                    {
+                        CaptureCursor();
+                        dragging = true;
+                    }
+                    // Ignore the pointer warp on capture and allow zoom without dragging.
+                    ApplyMouseLook(Vector2.zero, Input.mouseScrollDelta.y);
+                    return;
+                }
+            }
+            else if (dragging) ReleaseCursor();
             if (!captured)
             {
                 CaptureCursor();
                 return;
             }
             ApplyMouseLook(new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")),
-                Input.mouseScrollDelta.y);
+                Input.mouseScrollDelta.y, dragging);
         }
 
-        internal void ApplyMouseLook(Vector2 delta, float scroll)
+        internal void ApplyMouseLook(Vector2 delta, float scroll, bool wheelDrag = false)
         {
-            if (OverheadView) delta.y = 0f;
+            if (OverheadView) delta = wheelDrag ? new Vector2(delta.x, 0f) : Vector2.zero;
             idleInput |= delta.sqrMagnitude > .0001f;
             RotateOrbit(delta);
             if (OverheadView && scroll != 0f)
@@ -207,7 +230,8 @@ namespace Driving
                 .10f*Mathf.Sin(.5f*swayPhase)*weight,.06f*Mathf.Sin(swayPhase+.8f)*weight);
         }
         public void SetHeightScale(float value) {
-            if(WalkingTopDown) walkingHeightScale=Mathf.Clamp(value,.2f,1.4f);
+            if (FightView) fightCamera.Distance = heightDistance * Mathf.Clamp(value,.2f,1.4f);
+            else if(WalkingTopDown) walkingHeightScale=Mathf.Clamp(value,.2f,1.4f);
             else vehicleHeightScale=Mathf.Clamp(value,.2f,1.4f);
         }
         public void SetThirdPersonMode(bool enabled)
@@ -330,7 +354,11 @@ namespace Driving
         }
         public void RotateOrbit(Vector2 mouseDelta)
         {
-            if(mouseDelta.sqrMagnitude>.0001f) recenterDelay=1.25f;
+            if(mouseDelta.sqrMagnitude>.0001f)
+            {
+                recenterDelay=1.25f;
+                if (OverheadView) fightCamera.ManualLook();
+            }
             if (EyeView)
             {
                 if (targetBody) eyeYaw = Mathf.Clamp(eyeYaw + mouseDelta.x * orbitSensitivity, -115f, 115f);
@@ -425,7 +453,11 @@ namespace Driving
                 }
             }
             float speedBlend = Mathf.SmoothStep(0f, 1f, motion.magnitude * 3.6f / Mathf.Max(1f, fullZoomSpeedKph));
-            var desired = target.position;
+            WalkingPlayer walker = null;
+            if (OverheadView && !targetBody && !Boarding) target.TryGetComponent(out walker);
+            fightCamera.Step(walker, TopDownPitch, 0f, heightDistance * walkingHeightScale,
+                dragging, deltaTime, ref yaw);
+            var desired = target.position + (walker ? fightCamera.Offset : Vector3.zero);
             if(Vector3.Distance(focus,desired)>35f) { focus=desired; velocity=Vector3.zero; }
             focus=Vector3.SmoothDamp(focus,desired,ref velocity,smoothTime,Mathf.Infinity,deltaTime);
             if (DrivingTopDown)
@@ -438,7 +470,7 @@ namespace Driving
             }
             float size = targetBody ? Mathf.Lerp(restingSize, speedSize, speedBlend) : walkingSize;
             unscaledSize = Mathf.Lerp(unscaledSize, size, 1f - Mathf.Exp(-2f * deltaTime));
-            displayedScale = Mathf.Lerp(displayedScale, heightScale, 1f - Mathf.Exp(-10f * deltaTime));
+            displayedScale = Mathf.Lerp(displayedScale, heightScale, 1f - Mathf.Exp(-(FightView ? 4f : 10f) * deltaTime));
             if(!OrbitMode && targetBody)
                 yaw=Mathf.SmoothDampAngle(yaw,target.eulerAngles.y+topDownYawOffset,ref yawVelocity,Mathf.Max(0.05f,rotationSmoothTime),Mathf.Max(1f,maximumRotationSpeed),deltaTime);
             else yawVelocity=0;
@@ -590,9 +622,16 @@ namespace Driving
             captured = false;
             dragging=false; Cursor.lockState=previousCursorLock; Cursor.visible=previousCursorVisible;
         }
-        void OnEnable() { if(Application.isPlaying && view && !renderScaleActive) EnableRenderScale(); }
+        void ResumeControls() => cursorMode = false;
+
+        void OnEnable()
+        {
+            SceneModeSwitch.Resumed += ResumeControls;
+            if(Application.isPlaying && view && !renderScaleActive) EnableRenderScale();
+        }
         void OnDisable()
         {
+            SceneModeSwitch.Resumed -= ResumeControls;
             ReleaseCursor();
             if (FreeMode) FreeMode = FreeCameraActive = false;
             LeaveEyeView();

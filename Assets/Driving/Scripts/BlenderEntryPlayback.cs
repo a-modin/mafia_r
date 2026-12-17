@@ -11,7 +11,9 @@ namespace Driving
         readonly Transform car, door;
         readonly Vector3 anchor, closedPosition;
         readonly Quaternion closedRotation, visualRotation;
-        readonly Transform hips;
+        readonly Transform hips, head, wheel;
+        readonly float seatTravel;
+        readonly HumanoidLimb leftArm, rightArm;
         readonly Transform[] bones;
         readonly Pose[] arrivalPose;
         readonly Vector3 start, destination;
@@ -32,7 +34,7 @@ namespace Driving
         public bool SeatContact => PlayingClip && Progress * bodyClip.length >= 82f / 30f;
 
         public BlenderEntryPlayback(WalkingPlayer player, Transform car, Transform door,
-            AnimationClip bodyClip, AnimationClip doorClip, bool doorAlreadyOpen, bool doorMissing = false)
+            AnimationClip bodyClip, AnimationClip doorClip, bool doorAlreadyOpen, bool doorMissing = false, float seatTravel = 0f)
         {
             this.doorMissing = doorMissing;
             enteringOpenDoor = doorAlreadyOpen;
@@ -48,6 +50,14 @@ namespace Driving
             visualRotation = Quaternion.Inverse(player.transform.rotation) * player.animator.transform.rotation;
             var rig = player.animator;
             hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+            head = rig.GetBoneTransform(HumanBodyBones.Head);
+            this.seatTravel = seatTravel;
+            if (car.TryGetComponent<VehicleInteractions>(out var panels)) wheel = panels.driverWheel;
+            if (wheel)
+            {
+                leftArm = new HumanoidLimb(rig, HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand);
+                rightArm = new HumanoidLimb(rig, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand);
+            }
             bones = hips.GetComponentsInChildren<Transform>(true);
             arrivalPose = new Pose[bones.Length];
             start = car.InverseTransformPoint(player.transform.position);
@@ -145,12 +155,36 @@ namespace Driving
                         Quaternion.Slerp(arrivalPose[i].rotation,bones[i].localRotation,weight));
                 return enteringOpenDoor ? 1f : 0f;
             }
+            FitDriver(time * 30f);
             PlayingClip = true;
             Progress = time / bodyClip.length;
             if (doorMissing) return 1f;
             doorClip.SampleAnimation(door.gameObject,time);
             door.localPosition = closedPosition; // The prefab origin is already on the hinge.
             return Quaternion.Angle(closedRotation, door.localRotation) / 58f;
+        }
+
+        void FitDriver(float frame)
+        {
+            // The clip already includes the Zhiguli seat height. Slide along the rails
+            // as the pelvis settles, keeping the door reach in its authored position.
+            float seated = Ease(frame - 72f, 20f);
+            if (seated <= 0f) return;
+            float grip = Ease(frame - 132f, 22f);
+            if (head) head.rotation = Quaternion.AngleAxis(17f * grip, car.right) * head.rotation;
+            var shift = car.forward * (seatTravel * seated);
+            hips.position += shift;
+            if (!wheel) return;
+
+            // Wrist centres relative to the hub, allowing for the curled fingers.
+            void PlaceHand(HumanoidLimb arm, Vector3 offset)
+            {
+                var wrist = arm.EndPose;
+                wrist.position = Vector3.Lerp(wrist.position - shift, wheel.position + car.rotation * offset, grip);
+                arm.KeepContact(wrist, -car.up, 0f, 1f);
+            }
+            PlaceHand(leftArm, new Vector3(-.164f, .044f, .003f));
+            PlaceHand(rightArm, new Vector3(.169f, .036f, .003f));
         }
 
         public void SampleLastFrame() => Sample(reachStart + bodyClip.length);

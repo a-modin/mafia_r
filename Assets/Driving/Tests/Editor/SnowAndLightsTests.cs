@@ -9,6 +9,194 @@ namespace Driving.Tests
     public class SnowAndLightsTests
     {
         [TearDown] public void Cleanup()=>EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        [Test]
+        public void SamaraLightbarFollowsMilitiaPaintAndFlashesPerCar()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
+            var paint = Object.Instantiate(prefab).GetComponent<VehiclePaint>();
+            var other = Object.Instantiate(prefab).GetComponent<VehiclePaint>();
+            Assert.IsNull(paint.Lightbar);
+            int militia = System.Array.FindIndex(paint.palette, m => m.name == "Милиция");
+            Assert.That(militia, Is.GreaterThanOrEqualTo(0));
+            paint.Apply(militia);
+            other.Apply(militia);
+            var bar = paint.Lightbar;
+            Assert.IsNotNull(bar);
+            Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(bar.blueLens.sharedMaterial.shader));
+            var block = new MaterialPropertyBlock();
+            float Pulse(Renderer lens)
+            {
+                lens.GetPropertyBlock(block);
+                return block.GetFloat("_Pulse");
+            }
+            Assert.IsFalse(bar.Flashing || bar.blueLight.enabled || bar.redLight.enabled);
+            bar.SetFlashing(true);
+            Assert.IsTrue(bar.blueLight.enabled && !bar.redLight.enabled);
+            Assert.AreEqual(1f, Pulse(bar.blueLens));
+            Assert.AreEqual(0f, Pulse(other.Lightbar.blueLens));
+            Assert.IsFalse(other.Lightbar.blueLight.enabled);
+            bar.Advance(.5f);
+            Assert.IsTrue(bar.redLight.enabled && !bar.blueLight.enabled);
+            Assert.AreEqual(1f, Pulse(bar.redLens));
+            Assert.AreEqual(0f, Pulse(bar.blueLens));
+            bar.SetFlashing(false);
+            Assert.IsTrue(bar.gameObject.activeSelf);
+            Assert.IsFalse(bar.blueLight.enabled || bar.redLight.enabled);
+            Assert.AreEqual(0f, Pulse(bar.redLens));
+            bar.SetFlashing(true);
+            paint.Apply(0);
+            Assert.IsNull(paint.Lightbar);
+            Assert.IsFalse(bar.gameObject.activeSelf || bar.Flashing || bar.blueLight.enabled);
+            paint.Apply(militia);
+            Assert.IsFalse(paint.Lightbar.Flashing);
+            paint.GetComponent<VehicleController>().EquipmentDisabled = true;
+            bar.SetFlashing(true);
+            Assert.IsFalse(bar.Flashing);
+        }
+
+        [Test]
+        public void SamaraSideRepeatersFlashWithTheOtherIndicators()
+        {
+            var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab"));
+            var panels = car.GetComponent<VehicleInteractions>();
+            var block = new MaterialPropertyBlock();
+            Assert.AreEqual(6, panels.indicatorLenses.Length);
+            panels.SetHazards(true);
+            foreach (float elapsed in new[] { .1f, .5f })
+            {
+                panels.Advance(elapsed);
+                foreach (var lens in panels.indicatorLenses)
+                {
+                    lens.GetPropertyBlock(block);
+                    Assert.AreEqual(elapsed < .5f, block.GetColor("_EmissionColor").r > 0f, lens.name);
+                }
+            }
+        }
+
+        [Test]
+        public void SamaraSnowCoversTheScuttleAndWipersClearTheWindshield()
+        {
+            var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab"));
+            var cover = car.GetComponent<VehicleSnowCover>();
+            cover.covered = true;
+            typeof(VehicleSnowCover).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(cover, null);
+            var panels = car.GetComponent<VehicleInteractions>();
+            var meshes = car.GetComponentsInChildren<MeshFilter>(true);
+            var fixedSnow = meshes.Single(m => m.name.EndsWith("· Body")).sharedMesh;
+            var hoodSnow = meshes.Single(m => m.name.EndsWith("· Hood")).sharedMesh;
+            foreach (var mesh in new[] { fixedSnow, hoodSnow })
+            {
+                Assert.That(mesh.uv3.Length, Is.EqualTo(mesh.vertexCount), "settled surface positions");
+                Assert.That(mesh.uv4.Length, Is.EqualTo(mesh.vertexCount), "settled surface normals");
+            }
+            Assert.That(fixedSnow.vertices.Any(v => Mathf.Abs(v.x) < .01f && v.z > .88f && v.z < .96f && v.y > .94f),
+                "snow between windshield and hood stays on the body");
+            var front = meshes.Single(m => m.name.EndsWith("· Glass_Windshield")).GetComponent<MeshRenderer>();
+            Assert.IsTrue(front.enabled);
+            // The glass clears independently, but its top and bottom edges must meet the body cap.
+            var body = meshes.Single(m => m.name.EndsWith("· Body")).transform;
+            var glass = front.GetComponent<MeshFilter>().sharedMesh;
+            var points = fixedSnow.vertices;
+            var normals = fixedSnow.normals;
+            var glassNormals = glass.normals;
+            var joins = glass.vertices.Select((p, i) => new {
+                point = body.InverseTransformPoint(front.transform.TransformPoint(p)),
+                normal = body.InverseTransformDirection(front.transform.TransformDirection(glassNormals[i]))
+            }).Where(v => Enumerable.Range(0, points.Length).Any(i =>
+                (v.point - points[i]).sqrMagnitude < 1e-9f && Vector3.Dot(v.normal, normals[i]) > .999f)).ToArray();
+            foreach (int side in new[] { -1, 0, 1 })
+            {
+                var strip = joins.Where(v => Mathf.Abs(v.point.x - side * .55f) < .13f);
+                Assert.IsTrue(strip.Any(v => v.point.y > 1.35f), "windshield to roof");
+                Assert.IsTrue(strip.Any(v => v.point.y < 1.15f), "windshield to scuttle");
+            }
+            car.GetComponent<VehicleController>().SetEngineRunning(true);
+            panels.SetWipersEnabled(true);
+            for (int i = 0; i < 90; i++) panels.Advance(.1f);
+            var block = new MaterialPropertyBlock();
+            front.GetPropertyBlock(block);
+            Assert.That(block.GetVector("_WipeProgress").z, Is.GreaterThan(.98f));
+        }
+
+        [TestCase("VAZ2107/VAZ2107 Parked")]
+        [TestCase("VAZ2109/VAZ2109 Parked")]
+        [TestCase("MercedesW140/MercedesW140 Parked")]
+        public void DrivingClearsGlassAfterBody(string model)
+        {
+            var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/" + model + ".prefab"));
+            var cover = car.GetComponent<VehicleSnowCover>();
+            cover.covered = true;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(VehicleSnowCover).GetField("powderMaterial", flags).SetValue(cover, null);
+            var late = typeof(VehicleSnowCover).GetMethod("LateUpdate", flags);
+            void Drive(float seconds, float speed = 12f)
+            {
+                cover.ShedSnow(Vector3.forward * speed, seconds);
+                late.Invoke(cover, null);
+            }
+            var caps = car.GetComponentsInChildren<MeshRenderer>(true);
+            var roof = caps.First(r => r.name.EndsWith("· Body"));
+            var glass = caps.Where(r => r.name.StartsWith("Contact snow ") ||
+                r.name.StartsWith("Glass edge snow ") || r.name.EndsWith("· Glass_Windshield") ||
+                r.name.EndsWith("· Glass_Rear")).ToArray();
+            var drift = glass.Single(r => r.name.EndsWith("· Glass_Windshield"));
+            var front = glass.Single(r => r.name == "Contact snow Glass_Windshield");
+            var rear = glass.Single(r => r.name == "Contact snow Glass_Rear");
+            var side = glass.First(r => r.name.StartsWith("Glass edge snow "));
+            var block = new MaterialPropertyBlock();
+            float Loss(MeshRenderer cap)
+            {
+                cap.GetPropertyBlock(block);
+                return block.GetFloat("_SnowLost");
+            }
+            Drive(20f);
+            Assert.That(Loss(roof), Is.InRange(.5f,.99f));
+            Assert.That(drift.enabled && side.enabled && !front.enabled);
+            Assert.That(Loss(side), Is.Zero);
+            Drive(3f);
+            Assert.IsFalse(roof.enabled);
+            Assert.IsTrue(drift.enabled);
+            float before = Loss(side);
+            Drive(60f, 0f);
+            Assert.That(Loss(side), Is.EqualTo(before));
+            Drive(6f);
+            Assert.IsFalse(drift.enabled);
+            foreach (var cap in new[] { front, rear, side })
+            {
+                Assert.IsTrue(cap.enabled);
+                Assert.That(Loss(cap), Is.InRange(.01f, .99f));
+            }
+            Drive(6f);
+            Assert.IsFalse(glass.Any(r => r.enabled));
+            cover.OnDoorLatched(side.transform.parent.parent);
+            Assert.IsFalse(side.enabled);
+            front.transform.parent.GetComponent<MeshRenderer>().GetPropertyBlock(block, 0);
+            Assert.That(block.GetFloat("_GlassMelt"), Is.Zero, "Driving must preserve fresh, wipeable powder.");
+        }
+
+        [Test]
+        public void GlassPowderFollowsSnowfall()
+        {
+            var world = new GameObject("Weather").AddComponent<WorldAtmosphere>();
+            typeof(WorldAtmosphere).GetField("glassSnowClock", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(world, 7f);
+            try
+            {
+                world.SetSnowEnabled(true);
+                Assert.That(Shader.GetGlobalFloat("_GlassSnowClock"), Is.EqualTo(7f));
+                world.SetSnowEnabled(false);
+                Assert.That(Shader.GetGlobalFloat("_GlassSnowClock"), Is.Zero);
+                world.SetSnowEnabled(true);
+                world.SetSnowfallRate(0);
+                Assert.That(Shader.GetGlobalFloat("_GlassSnowClock"), Is.Zero);
+            }
+            finally { Shader.SetGlobalFloat("_GlassSnowClock", 0f); }
+        }
+
         [TestCase(false)] [TestCase(true)] public void StreetLampAgeingDistribution(bool preview)
         {
             var root=new GameObject("Street lamp ageing");
@@ -279,7 +467,8 @@ namespace Driving.Tests
             RenderSettings.fog=false; RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat; RenderSettings.ambientLight=Color.black; RenderSettings.reflectionIntensity=0;
             var driver=Object.FindFirstObjectByType<VehicleInput>();
             var source=driver.vehicle;
-            var target=driver.vehicles.Single(c=>!c.GetComponent<VehiclePaint>()).gameObject;
+            // Both parked W140s have fixed paint. Either can receive the headlight beam.
+            var target = driver.vehicles.First(c => c != source && !c.GetComponent<VehiclePaint>()).gameObject;
             foreach(var renderer in target.GetComponentsInChildren<MeshRenderer>()) renderer.gameObject.layer=8;
             foreach(var car in Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None)) if(car!=source&&car.gameObject!=target) car.gameObject.SetActive(false);
             source.transform.SetPositionAndRotation(new Vector3(0,0.8f,0),Quaternion.identity); target.transform.SetPositionAndRotation(new Vector3(0,0.8f,7),Quaternion.identity);

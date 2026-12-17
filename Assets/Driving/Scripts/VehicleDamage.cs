@@ -6,6 +6,7 @@ namespace Driving
     public sealed partial class VehicleDamage : MonoBehaviour
     {
         [SerializeField] bool useW140Panels;
+        [SerializeField] bool preservePanelCreases;
         public float dentRadius=1.55f;
         public float maximumDent=0.30f;
         public float detachSpeed=9f;
@@ -44,7 +45,7 @@ namespace Driving
         public bool IsLampBroken(Renderer lens) { foreach(var lamp in lamps) if(lamp.lens==lens) return lamp.broken; return false; }
         internal enum PanelPart { None, Hood, Fender, Grille, Body, Trunk, RearLamp }
         [System.Serializable]
-        class Panel { public PanelPart part; public MeshFilter filter; public Mesh mesh,original; public Vector3[] rest,vertices,restNormals; }
+        class Panel { public bool preserveCreases; public PanelPart part; public MeshFilter filter; public Mesh mesh,original; public Vector3[] rest,vertices,restNormals; }
         [System.Serializable]
         class Part { public Transform view, parent; [SerializeReference] public Panel support; public int mountVertex; public bool small; public Vector3 position,scale; public Quaternion rotation; public bool detached; }
         // Preserve shared panel identities and nullable lid bindings across an Editor hot reload.
@@ -225,6 +226,7 @@ namespace Driving
                     "Hood" => PanelPart.Hood,
                     "Fender_FL" or "Fender_FR" => PanelPart.Fender,
                     "Grille" => PanelPart.Grille,
+                    "VAZ2107 Bay Liner" when vazFront => PanelPart.Body,
                     "FenderFront_L" or "FenderFront_R" when useW140Panels => PanelPart.Fender,
                     "Bumper_Front" or "Bumper_Rear" or "EngineBay" or "BayAccessories" or
                         "Underbody" or "Exhaust_Tips" or "PositionLamp_L" or "PositionLamp_R" or
@@ -257,8 +259,8 @@ namespace Driving
                     // Legacy primitive cars need subdivided cubes; imported panels keep their authored topology.
                     var mesh=filter.sharedMesh.name=="Cube"?PanelMesh():Instantiate(filter.sharedMesh);
                     mesh.name=filter.sharedMesh.name+" · damaged instance";
-                    VehicleMeshNormals.Recalculate(mesh);
-                    panelState.panels.Add(new Panel{part=partType,filter=filter,mesh=mesh,original=filter.sharedMesh,rest=mesh.vertices,vertices=mesh.vertices,restNormals=mesh.normals});
+                    if (!preservePanelCreases) VehicleMeshNormals.Recalculate(mesh);
+                    panelState.panels.Add(new Panel{preserveCreases=preservePanelCreases,part=partType,filter=filter,mesh=mesh,original=filter.sharedMesh,rest=mesh.vertices,vertices=mesh.vertices,restNormals=mesh.normals});
                     filter.sharedMesh=mesh;
                 }
                 bool small = name is "Mirror_L" or "Mirror_R";
@@ -910,7 +912,7 @@ namespace Driving
             }
             panel.mesh.vertices = panel.vertices;
             panel.mesh.RecalculateBounds();
-            VehicleMeshNormals.Recalculate(panel.mesh);
+            UpdatePanelNormals(panel);
             SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
             return weakened;
         }
@@ -1051,6 +1053,40 @@ namespace Driving
             }
         }
 
+        static void UpdatePanelNormals(Panel panel)
+        {
+            // Authored split vertices define the stamped shoulder and arch edges.
+            if (panel.preserveCreases) panel.mesh.RecalculateNormals();
+            else VehicleMeshNormals.Recalculate(panel.mesh);
+        }
+
+        static void RefreshPanel(Panel panel)
+        {
+            panel.mesh.vertices = panel.vertices;
+            UpdatePanelNormals(panel);
+            panel.mesh.RecalculateBounds();
+            SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
+        }
+
+        void BreakPane(Glass pane, Vector3 point, Vector3 direction, float speed)
+        {
+            pane.broken = true;
+            pane.pane.enabled = false;
+            if (Application.isPlaying) EmitGlass(pane.pane.bounds, point, direction, speed);
+        }
+
+        void BreakLamp(Lamp lamp)
+        {
+            lamp.broken = true;
+            lamp.lens.sharedMaterial = brokenLampMaterial ? brokenLampMaterial : lamp.intact;
+            lamp.lens.SetPropertyBlock(null);
+            if (lamp.beam)
+            {
+                lamp.beamEnabled = lamp.beam.enabled;
+                lamp.beam.enabled = false;
+            }
+        }
+
         void ApplyBodyImpact(Vector3 point,Vector3 direction,float speed, Collider obstacle = null)
         {
             if(speed<2.5f) return;
@@ -1162,10 +1198,7 @@ namespace Driving
                 }
                 if (changed)
                 {
-                    panel.mesh.vertices = panel.vertices;
-                    VehicleMeshNormals.Recalculate(panel.mesh);
-                    panel.mesh.RecalculateBounds();
-                    SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
+                    RefreshPanel(panel);
                     if (endCrush && snowCover) snowCover.BendPanel(view, panel.part, crush);
                     if (panel == panelState.frontSupport && GetComponentInChildren<VehicleAntenna>() is { } antenna)
                     {
@@ -1213,9 +1246,8 @@ namespace Driving
                     if(!pane.broken && pane.pane && pane.pane.enabled && pane.pane.gameObject.activeInHierarchy
                         && Vector3.Distance(pane.pane.bounds.ClosestPoint(point),point)<Mathf.Lerp(.95f,1.65f,Mathf.InverseLerp(7,18,speed)))
                     {
-                        pane.broken=true; pane.pane.enabled=false;
+                        BreakPane(pane, point, direction, speed);
                         if (brokenWindow == null || pane == windshield) brokenWindow = pane;
-                        if(Application.isPlaying) EmitGlass(pane.pane.bounds,point,direction,speed);
                     }
             // One fracture per hit even when several windows fail together.
             if (brokenWindow != null && TryGetComponent<VehicleAudio>(out var glassAudio))
@@ -1245,18 +1277,11 @@ namespace Driving
                 if (!displaced && (speed < 5f || !StruckLens(lamp.lens, .95f))) continue;
                 if (lamp.lens.name == "Headlight" && (displaced || speed >= 9f)) lamp.lens.enabled = false;
                 if (lamp.broken) continue;
-                lamp.broken = true;
+                BreakLamp(lamp);
                 if (lamp.lens.name == "Headlight")
                 {
                     headlightBreaks++;
                     headlightBreakPosition += lamp.lens.transform.position;
-                }
-                lamp.lens.sharedMaterial = brokenLampMaterial ? brokenLampMaterial : lamp.intact;
-                lamp.lens.SetPropertyBlock(null);
-                if (lamp.beam)
-                {
-                    lamp.beamEnabled = lamp.beam.enabled;
-                    lamp.beam.enabled = false;
                 }
             }
             if (headlightBreaks > 0 && TryGetComponent<VehicleAudio>(out var audio))
@@ -1517,7 +1542,7 @@ namespace Driving
                 {
                     panel.vertices=(Vector3[])panel.rest.Clone(); panel.mesh.vertices=panel.vertices;
                     if(panel.restNormals.Length==panel.vertices.Length) panel.mesh.normals=panel.restNormals;
-                    else VehicleMeshNormals.Recalculate(panel.mesh);
+                    else UpdatePanelNormals(panel);
                     panel.mesh.RecalculateBounds();
                     SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
                 }

@@ -107,7 +107,10 @@ namespace Driving.Tests
                 Assert.That(particles.time, Is.EqualTo(frozenParticleTime));
                 Assert.That(Vector3.Distance(cameraStart, camera.transform.position), Is.GreaterThan(.01f));
                 Pause(controls, false);
-                for (int frame = 0; frame < 5; frame++) yield return null;
+                // A fast player loop can render several frames before the next physics step.
+                float deadline = Time.realtimeSinceStartup + 1f;
+                while (Time.realtimeSinceStartup < deadline && body.position == frozenPosition)
+                    yield return null;
                 Assert.That(Vector3.Distance(body.position, frozenPosition), Is.GreaterThan(.01f));
             }
             finally

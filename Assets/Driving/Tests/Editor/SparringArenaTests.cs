@@ -9,6 +9,77 @@ namespace Driving.Tests
     public class SparringArenaTests
     {
         [UnityTest]
+        public IEnumerator CanDriveEachArenaCarAndReturnToSparring()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            for (int i = 0; i < 20; i++) yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var driver = arena.GetComponent<VehicleInput>();
+            var hero = driver.walker;
+            Assert.AreEqual(4, driver.vehicles.Length);
+            foreach (var car in driver.vehicles)
+            {
+                var door = car.transform.TransformPoint(-1.35f, 0f, .3f);
+                door.y = .02f;
+                hero.SetWalking(true, door);
+                yield return null;
+                Assert.IsTrue(driver.BeginEnterNearestVehicle(), car.name + " " + driver.Hint);
+                yield return WaitForTransition(driver);
+                Assert.AreSame(car, driver.vehicle);
+                Assert.IsFalse(hero.IsWalking);
+
+                // Batch mode has no focused game window. Feed the same pedal frames directly.
+                driver.enabled = false;
+                var start = car.body.position;
+                driver.HandleDrivingInput(new GamepadControls.Frame { Throttle = 1f });
+                float limit = Time.realtimeSinceStartup + 8;
+                while (Vector3.Dot(car.body.position - start, car.transform.forward) < 1f)
+                {
+                    Assert.Less(Time.realtimeSinceStartup, limit, car.name);
+                    yield return null;
+                }
+                Assert.IsTrue(car.EngineRunning);
+                AssertCentered(car.transform);
+                driver.HandleDrivingInput(new GamepadControls.Frame { Handbrake = true });
+                limit = Time.realtimeSinceStartup + 8;
+                while (car.SpeedKph > 1f)
+                {
+                    Assert.Less(Time.realtimeSinceStartup, limit, car.name);
+                    yield return null;
+                }
+                driver.enabled = true;
+                Assert.IsTrue(driver.BeginExitVehicle(), car.name + " " + driver.Hint);
+                yield return WaitForTransition(driver);
+                Assert.IsNull(driver.vehicle);
+                Assert.IsTrue(hero.IsWalking && hero.controller.enabled);
+                Assert.AreSame(arena.transform, hero.transform.parent);
+                AssertCentered(hero.transform);
+            }
+            hero.Strike();
+            Assert.IsTrue(hero.Attacking);
+            yield return new ExitPlayMode();
+        }
+
+        static IEnumerator WaitForTransition(VehicleInput driver)
+        {
+            float limit = Time.realtimeSinceStartup + 15;
+            while (driver.IsTransitioning)
+            {
+                Assert.Less(Time.realtimeSinceStartup, limit, driver.Hint);
+                yield return null;
+            }
+            yield return null;
+        }
+
+        static void AssertCentered(Transform target)
+        {
+            var center = Camera.main.WorldToViewportPoint(target.position + Vector3.up);
+            Assert.AreEqual(.5f, center.x, .04f);
+            Assert.AreEqual(.5f, center.y, .04f);
+        }
+
+        [UnityTest]
         public IEnumerator HeroCanTurnInGuardAndStepAlongScreenAxes()
         {
             EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
@@ -40,7 +111,7 @@ namespace Driving.Tests
                 Assert.AreEqual(size.x * .5f - .2f, wall.distance, .01f);
             }
             var pixel = camera.WorldToScreenPoint(hero.transform.position + Vector3.up + Vector3.right);
-            hero.Arena.FacePointer(hero.transform, pixel);
+            hero.transform.rotation = hero.Arena.PointerDirection(hero.transform, pixel);
             var start = hero.transform.position;
             hero.MoveKeyboard(Vector2.up, camera.transform.rotation, .05f, false, false, false);
             Assert.Greater(hero.transform.position.z, start.z);
@@ -79,7 +150,8 @@ namespace Driving.Tests
             arena.Look(Vector2.up * 30);
             arena.ApplyAim(Vector2.zero);
             Assert.AreEqual(90f, camera.eulerAngles.y, .01f);
-            Assert.Greater(hero.transform.forward.x, .1f);
+            Assert.Greater(hero.transform.forward.z, .99f);
+            Assert.Greater((arena.ActionDirection(Vector2.zero).Value * Vector3.forward).x, .1f);
             arena.Select(SparringArena.Scheme.Movement);
             arena.ApplyAim(Vector2.down);
             Assert.Less(hero.transform.forward.x, -.99f);
@@ -91,8 +163,11 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator PlaygroundWalkersKeepNormalPlaybackAtSlowerPace()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.RagdollPath);
             yield return new EnterPlayMode();
+            Object.FindFirstObjectByType<SceneModeSwitch>().SwitchTo(SceneModeSwitch.RagdollPath);
+            float deadline = Time.realtimeSinceStartup + 15f;
+            while (UnityEngine.SceneManagement.SceneManager.GetActiveScene().path != SceneModeSwitch.RagdollPath &&
+                   Time.realtimeSinceStartup < deadline) yield return null;
             yield return new WaitForFixedUpdate();
             yield return new WaitForFixedUpdate();
             int moving = 0;
@@ -110,7 +185,331 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator OpponentIsOptionalCanFightAndDoesNotSteerHero()
+        public IEnumerator SparringAutoCameraIsOptionalAndLowersHeightByTenPercent()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            var view = Camera.main;
+            bool savedCamera = FightSettings.AutoCamera;
+            try
+            {
+                FightSettings.AutoCamera = false;
+                var initial = view.transform.position;
+                float height = initial.y - hero.transform.position.y;
+                arena.ToggleOpponent();
+                var opponent = arena.GetComponentInChildren<BoxingOpponent>();
+                void Settle()
+                {
+                    for (int i = 0; i < 100; i++) arena.Zoom(0f, .03f);
+                }
+                Settle();
+                Assert.That(Vector3.Distance(initial, view.transform.position), Is.LessThan(.01f));
+                FightSettings.AutoCamera = true;
+                Settle();
+                var a = view.WorldToViewportPoint(hero.transform.position + Vector3.up);
+                var b = view.WorldToViewportPoint(opponent.transform.position + Vector3.up);
+                Assert.That(a.y, Is.EqualTo(b.y).Within(.01f));
+                Assert.That(a.x + b.x, Is.EqualTo(1f).Within(.01f));
+                Assert.That(view.transform.position.y - hero.transform.position.y, Is.EqualTo(height * .9f).Within(.01f));
+                arena.Zoom(1f, 1f);
+                Assert.Less(view.transform.position.y, initial.y);
+                arena.ToggleOpponent();
+                Settle();
+                Assert.That(view.transform.position.y, Is.EqualTo(initial.y).Within(.01f));
+            }
+            finally { FightSettings.AutoCamera = savedCamera; }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator GroupClickSwitchesDuringRecoveryEvenWithFullQueue()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            int capacity = FightSettings.StaminaCapacity;
+            try
+            {
+                FightSettings.StaminaCapacity = 3;
+                arena.ToggleGroup();
+                var lead = arena.Group.Lead;
+                var rivals = arena.GetComponentsInChildren<BoxingOpponent>();
+                var side = rivals[0] == lead ? rivals[1] : rivals[0];
+                lead.Fighter.SetWalking(true, hero.transform.position + Vector3.forward * .84f);
+                side.Fighter.SetWalking(true, hero.transform.position + Vector3.left * 2.45f);
+                side.transform.rotation = Quaternion.LookRotation(Vector3.right);
+                Physics.SyncTransforms();
+                hero.PlayerKickPercent = 0;
+                var click = new GamepadControls.Frame { AttackPressed = true };
+                Vector2 front = Camera.main.WorldToScreenPoint(lead.transform.position + Vector3.up);
+                Vector2 flank = Camera.main.WorldToScreenPoint(side.transform.position + Vector3.up * 1.6f);
+                for (int i = 0; i < 3; i++) hero.HandleBoxingInput(click, pointer: front);
+                hero.animator.Update(.44f);
+                hero.AdvancePose(.44f);
+                lead.React();
+                Assert.AreEqual(1, lead.Fighter.HitsTaken);
+                Assert.IsTrue(hero.Attacking && hero.HasQueuedStrike);
+                hero.HandleBoxingInput(default, pointer: flank);
+                Assert.AreSame(lead, hero.Opponent);
+                hero.HandleBoxingInput(click, pointer: flank);
+                Assert.AreSame(side, hero.Opponent);
+                Assert.AreSame(side, hero.ApproachTarget);
+                Assert.IsFalse(hero.HasQueuedStrike);
+                var start = hero.transform.position;
+                const float dt = 1f / 60f;
+                for (int i = 0; i < 18; i++)
+                {
+                    arena.Group.Advance(dt);
+                    hero.animator.Update(dt);
+                    hero.AdvancePose(dt);
+                    side.React();
+                    lead.React();
+                    if (i == 0) Assert.Less(hero.transform.position.x, start.x);
+                }
+                Assert.AreEqual(1, side.Fighter.HitsTaken);
+                Assert.AreEqual(1, lead.Fighter.HitsTaken);
+                Assert.AreEqual(1f, hero.Stamina, .01f);
+                Assert.AreEqual(.84f, Vector3.Distance(hero.transform.position, side.transform.position), .03f);
+            }
+            finally { FightSettings.StaminaCapacity = capacity; }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator GroupWindupFollowsLatestClickWithoutChargingTwice()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            arena.ToggleGroup();
+            var rivals = arena.GetComponentsInChildren<BoxingOpponent>();
+            var front = arena.Group.Lead;
+            var left = rivals[0] == front ? rivals[1] : rivals[0];
+            var right = rivals[2] == front ? rivals[1] : rivals[2];
+            front.Fighter.SetWalking(true, hero.transform.position + Vector3.forward * .84f);
+            left.Fighter.SetWalking(true, hero.transform.position + Vector3.left * 1.5f);
+            right.Fighter.SetWalking(true, hero.transform.position + Vector3.right * 2f);
+            right.transform.rotation = Quaternion.LookRotation(Vector3.left);
+            Physics.SyncTransforms();
+            hero.PlayerKickPercent = 100;
+            float stamina = hero.Stamina;
+            var click = new GamepadControls.Frame { AttackPressed = true };
+            hero.HandleBoxingInput(click, pointer: Camera.main.WorldToScreenPoint(front.transform.position + Vector3.up));
+            hero.animator.Update(.29f);
+            hero.AdvancePose(.29f);
+            hero.HandleBoxingInput(click, pointer: Camera.main.WorldToScreenPoint(left.transform.position + Vector3.up));
+            Assert.AreSame(left, hero.ApproachTarget);
+            hero.animator.Update(.06f);
+            hero.AdvancePose(.06f);
+            hero.HandleBoxingInput(click, pointer: Camera.main.WorldToScreenPoint(right.transform.position + Vector3.up));
+            Assert.AreSame(right, hero.ApproachTarget);
+            Assert.AreEqual(stamina - 1, hero.Stamina, .01f);
+            const float dt = 1f / 30f;
+            for (int i = 0; i < 15; i++)
+            {
+                arena.Group.Advance(dt);
+                hero.animator.Update(dt);
+                hero.AdvancePose(dt);
+                foreach (var rival in rivals) rival.React();
+            }
+            Assert.IsTrue(hero.IsKicking);
+            Assert.AreEqual(1, right.Fighter.HitsTaken);
+            Assert.AreEqual(0, left.Fighter.HitsTaken + front.Fighter.HitsTaken);
+            Assert.AreEqual(stamina - 1, hero.Stamina, .01f);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator GroupAttackSelectsFlankAndBlockReturnsToLead()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            arena.ToggleGroup();
+            Assert.IsNotNull(arena.Group);
+            var lead = arena.Group.Lead;
+            var rivals = arena.GetComponentsInChildren<BoxingOpponent>();
+            Assert.AreEqual(3, rivals.Length);
+            var side = rivals[0] == lead ? rivals[1] : rivals[0];
+            side.Fighter.SetWalking(true, hero.transform.position + Vector3.left * 1.4f);
+            side.BlockPercent = 0;
+            hero.PlayerKickPercent = 0;
+            hero.HoldBlock(true);
+            hero.HoldBlock(false);
+            Physics.SyncTransforms();
+            Vector2 pixel = Camera.main.WorldToScreenPoint(side.transform.position + Vector3.up);
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true }, pointer: pixel);
+            Assert.AreSame(side, hero.Opponent);
+            float deadline = Time.time + .8f;
+            while (side.Fighter.HitsTaken == 0 && Time.time < deadline) yield return null;
+            Assert.AreEqual(1, side.Fighter.HitsTaken);
+            Assert.AreEqual(0, lead.Fighter.HitsTaken);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true, pointer: pixel);
+            Assert.IsTrue(hero.Blocking);
+            Assert.AreSame(lead, hero.Opponent);
+            arena.ToggleOpponent();
+            Assert.IsNull(arena.Group);
+            Assert.AreEqual(1, arena.GetComponentsInChildren<BoxingOpponent>().Length);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator ThreeRivalsShareOnlyOneAttackAndReplaceDefeatedLeader()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            hero.boxingKnockdownHits = 100;
+            arena.ToggleOpponent();
+            var first = hero.Opponent;
+            arena.ToggleGroup();
+            var rivals = arena.GetComponentsInChildren<BoxingOpponent>();
+            Assert.AreEqual(3, rivals.Length);
+            Assert.AreSame(first, hero.Opponent);
+            var turns = new System.Collections.Generic.HashSet<BoxingOpponent>();
+            int fps = Time.captureFramerate;
+            float draw = FightSettings.DrawTime;
+            try
+            {
+                Time.captureFramerate = 30;
+                FightSettings.DrawTime = .5f;
+                foreach (var rival in rivals) rival.DoublePercent = 100;
+                for (int frame = 0; frame < 420; frame++)
+                {
+                    yield return null;
+                    int swinging = 0;
+                    foreach (var rival in rivals)
+                    {
+                        if (rival.Fighter.Attacking) swinging++;
+                        if (!rival.Fighter.DrawingStrike) continue;
+                        turns.Add(rival);
+                        Assert.AreSame(rival, hero.Opponent);
+                    }
+                    Assert.LessOrEqual(swinging, 1);
+                    if (turns.Count == 3 && hero.HitsTaken >= 3) break;
+                }
+                Assert.AreEqual(3, turns.Count);
+                Assert.GreaterOrEqual(hero.HitsTaken, 3);
+                var leader = arena.Group.Lead;
+                leader.Fighter.boxingKnockdownHits = 1;
+                leader.Fighter.TakePunch(hero, leader.transform.position + Vector3.up);
+                yield return null;
+                Assert.AreNotSame(leader, arena.Group.Lead);
+                Assert.IsTrue(hero.FacingOpponent);
+                arena.SetEndlessWaves(true);
+                yield return null;
+                int live = 0;
+                foreach (var rival in arena.GetComponentsInChildren<BoxingOpponent>())
+                    if (rival.Fighting(hero)) live++;
+                Assert.AreEqual(3, live);
+                Assert.IsTrue(leader.DefeatedInArena && !leader.enabled);
+                arena.ToggleGroup();
+                yield return null;
+                Assert.IsNull(hero.Opponent);
+                Assert.IsNull(arena.Group);
+            }
+            finally
+            {
+                FightSettings.DrawTime = draw;
+                Time.captureFramerate = fps;
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator EndlessWavesRushHeroAfterEachKnockoutAndRespectManualRemoval()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            arena.SetEndlessWaves(true);
+            var first = hero.Opponent;
+            for (int i = 0; i < 3; i++)
+            {
+                var current = hero.Opponent;
+                Assert.IsTrue(current && current.Fighting(hero));
+                var fighter = current.GetComponent<WalkingPlayer>();
+                Assert.AreEqual(1f, fighter.HealthFraction);
+                float distance = Vector3.Distance(hero.transform.position, fighter.transform.position);
+                current.Advance(1f / 30f);
+                Assert.IsTrue(fighter.IsRunning);
+                Assert.Less(Vector3.Distance(hero.transform.position, fighter.transform.position), distance);
+                fighter.boxingKnockdownHits = 1;
+                fighter.TakePunch(hero, fighter.animator.GetBoneTransform(HumanBodyBones.Head).position);
+                Assert.IsTrue(fighter.IsFallen);
+                yield return null;
+                Assert.AreNotSame(current, hero.Opponent);
+            }
+            arena.ToggleOpponent();
+            yield return null;
+            Assert.IsNull(hero.Opponent);
+            arena.ToggleOpponent();
+            arena.SetEndlessWaves(false);
+            var last = hero.Opponent.GetComponent<WalkingPlayer>();
+            last.boxingKnockdownHits = 1;
+            last.TakePunch(hero, last.animator.GetBoneTransform(HumanBodyBones.Head).position);
+            float deadline = Time.time + 3.5f;
+            while (Time.time < deadline) yield return null;
+            Assert.IsTrue(first && first.gameObject.activeInHierarchy && !first.enabled);
+            Assert.IsTrue(first.GetComponent<WalkingPlayer>().IsFallen);
+            Assert.IsFalse(first.Fighting(hero));
+            Assert.AreEqual(4, arena.GetComponentsInChildren<BoxingOpponent>().Length);
+            Assert.IsTrue(last && last.IsFallen);
+            Assert.IsNull(hero.Opponent);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator DefeatedGopnikIsReplacedWithFreshFighter()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            arena.ToggleOpponent();
+            var old = hero.Opponent;
+            var npc = old.GetComponent<WalkingPlayer>();
+            Assert.IsTrue(old.Fighting(hero));
+            hero.Strike();
+            Assert.IsTrue(hero.InGuard);
+            var point = npc.animator.GetBoneTransform(HumanBodyBones.Head).position;
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.IsFalse(npc.IsFallen);
+                Assert.That(npc.HealthFraction, Is.EqualTo(1f - i / 10f).Within(.001f));
+                npc.TakePunch(hero, point);
+            }
+            Assert.IsTrue(npc.IsFallen && npc.CurrentRagdoll != null);
+            Assert.IsFalse(hero.FacingOpponent);
+            Assert.IsFalse(hero.InGuard);
+            Assert.AreEqual(0f, npc.HealthFraction);
+            arena.ToggleOpponent();
+            Assert.IsNull(hero.Opponent);
+            arena.ToggleOpponent();
+            Assert.AreNotSame(old, hero.Opponent);
+            Assert.IsTrue(hero.FacingOpponent);
+            Assert.AreEqual(1f, hero.Opponent.GetComponent<WalkingPlayer>().HealthFraction);
+            yield return null;
+            Assert.IsTrue(old == null);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator HeroTracksActiveOpponentUntilRemoved()
         {
             EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
             yield return new EnterPlayMode();
@@ -125,7 +524,8 @@ namespace Driving.Tests
             hero.transform.rotation = Quaternion.Euler(0, 90, 0);
             hero.Strike();
             opponent.Advance(.05f);
-            Assert.Greater(hero.transform.forward.x, .99f);
+            hero.AdvancePose(.05f);
+            Assert.Greater(hero.transform.forward.z, .99f);
             float deadline = Time.time + 6f;
             while (hero.HitsTaken == 0 && Time.time < deadline) yield return null;
             Assert.Greater(hero.HitsTaken, 0);
@@ -133,6 +533,8 @@ namespace Driving.Tests
             Assert.IsNull(arena.GetComponentInChildren<BoxingOpponent>());
             yield return null;
             Assert.IsTrue(opponent == null);
+            Assert.IsFalse(hero.FacingOpponent);
+            Assert.IsTrue(arena.ActionDirection(Vector2.zero).HasValue);
             arena.ToggleOpponent();
             Assert.IsTrue(arena.GetComponentInChildren<BoxingOpponent>().CanSpar);
             yield return new ExitPlayMode();
@@ -166,7 +568,7 @@ namespace Driving.Tests
             hero.HoldBlock(false);
             arena.Select(SparringArena.Scheme.Drag);
             hero.Strike();
-            arena.FacePointer(hero.transform, Camera.main.WorldToScreenPoint(hero.transform.position + Vector3.up + Vector3.right));
+            hero.transform.rotation = arena.PointerDirection(hero.transform, Camera.main.WorldToScreenPoint(hero.transform.position + Vector3.up + Vector3.right));
             Assert.Greater(hero.transform.forward.x, .99f);
             yield return new ExitPlayMode();
         }
@@ -188,7 +590,96 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator OnlyDragCorrectsAnOffCentrePunchAgainstGopnik()
+        public IEnumerator ArenaStrikeStepsTowardTheSpawnedOpponentWithoutTurning()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            arena.ToggleOpponent();
+            var opponent = arena.GetComponentInChildren<BoxingOpponent>();
+            var fighter = opponent.GetComponent<WalkingPlayer>();
+            var start = hero.transform.position;
+            hero.transform.rotation = Quaternion.identity;
+            fighter.SetWalking(true, start + Vector3.forward * 1.12f);
+            fighter.transform.rotation = Quaternion.Euler(0, 180, 0);
+            Physics.SyncTransforms();
+            hero.Strike();
+            for (int i = 0; i < 16; i++)
+            {
+                hero.animator.Update(1f / 30f);
+                fighter.animator.Update(1f / 30f);
+                hero.AdvancePose(1f / 30f);
+                fighter.AdvancePose(1f / 30f);
+                opponent.React();
+            }
+            Assert.That(hero.transform.position.z - start.z, Is.EqualTo(.28f).Within(.01f));
+            Assert.That(hero.transform.forward, Is.EqualTo(Vector3.forward));
+            Assert.That(fighter.HitsTaken, Is.EqualTo(1));
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator CursorTurnsHeroOnlyWhenTheRequestedStrikeStarts()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            Vector2 Pixel(Vector3 direction) => Camera.main.WorldToScreenPoint(hero.transform.position + Vector3.up + direction);
+            hero.transform.rotation = Quaternion.identity;
+            hero.PlayerKickPercent = 0;
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true }, pointer: Pixel(Vector3.back));
+            Assert.Greater(Vector3.Dot(hero.transform.forward, Vector3.back), .99f);
+            hero.HandleBoxingInput(default, pointer: Pixel(Vector3.right));
+            arena.ApplyAim(Vector2.zero);
+            Assert.Greater(Vector3.Dot(hero.transform.forward, Vector3.back), .99f);
+            hero.PlayerKickPercent = 100;
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true }, pointer: Pixel(Vector3.left));
+            hero.AdvancePunch(.4f);
+            Assert.Greater(Vector3.Dot(hero.transform.forward, Vector3.back), .99f);
+            hero.HandleBoxingInput(default, pointer: Pixel(Vector3.right));
+            hero.AdvancePunch(.05f);
+            Assert.IsNotNull(hero.ContactBone);
+            Assert.Greater(Vector3.Dot(hero.transform.forward, Vector3.back), .99f);
+            hero.AdvancePunch(.05f);
+            Assert.Greater(Vector3.Dot(hero.transform.forward, Vector3.left), .99f);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator BlockIgnoresCursorDuringFightAndContinuesTracking()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            arena.ToggleOpponent();
+            var fighter = arena.GetComponentInChildren<BoxingOpponent>().GetComponent<WalkingPlayer>();
+            fighter.SetWalking(true, hero.transform.position + Vector3.forward * .82f);
+            fighter.transform.rotation = Quaternion.LookRotation(Vector3.back);
+            Physics.SyncTransforms();
+            var cursor = Camera.main.WorldToScreenPoint(fighter.transform.position + Vector3.up);
+            var away = Camera.main.WorldToScreenPoint(hero.transform.position + Vector3.up + Vector3.back);
+            hero.transform.rotation = Quaternion.LookRotation(Vector3.back);
+            hero.HandleBoxingInput(default, pointer: cursor);
+            Assert.Less(hero.transform.forward.z, -.99f);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true, pointer: away);
+            Assert.IsTrue(hero.Blocking);
+            Assert.Greater(hero.transform.forward.z, .99f);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true, pointer: away);
+            Assert.Greater(hero.transform.forward.z, .99f);
+            fighter.SetWalking(true, hero.transform.position + Vector3.right);
+            hero.AdvancePunch(.05f);
+            Assert.Greater(hero.transform.forward.x, .99f);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator AttacksFollowTheRivalRegardlessOfCameraSchemeAndQueuedAim()
         {
             EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
             yield return new EnterPlayMode();
@@ -200,24 +691,55 @@ namespace Driving.Tests
             var fighter = opponent.GetComponent<WalkingPlayer>();
             fighter.SetWalking(true, hero.transform.position + Vector3.forward * .83f);
             Physics.SyncTransforms();
-            var aim = Quaternion.Euler(0, 35, 0) * Vector3.forward;
-            var pixel = Camera.main.WorldToScreenPoint(hero.transform.position + Vector3.up + aim * 2);
-            arena.Select(SparringArena.Scheme.Fixed);
-            arena.FacePointer(hero.transform, pixel);
-            Assert.Less(Vector3.Angle(hero.transform.forward, aim), .1f);
-            arena.Select(SparringArena.Scheme.Drag);
-            hero.Strike();
+            var away = Camera.main.WorldToScreenPoint(hero.transform.position + Vector3.up + Vector3.back);
+            hero.PlayerKickPercent = 0;
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true }, pointer: away);
+            hero.PlayerKickPercent = 100;
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true }, pointer: away);
+            foreach (SparringArena.Scheme scheme in System.Enum.GetValues(typeof(SparringArena.Scheme)))
+            {
+                arena.Select(scheme);
+                arena.ApplyAim(Vector2.down);
+                Assert.IsNull(arena.ActionDirection(away));
+                Assert.Greater(hero.transform.forward.z, .99f);
+            }
             for (int i = 0; i < 16; i++)
             {
-                arena.FacePointer(hero.transform, pixel);
                 hero.animator.Update(1f / 30f);
                 fighter.animator.Update(1f / 30f);
                 hero.AdvancePose(1f / 30f);
                 fighter.AdvancePose(1f / 30f);
                 opponent.React();
             }
-            Assert.That(Vector3.Angle(hero.transform.forward, Vector3.forward), Is.InRange(3f, 6f));
             Assert.AreEqual(1, fighter.HitsTaken);
+            fighter.SetWalking(true, hero.transform.position + Vector3.left);
+            hero.AdvancePose(.05f);
+            Assert.Less(hero.transform.forward.x, -.99f);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator ResumeClosesEscapeMenuAndRestoresPunchAndBlock()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            arena.ToggleMenu();
+            Assert.IsTrue(arena.MenuOpen);
+            modes.SetPaused(true);
+            yield return null;
+            modes.SetPaused(false);
+            Assert.IsFalse(arena.MenuOpen);
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true });
+            Assert.IsTrue(hero.Attacking);
+            modes.SetPaused(true);
+            yield return null;
+            modes.SetPaused(false);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Assert.IsTrue(hero.Blocking);
             yield return new ExitPlayMode();
         }
 

@@ -11,6 +11,9 @@ namespace Driving
     {
         const float OpeningDuration = 1.08f;
         const float FollowUpDuration = .48f;
+        const float ReleaseTime = .14f;
+        float drawTime;
+        float opponentTime = -1f;
         const float GuardDuration = 2f;
         const float ExitDuration = .28f;
         // Mma Kick at 30 fps. Trim the idle ends and keep the step and recovery.
@@ -22,6 +25,13 @@ namespace Driving
         const float StepsPerSecond = 2.1f;
         readonly float strideScale;
         float stepPhase;
+        Vector3 stepIn;
+        float stepInPhase;
+        internal void SetStepIn(Vector3 stride, float phase)
+        {
+            stepIn = stride;
+            stepInPhase = phase;
+        }
         Vector4 stepWeights;
         AnimationClip reaction;
         readonly Transform root, hips, spine, rearToe;
@@ -29,22 +39,52 @@ namespace Driving
         readonly Transform[] bones = new Transform[(int)LastBone];
         readonly Quaternion[] locomotion = new Quaternion[(int)LastBone];
         float openingTime, elapsed, stance, guardTime, guardBlend = 1f;
-        readonly Queue<StrikeKind> pending = new(2);
+        readonly Queue<(StrikeKind kind, Quaternion? facing, bool quickRight)> pending = new(2);
+        internal int QueuedPlayerStrikes => pending.Count > 0 && pending.Peek().quickRight ? 0 : pending.Count;
+        const float LeftRetraction = .09f, RightDraw = .13f;
+        internal const float DoubleInterval = LeftRetraction + RightDraw + ReleaseTime;
+        internal Quaternion? FollowUpFacing { get; private set; }
         int strikeNumber;
         bool firstStrike = true, useRight, leaving;
         internal Transform ContactBone { get; private set; }
         internal bool StrikeSwing { get; private set; }
+        internal float ApproachFraction { get; private set; }
         internal float ContactAge => elapsed - ContactTime;
+        internal float AttackRemaining => !Attacking ? 0f : opponentTime >= 0f
+            ? WindupRemaining + Duration - ContactTime : Duration - elapsed;
         internal bool Attacking => !Blocking && elapsed < Duration;
-        internal float WindupRemaining => Attacking ? Mathf.Max(0f, -ContactAge) : 0f;
+        internal bool DrawingStrike => Attacking && opponentTime >= 0f && opponentTime < drawTime;
+        internal float WindupRemaining => !Attacking ? 0f : opponentTime >= 0f
+            ? Mathf.Max(0f, drawTime + ReleaseTime - opponentTime)
+            : Mathf.Max(0f, -ContactAge);
         Vector3? contactTarget;
-        bool IsKick { get; set; }
+        VehicleDamage.StrikeHit vehicleHit;
+        bool checkedVehicle;
+        internal bool IsKick { get; private set; }
         float Duration => firstStrike ? OpeningDuration : IsKick ? KickDuration : FollowUpDuration;
         float ContactTime => IsKick ? KickContact : 13f / 30f - (firstStrike ? 0f : .19f);
         readonly HumanoidLimb leftArm, rightArm;
+        float blockWindow;
+        float? blockAge;
         internal bool Blocking { get; private set; }
+
+        // Impact may precede the end of the window even if the frame ends after it.
+        internal bool BlockingAt(float contactAge)
+        {
+            if (!blockAge.HasValue) return Blocking;
+            float age = blockAge.Value - contactAge;
+            return age >= -1e-6f && age <= blockWindow + 1e-6f;
+        }
+        const float SuccessfulCoverTime = .16f;
+        float coverRemaining;
+        Vector3 stoppedAt;
+        internal Vector3 GuardPoint => (leftArm.EndPose.position + rightArm.EndPose.position) * .5f
+                                      - root.up * .07f + root.forward * .04f;
         float blockWeight, retreatProgress = 1f;
         Vector3 retreat;
+        const float BlockRecoilTime = .36f;
+        float blockRecoil, headDepthAtBlock;
+        internal bool RecoilingFromBlock => blockRecoil > 0f;
         const float RecoveryTime = .38f;
         float recovery;
         Quaternion[] interruptedPose;
@@ -96,23 +136,170 @@ namespace Driving
         static bool LowerBody(HumanBodyBones bone) =>
             bone <= RightFoot || bone == LeftToes || bone == RightToes;
 
-        public void Strike(StrikeKind kind = StrikeKind.Punch)
+        public void Strike(StrikeKind kind = StrikeKind.Punch, Quaternion? facing = null)
         {
-            if (!leaving && !Blocking && !Staggered && pending.Count < 2) pending.Enqueue(kind);
+            if (!leaving && !Blocking && !Staggered && pending.Count < 2) pending.Enqueue((kind, facing, false));
         }
 
-        public void Interrupt(Vector3 direction, Vector3 point)
+        // A new target supersedes taps buffered for the old one. Before contact
+        // redirect the paid swing. After contact start the next strike immediately.
+        internal bool Redirect(StrikeKind kind)
         {
-            // Cancel both the current swing and buffered input, but blend from the
-            // actual pose at impact so an extended arm doesn't snap to guard.
+            if (leaving || Blocking || Staggered || RecoveryOnly) return false;
+            pending.Clear();
+            BlendInFromCurrentPose();
+            if (ContactAge >= 0f) BeginFollowUp(kind);
+            else firstStrike = false;
+            openingTime = OpeningDuration;
+            elapsed = 0f;
+            ContactBone = null;
+            return true;
+        }
+
+        // The left has already connected. Start drawing the right as the left retracts.
+        internal void QueueRight()
+        {
+            pending.Enqueue((StrikeKind.Punch, null, true));
+        }
+
+        // A lower stamina setting can invalidate one or both buffered player attacks.
+        internal void LimitQueuedStrikes(int available)
+        {
+            if (available == 0) pending.Clear();
+            else if (available == 1 && pending.Count == 2)
+            {
+                var first = pending.Dequeue();
+                pending.Clear();
+                pending.Enqueue(first);
+            }
+        }
+
+        // Only shorten recovery when another strike was requested.
+        float ComboInterval => firstStrike ? .49f : IsKick ? .62f : .36f;
+
+        void BeginFollowUp(StrikeKind kind)
+        {
+            checkedVehicle = false;
+            vehicleHit = default;
+            coverRemaining = blockRecoil = 0f;
+            contactTarget = null;
+            IsKick = kind == StrikeKind.Kick;
+            strikeNumber++;
+            firstStrike = false;
+            if (!IsKick) useRight = !useRight;
+        }
+
+        internal void PrepareOpponentStrike(StrikeKind kind)
+        {
+            if (leaving || Blocking || Staggered) return;
+            if (!Attacking)
+            {
+                BeginFollowUp(kind);
+                elapsed = 0f;
+            }
+            drawTime = FightSettings.DrawTime;
+            opponentTime = 0f;
+        }
+
+        // Slow the windup from 1.5 to 0.5 times its average speed, without stopping.
+        float DrawProgress
+        {
+            get
+            {
+                float t = Mathf.Clamp01(opponentTime / drawTime);
+                return t * (1.5f - .5f * t);
+            }
+        }
+
+        // Carry any part of the frame past the windup into the full-speed release.
+        // The clip clock also drives the swing sound and hit registration.
+        float StrikeDelta(float dt)
+        {
+            if (opponentTime < 0f) return dt;
+            opponentTime += dt;
+            float clipTime = (ContactTime - ReleaseTime) * DrawProgress
+                           + Mathf.Max(0f, opponentTime - drawTime);
+            if (opponentTime >= drawTime + ReleaseTime) opponentTime = -1f;
+            return clipTime - elapsed;
+        }
+
+        const float ReturnToAction = .14f;
+        float finishTime, entryRemaining, withdrawal;
+        bool animateGuard, blendToRun;
+
+        internal bool GuardExpiresAfterStrike(float dt) =>
+            strikeNumber > 0 && !leaving && !Blocking && !Staggered && !RecoveryOnly &&
+            pending.Count == 0 && elapsed + dt >= Duration + GuardDuration;
+
+        internal void BlendInFromCurrentPose()
+        {
+            CapturePose();
+            entryRemaining = ReturnToAction;
+        }
+
+        internal void BeginFinish(bool sprinting)
+        {
+            pending.Clear();
+            blendToRun = sprinting;
+            if (blendToRun)
+            {
+                // Capture the visible pose, even mid-block or mid-swing.
+                CapturePose();
+                return;
+            }
+            withdrawal = ContactBone ? (IsKick ? .52f : .42f) : 0f;
+            animateGuard = withdrawal > 0f || (elapsed >= Duration && !Blocking && !Staggered);
+            if (!animateGuard) CapturePose();
+        }
+
+        // A knockout still needs the withdrawal. After a miss the strike has
+        // already retracted, so go straight into the same animated guard release.
+        internal bool AdvanceFinish(float dt, bool moving)
+        {
+            if (blendToRun)
+            {
+                // Let the first running stride take over before the arms have fully lowered.
+                const float strideTime = .18f, upperBodyTime = .43f;
+                finishTime += dt;
+                BlendFromPose(finishTime / upperBodyTime, finishTime / strideTime);
+                return finishTime >= upperBodyTime;
+            }
+            finishTime += dt * (moving ? 1.8f : 1f);
+            // Let the strike return to the moving guard before relaxing the shoulders.
+            float progress = Mathf.InverseLerp(withdrawal, withdrawal + .78f, finishTime);
+            if (progress >= 1f) return true;
+            if (animateGuard)
+            {
+                // The captured pose is locomotion. Bring the stance back under
+                // the hips a little before the hands reach the sides.
+                float legs = Mathf.InverseLerp(Mathf.Max(0f, withdrawal - .1f), withdrawal + .58f, finishTime);
+                CapturePose();
+                Advance(dt, moving);
+                BlendFromPose(1f - progress, 1f - legs);
+            }
+            else BlendFromPose(progress);
+            return false;
+        }
+
+        void CapturePose()
+        {
             interruptedPose ??= new Quaternion[bones.Length];
             for (int i = 0; i < bones.Length; i++)
                 if (bones[i]) interruptedPose[i] = bones[i].localRotation;
             interruptedHips = hips.localPosition;
+        }
+
+        public void Interrupt(Vector3 direction, Vector3 point, bool jab = false)
+        {
+            entryRemaining = 0f;
+            CapturePose();
             reaction = IsHeadHit(bones[(int)Head].position, point) ? headHit : bodyHit;
-            retreat = direction * .23f;
+            retreat = direction * (jab ? .06f : .23f);
             retreatProgress = 0f;
+            HoldBlock(false);
+            coverRemaining = blockRecoil = 0f;
             recovery = RecoveryTime;
+            opponentTime = -1f;
             pending.Clear();
             IsKick = false;
             strikeNumber = 0;
@@ -127,17 +314,22 @@ namespace Driving
 
         internal static bool IsHeadHit(Vector3 head, Vector3 point) => point.y >= head.y - .10f;
 
+        void BlendFromPose(float progress, float? legProgress = null)
+        {
+            float blend = Mathf.SmoothStep(0f, 1f, progress);
+            float legs = legProgress.HasValue ? Mathf.SmoothStep(0f, 1f, legProgress.Value) : blend;
+            if (blend >= 1f && legs >= 1f) return;
+            hips.localPosition = Vector3.Lerp(interruptedHips, hips.localPosition, legs);
+            for (int i = 0; i < bones.Length; i++)
+                if (bones[i]) bones[i].localRotation = Quaternion.Slerp(interruptedPose[i], bones[i].localRotation,
+                    LowerBody((HumanBodyBones)i) ? legs : blend);
+        }
+
         void Recover(float dt)
         {
             recovery = Mathf.Max(0f, recovery - dt);
             float time = RecoveryTime - recovery;
-            float blend = Mathf.SmoothStep(0f, 1f, time / .16f);
-            if (blend < 1f)
-            {
-                hips.localPosition = Vector3.Lerp(interruptedHips, hips.localPosition, blend);
-                for (int i = 0; i < bones.Length; i++)
-                    if (bones[i]) bones[i].localRotation = Quaternion.Slerp(interruptedPose[i], bones[i].localRotation, blend);
-            }
+            BlendFromPose(time / .16f);
             // Both recordings start in guard. Play the impact and fold over the
             // existing backstep, blending out before the recorded return to idle.
             float recoil = Mathf.SmoothStep(0f, 1f, time / .075f) * Mathf.SmoothStep(0f, 1f, recovery / .19f);
@@ -145,21 +337,97 @@ namespace Driving
                 Apply(reaction, time * 1.9f, recoil * .8f, 0f);
         }
 
-        public void HoldBlock(bool held)
+        public void HoldBlock(bool held, bool timed = false)
         {
             if (RecoveryOnly) return;
+            if (held && timed) blockWindow = FightSettings.BlockWindow;
+            blockAge = held && timed ? 0f : null;
             Blocking = held;
             if (!held) return;
             leaving = false;
             pending.Clear();
             contactTarget = null;
-            elapsed = Mathf.Min(elapsed, Duration);
+            elapsed = timed ? Duration : Mathf.Min(elapsed, Duration);
+            if (timed) openingTime = OpeningDuration;
         }
 
         public void Absorb(Vector3 direction)
         {
+            if (blockAge.HasValue)
+            {
+                // Hold only the pose. A new block or counter still works immediately.
+                HoldBlock(false);
+                coverRemaining = SuccessfulCoverTime;
+                if (blockWeight < 1f)
+                {
+                    float remaining = 1f - blockWeight;
+                    blockWeight = 1f;
+                    CoverFace(remaining);
+                }
+            }
             retreat = Vector3.ProjectOnPlane(direction, Vector3.up).normalized * .27f;
             retreatProgress = 0f;
+        }
+
+        internal void RecoilFromBlock(Vector3 point)
+        {
+            stoppedAt = point;
+            StopAtGuard(point, 1f);
+            blockRecoil = Mathf.Max(0f, BlockRecoilTime - ContactAge);
+            headDepthAtBlock = Vector3.Dot(bones[(int)Head].position - root.position, root.forward);
+        }
+
+        // Keep the joint bent at the guard. The contact frame is corrected only after hit detection.
+        void StopAtGuard(Vector3 point, float weight)
+        {
+            if (IsKick)
+            {
+                var boot = leadLeg.EndPose;
+                boot.position += point - bones[(int)LeftToes].position;
+                var hip = bones[(int)LeftUpperLeg].position;
+                var knee = bones[(int)LeftLowerLeg].position;
+                float length = Vector3.Distance(hip, knee) + Vector3.Distance(knee, leadLeg.EndPose.position);
+                boot.position = hip + Vector3.ClampMagnitude(boot.position - hip, length * .93f);
+                leadLeg.KeepContact(boot, root.up + root.forward * .25f, 1f, weight);
+            }
+            else
+            {
+                var arm = useRight ? rightArm : leftArm;
+                var shoulder = PunchShoulder.position;
+                var elbow = bones[(int)(useRight ? RightLowerArm : LeftLowerArm)].position;
+                float length = Vector3.Distance(shoulder, elbow) + Vector3.Distance(elbow, arm.EndPose.position);
+                arm.Reach(shoulder + Vector3.ClampMagnitude(point - shoulder, length * .88f), ElbowBend, weight);
+            }
+        }
+
+        // Rock back over the supporting foot, leaving the fighter within counter range.
+        void ApplyBlockRecoil(float dt)
+        {
+            blockRecoil = Mathf.Max(0f, blockRecoil - dt);
+            float elapsedSinceBlock = BlockRecoilTime - blockRecoil;
+            float weight = Mathf.SmoothStep(0f, 1f, elapsedSinceBlock / .09f)
+                         * Mathf.SmoothStep(0f, 1f, blockRecoil / .27f);
+            spine.rotation = Quaternion.AngleAxis((IsKick ? -12f : -19f) * weight, root.right) * spine.rotation;
+            // Near the defender, the clip normally surges forward as reach correction fades.
+            // Ease out of the actual contact pose, preserving the planted feet.
+            float depth = Vector3.Dot(bones[(int)Head].position - root.position, root.forward);
+            float shift = Mathf.Min(0f, headDepthAtBlock - .10f * weight - depth);
+            if (shift < 0f)
+            {
+                var lead = leadLeg.EndPose;
+                var rear = rearLeg.EndPose;
+                hips.position += root.forward * (Mathf.Max(-.31f, shift) * Mathf.SmoothStep(0f, 1f, blockRecoil / .25f));
+                if (!IsKick) leadLeg.KeepContact(lead, root.forward, 0f, 1f);
+                rearLeg.KeepContact(rear, root.forward, 0f, 1f);
+            }
+            if (elapsedSinceBlock < .10f)
+                StopAtGuard(stoppedAt - root.forward * (.22f * weight), 1f - Mathf.SmoothStep(0f, 1f, elapsedSinceBlock / .10f));
+            if (!IsKick)
+            {
+                var arm = useRight ? rightArm : leftArm;
+                var target = PunchShoulder.position + root.forward * .22f + root.right * (PunchSide * .1f);
+                arm.Reach(target, ElbowBend, weight);
+            }
         }
 
         public Vector3 Retreat(float dt)
@@ -168,6 +436,11 @@ namespace Driving
             float before = retreatProgress;
             retreatProgress = Mathf.Min(1f, before + dt / .26f);
             return retreat * (Mathf.SmoothStep(0, 1, retreatProgress) - Mathf.SmoothStep(0, 1, before));
+        }
+
+        internal void MaintainGuard()
+        {
+            if (elapsed > Duration) elapsed = Duration;
         }
 
         public void LeaveGuard()
@@ -225,7 +498,9 @@ namespace Driving
         public bool Advance(float dt, bool moving, Vector3 localVelocity = default)
         {
             ContactBone = null;
+            FollowUpFacing = null;
             StrikeSwing = false;
+            ApproachFraction = 0f;
             if (RecoveryOnly)
             {
                 // Blend the last part of the hit directly into locomotion.
@@ -233,23 +508,45 @@ namespace Driving
                 return !Staggered;
             }
             if (!left || !right || !bounce) return true;
-            openingTime = Mathf.Min(OpeningDuration, openingTime + dt);
+            if (blockAge.HasValue)
+            {
+                if (!Blocking) blockAge = null;
+                else
+                {
+                    blockAge += dt;
+                    Blocking = BlockingAt(0f);
+                }
+            }
+            float strikeDt = StrikeDelta(dt);
+            openingTime = Mathf.Min(OpeningDuration, openingTime + strikeDt);
             // Once the lead arm has extended, the other hand can start while the
             // feet are still recovering from the opening step.
-            float interval = firstStrike ? .52f : Duration;
+            float interval = pending.Count > 0 && pending.Peek().quickRight
+                ? ContactTime + LeftRetraction : ComboInterval;
             if (pending.Count > 0) elapsed = Mathf.Min(elapsed, interval);
             float previous = elapsed;
-            elapsed += dt;
-            while (pending.Count > 0 && elapsed >= interval)
+            elapsed += strikeDt;
+            // Preserve the impact frame even if a slow frame spans both contact and recovery.
+            if (pending.Count > 0 && elapsed >= interval && previous >= ContactTime)
             {
                 elapsed -= interval;
-                contactTarget = null;
                 previous = 0f;
-                IsKick = pending.Dequeue() == StrikeKind.Kick;
-                strikeNumber++;
-                firstStrike = false;
-                if (!IsKick) useRight = !useRight;
-                interval = Duration;
+                var next = pending.Dequeue();
+                FollowUpFacing = next.facing;
+                BeginFollowUp(next.kind);
+                if (next.quickRight)
+                {
+                    float carry = elapsed;
+                    elapsed = opponentTime = 0f;
+                    drawTime = RightDraw;
+                    elapsed = StrikeDelta(carry);
+                }
+            }
+            // Integrate only the windup of the current strike, including queued follow-ups.
+            if (!Blocking && !Staggered && !leaving && previous < ContactTime)
+            {
+                float progress = Mathf.SmoothStep(0f, 1f, elapsed / ContactTime);
+                ApproachFraction = progress - Mathf.SmoothStep(0f, 1f, previous / ContactTime);
             }
             guardTime = Mathf.Repeat(guardTime + dt, bounce.length);
             guardBlend = Mathf.Min(1f, guardBlend + dt / .22f);
@@ -259,7 +556,8 @@ namespace Driving
                 ContactBone = bones[(int)(IsKick ? LeftToes : useRight ? RightMiddleProximal : LeftMiddleProximal)];
             stance = Mathf.MoveTowards(stance, moving ? 0f : 1f, dt / (moving ? .13f : .22f));
             float idle = elapsed - Duration;
-            float exit = Mathf.Max(0f, idle - (leaving ? 0f : GuardDuration));
+            // AdvanceFinish supplies its own blend over the full guard animation.
+            float exit = animateGuard ? 0f : Mathf.Max(0f, idle - (leaving ? 0f : GuardDuration));
             if (exit >= ExitDuration) return true;
 
             float guardWeight = guardBlend * Mathf.SmoothStep(1, 0, exit / ExitDuration);
@@ -267,7 +565,13 @@ namespace Driving
             float opening = Mathf.SmoothStep(0, 1, openingTime / .20f)
                           * Mathf.SmoothStep(0, 1, (OpeningDuration - openingTime) / .46f);
             if (opening < 1f && openingTime > .20f)
+            {
                 Apply(bounce, guardTime, guardWeight, stance);
+                // Blend subsequent strikes over the lower ready pose, keeping the high cover distinct.
+                var ready = bones[(int)Head].position - root.up * .16f;
+                leftArm.Reach(ready + root.forward * .31f - root.right * .19f, -root.up - root.right * .3f, guardWeight);
+                rightArm.Reach(ready + root.forward * .21f + root.right * .18f, -root.up + root.right * .3f, guardWeight);
+            }
             if (opening > 0f) Apply(left, openingTime, opening, stance);
             if (IsKick && elapsed < KickDuration)
             {
@@ -288,37 +592,71 @@ namespace Driving
             if (!IsKick && !Blocking && Attacking) ShapePunch();
             // Finish the withdrawal even when the other boxer has already fallen.
             if (contactTarget.HasValue) GuideStrike(contactTarget.Value);
+            if (RecoilingFromBlock) ApplyBlockRecoil(dt);
             if (Staggered) Recover(dt);
-            blockWeight = Mathf.MoveTowards(blockWeight, Blocking ? 1f : 0f, dt / .14f);
-            if (blockWeight > 0f) CoverFace();
-            if (SteppingBack && stance > 0f) StepBack();
+            coverRemaining = Mathf.Max(0f, coverRemaining - dt);
+            bool covering = Blocking || coverRemaining > 0f;
+            blockWeight = Mathf.MoveTowards(blockWeight, covering ? 1f : 0f, dt / (covering ? .08f : .14f));
+            if (blockWeight > 0f) CoverFace(blockWeight);
+            if (SteppingBack && stance > 0f) Shuffle(retreat, retreatProgress, .055f, rearLeg, leadLeg);
+            else if (stepIn != Vector3.zero)
+                Shuffle(stepIn, stepInPhase, Mathf.Min(.045f, stepIn.magnitude * .2f), leadLeg, rearLeg);
+            if (dt > 0f) stepIn = Vector3.zero;
+            if (entryRemaining > 0f)
+            {
+                entryRemaining = Mathf.Max(0f, entryRemaining - dt);
+                BlendFromPose(1f - entryRemaining / ReturnToAction);
+            }
             return false;
         }
 
-        void CoverFace()
+        void CoverFace(float turn)
         {
             float impact = Mathf.Sin(Mathf.PI * Mathf.Sqrt(retreatProgress));
-            spine.rotation = Quaternion.AngleAxis(8f * blockWeight - 6f * impact, root.right) * spine.rotation;
+            spine.rotation = Quaternion.AngleAxis(16f * turn - 6f * impact, root.right) * spine.rotation;
             var head = bones[(int)Head];
-            head.rotation = Quaternion.AngleAxis(5f * blockWeight, root.right) * head.rotation;
-            var guard = head.position + root.forward * (.21f - .045f * impact) + root.up * .055f;
-            var spread = root.right * .095f;
+            head.rotation = Quaternion.AngleAxis(9f * turn, root.right) * head.rotation;
+            var guard = head.position + root.forward * (.18f - .035f * impact) + root.up * .105f;
+            var spread = root.right * .075f;
             leftArm.Reach(guard - spread, -root.up - root.right * .18f, blockWeight);
             rightArm.Reach(guard + spread, -root.up + root.right * .18f, blockWeight);
         }
 
-        void StepBack()
+        void Shuffle(Vector3 stride, float progress, float lift, HumanoidLimb first, HumanoidLimb second)
         {
-            // The back boot lands first, then the lead boot catches up with the capsule.
+            // Each boot travels the full stride in its own half of the controller's motion.
             void Step(HumanoidLimb leg, float phase)
             {
                 var boot = leg.EndPose;
-                boot.position += retreat * (Mathf.SmoothStep(0f, 1f, phase) - Mathf.SmoothStep(0f, 1f, retreatProgress));
-                boot.position += Vector3.up * (.055f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(phase)));
+                boot.position += stride * (Mathf.SmoothStep(0f, 1f, phase) - Mathf.SmoothStep(0f, 1f, progress));
+                boot.position += Vector3.up * (lift * Mathf.Sin(Mathf.PI * Mathf.Clamp01(phase)));
                 leg.KeepContact(boot, root.forward, 0f, stance);
             }
-            Step(rearLeg, retreatProgress * 2f);
-            Step(leadLeg, retreatProgress * 2f - 1f);
+            Step(first, progress * 2f);
+            Step(second, progress * 2f - 1f);
+        }
+
+        internal void AimAtVehicle(Transform actor)
+        {
+            if (!ContactBone && (WindupRemaining <= 0f || WindupRemaining > .21f)) return;
+            // Sample once to guide the animation, then check again at impact in case the car moved.
+            if (!checkedVehicle || ContactBone)
+            {
+                vehicleHit = VehicleDamage.FindStrike(actor, IsKick);
+                checkedVehicle = true;
+            }
+            if (!vehicleHit.Valid) return;
+            var point = vehicleHit.Point;
+            var target = point + actor.forward * (IsKick ? .12f : .14f);
+            if (IsKick) target += Vector3.up * .06f;
+            AimAt(target, target, false);
+            // At point blank the animated hand or boot can already be inside the panel.
+            // Check the swept reach along the strike instead of just the final fingertip.
+            if (!ContactBone) return;
+            var delta = point - ContactBone.position;
+            if (Vector3.Dot(delta, actor.forward) < .22f &&
+                Vector3.ProjectOnPlane(delta, actor.forward).sqrMagnitude < .23f * .23f)
+                vehicleHit.Apply(actor.forward, IsKick);
         }
 
         // Match different heights and shorten the reach if the other boxer steps in.
@@ -328,6 +666,10 @@ namespace Driving
             var target = !IsKick && !blocked && strikeNumber % 3 == 0 ? chest : head;
             if (ContactBone) contactTarget = target;
             GuideStrike(target);
+            // Ease into the guard before the contact frame instead of snapping back
+            // from an already extended limb. Keep the actual hit test unchanged.
+            if (blocked && !ContactBone && ContactAge > -.08f)
+                StopAtGuard(head - root.forward * .08f, Mathf.SmoothStep(0f, 1f, 1f + ContactAge / .08f));
         }
 
         float KickExtension => ContactBone ? 1f :
@@ -363,23 +705,48 @@ namespace Driving
 
         float PunchPhase => ContactBone ? 0f : elapsed - ContactTime;
         Transform PunchShoulder => bones[(int)(useRight ? RightUpperArm : LeftUpperArm)];
-        Vector3 ElbowBend => -root.up + root.right * (useRight ? .55f : -.55f);
-        Vector3 LoadedFist => PunchShoulder.position + root.right * (useRight ? .095f : -.095f)
+        float PunchSide => useRight ? 1f : -1f;
+        Vector3 ElbowBend => opponentTime >= 0f
+            ? -root.forward - root.up * .75f + root.right * (PunchSide * .5f)
+            : -root.up + root.right * (PunchSide * .55f);
+        Vector3 LoadedFist => opponentTime >= 0f
+            ? PunchShoulder.position + root.right * (PunchSide * .12f) + root.forward * .12f - root.up * .07f
+            : PunchShoulder.position + root.right * (useRight ? .095f : -.095f)
                             + root.forward * .16f + root.up * .12f;
+
+        void DrawShoulderBack(float load)
+        {
+            // The opening and mirrored clips start with different shoulder angles.
+            // Turn to a common stance while keeping the gaze on the opponent.
+            var across = bones[(int)RightUpperArm].position - bones[(int)LeftUpperArm].position;
+            var target = Quaternion.AngleAxis(PunchSide * 36f, root.up) * root.right;
+            float yaw = Vector3.SignedAngle(Vector3.ProjectOnPlane(across, root.up), target, root.up);
+            var head = bones[(int)Head];
+            var gaze = head.rotation;
+            spine.rotation = Quaternion.AngleAxis(yaw * load, root.up) * spine.rotation;
+            head.rotation = gaze;
+
+            var guard = head.position + root.forward * .22f - root.right * (PunchSide * .11f);
+            var otherArm = useRight ? leftArm : rightArm;
+            otherArm.Reach(guard, -root.up - root.right * (PunchSide * .18f), load);
+        }
 
         void ShapePunch()
         {
             float phase = PunchPhase;
-            if (phase < -.24f || phase > .14f) return;
+            if ((opponentTime < 0f && phase < -.24f) || phase > .14f) return;
             var arm = useRight ? rightArm : leftArm;
-            float side = useRight ? 1f : -1f;
             // Draw the striking shoulder and fist back together for a beat,
             // keeping the other hand up. Both the opener and combos use this.
-            float load = Mathf.SmoothStep(0f, 1f, (phase + .24f) / .10f)
-                       * Mathf.SmoothStep(0f, 1f, (-phase - .035f) / .10f);
+            // Ease the shoulder into the draw without flattening the last part of the motion.
+            float draw = DrawProgress;
+            float load = opponentTime >= 0f ? draw * draw * (2f - draw)
+                                           : Mathf.SmoothStep(0f, 1f, (phase + .24f) / .10f);
+            load *= Mathf.SmoothStep(0f, 1f, (-phase - .035f) / .10f);
             if (load > 0f)
             {
-                spine.rotation = Quaternion.AngleAxis(side * 12f * load, root.up) * spine.rotation;
+                if (opponentTime >= 0f) DrawShoulderBack(load);
+                else spine.rotation = Quaternion.AngleAxis(PunchSide * 12f * load, root.up) * spine.rotation;
                 arm.Reach(LoadedFist, ElbowBend, load);
             }
             // The arm also follows through when there is no target.
@@ -425,7 +792,8 @@ namespace Driving
             // Guide the fist up to the target on the way out, rather than
             // swinging an already straight arm up through the opponent.
             arm.Reach(Vector3.Lerp(LoadedFist, knuckle, progress), ElbowBend, weight);
-            arm.Extend(knuckle - shoulder.position, Mathf.SmoothStep(1f, 0f, Mathf.Abs(phase) / .045f));
+            if (!vehicleHit.Valid)
+                arm.Extend(knuckle - shoulder.position, Mathf.SmoothStep(1f, 0f, Mathf.Abs(phase) / .045f));
         }
 
         void ApplyFollowUp(float weight)

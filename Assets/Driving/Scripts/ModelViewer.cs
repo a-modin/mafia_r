@@ -17,8 +17,6 @@ namespace Driving
         Material solidMaterial;
         readonly List<Renderer> modelRenderers = new List<Renderer>();
         readonly List<Material[]> originalMaterials = new List<Material[]>();
-        readonly List<Vector3> pickVertices = new();
-        readonly List<int> pickIndices = new();
         Vector2 pressPosition;
         bool pendingPanelClick;
         Camera viewCamera;
@@ -69,7 +67,7 @@ namespace Driving
             current.name = entry.label;
             current.transform.position = Vector3.zero;
             current.transform.rotation = Quaternion.identity;
-            foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover;
+            foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover || behaviour is VehicleLightbar;
             foreach (var body in current.GetComponentsInChildren<Rigidbody>(true)) { body.isKinematic = true; body.detectCollisions = false; }
             foreach (var collider in current.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
             foreach (var particle in current.GetComponentsInChildren<ParticleSystem>(true)) particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -80,9 +78,9 @@ namespace Driving
             }
             grime = current.GetComponent<VehicleGrime>();
             snow = current.GetComponent<VehicleSnowCover>();
-            paint = null;
+            paint = current.GetComponent<VehiclePaint>();
             var bodyRenderer = Array.Find(current.GetComponentsInChildren<MeshRenderer>(true), panel => panel.name == "Body");
-            if (bodyRenderer && sedanColours != null)
+            if (!paint && bodyRenderer && sedanColours != null)
             {
                 int colour = Array.FindIndex(sedanColours, material => material && Array.IndexOf(bodyRenderer.sharedMaterials, material) >= 0);
                 if (colour >= 0)
@@ -162,40 +160,7 @@ namespace Driving
             Transform surface = null;
             foreach (var renderer in modelRenderers)
             {
-                if (!(renderer is MeshRenderer) || !renderer.enabled || !renderer.gameObject.activeInHierarchy ||
-                    !renderer.bounds.IntersectRay(ray, out float entry) || entry > nearest ||
-                    !renderer.TryGetComponent<MeshFilter>(out var filter)) continue;
-                var mesh = filter.sharedMesh;
-                if (!mesh || !mesh.isReadable) continue;
-                var inverse = renderer.transform.worldToLocalMatrix;
-                var origin = inverse.MultiplyPoint3x4(ray.origin);
-                // Keep the original parameterization so distances agree across scaled meshes.
-                var direction = inverse.MultiplyVector(ray.direction);
-                mesh.GetVertices(pickVertices);
-                for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
-                {
-                    if (mesh.GetTopology(submesh) != MeshTopology.Triangles) continue;
-                    mesh.GetTriangles(pickIndices, submesh);
-                    for (int i = 0; i < pickIndices.Count; i += 3)
-                    {
-                        var a = pickVertices[pickIndices[i]];
-                        var ab = pickVertices[pickIndices[i + 1]] - a;
-                        var ac = pickVertices[pickIndices[i + 2]] - a;
-                        var cross = Vector3.Cross(direction, ac);
-                        float determinant = Vector3.Dot(ab, cross);
-                        if (Mathf.Abs(determinant) < 1e-10f) continue;
-                        var delta = origin - a;
-                        float u = Vector3.Dot(delta, cross) / determinant;
-                        if (u < 0 || u > 1) continue;
-                        var q = Vector3.Cross(delta, ab);
-                        float v = Vector3.Dot(direction, q) / determinant;
-                        if (v < 0 || u + v > 1) continue;
-                        float distance = Vector3.Dot(ac, q) / determinant;
-                        if (distance <= 0 || distance >= nearest) continue;
-                        nearest = distance;
-                        surface = renderer.transform;
-                    }
-                }
+                if (MeshPick.Closer(renderer, ray, ref nearest)) surface = renderer.transform;
             }
             if (surface)
                 for (int i = 0; i < interactions.panels.Length; i++)
@@ -299,6 +264,11 @@ namespace Driving
                     paint.Apply(paint.colourIndex + 1);
                     for (int i = 0; i < modelRenderers.Count; i++)
                         originalMaterials[i] = modelRenderers[i].sharedMaterials;
+                }
+                if (paint && paint.Lightbar)
+                {
+                    var bar = paint.Lightbar;
+                    bar.SetFlashing(GUILayout.Toggle(bar.Flashing, "Мигалки"));
                 }
                 GUILayout.Label($"Грязь {grime.Percent}%", small);
                 grime.Percent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.Percent, 0, 100));

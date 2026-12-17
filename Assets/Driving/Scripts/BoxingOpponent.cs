@@ -9,6 +9,7 @@ namespace Driving
     {
         const float ContactRange = 1.35f, OpeningRange = .86f, GuardRange = .655f;
         const float PursuitDelay = .28f;
+        const float EscapeDistance = 7f;
         static readonly List<BoxingOpponent> opponents = new();
         [Tooltip("A placed resident stays at their entrance until provoked and never teleports after a drive.")]
         public bool placedResident;
@@ -16,11 +17,13 @@ namespace Driving
         WalkingPlayer fighter, arenaPlayer;
         WalkingPlayer Player => driver ? driver.walker : arenaPlayer;
         float cooldown, stepDelay, pursuitDelay;
-        internal int KickPercent = 25, BlockPercent = 30, BloodPercent = 55;
+        float shufflePhase, shuffleLength;
+        Vector3 shuffleStart, shuffleDirection;
+        internal int DoublePercent = 30, KickPercent = FightSettings.DefaultKickPercent, BlockPercent = 30, BloodPercent = 55;
         internal bool Retaliating;
         int hitsWithoutBlood;
         bool wasDriving, lastWasKick, consideredBlock;
-        float blockRemaining;
+        float blockRemaining, hesitation;
         internal BoxingBlood Blood { get; private set; }
         AudioSource impactAudio;
         AudioClip[] headImpacts, bodyImpacts;
@@ -36,23 +39,31 @@ namespace Driving
             var npc = root.AddComponent<BoxingOpponent>();
             npc.Bind(driver);
             npc.fighter.SetWalking(true, start);
-            driver.walker.Opponent = npc;
+            if (!driver.walker.FacingOpponent) driver.walker.Opponent = npc;
             return npc;
         }
 
-        internal static BoxingOpponent SpawnInArena(WalkingPlayer player, BoxingOpponent prefab)
+        internal bool DefeatedInArena => arenaPlayer && fighter && fighter.IsFallen;
+        internal WalkingPlayer Fighter => fighter;
+        internal GopnikGathering Gathering { get; set; }
+        internal SparringGroup Group => arenaPlayer && arenaPlayer.Arena ? arenaPlayer.Arena.Group :
+            Gathering ? Gathering.Fight : null;
+
+        internal static BoxingOpponent SpawnInArena(WalkingPlayer player, BoxingOpponent prefab, bool wave = false,
+            Vector3? direction = null)
         {
             var hero = player.transform;
-            if (!TryFindStart(hero, out var start)) return null;
+            if (!TryFindStart(hero, out var start, wave, direction)) return null;
             var npc = Instantiate(prefab, start, Facing(hero.position - start), hero.parent);
             npc.name = "Гопник · спарринг";
             npc.GetComponent<GopnikResident>().enabled = false;
             npc.arenaPlayer = player;
+            if (!player.FacingOpponent) player.Opponent = npc;
             npc.fighter = npc.GetComponent<WalkingPlayer>();
             npc.fighter.controller.minMoveDistance = 0f;
             npc.fighter.SetWalking(true, start);
             npc.Retaliating = true;
-            npc.pursuitDelay = 1f;
+            npc.pursuitDelay = wave ? 0f : 1f;
             return npc;
         }
 
@@ -63,16 +74,32 @@ namespace Driving
             if (!opponents.Contains(this)) opponents.Add(this);
         }
 
-        internal static BoxingOpponent Nearest(VehicleInput owner)
+        internal static BoxingOpponent Nearest(VehicleInput owner) => Nearest(owner.walker, owner);
+
+        internal void Defeated(WalkingPlayer hero)
+        {
+            Retaliating = false;
+            // Bystanders may be valid targets for a new fight, but never prolong this one.
+            hero.Opponent = Nearest(hero, driver, fightingOnly: true);
+            if (!hero.Opponent) hero.ExitGuard();
+        }
+
+        static BoxingOpponent Nearest(WalkingPlayer hero, VehicleInput owner, bool fightingOnly = false)
         {
             BoxingOpponent nearest = null;
             float best = float.PositiveInfinity;
-            if (!owner.walker) return null;
+            if (!hero) return null;
+            if (hero.FacingOpponent) return hero.Opponent;
+            bool foundFighter = false;
             foreach (var npc in opponents)
             {
-                if (!npc || npc.driver != owner) continue;
-                float distance = (npc.transform.position - owner.walker.transform.position).sqrMagnitude;
-                if (distance >= best) continue;
+                if (!npc || npc.driver != owner || !npc.isActiveAndEnabled || !npc.fighter ||
+                    !npc.fighter.IsWalking || npc.fighter.IsFallen) continue;
+                bool fighting = npc.Fighting(hero);
+                if ((fightingOnly || foundFighter) && !fighting) continue;
+                float distance = (npc.transform.position - hero.transform.position).sqrMagnitude;
+                if (foundFighter == fighting && distance >= best) continue;
+                foundFighter = fighting;
                 best = distance;
                 nearest = npc;
             }
@@ -81,13 +108,15 @@ namespace Driving
 
         static Quaternion Facing(Vector3 delta) => Quaternion.LookRotation(Vector3.ProjectOnPlane(delta, Vector3.up));
 
-        static bool TryFindStart(Transform hero, out Vector3 start)
+        static bool TryFindStart(Transform hero, out Vector3 start, bool wave = false, Vector3? side = null)
         {
-            // Prefer the player's field of view. Check the ground before placing the capsule.
+            // Approach from the side in waves, away from the falling opponent.
+            var preferred = side ?? (wave ? hero.right * (Random.value < .5f ? 1f : -1f) : hero.forward);
+            float radius = wave ? 4.5f : 2.8f;
             for (int i = 0; i < 16; i++)
             {
-                var direction = Quaternion.AngleAxis((i % 8) * 45f, Vector3.up) * hero.forward;
-                var point = hero.position + direction * (i < 8 ? 2.8f : 1.65f);
+                var direction = Quaternion.AngleAxis((i % 8) * 45f, Vector3.up) * preferred;
+                var point = hero.position + direction * (i < 8 ? radius : 1.65f);
                 if (!Physics.Raycast(point + Vector3.up, Vector3.down, out var hit, 2f, ~0,
                         QueryTriggerInteraction.Ignore) || hit.normal.y < .75f || hit.rigidbody ||
                     Mathf.Abs(hit.point.y - hero.position.y) > .4f) continue;
@@ -109,20 +138,98 @@ namespace Driving
 
         void Update()
         {
-            if (!SceneModeSwitch.IsPaused) Advance(Time.deltaTime);
+            if (!SceneModeSwitch.IsPaused && (!arenaPlayer || Group == null)) Advance(Time.deltaTime);
         }
 
         internal bool CanSpar => (arenaPlayer || (driver && !driver.vehicle && !driver.IsTransitioning)) &&
             Player && Player.IsWalking && !Player.ControlsLocked && !fighter.ControlsLocked;
 
+        internal bool Fighting(WalkingPlayer player) => Retaliating && isActiveAndEnabled &&
+            Player == player && fighter && fighter.IsWalking && !fighter.IsFallen && CanSpar;
+
+        internal static void DrawHealthBars(WalkingPlayer hero, Camera view)
+        {
+            if (!FightSettings.ShowHealth || !hero || !view || Event.current.type != EventType.Repaint) return;
+            bool active = false;
+            foreach (var npc in opponents)
+            {
+                if (!npc || !npc.Fighting(hero)) continue;
+                active = true;
+                DrivingHUD.DrawHealth(npc.fighter, view, false);
+            }
+            if (active) DrivingHUD.DrawHealth(hero, view, true);
+        }
+
         void OnEnable()
         {
             if (!opponents.Contains(this)) opponents.Add(this);
             // Reattach to an ongoing fight when Unity reloads the scripts.
-            if (driver && driver.walker) driver.walker.Opponent = this;
+            if (driver && driver.walker && !driver.walker.FacingOpponent) driver.walker.Opponent = this;
         }
 
-        void OnDisable() => opponents.Remove(this);
+        WindupOutline outline;
+
+        void OnDisable()
+        {
+            opponents.Remove(this);
+            outline?.Dispose();
+            outline = null;
+        }
+
+        const float AssistRange = 1.8f;
+        float ApproachRange => Group != null ? SparringGroup.SwitchRange : AssistRange;
+        const float StrikeDistance = .84f, AssistAlignment = .82f;
+
+        // Pick once per strike. The nearest resident may not be the one under the cursor.
+        internal static BoxingOpponent StrikeTarget(WalkingPlayer hero, out float stride)
+        {
+            var target = hero.FacingOpponent ? hero.Opponent : FindInStrikeDirection(hero);
+            // A counter can start while the block is still pushing the hero back.
+            stride = target ? Mathf.Clamp(Vector3.Distance(target.transform.position, hero.transform.position)
+                - StrikeDistance, .32f, target.ApproachRange - StrikeDistance) : 0f;
+            return target;
+        }
+
+        static BoxingOpponent FindInStrikeDirection(WalkingPlayer hero)
+        {
+            BoxingOpponent target = null;
+            float best = float.NegativeInfinity;
+            foreach (var npc in opponents)
+            {
+                if (!npc || npc.Player != hero || !npc.fighter ||
+                    !npc.isActiveAndEnabled || !npc.CanSpar || !npc.fighter.IsWalking || npc.fighter.IsFallen) continue;
+                var offset = npc.transform.position - hero.transform.position;
+                if (Mathf.Abs(offset.y) > .4f) continue;
+                offset.y = 0f;
+                float distance = offset.magnitude;
+                if (distance < .001f || distance > AssistRange) continue;
+                float alignment = Vector3.Dot(hero.transform.forward, offset / distance);
+                float score = alignment - .06f * distance;
+                if (alignment < AssistAlignment || score <= best || !ClearPath(hero.transform, npc.transform.position)) continue;
+                best = score;
+                target = npc;
+            }
+            return target;
+        }
+
+        internal Vector3 PlayerApproach(WalkingPlayer hero, float fraction, float stride)
+        {
+            if (!isActiveAndEnabled || Player != hero || !CanSpar || !fighter.IsWalking || fighter.IsFallen)
+                return Vector3.zero;
+            var offset = transform.position - hero.transform.position;
+            if (Mathf.Abs(offset.y) > .4f) return Vector3.zero;
+            offset.y = 0f;
+            float distance = offset.magnitude;
+            if (distance < .001f || distance > ApproachRange) return Vector3.zero;
+            var direction = offset / distance;
+            // Start closing during the turn when a group target was explicitly selected.
+            if ((Group == null && Vector3.Dot(hero.transform.forward, direction) < AssistAlignment) ||
+                Vector3.Dot(hero.GroundVelocity, direction) < -.01f ||
+                !ClearPath(hero.transform, transform.position)) return Vector3.zero;
+            hero.transform.rotation = Quaternion.RotateTowards(hero.transform.rotation,
+                Quaternion.LookRotation(direction), 65f * fraction);
+            return direction * Mathf.Clamp(distance - StrikeDistance, 0f, stride * fraction);
+        }
 
         internal void Advance(float dt)
         {
@@ -131,6 +238,8 @@ namespace Driving
             if (dt <= 0f) return;
             var hero = player.transform;
             if (driver && driver.vehicle && Retaliating) wasDriving = true;
+            if (!Retaliating || !CanSpar || !fighter.InGuard || fighter.Staggered || player.Staggered)
+                shuffleLength = 0f;
             if (!CanSpar)
             {
                 blockRemaining = 0f;
@@ -153,24 +262,60 @@ namespace Driving
 
             cooldown -= dt;
             stepDelay -= dt;
+            hesitation -= dt;
             blockRemaining -= dt;
             if (fighter.Blocking && blockRemaining <= 0f) fighter.HoldBlock(false);
             if (player.WindupRemaining <= 0f) consideredBlock = false;
             var delta = hero.position - transform.position;
             var flat = Vector3.ProjectOnPlane(delta, Vector3.up);
             float distance = flat.magnitude;
+            if (distance >= EscapeDistance)
+            {
+                if (Retaliating)
+                {
+                    Retaliating = false;
+                    shuffleLength = 0f;
+                    cooldown = stepDelay = pursuitDelay = hesitation = blockRemaining = 0f;
+                    consideredBlock = lastWasKick = false;
+                    if (fighter.Blocking) fighter.HoldBlock(false);
+                    fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
+                }
+                return;
+            }
             if (distance < .001f) return;
-            // Facing continues during recoil, a block and the delay before pursuit.
-            if (!arenaPlayer && player.InGuard && player.Opponent == this)
+            // Before retaliation, preserve the normal first-swing assist outside the arena.
+            if (!Retaliating && !arenaPlayer && !player.PointerGuard && player.InGuard && player.Opponent == this)
                 hero.rotation = Quaternion.RotateTowards(hero.rotation, Quaternion.LookRotation(-flat), 720f * dt);
             // Keep player targeting available for the first swing, even before the fight.
             if (!Retaliating) return;
-            if (fighter.Staggered || player.Staggered)
+            if (fighter.Staggered || player.Staggered || hesitation > 0f)
             {
                 // Give either boxer space to recoil before closing the distance.
                 pursuitDelay = player.MovementAmount > .01f ? PursuitDelay : 0f;
                 fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
                 return;
+            }
+            var group = Group;
+            if (group != null && group.Lead != this)
+            {
+                shuffleLength = 0f;
+                if (player.Opponent == this && (player.Attacking || player.HasQueuedStrike))
+                {
+                    Defend(player, flat, distance);
+                    fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
+                    return;
+                }
+                MoveToFlank(group.Flank(this), flat, dt);
+                return;
+            }
+            if (shuffleLength > 0f)
+            {
+                if (distance <= ContactRange)
+                {
+                    AdvanceShuffle(flat, dt);
+                    return;
+                }
+                shuffleLength = 0f;
             }
             if (Defend(player, flat, distance))
             {
@@ -178,7 +323,8 @@ namespace Driving
                 return;
             }
             // Keep short adjustments in guard. A chase breaks guard for a new opening strike.
-            bool run = distance > ContactRange || fighter.IsRunning;
+            float chaseRange = group != null && fighter.InGuard ? 2.4f : ContactRange;
+            bool run = distance > chaseRange || fighter.IsRunning;
             float range = !run && fighter.InGuard && stepDelay <= 0f ? GuardRange : OpeningRange;
             bool blocked = distance <= range + .04f && !ClearPath(hero, transform.position);
             bool approach = distance > range + .04f || blocked;
@@ -207,20 +353,66 @@ namespace Driving
             transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(heading),
                 fighter.turnSpeed * dt);
             float alignment = Vector3.Dot(transform.forward, heading);
+            // At close range keep the guard pose and finish both footfalls before striking.
+            if (approach && !run && !blocked && fighter.InGuard && alignment > .95f &&
+                travel <= .34f && range == GuardRange)
+            {
+                if (fighter.Attacking)
+                {
+                    fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
+                    return;
+                }
+                shuffleStart = transform.position;
+                shuffleDirection = heading;
+                shuffleLength = travel;
+                shufflePhase = 0f;
+                AdvanceShuffle(flat, dt);
+                return;
+            }
             float speed = run ? fighter.runSpeed : fighter.walkSpeed;
             float step = approach && alignment > .6f ?
                 Mathf.Clamp01(travel / (speed * dt)) : 0f;
             fighter.MoveWithStick(new Vector2(heading.x, heading.z) * step, Quaternion.identity, dt,
                 runHeld: run, strafe: true);
-            if (approach || alignment < .98f || Mathf.Abs(delta.y) > .32f || cooldown > 0f) return;
+            if (approach || alignment < .98f || Mathf.Abs(delta.y) > .32f || cooldown > 0f || fighter.Attacking) return;
+            if (group != null && !group.CanAttack) return;
 
             bool opening = !fighter.InGuard;
             // The opening lunge closes the gap. Mix in kicks once in range.
             bool kick = !opening && !lastWasKick && Random.Range(0, 100) < KickPercent;
-            fighter.Strike(kick ? StrikeKind.Kick : StrikeKind.Punch);
+            fighter.Strike(kick ? StrikeKind.Kick : StrikeKind.Punch, opponentAttack: true);
+            if (fighter.Attacking) group?.StartAttack();
             lastWasKick = kick;
-            stepDelay = opening ? .68f : 0f;
-            cooldown = opening ? 1.17f : .84f;
+            stepDelay = opening ? fighter.WindupRemaining + .25f : 0f;
+            // Sample once per strike. Recovery must not swallow the random pause.
+            cooldown = Mathf.Max(opening ? 1.17f : .84f, fighter.AttackRemaining);
+            if (FightSettings.PauseSpread > 0f) cooldown += Random.Range(0f, FightSettings.PauseSpread);
+        }
+
+        void MoveToFlank(Vector3 destination, Vector3 toHero, float dt)
+        {
+            var step = fighter.RouteStep(destination, null, dt);
+            bool chase = toHero.sqrMagnitude > 3.5f * 3.5f && step.sqrMagnitude > .25f;
+            var heading = chase ? step : toHero;
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(heading),
+                fighter.turnSpeed * dt);
+            if (!chase) fighter.MaintainGuard();
+            float speed = chase ? fighter.runSpeed : fighter.walkSpeed;
+            var move = step.sqrMagnitude < .01f ? Vector3.zero : Vector3.ClampMagnitude(step / (speed * dt), 1f);
+            fighter.MoveWithStick(new Vector2(move.x, move.z), Quaternion.identity, dt, chase, strafe: true);
+        }
+
+        void AdvanceShuffle(Vector3 flat, float dt)
+        {
+            fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
+            float duration = Mathf.Lerp(.18f, .36f, shuffleLength / .34f);
+            shufflePhase = Mathf.Min(1f, shufflePhase + dt / duration);
+            float moved = Vector3.Dot(transform.position - shuffleStart, shuffleDirection);
+            float goal = Mathf.SmoothStep(0f, shuffleLength, shufflePhase);
+            float room = Vector3.Dot(flat, shuffleDirection) - GuardRange;
+            float advance = Mathf.Max(0f, Mathf.Min(goal - moved, room));
+            fighter.StepIn(shuffleDirection * advance, shuffleDirection * shuffleLength, shufflePhase);
+            if (shufflePhase >= 1f) shuffleLength = 0f;
         }
 
         bool Defend(WalkingPlayer hero, Vector3 flat, float distance)
@@ -244,6 +436,12 @@ namespace Driving
         void LateUpdate()
         {
             if (!SceneModeSwitch.IsPaused) React();
+            if (fighter && fighter.DrawingStrike && fighter.IsWalking && !fighter.IsFallen && CanSpar)
+            {
+                outline ??= new WindupOutline(fighter.animator);
+                outline.Show(Camera.main);
+            }
+            else outline?.Hide();
         }
 
         internal void React()
@@ -255,7 +453,8 @@ namespace Driving
             // A long frame may contain both contacts. The earlier hit interrupts the
             // other swing. An exact tie goes to the player.
             var onHero = close ? Contact(fighter, hero) : null;
-            var onFighter = close ? Contact(hero, fighter) : null;
+            var target = hero.FacingOpponent ? hero.Opponent : hero.ApproachTarget;
+            var onFighter = close && (!target || target == this) ? Contact(hero, fighter) : null;
             if (onHero.HasValue && (!onFighter.HasValue || fighter.ContactAge > hero.ContactAge))
                 Hit(hero, fighter, onHero.Value);
             else if (onFighter.HasValue)
@@ -267,11 +466,12 @@ namespace Driving
             var rig = receiver.animator;
             if (!attacker.InGuard || attacker.Blocking || !rig || !rig.isHuman) return null;
             var head = rig.GetBoneTransform(HumanBodyBones.Head).position + Vector3.up * .04f;
-            if (receiver.Blocking) head += receiver.transform.forward * .14f;
+            bool blocked = attacker.ContactBone ? receiver.BlockingAt(attacker.ContactAge) : receiver.Blocking;
+            if (blocked) head += receiver.transform.forward * .14f;
             var toward = Vector3.ProjectOnPlane(head - attacker.transform.position, Vector3.up).normalized;
             if (Vector3.Dot(attacker.transform.forward, toward) < .9f) return null;
             var chest = rig.GetBoneTransform(HumanBodyBones.Chest).position;
-            attacker.AimStrike(head, chest + Vector3.up * .025f, receiver.Blocking);
+            attacker.AimStrike(head, chest + Vector3.up * .025f, blocked);
             var contact = attacker.ContactBone;
             if (!contact) return null;
 
@@ -289,17 +489,41 @@ namespace Driving
         void Hit(WalkingPlayer receiver, WalkingPlayer attacker, Vector3 point)
         {
             var direction = attacker.transform.forward;
-            if (receiver.Blocking)
+            if (receiver.BlockingAt(attacker.ContactAge))
             {
-                PlayBlockImpact(point);
                 receiver.AbsorbPunch(direction);
+                if (attacker == fighter)
+                {
+                    point = receiver.GuardPoint;
+                    fighter.RecoilFromBlock(point);
+                    hesitation = Mathf.Max(0f, FightSettings.BlockHesitation - attacker.ContactAge);
+                    Group?.AllowCounter(hesitation);
+                    cooldown = Mathf.Max(hesitation, cooldown + FightSettings.BlockHesitation);
+                }
+                PlayBlockImpact(point);
                 return;
             }
-            PlayImpact(receiver, point);
-            receiver.TakePunch(attacker, point);
-            if (receiver == fighter) Retaliating = true;
+            bool headHit = HeroPunch.IsHeadHit(receiver.animator.GetBoneTransform(HumanBodyBones.Head).position, point);
+            bool headKick = headHit && attacker.IsKicking;
+            PlayImpact(headHit, point);
+            bool jab = attacker == fighter && Retaliating &&
+                fighter.ContactBone == fighter.animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal) &&
+                TryGetComponent<GopnikResident>(out _) && Random.Range(0, 100) < DoublePercent;
+            // Alert friends before a first-hit knockdown selects the next opponent.
+            if (receiver == fighter && Gathering) Gathering.JoinFight(this);
+            receiver.TakePunch(attacker, point, jab);
+            if (jab && !receiver.IsFallen)
+            {
+                fighter.QueueRight();
+                cooldown += HeroPunch.DoubleInterval;
+            }
+            if (receiver == fighter && !receiver.IsFallen)
+            {
+                Retaliating = true;
+                if (!attacker.FacingOpponent) attacker.Opponent = this;
+            }
             if (receiver.IsFallen) cooldown = .65f;
-            if (++hitsWithoutBlood < 3 && Random.Range(0, 100) >= BloodPercent) return;
+            if (!headKick && ++hitsWithoutBlood < 3 && Random.Range(0, 100) >= BloodPercent) return;
             hitsWithoutBlood = 0;
             if (!Blood)
             {
@@ -307,7 +531,7 @@ namespace Driving
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(pool, gameObject.scene);
                 Blood = pool.AddComponent<BoxingBlood>();
             }
-            Blood.Emit(point, direction);
+            Blood.Emit(point, direction, headKick);
         }
 
         void PrepareImpactAudio(Vector3 point)
@@ -328,11 +552,9 @@ namespace Driving
             impactAudio.PlayOneShot(blockImpact);
         }
 
-        void PlayImpact(WalkingPlayer receiver, Vector3 point)
+        void PlayImpact(bool headHit, Vector3 point)
         {
             PrepareImpactAudio(point);
-            var head = receiver.animator.GetBoneTransform(HumanBodyBones.Head).position;
-            bool headHit = HeroPunch.IsHeadHit(head, point);
             var clips = headHit ? headImpacts : bodyImpacts;
             if (clips.Length == 0) return;
             impactAudio.pitch = headHit ? 1f : .88f;

@@ -20,7 +20,8 @@ namespace Driving
         MaterialPropertyBlock windowFinish;
         static readonly int GlassSnowClock = Shader.PropertyToID("_GlassSnowClock");
         float glassSnowClock;
-        static readonly string[] SettingsTabs={"Снег","Мир","Камера","Авто","Аудио","Графика"};
+        static readonly string[] SettingsTabs={"Снег","Мир","Камера","Авто","Аудио","Графика","Бой"};
+        GUIStyle tabStyle;
         CameraFinish cameraFinish;
         StreetLightShadows streetShadows;
         StreetLampOptics lampOptics;
@@ -120,7 +121,6 @@ namespace Driving
         {
             if(!Application.isPlaying) return;
             PlayWinterBreeze();
-            Shader.SetGlobalFloat(GlassSnowClock, glassSnowClock);
             streetShadows=GetComponent<StreetLightShadows>();
             if(!streetShadows) streetShadows=gameObject.AddComponent<StreetLightShadows>();
             ConfigureLampOptics();
@@ -263,6 +263,7 @@ namespace Driving
         void OnDisable()
         {
             GameAudio.SaveChanges();
+            FightSettings.Save();
             if (winterBreeze) winterBreeze.Stop();
             SetDrivingReflectionProbe(null);
             Shader.SetGlobalFloat(GlassSnowClock, 0f);
@@ -394,6 +395,7 @@ namespace Driving
         }
         void ApplySnowfall()
         {
+            Shader.SetGlobalFloat(GlassSnowClock, SnowfallActive ? glassSnowClock : 0f);
             if(!snow) return;
             var emission=snow.emission; emission.rateOverTime=currentSnowfallRate;
             var main=snow.main;
@@ -574,7 +576,8 @@ namespace Driving
             GUI.BeginGroup(SettingsRect(scale),GUI.skin.box);
             var car = hud && hud.driver ? hud.driver.vehicle : null;
             if (!car) showHandling = false;
-            settingsTab=GUI.Toolbar(new Rect(10,10,320,30),settingsTab,SettingsTabs);
+            tabStyle ??= new GUIStyle(GUI.skin.button) { fontSize = 11, padding = new RectOffset(1,1,0,0) };
+            settingsTab=GUI.Toolbar(new Rect(10,10,320,30),settingsTab,SettingsTabs,tabStyle);
             switch(settingsTab)
             {
                 case 0: DrawSnowSettings(); break;
@@ -597,6 +600,10 @@ namespace Driving
                     break;
                 case 5:
                     DrawQualitySettings();
+                    break;
+                case 6:
+                    FightSettings.Draw(new Rect(10,48,320,FightSettings.PanelHeight(320)));
+                    GUI.Label(new Rect(14,328,310,23), "ЛКМ — удар  ·  ПКМ — блок");
                     break;
             }
             GUI.EndGroup();

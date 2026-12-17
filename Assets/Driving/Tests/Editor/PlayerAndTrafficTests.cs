@@ -174,9 +174,30 @@ namespace Driving.Tests
             before=walker.transform.position;
             var rotation=walker.transform.rotation;
             walker.MoveWithStick(Vector2.zero,Quaternion.identity,.2f);
-            Assert.That(Vector2.Distance(new Vector2(before.x,before.z),new Vector2(walker.transform.position.x,walker.transform.position.z)),Is.LessThan(.01f));
+            Assert.That(before.z-walker.transform.position.z,Is.InRange(.10f,.30f));
+            Assert.That(walker.transform.position.x,Is.EqualTo(before.x).Within(.01f));
             Assert.That(Quaternion.Angle(rotation,walker.transform.rotation),Is.LessThan(.01f));
         }
+        [Test] public void NewInputAndControlLockCancelTheFinishingStep()
+        {
+            var walker = new GameObject("Hero").AddComponent<WalkingPlayer>();
+            walker.controller = walker.GetComponent<CharacterController>();
+            walker.controller.center = Vector3.up;
+            walker.SetWalking(true, Vector3.up * .04f);
+            Physics.SyncTransforms();
+            for (int i = 0; i < 20; i++)
+                walker.MoveKeyboard(Vector2.up, Quaternion.identity, .02f, false, false, false);
+            walker.MoveWithStick(Vector2.zero, Quaternion.identity, .05f);
+            Assert.Greater(walker.GroundVelocity.z, 0f);
+            walker.MoveKeyboard(Vector2.left, Quaternion.identity, .05f, false, false, false);
+            Assert.Less(walker.GroundVelocity.x, 0f);
+            Assert.AreEqual(0f, walker.GroundVelocity.z, .001f);
+            walker.SetControlsLocked(true);
+            walker.SetControlsLocked(false);
+            walker.MoveWithStick(Vector2.zero, Quaternion.identity, .05f);
+            Assert.AreEqual(Vector3.zero, walker.GroundVelocity);
+        }
+
         [Test] public void DistrictHasHomesTreesAndRouteAcrossStreets()
         {
             DrivingSceneBuilder.Build();
@@ -194,10 +215,13 @@ namespace Driving.Tests
             DrivingSceneBuilder.Build();
             var driver=Object.FindFirstObjectByType<VehicleInput>();
             var camera=Object.FindFirstObjectByType<TopDownCamera>();
+            // The city now opens on foot. Start this transition with the camera on the car.
+            camera.target=driver.vehicle.transform;
+            camera.targetBody=driver.vehicle.body;
             typeof(TopDownCamera).GetMethod("Start",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(camera,null);
             var view=camera.GetComponent<Camera>();
             float drivingSize=view.orthographicSize;
-            float walkingSize=camera.walkingSize*28f/(camera.heightDistance*Mathf.Sin(60f*Mathf.Deg2Rad));
+            float walkingSize=camera.walkingSize*25f/(camera.heightDistance*Mathf.Sin(60f*Mathf.Deg2Rad));
             Physics.SyncTransforms(); Assert.That(driver.ExitVehicle(),Is.True);
             var step=typeof(TopDownCamera).GetMethod("FollowStep");
             Assert.That(step,Is.Not.Null,"Camera needs a deterministic frame step to verify transitions.");

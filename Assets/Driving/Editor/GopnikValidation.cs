@@ -60,7 +60,8 @@ namespace Driving.Editor
 
         static void CheckPlacement()
         {
-            var resident = UnityEngine.Object.FindFirstObjectByType<GopnikResident>();
+            var resident = Array.Find(UnityEngine.Object.FindObjectsByType<GopnikResident>(FindObjectsSortMode.None),
+                candidate => candidate.enabled);
             Require(resident, "Resident missing in game scene");
             var walker = resident.GetComponent<WalkingPlayer>();
             var opponent = resident.GetComponent<BoxingOpponent>();
@@ -102,12 +103,12 @@ namespace Driving.Editor
             float residentHeight = GopnikInstaller.VisibleBounds(walker.visual.gameObject).size.y;
             Require(Mathf.Abs(playerHeight - residentHeight) < .04f,
                 $"Resident and player heights differ: player={playerHeight:F3}m resident={residentHeight:F3}m");
-            Render(resident.transform.position, head);
+            Render(resident.transform, head);
             Require(soleGap >= -.025f && soleGap < .015f, $"Visible soles must meet the ground: gap={soleGap:F4}m");
             File.WriteAllText(Output + "play.txt", $"PASS: grounded humanoid; peaceful idle; no scenery overlap; player height={playerHeight:F3}m; resident height={residentHeight:F3}m; sole gap={soleGap:F4}m; entrance distance={entranceDistance:F2}m; player distance={playerDistance:F2}m; position={resident.transform.position}; head={head}; feet={feet}.\n");
         }
 
-        static void Render(Vector3 position, Vector3 head)
+        static void Render(Transform resident, Vector3 head)
         {
             var go = new GameObject("Gopnik validation camera");
             var camera = go.AddComponent<Camera>();
@@ -116,7 +117,7 @@ namespace Driving.Editor
             var previous = RenderTexture.active;
             try
             {
-                var resident = UnityEngine.Object.FindFirstObjectByType<GopnikResident>().transform;
+                var position = resident.position;
                 camera.transform.position = position + resident.forward * 4f + resident.right * 2f + Vector3.up * 1.8f;
                 camera.transform.LookAt(Vector3.Lerp(position, head, .55f));
                 camera.fieldOfView = 46f;

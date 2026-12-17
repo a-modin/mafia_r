@@ -285,6 +285,12 @@ namespace Driving
                 part.bone.SetPositionAndRotation(part.body.transform.position, part.body.transform.rotation * part.rotationOffset);
         }
 
+        internal void FreezePose()
+        {
+            ApplyPose();
+            root.SetActive(false);
+        }
+
         public void Restore()
         {
             root.SetActive(false);

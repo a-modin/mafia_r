@@ -89,10 +89,11 @@ namespace Driving
                 }
                 panels.TrackAnimatedPanel(0,Mathf.Clamp01(Quaternion.Angle(closedDoor.rotation,door.localRotation)/58f));
             }
-            if ((fitToSeat || doorMissing) && elapsed < SeatBlendSeconds)
+            // Ease out of the adjusted driving pose before following the exit take.
+            if (elapsed < SeatBlendSeconds)
             {
                 float blend = Mathf.SmoothStep(0f,1f,elapsed/SeatBlendSeconds);
-                if (doorMissing) hips.localPosition = Vector3.Lerp(seatedHipPosition,hips.localPosition,blend);
+                hips.localPosition = Vector3.Lerp(seatedHipPosition,hips.localPosition,blend);
                 for (int i=0;i<bones.Length;i++)
                 {
                     var bone = bones[i];

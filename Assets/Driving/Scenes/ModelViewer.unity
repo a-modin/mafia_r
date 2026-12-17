@@ -173,6 +173,18 @@ MonoBehaviour:
     supportsSandboxDamage: 0
     supportsPropSnow: 0
     animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: "\u0412\u0410\u0417-2106"
+    prefab: {fileID: 3641322965416499633, guid: 480f6cea2179df832be9b28409bd732c, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: "\u0412\u0410\u0417-2109"
+    prefab: {fileID: 552248369919865147, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
   - category: "\u041F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0438"
     label: "\u0413\u0435\u0440\u043E\u0439"
     prefab: {fileID: 919132149155446097, guid: 847b75f38aeaa48cb95ac491c6dc7e8a, type: 3}

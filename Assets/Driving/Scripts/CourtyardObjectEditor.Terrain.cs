@@ -6,12 +6,11 @@ namespace Driving
 {
     public sealed partial class CourtyardObjectEditor
     {
-        static readonly string[] EditorTabs = { "Объекты", "Дороги и снег" };
         static readonly string[] GroundTools = { "Новая дорога", "Стереть дорогу", "Насыпать снег", "Убрать снег", "Выровнять", "Тропинка" };
         readonly List<GroundEdit> terrainEdits = new();
         readonly List<GroundEdit> pendingStroke = new();
         readonly Vector3[] previewPoints = new Vector3[48];
-        bool terrainMode, hasRoadStart, curvedRoad, hasBend, brushing;
+        bool hasRoadStart, curvedRoad, hasBend, brushing;
         GroundTool groundTool;
         RoadJoin roadStartJoin;
         bool roadBanks = true, snapRoads = true;

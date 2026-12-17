@@ -84,7 +84,10 @@ namespace Driving
             }
             RoundedLoop(5.5f,41,-60,8,7);
             var seen=new HashSet<(Vector3,Vector3)>();
-            foreach(var car in Object.FindObjectsByType<TrafficDriver>(FindObjectsInactive.Include,FindObjectsSortMode.None))
+            var drivers = Object.FindObjectsByType<TrafficDriver>(FindObjectsInactive.Include,FindObjectsSortMode.None);
+            // Equal-strength stamps keep the first tread. Keep route order stable across loads.
+            System.Array.Sort(drivers, CompareRoutes);
+            foreach(var car in drivers)
             {
                 var route=car.waypoints;
                 if(route==null || route.Length<2) continue;
@@ -167,7 +170,7 @@ namespace Driving
             trackHeight=Mathf.CeilToInt(span.y*TrackTexelsPerMetre);
             trackMapping=new Vector4(trackOrigin.x,trackOrigin.y,TrackTexelsPerMetre/trackWidth,TrackTexelsPerMetre/trackHeight);
             wear=new Color32[trackWidth*trackHeight];
-            foreach(var run in passes) Trace(run.path,run.closed,run.lane,run.seed);
+            LoadStreetTracks();
             passes.Clear();
             oldTracks=new Texture2D(trackWidth,trackHeight,TextureFormat.RGBA32,true,true)
                 {name="Past wheel paths",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};

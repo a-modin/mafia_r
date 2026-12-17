@@ -2104,6 +2104,208 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 96192821}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!1001 &105891031
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 552248369919865147, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_Name
+      value: "VAZ-2109 · Франкония · house 14"
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 12.25
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.08
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: -30.24
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+--- !u!114 &105891032 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 6069791582524330910, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891031}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4343a2ac3abd14ac480c67fd5db2e30c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleEffects
+--- !u!23 &105891033 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: 3856338424459846625, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891031}
+  m_PrefabAsset: {fileID: 0}
+--- !u!23 &105891034 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: 8304310555272741234, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891031}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &105891035 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 1229671668958478538, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891031}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 944f3ff0572ea4caa91fdc2be4275b2a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleController
+--- !u!108 &105891036 stripped
+Light:
+  m_CorrespondingSourceObject: {fileID: 5809481763841812723, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891031}
+  m_PrefabAsset: {fileID: 0}
+--- !u!108 &105891037 stripped
+Light:
+  m_CorrespondingSourceObject: {fileID: 2482421885974184946, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891031}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1001 &105891041
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 552248369919865147, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_Name
+      value: "VAZ-2109 · Вишнёвая · подъезд 2"
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 11.15
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.08
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: -17.15
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 2724066983021797742, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 7743350983099901775, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+      propertyPath: startEngineOff
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+--- !u!114 &105891042 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 6069791582524330910, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891041}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4343a2ac3abd14ac480c67fd5db2e30c, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleEffects
+--- !u!23 &105891043 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: 3856338424459846625, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891041}
+  m_PrefabAsset: {fileID: 0}
+--- !u!23 &105891044 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: 8304310555272741234, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891041}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &105891045 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 1229671668958478538, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891041}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 944f3ff0572ea4caa91fdc2be4275b2a, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleController
+--- !u!108 &105891046 stripped
+Light:
+  m_CorrespondingSourceObject: {fileID: 5809481763841812723, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891041}
+  m_PrefabAsset: {fileID: 0}
+--- !u!108 &105891047 stripped
+Light:
+  m_CorrespondingSourceObject: {fileID: 2482421885974184946, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
+  m_PrefabInstance: {fileID: 105891041}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &107159166
 GameObject:
   m_ObjectHideFlags: 0
@@ -19381,6 +19583,8 @@ MonoBehaviour:
   - {fileID: 1424831404}
   - {fileID: 1401611644}
   - {fileID: 361509306}
+  - {fileID: 105891032}
+  - {fileID: 105891042}
   sun: {fileID: 1453502951}
   moon: {fileID: 693711346}
   streetLights:
@@ -19461,6 +19665,10 @@ MonoBehaviour:
   - {fileID: 1401611646}
   - {fileID: 361509309}
   - {fileID: 361509308}
+  - {fileID: 105891037}
+  - {fileID: 105891036}
+  - {fileID: 105891047}
+  - {fileID: 105891046}
   streetBulbs:
   - {fileID: 1853096568}
   - {fileID: 680613193}
@@ -19539,6 +19747,10 @@ MonoBehaviour:
   - {fileID: 1401611642}
   - {fileID: 361509305}
   - {fileID: 361509304}
+  - {fileID: 105891034}
+  - {fileID: 105891033}
+  - {fileID: 105891044}
+  - {fileID: 105891043}
   nightWindows: []
   snow: {fileID: 969691681}
   reflections: {fileID: 139460567}
@@ -25184,7 +25396,8 @@ MonoBehaviour:
   substationPrefab: {fileID: 7693609150435232974, guid: 6e08fc7eba5de4266b88f519a9eb0bef, type: 3}
   dumpsterPrefab: {fileID: 8654648979783930390, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
   domeMaterial: {fileID: 2100000, guid: 7045cc0cbea6540038fef4ccdd573d90, type: 2}
-  vazPrefab: {fileID: 0}
+  vazPrefab: {fileID: 3641322965416499633, guid: 540b787cbdb65443fb68f9803ccc544d, type: 3}
+  vaz2106Prefab: {fileID: 3641322965416499633, guid: 480f6cea2179df832be9b28409bd732c, type: 3}
   mercedesPrefab: {fileID: 2191748584112223738, guid: 3293e705a7104603846d58947f26c511, type: 3}
 --- !u!1 &871716148
 GameObject:
@@ -40112,6 +40325,8 @@ MonoBehaviour:
   - {fileID: 704359989}
   - {fileID: 737725512}
   - {fileID: 361509307}
+  - {fileID: 105891035}
+  - {fileID: 105891045}
   - {fileID: 1127722698}
   - {fileID: 2013110600}
   - {fileID: 2113831308}
@@ -62883,6 +63098,53 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 145695519, guid: fcff30d539ea44ce8a150aff9af4d0f4, type: 3}
   m_PrefabInstance: {fileID: 4794103662371028490}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &105891048
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 105891049}
+  - component: {fileID: 105891050}
+  m_Layer: 0
+  m_Name: "Гопники у девятки"
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &105891049
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 105891048}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &105891050
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 105891048}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 63a59e585b40477985115a41dd00d32c, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Driving.Runtime::Driving.GopnikGathering
+  driver: {fileID: 1346276543}
+  car: {fileID: 105891045}
+  prefab: {fileID: 2280036029605102901, guid: 37c624c08846a4358b52d3051bb0d1c6, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -63057,3 +63319,6 @@ SceneRoots:
   - {fileID: 19000000004}
   - {fileID: 361509303}
   - {fileID: 2134713482}
+  - {fileID: 105891031}
+  - {fileID: 105891041}
+  - {fileID: 105891049}

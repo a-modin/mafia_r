@@ -15,6 +15,7 @@ namespace Driving
         public const string BenchWorkshopPath = "Assets/Driving/Scenes/BenchWorkshop.unity";
 
         public const string SparringPath = "Assets/Driving/Scenes/SparringArena.unity";
+        public const string StreetWorkshopPath = "Assets/Driving/Scenes/StreetWorkshop.unity";
         public const string CombatPath = "Assets/Driving/Scenes/CombatSandbox.unity";
 
         public const string RagdollPath = "Assets/Driving/Scenes/RagdollPlayground.unity";
@@ -22,8 +23,9 @@ namespace Driving
 
         public static bool InterfaceVisible { get; private set; } = true;
         public static bool IsPaused { get; private set; }
-        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath };
-        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг" };
+        internal static event System.Action Resumed;
+        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, StreetWorkshopPath };
+        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг", "Улицы" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -32,6 +34,7 @@ namespace Driving
         int frameCount;
         internal float DisplayFPS { get; private set; }
         bool showFPS = true;
+        readonly System.Random tapeRandom = new();
         bool ownsPause, previousAudioPause;
         float previousTimeScale;
 
@@ -45,6 +48,16 @@ namespace Driving
         }
 
         void OnEnable() => SceneManager.sceneLoaded += OnSceneLoaded;
+
+        void PlayDropout()
+        {
+            var camera = Camera.main;
+            if (!camera || IsPaused || loadingPath != null) return;
+            if (!camera.TryGetComponent<VhsDropout>(out var tape))
+                tape = camera.gameObject.AddComponent<VhsDropout>();
+            tape.Play(tapeRandom.Next(1024));
+        }
+
         void OnDisable()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
@@ -67,6 +80,7 @@ namespace Driving
                 AudioListener.pause = previousAudioPause;
             }
             ownsPause = IsPaused = paused;
+            if (!paused) Resumed?.Invoke();
         }
 
         internal static Rect ToolbarArea
@@ -79,7 +93,9 @@ namespace Driving
         }
 
         static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-54), 138,42);
-        static Rect ShowFpsRect => new Rect(12,12,80,28);
+        static Rect ShowFpsRect => ToolbarArea.x >= 96 ? new Rect(12,12,80,28) : new Rect(12,48,80,22);
+        internal static float ControlsBottom => ToggleRect.yMax;
+        internal bool ShowFPS => showFPS;
         static Rect ToggleRect => new Rect((Screen.width - 160f) / 2f, 72f, 160f, 28f);
 
         internal bool PointerOverControls(Vector2 pixel)
@@ -136,7 +152,12 @@ namespace Driving
                 int choice=GUI.Toolbar(new Rect(toolbar.x,106,toolbar.width,27),(int)inspect.Current,MeshModes);
                 if (choice!=(int)inspect.Current) inspect.SetMode((SceneMeshView.Mode)choice);
             }
-            GUI.Label(new Rect(toolbar.x, 49, toolbar.width, 20), "F2 / Select — следующий режим", hint);
+            float hintWidth = Mathf.Min(206, toolbar.width - 134);
+            float left = toolbar.center.x - (hintWidth + 134) / 2;
+            GUI.Label(new Rect(left, 49, hintWidth, 20), hintWidth < 190 ? "F2 / Select" : "F2 / Select — следующий режим", hint);
+            GUI.enabled = enabled && loadingPath == null && !IsPaused;
+            if (GUI.Button(new Rect(left + hintWidth + 6, 49, 128, 20), "Сбой VHS · F7")) PlayDropout();
+            GUI.enabled = enabled;
         }
 
         internal static readonly string[] MeshModes={"Обычный","Сетка","Серый + сетка"};
@@ -156,6 +177,7 @@ namespace Driving
             if (loadingPath != null) return;
             if (Input.GetKeyDown(KeyCode.P)) SetPaused(!IsPaused);
             if (Input.GetKeyDown(KeyCode.F5)) { RestartGame(); return; }
+            if (Input.GetKeyDown(KeyCode.F7)) PlayDropout();
             if (destination == null && (Input.GetKeyDown(KeyCode.F2) ||
                 (pad != null && pad.selectButton.wasPressedThisFrame)))
             {
@@ -166,14 +188,17 @@ namespace Driving
             if (destination != null) SwitchTo(destination);
         }
 
+        static bool RestartInPlace(string path) =>
+            path == RagdollPath || path == SparringPath || path == StreetWorkshopPath;
+
         internal void RestartGame()
         {
             SetPaused(false);
             requestedPath = null;
             var active = SceneManager.GetActiveScene().path;
-            if (active == RagdollPath || active == SparringPath)
+            if (RestartInPlace(active))
             {
-                // Load a fresh round while the other modes retain their suspended scenes.
+                // Reload only this tab while the other modes retain their suspended scenes.
                 loadingPath = active;
                 SceneManager.LoadSceneAsync(active, LoadSceneMode.Additive);
                 return;
@@ -210,7 +235,7 @@ namespace Driving
             if (scene.path != loadingPath) return;
             var previous = SceneManager.GetActiveScene();
             if (mode == LoadSceneMode.Additive && previous.path == scene.path &&
-                (scene.path == RagdollPath || scene.path == SparringPath))
+                RestartInPlace(scene.path))
             {
                 Suspend(previous);
                 SceneManager.SetActiveScene(scene);

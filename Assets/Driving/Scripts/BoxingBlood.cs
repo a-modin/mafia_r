@@ -8,7 +8,7 @@ namespace Driving
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     internal sealed class BoxingBlood : MonoBehaviour
     {
-        const int MaxStains = 1024, BurstSize = 12;
+        const int MaxStains = 1024, BurstSize = 12, HeadKickBurstSize = 27;
         struct Drop
         {
             public Vector3 point, velocity;
@@ -43,7 +43,7 @@ namespace Driving
             Upload(Stains);
         }
 
-        internal void Emit(Vector3 point, Vector3 direction)
+        internal void Emit(Vector3 point, Vector3 direction, bool headKick = false)
         {
             if (!mesh)
             {
@@ -56,8 +56,9 @@ namespace Driving
                 view.shadowCastingMode = ShadowCastingMode.Off;
             }
             var across = Vector3.Cross(Vector3.up, direction);
-            var spray = direction * .8f + across * (Random.value < .5f ? -1f : 1f);
-            for (int i = 0; i < BurstSize; i++)
+            var spray = headKick ? direction * 1.8f : direction * .8f + across * (Random.value < .5f ? -1f : 1f);
+            int count = headKick ? HeadKickBurstSize : BurstSize;
+            for (int i = 0; i < count; i++)
             {
                 drops.Add(new Drop {
                     point = point,

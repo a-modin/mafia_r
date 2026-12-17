@@ -722,10 +722,12 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator StartsWalkingBesideTheParkedCarWithTheCubeStillBurning()
         {
-            Assert.That(EditorBuildSettings.scenes.First(scene => scene.enabled).path, Is.EqualTo(SceneModeSwitch.GamePath));
-            Assert.That(AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.GamePath));
-            EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
             yield return new EnterPlayMode();
+            var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
+            switcher.SwitchTo(SceneModeSwitch.GamePath);
+            float deadline = Time.realtimeSinceStartup + 15f;
+            while (SceneManager.GetActiveScene().path != SceneModeSwitch.GamePath && Time.realtimeSinceStartup < deadline)
+                yield return null;
             yield return null;
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.GamePath));
             var input = Object.FindFirstObjectByType<VehicleInput>();

@@ -80,11 +80,11 @@ namespace Driving.Editor
             foreach (var state in states)
                 foreach (var transition in state.state.transitions)
                 {
-                    if (transition.destinationState == run || state.state == run)
+                    if (transition.destinationState == run || (state.state == run && transition.destinationState?.name == "Walk"))
                     {
                         transition.duration = .25f;
-                        // A held Running condition must not restart its own transition every frame.
-                        transition.interruptionSource = TransitionInterruptionSource.None;
+                        // Allow a stop from the destination without restarting the active blend.
+                        transition.interruptionSource = TransitionInterruptionSource.Destination;
                         transition.orderedInterruption = false;
                     }
                 }

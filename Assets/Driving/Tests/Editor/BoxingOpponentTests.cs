@@ -13,15 +13,27 @@ namespace Driving.Tests
         BoxingOpponent opponent;
         readonly List<HumanBodyBones> contacts = new();
 
+        (float draw, float window, float spread, float recovery, float hesitation) savedTiming;
+
+        int savedCapacity;
+
         [SetUp]
         public void SetUp()
         {
+            savedCapacity = FightSettings.StaminaCapacity;
+            FightSettings.StaminaCapacity = 4;
+            savedTiming = (FightSettings.DrawTime, FightSettings.BlockWindow, FightSettings.PauseSpread, FightSettings.MissRecovery, FightSettings.BlockHesitation);
+            FightSettings.DrawTime = .5f;
+            FightSettings.BlockWindow = .25f;
+            FightSettings.PauseSpread = 0f;
+            FightSettings.MissRecovery = FightSettings.BlockHesitation = .30f;
             contacts.Clear();
             ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
             ground.transform.position = new Vector3(500f, 99.95f, 500f);
             ground.transform.localScale = new Vector3(60, .1f, 60);
             var driver = new GameObject("Test driver").AddComponent<VehicleInput>();
             hero = driver.walker = driver.gameObject.AddComponent<WalkingPlayer>();
+            hero.PlayerKickPercent = 0;
             hero.controller = hero.GetComponent<CharacterController>();
             hero.controller.center = Vector3.up * .9f;
             hero.controller.height = 1.8f;
@@ -42,6 +54,8 @@ namespace Driving.Tests
         [TearDown]
         public void TearDown()
         {
+            (FightSettings.DrawTime, FightSettings.BlockWindow, FightSettings.PauseSpread, FightSettings.MissRecovery, FightSettings.BlockHesitation) = savedTiming;
+            FightSettings.StaminaCapacity = savedCapacity;
             if (opponent) Object.DestroyImmediate(opponent.gameObject);
             if (hero) Object.DestroyImmediate(hero.gameObject);
             Object.DestroyImmediate(ground);
@@ -98,6 +112,57 @@ namespace Driving.Tests
                     : fighter.ContactBone == rig.GetBoneTransform(HumanBodyBones.LeftMiddleProximal)
                         ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
             }
+        }
+
+        [TestCase(false, 30)]
+        [TestCase(true, 60)]
+        [TestCase(false, 120)]
+        public void StrikeClosesAShortGapDuringWindupOnly(bool kick, int fps)
+        {
+            BindHero();
+            fighter.SetWalking(true, hero.transform.position + Vector3.forward * 1.16f);
+            Physics.SyncTransforms();
+            var start = hero.transform.position;
+            hero.Strike(kick ? StrikeKind.Kick : StrikeKind.Punch);
+            float atContact = 0f;
+            for (int i = 0; i < fps; i++)
+            {
+                hero.animator.Update(1f / fps);
+                hero.AdvancePose(1f / fps);
+                opponent.React();
+                float travelled = hero.transform.position.z - start.z;
+                if (i == 0) Assert.That(travelled, Is.LessThan(.025f));
+                if (hero.ContactBone) atContact = travelled;
+                if (i == fps / 6) Assert.That(travelled, Is.InRange(.06f, .24f));
+            }
+            Assert.That(atContact, Is.EqualTo(.32f).Within(.012f));
+            Assert.That(hero.transform.position.z - start.z, Is.EqualTo(atContact).Within(.001f));
+            Assert.That(fighter.HitsTaken, Is.EqualTo(1));
+        }
+
+        [TestCase(.79f, 0f, false)]
+        [TestCase(1.9f, 0f, false)]
+        [TestCase(1.6f, 0f, true)]
+        [TestCase(1.1f, 90f, false)]
+        [TestCase(1.1f, 180f, false)]
+        [TestCase(1.1f, 0f, true)]
+        public void StrikeDoesNotPullTowardUnsuitableTargets(float distance, float yaw, bool obstructed)
+        {
+            BindHero();
+            var start = hero.transform.position;
+            hero.transform.rotation = Quaternion.Euler(0, yaw, 0);
+            fighter.SetWalking(true, start + Vector3.forward * distance);
+            if (obstructed)
+            {
+                var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                wall.transform.position = start + Vector3.up + Vector3.forward * .55f;
+                wall.transform.localScale = new Vector3(3, 2, .08f);
+                wall.transform.SetParent(ground.transform, true);
+            }
+            Physics.SyncTransforms();
+            hero.Strike();
+            for (int i = 0; i < 16; i++) hero.AdvancePose(Dt);
+            Assert.That(hero.transform.position, Is.EqualTo(start));
         }
 
         [Test]
@@ -158,7 +223,7 @@ namespace Driving.Tests
             Assert.That(Distance, Is.InRange(1.1f, 2.3f));
             Assert.IsTrue(fighter.IsRunning);
             Assert.IsFalse(fighter.InGuard);
-            for (int i = 0; i < 100 && contacts.Count < 3; i++) Frames(1);
+            for (int i = 0; i < 125 && contacts.Count < 3; i++) Frames(1);
             Assert.That(Distance, Is.InRange(.64f, .72f));
             Assert.That(fighter.MovementAmount, Is.Zero);
             CollectionAssert.AreEqual(new[] { HumanBodyBones.LeftHand, HumanBodyBones.RightHand,
@@ -182,7 +247,8 @@ namespace Driving.Tests
             opponent.KickPercent = 0;
             Frames(115);
             Assert.IsTrue(fighter.InGuard);
-            hero.SetWalking(true, hero.transform.position - Vector3.forward * 8f);
+            // Stay inside the escape distance so this tests a continuing chase.
+            hero.SetWalking(true, fighter.transform.position - Vector3.forward * 6.8f);
             Physics.SyncTransforms();
 
             Frames(50);
@@ -203,7 +269,7 @@ namespace Driving.Tests
         {
             opponent.Retaliating = true;
             opponent.KickPercent = 100;
-            Frames(150);
+            for (int i = 0; i < 200 && contacts.Count < 5; i++) Frames(1);
             CollectionAssert.AreEqual(new[] { HumanBodyBones.LeftHand, HumanBodyBones.LeftFoot,
                 HumanBodyBones.RightHand, HumanBodyBones.LeftFoot, HumanBodyBones.LeftHand }, contacts);
         }
@@ -378,8 +444,446 @@ namespace Driving.Tests
             hero.animator.Update(0f);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void OpponentFollowUpWaitsBeforeSwingingEvenAcrossLongFrames(bool kick)
+        {
+            var attack = new HeroPunch(fighter.animator, null);
+            attack.PrepareOpponentStrike(kick ? StrikeKind.Kick : StrikeKind.Punch);
+            attack.Advance(.36f, false);
+            Assert.That(attack.WindupRemaining, Is.EqualTo(.28f).Within(.001f));
+            Assert.IsFalse(attack.StrikeSwing);
+            Assert.IsNull(attack.ContactBone);
+            attack.Advance(.14f, false);
+            Assert.IsFalse(attack.StrikeSwing);
+            Assert.IsNull(attack.ContactBone);
+            attack.Advance(.1f, false);
+            Assert.IsTrue(attack.StrikeSwing);
+            Assert.IsNull(attack.ContactBone);
+            attack.Advance(.08f, false);
+            Assert.IsFalse(attack.StrikeSwing);
+            Assert.AreEqual(fighter.animator.GetBoneTransform(kick ? HumanBodyBones.LeftToes :
+                HumanBodyBones.LeftMiddleProximal), attack.ContactBone);
+            Assert.That(attack.ContactAge, Is.EqualTo(.04f).Within(.001f));
+        }
+
+        void BindArenaOpponent()
+        {
+            BindHero();
+            Object.DestroyImmediate(opponent.gameObject);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Gopnik/Gopnik.prefab");
+            opponent = BoxingOpponent.SpawnInArena(hero, prefab.GetComponent<BoxingOpponent>());
+            fighter = opponent.GetComponent<WalkingPlayer>();
+            fighter.animator.Rebind();
+            fighter.animator.Update(0f);
+            fighter.SetWalking(true, hero.transform.position + Vector3.forward * .82f);
+            fighter.transform.rotation = Quaternion.LookRotation(Vector3.back);
+            Physics.SyncTransforms();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ArenaOpponentSlowsDownWithoutFreezingBeforeRelease(bool kick)
+        {
+            BindArenaOpponent();
+            var rig = fighter.animator;
+            var attack = new HeroPunch(rig, null);
+            Assert.IsFalse(attack.DrawingStrike);
+            attack.PrepareOpponentStrike(kick ? StrikeKind.Kick : StrikeKind.Punch);
+            Assert.IsTrue(attack.DrawingStrike);
+            var tip = rig.GetBoneTransform(kick ? HumanBodyBones.LeftToes : HumanBodyBones.LeftMiddleProximal);
+            float previousStep = float.PositiveInfinity;
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.IsTrue(attack.DrawingStrike);
+                float before = attack.ContactAge;
+                var position = tip.position;
+                rig.Update(.05f);
+                attack.Advance(.05f, false);
+                float step = attack.ContactAge - before;
+                Assert.That(step, Is.GreaterThan(0f).And.LessThan(previousStep));
+                if (i >= 7)
+                    Assert.That(Vector3.Distance(position, tip.position), Is.GreaterThan(.001f));
+                previousStep = step;
+            }
+            Assert.IsFalse(attack.DrawingStrike);
+            Assert.That(attack.WindupRemaining, Is.EqualTo(.14f).Within(.001f));
+            Assert.IsFalse(attack.StrikeSwing);
+        }
+
         [Test]
-        public void HeldBlockCoversFaceAndEachImpactStepsBackWithoutDamage()
+        public void ArenaOpponentDrawsStrikingShoulderAndElbowBackWhileGuardingWithOtherHand()
+        {
+            BindArenaOpponent();
+            opponent.KickPercent = 0;
+            var rig = fighter.animator;
+            var head = rig.GetBoneTransform(HumanBodyBones.Head);
+            for (int strike = 0; strike < 3; strike++)
+            {
+                for (int i = 0; i < 90 && Mathf.Abs(fighter.WindupRemaining - .14f) > .01f; i++)
+                    Frames(1);
+                Assert.That(fighter.WindupRemaining, Is.EqualTo(.14f).Within(.01f));
+                foreach (bool left in new[] { true, false })
+                {
+                    var fist = rig.GetBoneTransform(left ? HumanBodyBones.LeftMiddleProximal : HumanBodyBones.RightMiddleProximal);
+                    var elbow = rig.GetBoneTransform(left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
+                    var offset = Quaternion.Inverse(fighter.transform.rotation) * (fist.position - head.position);
+                    if (left == (strike % 2 == 0))
+                    {
+                        var shoulder = rig.GetBoneTransform(left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+                        var other = rig.GetBoneTransform(left ? HumanBodyBones.RightUpperArm : HumanBodyBones.LeftUpperArm);
+                        var forward = fighter.transform.forward;
+                        Assert.That(Vector3.Dot(other.position - shoulder.position, forward), Is.GreaterThan(.13f));
+                        Assert.That(Vector3.Dot(shoulder.position - elbow.position, forward), Is.GreaterThan(.10f));
+                        Assert.That(Vector3.Dot(other.position - fist.position, forward), Is.GreaterThan(.025f));
+                        Assert.That(fist.position.y, Is.GreaterThan(elbow.position.y));
+                    }
+                    else
+                    {
+                        Assert.That(left ? -offset.x : offset.x, Is.InRange(.07f, .20f));
+                        Assert.That(offset.y, Is.InRange(-.07f, .09f));
+                        Assert.That(offset.z, Is.InRange(.07f, .27f));
+                    }
+                }
+                Frames(9);
+            }
+            Assert.AreEqual(3, contacts.Count);
+        }
+
+        [TestCase(30)]
+        [TestCase(60)]
+        public void OpponentKeepsMovingDuringTheBlockWindow(int fps)
+        {
+            BindHero();
+            opponent.Retaliating = true;
+            opponent.BlockPercent = 0;
+            fighter.SetWalking(true, hero.transform.position + Vector3.forward * .79f);
+            fighter.transform.rotation = Quaternion.LookRotation(Vector3.back);
+            Physics.SyncTransforms();
+            float dt = 1f / fps;
+            var fist = fighter.animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+            var start = hero.transform.position;
+            Vector3 midDraw = default;
+            for (int frame = 1; frame <= Mathf.CeilToInt(.64f * fps); frame++)
+            {
+                hero.HandleBoxingInput(default, mouseBlockPressed: frame - 1 == fps * 2 / 5);
+                opponent.Advance(dt);
+                hero.animator.Update(dt);
+                fighter.animator.Update(dt);
+                hero.AdvancePose(dt);
+                fighter.AdvancePose(dt);
+                opponent.React();
+                if (frame == fps / 3) midDraw = fist.position;
+                if (frame == fps * 7 / 15)
+                    Assert.That(Vector3.Distance(midDraw, fist.position), Is.GreaterThan(.005f));
+                if (frame * dt < .64f) Assert.IsNull(fighter.ContactBone);
+            }
+            Assert.AreEqual(fist, fighter.ContactBone);
+            hero.AdvancePose(.3f);
+            Assert.That(start.z - hero.transform.position.z, Is.EqualTo(.27f).Within(.02f));
+            Assert.AreEqual(0, hero.HitsTaken);
+        }
+
+        [TestCase(.2f, .1f)]
+        [TestCase(1.5f, .6f)]
+        public void TimingChangesApplyToTheNextStrikeAndBlock(float draw, float window)
+        {
+            BindArenaOpponent();
+            FightSettings.DrawTime = draw;
+            FightSettings.BlockWindow = window;
+            fighter.Strike(StrikeKind.Punch, opponentAttack: true);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            FightSettings.DrawTime = .5f;
+            FightSettings.BlockWindow = .25f;
+            Assert.That(fighter.WindupRemaining, Is.EqualTo(draw + .14f).Within(.001f));
+            hero.AdvancePunch(window - .01f);
+            Assert.IsTrue(hero.Blocking);
+            hero.AdvancePunch(.02f);
+            Assert.IsFalse(hero.Blocking);
+            fighter.AdvancePunch(draw + .13f);
+            Assert.IsNull(fighter.ContactBone);
+            fighter.AdvancePunch(.02f);
+            Assert.IsNotNull(fighter.ContactBone);
+        }
+
+        [Test]
+        public void PauseSpreadVariesTheTimeBetweenRecoveredPunches()
+        {
+            BindArenaOpponent();
+            var state = Random.state;
+            try
+            {
+                Random.InitState(33);
+                FightSettings.PauseSpread = .8f;
+                float shortest = float.MaxValue, longest = 0f;
+                for (int i = 0; i < 8; i++)
+                {
+                    int frames = 0;
+                    do { Frames(1); frames++; } while (!fighter.ContactBone && frames < 100);
+                    Assert.IsNotNull(fighter.ContactBone);
+                    if (i < 2) continue;
+                    shortest = Mathf.Min(shortest, frames * Dt);
+                    longest = Mathf.Max(longest, frames * Dt);
+                }
+                Assert.That(shortest, Is.GreaterThan(.85f));
+                Assert.That(longest, Is.LessThan(1.72f));
+                Assert.That(longest - shortest, Is.GreaterThan(.15f));
+            }
+            finally { Random.state = state; }
+        }
+
+        [Test]
+        public void BlockRaisesAndClosesBothHandsFromReadyStance()
+        {
+            BindArenaOpponent();
+            var rig = fighter.animator;
+            var head = rig.GetBoneTransform(HumanBodyBones.Head);
+            var left = rig.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+            var right = rig.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
+            fighter.HoldBlock(true);
+            fighter.HoldBlock(false);
+            fighter.AdvancePunch(.4f);
+            float spread = Vector3.Distance(left.position, right.position);
+            float height = (left.position.y + right.position.y) * .5f - head.position.y;
+            fighter.HoldBlock(true);
+            fighter.AdvancePunch(.1f);
+            Assert.That(Vector3.Distance(left.position, right.position), Is.LessThan(spread - .12f));
+            Assert.That(Mathf.Min(left.position.y, right.position.y) - head.position.y, Is.GreaterThan(height + .16f));
+        }
+
+        [TestCase(.26f, false)]
+        [TestCase(.25f, true)]
+        [TestCase(.01f, true)]
+        [TestCase(-.01f, false)]
+        public void BlockWindowUsesImpactTimeEvenWhenAFrameCrossesItsEnd(float lead, bool blocked)
+        {
+            BindArenaOpponent();
+            fighter.Strike(StrikeKind.Punch, opponentAttack: true);
+            void Step(float dt)
+            {
+                hero.animator.Update(dt);
+                fighter.animator.Update(dt);
+                hero.AdvancePose(dt);
+                fighter.AdvancePose(dt);
+                opponent.React();
+            }
+            Step(.64f - lead);
+            hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = true });
+            if (lead > 0f) Step(lead + .04f);
+            Assert.IsNotNull(fighter.ContactBone);
+            Assert.AreEqual(blocked ? 0 : 1, hero.HitsTaken);
+        }
+
+        [TestCase(.1f)]
+        [TestCase(.25f)]
+        [TestCase(.6f)]
+        public void RepeatedPressesCannotExtendOrQueueAMissedBlock(float window)
+        {
+            BindHero();
+            FightSettings.BlockWindow = window;
+            void Tap() => hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Tap();
+            hero.AdvancePunch(window - .02f);
+            Tap();
+            hero.AdvancePunch(.03f);
+            Assert.IsFalse(hero.Blocking);
+            hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = true });
+            Assert.IsFalse(hero.Blocking);
+            hero.AdvancePunch(.28f);
+            hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = true }, mouseBlockPressed: true);
+            Assert.IsFalse(hero.Blocking);
+            hero.AdvancePunch(.01f);
+            hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = true });
+            Assert.IsFalse(hero.Blocking);
+            hero.HandleBoxingInput(default);
+            hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = true });
+            Assert.IsTrue(hero.Blocking);
+        }
+
+        [Test]
+        public void MissRecoverySettingSurvivesReleasingTheButton()
+        {
+            BindHero();
+            FightSettings.MissRecovery = .75f;
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            hero.AdvancePunch(.95f);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Assert.IsFalse(hero.Blocking);
+            hero.AdvancePunch(.06f);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Assert.IsTrue(hero.Blocking);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ImpactStopsAtTheRaisedHandsAndCoverLingersWithoutExtraProtection(bool kick)
+        {
+            BindArenaOpponent();
+            FightSettings.BlockHesitation = .9f;
+            fighter.Strike(kick ? StrikeKind.Kick : StrikeKind.Punch, opponentAttack: true);
+            void Step(float dt)
+            {
+                hero.animator.Update(dt);
+                fighter.animator.Update(dt);
+                hero.AdvancePose(dt);
+                fighter.AdvancePose(dt);
+                opponent.React();
+            }
+            Step(.44f);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Step(.1f);
+            hero.HandleBoxingInput(default);
+            Step(.09f);
+            var tip = fighter.animator.GetBoneTransform(kick ? HumanBodyBones.LeftToes : HumanBodyBones.LeftMiddleProximal);
+            Assert.That(Vector3.Dot(tip.position - hero.GuardPoint, fighter.transform.forward), Is.LessThan(.04f));
+            Step(.02f);
+            Assert.IsNotNull(fighter.ContactBone);
+            Assert.IsFalse(hero.Blocking);
+            Assert.That(Vector3.Distance(fighter.ContactBone.position, hero.GuardPoint), Is.LessThan(.16f));
+            var rig = fighter.animator;
+            var top = rig.GetBoneTransform(kick ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.LeftUpperArm);
+            var joint = rig.GetBoneTransform(kick ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.LeftLowerArm);
+            var end = rig.GetBoneTransform(kick ? HumanBodyBones.LeftFoot : HumanBodyBones.LeftHand);
+            Assert.That(Vector3.Angle(top.position - joint.position, end.position - joint.position), Is.LessThan(165f));
+            Step(.12f);
+            var head = hero.animator.GetBoneTransform(HumanBodyBones.Head);
+            Assert.That(hero.GuardPoint.y, Is.GreaterThan(head.position.y));
+            Assert.IsFalse(hero.BlockingAt(0f));
+            Step(.35f);
+            Assert.That(hero.GuardPoint.y, Is.LessThan(head.position.y - .1f));
+            opponent.Advance(.47f);
+            Assert.That(fighter.MovementAmount, Is.Zero);
+            Assert.AreEqual(0, hero.HitsTaken);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SuccessfulBlockRocksAttackerBackAndAllowsImmediateNewBlock(bool kick)
+        {
+            BindArenaOpponent();
+            var head = fighter.animator.GetBoneTransform(HumanBodyBones.Head);
+            var start = fighter.transform.position;
+            void Step(float dt)
+            {
+                hero.animator.Update(dt);
+                fighter.animator.Update(dt);
+                hero.AdvancePose(dt);
+                fighter.AdvancePose(dt);
+                opponent.React();
+            }
+            fighter.Strike(kick ? StrikeKind.Kick : StrikeKind.Punch, opponentAttack: true);
+            Step(.5f);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Step(.15f);
+            Assert.IsTrue(fighter.RecoilingFromBlock);
+            Assert.IsFalse(hero.Blocking);
+            var atContact = head.position;
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Assert.IsTrue(hero.Blocking);
+            Step(.08f);
+            Assert.That(Vector3.Dot(atContact - head.position, fighter.transform.forward), Is.GreaterThan(.05f));
+            Assert.That(Vector3.Distance(fighter.transform.position, start), Is.LessThan(.01f));
+            Assert.AreEqual(0, hero.HitsTaken + fighter.HitsTaken);
+            Assert.IsNull(opponent.Blood);
+            Step(.3f);
+            Assert.IsFalse(fighter.RecoilingFromBlock);
+        }
+
+        [TestCase(0, 30)]
+        [TestCase(0, 60)]
+        [TestCase(1, 30)]
+        [TestCase(2, 30)]
+        public void GopnikChainsRightOnlyAfterCleanLeft(int blockStrike, int fps)
+        {
+            BindArenaOpponent();
+            opponent.DoublePercent = 100;
+            opponent.KickPercent = 0;
+            float dt = 1f / fps;
+            int first = -1, second = -1;
+            bool rightDraw = false;
+            for (int i = 0; i < fps * 1.23f; i++)
+            {
+                if (blockStrike == 1 && i == fps / 2 || blockStrike == 2 && i == first + fps / 5 && first >= 0)
+                    hero.HandleBoxingInput(default, mouseBlockPressed: true);
+                opponent.Advance(dt);
+                hero.animator.Update(dt);
+                fighter.animator.Update(dt);
+                hero.AdvancePose(dt);
+                fighter.AdvancePose(dt);
+                opponent.React();
+                if (first >= 0 && fighter.DrawingStrike) rightDraw = true;
+                if (!fighter.ContactBone) continue;
+                if (first < 0)
+                {
+                    Assert.AreSame(fighter.animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal), fighter.ContactBone);
+                    first = i;
+                }
+                else
+                {
+                    Assert.AreSame(fighter.animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal), fighter.ContactBone);
+                    Assert.AreEqual(-1, second);
+                    second = i;
+                }
+            }
+            Assert.GreaterOrEqual(first, 0);
+            Assert.AreEqual(blockStrike != 1, rightDraw);
+            if (blockStrike == 1) Assert.AreEqual(-1, second);
+            else Assert.That((second - first) * dt, Is.EqualTo(.36f).Within(dt));
+            int damage = blockStrike == 1 ? 0 : blockStrike == 2 ? 1 : 2;
+            Assert.AreEqual(damage, hero.HitsTaken);
+            Assert.That(hero.HealthFraction, Is.EqualTo(1f - damage / 10f).Within(.001f));
+        }
+
+        [Test]
+        public void BlockedOpponentLeavesRoomForAnImmediateCounter()
+        {
+            BindArenaOpponent();
+            opponent.BlockPercent = 100;
+            opponent.KickPercent = 0;
+            int contact = -1;
+            for (int i = 0; i < 60; i++)
+            {
+                hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = contact >= 0 && i == contact + 4 },
+                    mouseBlockPressed: i == 14);
+                opponent.Advance(Dt);
+                hero.animator.Update(Dt);
+                fighter.animator.Update(Dt);
+                hero.AdvancePose(Dt);
+                fighter.AdvancePose(Dt);
+                opponent.React();
+                if (fighter.ContactBone) contact = i;
+                if (hero.ContactBone) break;
+            }
+            Assert.AreEqual(0, hero.HitsTaken);
+            Assert.AreEqual(1, fighter.HitsTaken);
+        }
+
+        [Test]
+        public void HoldingBlockCannotProtectAgainstTheNextAttack()
+        {
+            BindArenaOpponent();
+            opponent.KickPercent = 100;
+            bool held = false;
+            int impacts = 0;
+            for (int i = 0; i < 120 && impacts < 2; i++)
+            {
+                if (fighter.WindupRemaining > 0f && fighter.WindupRemaining <= .2f) held = true;
+                hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = held });
+                opponent.Advance(Dt);
+                hero.animator.Update(Dt);
+                fighter.animator.Update(Dt);
+                hero.AdvancePose(Dt);
+                fighter.AdvancePose(Dt);
+                opponent.React();
+                if (!fighter.ContactBone) continue;
+                Assert.AreEqual(impacts, hero.HitsTaken);
+                impacts++;
+            }
+            Assert.AreEqual(2, impacts);
+        }
+
+        [Test]
+        public void FreshBlockForEachImpactCoversFaceAndStepsBackWithoutDamage()
         {
             BindHero();
             opponent.Retaliating = true;
@@ -387,19 +891,19 @@ namespace Driving.Tests
             opponent.BloodPercent = 100;
             var start = hero.transform.position;
             int impacts = 0;
-            for (int i = 0; i < 177 && impacts < 5; i++)
+            for (int i = 0; i < 260 && impacts < 5; i++)
             {
-                hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = true, PunchPressed = i == 35, KickPressed = i == 60 });
+                bool defend = fighter.WindupRemaining > 0f && fighter.WindupRemaining <= .23f;
+                hero.HandleBoxingInput(new GamepadControls.Frame { BlockHeld = defend, AttackPressed = defend });
                 opponent.Advance(Dt);
                 hero.animator.Update(Dt);
                 fighter.animator.Update(Dt);
                 hero.AdvancePose(Dt);
                 fighter.AdvancePose(Dt);
                 opponent.React();
-                Assert.IsTrue(hero.Blocking);
                 Assert.IsNull(hero.ContactBone);
                 if (fighter.ContactBone) impacts++;
-                if (i == 30)
+                if (defend && fighter.WindupRemaining > 0f && fighter.WindupRemaining < .06f)
                 {
                     var head = hero.animator.GetBoneTransform(HumanBodyBones.Head);
                     foreach (var hand in new[] { HumanBodyBones.LeftMiddleProximal, HumanBodyBones.RightMiddleProximal })
@@ -416,7 +920,7 @@ namespace Driving.Tests
             Assert.IsFalse(hero.IsFallen);
             Assert.AreEqual(0, hero.HitsTaken);
             Assert.IsNull(opponent.Blood);
-            hero.HandleBoxingInput(new GamepadControls.Frame { PunchPressed = true });
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true });
             hero.animator.Update(.26f);
             hero.AdvancePose(.26f);
             Assert.IsFalse(hero.Blocking);
@@ -553,15 +1057,36 @@ namespace Driving.Tests
             Assert.IsTrue(hero.Blocking);
         }
 
+        [TestCase(0, 1, false)]
+        [TestCase(0, -1, false)]
+        [TestCase(1, 0, false)]
+        [TestCase(-1, 0, false)]
+        [TestCase(0, 1, true)]
+        public void CityGuardWithoutTargetUsesScreenAxes(int x, int y, bool dodge)
+        {
+            BindHero();
+            hero.Opponent = null;
+            var camera = Quaternion.Euler(60f, 46f, 0f);
+            var yaw = Quaternion.Euler(0f, 46f, 0f);
+            var facing = yaw * Quaternion.Euler(0f, 135f, 0f);
+            hero.transform.rotation = facing;
+            hero.HoldBlock(true);
+            hero.MoveKeyboard(new Vector2(x, y), camera, Dt, false, false, dodge);
+            var expected = yaw * new Vector3(x, 0f, y);
+            Assert.That(Vector3.Dot(hero.GroundVelocity.normalized, expected), Is.GreaterThan(.999f));
+            Assert.That(Quaternion.Angle(hero.transform.rotation, facing), Is.LessThan(.1f));
+        }
+
         [Test]
         public void KeyboardCirclesInGuardAndCanSprintSidewaysWithoutSpinning()
         {
             BindHero();
             hero.Strike();
             var start = hero.transform.position;
-            hero.MoveKeyboard(Vector2.right, Quaternion.Euler(0, 90, 0), Dt, false, false, false);
+            hero.MoveKeyboard(Vector2.right, Quaternion.Euler(0, 45, 0), Dt, false, false, false);
             opponent.Advance(Dt);
             Assert.That(hero.transform.position.x, Is.GreaterThan(start.x));
+            Assert.That(hero.transform.position.z, Is.LessThan(start.z));
             Assert.That(hero.transform.forward.x, Is.Negative);
             var right = hero.transform.right;
             for (int i = 0; i < 15; i++)
@@ -666,21 +1191,127 @@ namespace Driving.Tests
             Assert.That(Vector3.Dot(delta * Vector3.up, Vector3.back), Is.GreaterThan(.19f));
         }
 
+        [TestCase(0)]
+        [TestCase(100)]
+        public void ExhaustionStopsBufferedAttacksButAllowsBlockingAndRest(int kickPercent)
+        {
+            BindHero();
+            hero.PlayerKickPercent = kickPercent;
+            var attack = new GamepadControls.Frame { AttackPressed = true };
+            int hits = 0;
+            for (int i = 0; i < 240; i++)
+            {
+                hero.HandleBoxingInput(attack);
+                hero.animator.Update(Dt);
+                hero.AdvancePose(Dt);
+                if (hero.ContactBone) hits++;
+                if (hero.Stamina == 0f && !hero.Attacking) break;
+            }
+            Assert.AreEqual(4, hits);
+            Assert.AreEqual(0f, hero.Stamina);
+            hero.HandleBoxingInput(attack);
+            hero.AdvancePunch(.25f);
+            Assert.IsFalse(hero.Attacking);
+            Assert.AreEqual(0f, hero.Stamina);
+            hero.HandleBoxingInput(default, mouseBlockPressed: true);
+            Assert.IsTrue(hero.Blocking);
+            hero.AdvancePunch(.9f);
+            Assert.That(hero.Stamina, Is.InRange(1f, 1.2f));
+            hero.HandleBoxingInput(attack);
+            hero.AdvancePunch(Dt);
+            Assert.IsTrue(hero.Attacking);
+            Assert.Less(hero.Stamina, 1f);
+            for (int i = 0; i < 150; i++) hero.AdvancePunch(Dt);
+            Assert.AreEqual(WalkingPlayer.MaxStamina, hero.Stamina);
+        }
+
+        [TestCase(1)]
+        [TestCase(7)]
+        [TestCase(10)]
+        public void StaminaSliderControlsStrikeCount(int capacity)
+        {
+            BindHero();
+            FightSettings.StaminaCapacity = capacity;
+            int hits = 0;
+            for (int i = 0; i < 240; i++)
+            {
+                hero.Strike();
+                hero.animator.Update(Dt);
+                hero.AdvancePose(Dt);
+                if (hero.ContactBone) hits++;
+                if (hero.Stamina == 0 && !hero.Attacking) break;
+            }
+            Assert.AreEqual(capacity, hits);
+            Assert.AreEqual(0f, hero.Stamina);
+        }
+
         [Test]
-        public void SixSquarePressesOnlyAlternateHands()
+        public void LoweringCapacityKeepsFillAndDropsUnaffordableStrikes()
+        {
+            BindHero();
+            hero.Strike();
+            hero.Strike();
+            hero.Strike();
+            FightSettings.StaminaCapacity = 2;
+            Assert.AreEqual(1.5f, hero.Stamina);
+            int hits = 0;
+            for (int i = 0; i < 32; i++)
+            {
+                hero.AdvancePunch(Dt);
+                if (hero.ContactBone) hits++;
+            }
+            Assert.AreEqual(2, hits);
+            Assert.AreEqual(.5f, hero.Stamina);
+        }
+
+        [TestCase(false, 30)]
+        [TestCase(true, 60)]
+        [TestCase(false, 10)]
+        public void BufferedStrikesChainWithoutDroppingContact(bool kick, int fps)
+        {
+            BindHero();
+            var kind = kick ? StrikeKind.Kick : StrikeKind.Punch;
+            hero.Strike(kind);
+            hero.Strike(kind);
+            hero.Strike(kind);
+            var frames = new List<int>();
+            for (int i = 0; i < fps * 2; i++)
+            {
+                hero.AdvancePunch(1f / fps);
+                if (hero.ContactBone) frames.Add(i);
+            }
+            Assert.AreEqual(3, frames.Count);
+            Assert.That((frames[2] - frames[1]) / (float)fps, Is.EqualTo(kick ? .62f : .36f).Within(1f / fps));
+        }
+
+        [Test]
+        public void CancellingBufferedAttacksOnlyCostsTheOpeningHit()
+        {
+            BindHero();
+            hero.Strike();
+            hero.Strike();
+            hero.Strike();
+            Assert.AreEqual(WalkingPlayer.MaxStamina - 1, hero.Stamina);
+            hero.HoldBlock(true, timed: true);
+            hero.AdvancePunch(.2f);
+            Assert.AreEqual(WalkingPlayer.MaxStamina - 1, hero.Stamina);
+        }
+
+        [Test]
+        public void ConsecutiveHandStrikesAlternateHands()
         {
             BindHero();
             int hits = 0;
             for (int i = 0; i < 110; i++)
             {
-                hero.HandleBoxingInput(new GamepadControls.Frame { PunchPressed = i % 16 == 0 && i <= 80 });
+                hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = i % 16 == 0 && i < 16 * WalkingPlayer.MaxStamina });
                 hero.animator.Update(Dt);
                 hero.AdvancePose(Dt);
                 if (!hero.ContactBone) continue;
                 var hand = hits++ % 2 == 0 ? HumanBodyBones.LeftMiddleProximal : HumanBodyBones.RightMiddleProximal;
                 Assert.AreSame(hero.animator.GetBoneTransform(hand), hero.ContactBone);
             }
-            Assert.AreEqual(6, hits);
+            Assert.AreEqual(WalkingPlayer.MaxStamina, hits);
         }
 
         [TestCase(true, true)]
@@ -731,11 +1362,8 @@ namespace Driving.Tests
             for (int i = 0; i < 90; i++)
             {
                 bool kick = i == (kickFirst ? 0 : 3);
-                hero.HandleBoxingInput(new GamepadControls.Frame
-                {
-                    KickPressed = kick,
-                    PunchPressed = !kick && (i == 0 || i == 3 || i == 6)
-                });
+                hero.PlayerKickPercent = kick ? 100 : 0;
+                hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = i == 0 || i == 3 || i == 6 });
                 hero.animator.Update(Dt);
                 hero.AdvancePose(Dt);
                 if (hero.ContactBone) impacts.Add(hero.ContactBone);
@@ -758,12 +1386,12 @@ namespace Driving.Tests
                 var impacts = new List<Transform>();
                 for (int i = 0; i < 120; i++)
                 {
-                    if (i % 16 == 0 && i <= 80) boxer.Strike(i == 64 ? StrikeKind.Kick : StrikeKind.Punch);
+                    if (i % 16 == 0 && i <= 48) boxer.Strike(i == 32 ? StrikeKind.Kick : StrikeKind.Punch);
                     rig.Update(Dt);
                     boxer.AdvancePose(Dt);
                     if (!boxer.ContactBone) continue;
                     impacts.Add(boxer.ContactBone);
-                    if (impacts.Count != 5) continue;
+                    if (impacts.Count != 3) continue;
                     var boot = boxer.transform.InverseTransformPoint(boxer.ContactBone.position);
                     Assert.That(boot.y, Is.GreaterThan(1.15f));
                     Assert.That(boot.z, Is.GreaterThan(.52f));
@@ -774,7 +1402,7 @@ namespace Driving.Tests
                 var left = rig.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
                 var right = rig.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
                 var toe = rig.GetBoneTransform(HumanBodyBones.LeftToes);
-                CollectionAssert.AreEqual(new[] { left, right, left, right, toe, left }, impacts);
+                CollectionAssert.AreEqual(new[] { left, right, toe, left }, impacts);
             }
         }
 
@@ -907,7 +1535,7 @@ namespace Driving.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void ThreeHitsKnockDownEitherBoxerThenRestoreGuardAndControl(bool hitHero)
+        public void KnockdownRestoresOnlyPlayerControl(bool hitHero)
         {
             BindHero();
             var receiver = hitHero ? hero : fighter;
@@ -936,6 +1564,14 @@ namespace Driving.Tests
                     if (elapsed < 2f) Assert.IsTrue(receiver.IsFallen);
                     Assert.IsNull(receiver.ContactBone, "Getting up must not trigger a free strike");
                 }
+                if (!hitHero)
+                {
+                    Assert.IsTrue(receiver.IsFallen && receiver.ControlsLocked);
+                    Assert.AreEqual(0f, receiver.HealthFraction);
+                    Assert.IsFalse(opponent.CanSpar);
+                    return;
+                }
+                Assert.AreEqual(1f, receiver.HealthFraction);
                 Assert.IsFalse(receiver.IsFallen || receiver.ControlsLocked);
                 Assert.IsTrue(receiver.controller.enabled && receiver.animator.enabled && receiver.InGuard);
                 receiver.Strike();

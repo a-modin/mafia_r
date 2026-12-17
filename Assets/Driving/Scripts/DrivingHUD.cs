@@ -19,6 +19,50 @@ namespace Driving
             showSpeedometer = selected;
         }
 
+        internal static void DrawHealth(WalkingPlayer actor, Camera view, bool player)
+        {
+            if (!actor.animator || !actor.animator.isHuman) return;
+            var head = actor.animator.GetBoneTransform(HumanBodyBones.Head);
+            if (!head) return;
+            var point = view.WorldToScreenPoint(head.position + view.transform.up * .23f);
+            if (point.z <= view.nearClipPlane || !view.pixelRect.Contains(point)) return;
+            float scale = Mathf.Clamp(Screen.height / 900f, .85f, 2f);
+            float width = Mathf.Round(62 * scale);
+            float height = Mathf.Round(4 * scale);
+            float x = Mathf.Round(point.x - width * .5f);
+            float y = Mathf.Round(Screen.height - point.y - height - 5 * scale);
+            var previous = GUI.color;
+            GUI.color = new Color(.025f, .035f, .05f, .92f);
+            GUI.DrawTexture(new Rect(x - 1, y - 1, width + 2, height + 2), Texture2D.whiteTexture);
+            GUI.color = player ? new Color(.36f, .92f, .57f) : new Color(1f, .33f, .28f);
+            GUI.DrawTexture(new Rect(x, y, width * actor.HealthFraction, height), Texture2D.whiteTexture);
+            GUI.color = previous;
+        }
+
+        // One complete segment pays for one strike, regardless of the selected animation.
+        internal static void DrawStamina(WalkingPlayer hero, float center, float bottom)
+        {
+            if (!hero || !hero.IsWalking || hero.IsFallen || Event.current.type != EventType.Repaint) return;
+            if (!hero.InGuard && !hero.FacingOpponent && hero.Stamina >= WalkingPlayer.MaxStamina) return;
+            var previous = GUI.color;
+            float step = 216f / WalkingPlayer.MaxStamina;
+            float x = Mathf.Round(center) - 107f;
+            var texture = Texture2D.whiteTexture;
+            GUI.color = new Color(.025f, .04f, .065f, .88f);
+            GUI.DrawTexture(new Rect(x - 3, bottom - 14, 220, 14), texture);
+            for (int i = 0; i < WalkingPlayer.MaxStamina; i++, x += step)
+            {
+                var slot = new Rect(x, bottom - 11, step - 2f, 8);
+                GUI.color = hero.Stamina < 1f ? new Color(.43f, .14f, .11f) : new Color(.19f, .24f, .29f);
+                GUI.DrawTexture(slot, texture);
+                slot.width *= Mathf.Clamp01(hero.Stamina - i);
+                if (slot.width <= 0f) continue;
+                GUI.color = hero.Stamina < 2f ? new Color(1f, .65f, .26f) : new Color(.37f, .91f, .74f);
+                GUI.DrawTexture(slot, texture);
+            }
+            GUI.color = previous;
+        }
+
         GUIStyle title,small,speed,label;
         void OnGUI()
         {
@@ -27,6 +71,7 @@ namespace Driving
             bool drawSpeedometer = vehicle && showSpeedometer;
             if (!drawSpeedometer && !showControls) return;
             if(!vehicle&&!driver) return;
+            if (showControls && !vehicle && driver) BoxingOpponent.DrawHealthBars(driver.walker, Camera.main);
             var previousMatrix=GUI.matrix; var previousColor=GUI.color;
             float scale=Mathf.Max(0.6f,Screen.height/900f);
             GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,Vector3.one*scale);
@@ -55,6 +100,7 @@ namespace Driving
             }
             if (showControls)
             {
+                if (!vehicle && driver) DrawStamina(driver.walker, w * .5f, h - 108f);
                 if(GamepadControls.Connected) GUI.Label(new Rect(30,h-98,w-280,28),"R3 — камера · R1 — авто · ↑ свет · ← аварийка · ↓ двигатель · → закрыть всё",small);
                 else
                 {
@@ -63,7 +109,7 @@ namespace Driving
                     GUI.Label(new Rect(30,h-98,w-280,28),overhead ? TopDownCamera.OverheadHint :
                         "Мышь — обзор · Alt — удерживать для курсора · Esc — переключить курсор",small);
                 }
-                GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · L2 — блок · □ — рукой · L1 — ногой · ○ — выйти из стойки · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"WASD — движение · Shift — бег · ЛКМ — рукой · ПКМ — блок · Q — ногой · Space — уклонение · E — сесть",small);
+                GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · L2 — блок · □ — удар · ○ — выйти из стойки · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"WASD — движение · Shift — бег · ЛКМ — удар · ПКМ — блок · Space — уклонение · E — сесть",small);
                 GUI.Label(new Rect(30,h-44,w-280,24),driver&&!string.IsNullOrEmpty(driver.Hint)?driver.Hint:"E — сесть в ближайшую машину или выйти.",small);
             }
             GUI.matrix=previousMatrix; GUI.color=previousColor;
@@ -129,6 +175,11 @@ namespace Driving
             if(GUI.Button(Button(panel,1,5),"Закрыть всё")) controls.CloseAll();
             if (controls.TryGetComponent<VehicleDamage>(out var damage))
                 DrawIgnitionButton(Button(panel,0,6), damage);
+            if (paint && paint.Lightbar)
+            {
+                var bar = paint.Lightbar;
+                bar.SetFlashing(GUI.Toggle(Button(panel,1,6), bar.Flashing, "Мигалки"));
+            }
             if (controls.TryGetComponent<VehicleGrime>(out var grime))
             {
                 GUI.Label(new Rect(15,278,105,22), $"Грязь {grime.Percent}%");
