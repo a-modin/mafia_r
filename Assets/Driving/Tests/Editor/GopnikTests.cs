@@ -652,7 +652,7 @@ namespace Driving.Tests
                 }
                 float Height() => view.transform.position.y - hero.transform.position.y;
                 Step(10);
-                Assert.That(Height(), Is.EqualTo(25f).Within(.01f));
+                Assert.That(Height(), Is.EqualTo(20f).Within(.01f));
                 FightSettings.AutoCamera = false;
                 var initial = view.transform.position;
                 opponent.Retaliating = true;
@@ -660,9 +660,9 @@ namespace Driving.Tests
                 Assert.That(Vector3.Distance(initial, view.transform.position), Is.LessThan(.01f));
                 FightSettings.AutoCamera = true;
                 Step(1);
-                Assert.That(Height(), Is.InRange(22.51f, 24.99f));
+                Assert.That(Height(), Is.InRange(18.01f, 19.99f));
                 Step(120);
-                Assert.That(Height(), Is.EqualTo(22.5f).Within(.02f));
+                Assert.That(Height(), Is.EqualTo(18f).Within(.02f));
                 var heading = Vector3.ProjectOnPlane(view.transform.forward, Vector3.up).normalized;
                 Assert.That(heading.x * (blockNearSide ? -1f : 1f), Is.GreaterThan(.99f));
                 var a = view.WorldToViewportPoint(hero.transform.position + Vector3.up);
@@ -673,10 +673,10 @@ namespace Driving.Tests
                 follow.ApplyMouseLook(new Vector2(10, 0), 1f, true);
                 Step(30);
                 Assert.That(Mathf.DeltaAngle(yaw, view.transform.eulerAngles.y), Is.EqualTo(30f).Within(.01f));
-                Assert.That(Height(), Is.EqualTo(20.25f).Within(.05f));
+                Assert.That(Height(), Is.EqualTo(16.2f).Within(.05f));
                 FightSettings.AutoCamera = false;
                 Step(90);
-                Assert.That(Height(), Is.EqualTo(25f).Within(.01f));
+                Assert.That(Height(), Is.EqualTo(20f).Within(.01f));
                 follow.ApplyMouseLook(Vector2.zero, 2f);
                 Step(90);
                 float customHeight = Height();

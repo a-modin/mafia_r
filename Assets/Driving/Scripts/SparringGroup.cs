@@ -58,7 +58,8 @@ namespace Driving
         internal Vector3 Flank(BoxingOpponent rival)
         {
             int slot = System.Array.IndexOf(rivals, rival);
-            float angle = slot == 1 ? -78f : slot == 2 ? 78f : 0f;
+            float angle = rivals.Length > 3 ? slot * (360f / rivals.Length) :
+                slot == 1 ? -78f : slot == 2 ? 78f : 0f;
             float phase = time * 1.3f + slot * 2.1f;
             var direction = Quaternion.AngleAxis(angle + 12f * Mathf.Sin(phase), Vector3.up) * forward;
             return hero.transform.position + direction * (1.60f + .12f * Mathf.Cos(phase));

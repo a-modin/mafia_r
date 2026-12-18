@@ -342,7 +342,10 @@ MonoBehaviour:
   asphalt: {fileID: 2800000, guid: 85b9a5ccc2554a979bbdccc7601d61d4, type: 3}
   footway: {fileID: 2800000, guid: 6171d860ec40440c8af063e0814406a7, type: 3}
   kerbConcrete: {fileID: 2800000, guid: 18a5ab03c22740c482f64455a6e616e5, type: 3}
+  samaraPrefab: {fileID: 552248369919865147, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
   carPrefab: {fileID: 3641322965416499633, guid: 540b787cbdb65443fb68f9803ccc544d, type: 3}
+  snowPowder: {fileID: 2100000, guid: 9f5cfc10298ba45008f6f0fefa13a743, type: 2}
+  snowClods: {fileID: 2100000, guid: 9b8b21f5935884725a13607b553fb401, type: 2}
 --- !u!4 &822903992
 Transform:
   m_ObjectHideFlags: 0

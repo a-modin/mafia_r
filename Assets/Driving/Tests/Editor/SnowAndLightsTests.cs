@@ -56,6 +56,75 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void SamaraBeaconLightsTheStreetButNotTheDriver()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Requires a graphics device.");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = Color.black;
+            var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab"));
+            var paint = car.GetComponent<VehiclePaint>();
+            paint.Apply(System.Array.FindIndex(paint.palette, m => m.name == "Милиция"));
+            var bar = paint.Lightbar;
+            car.transform.rotation = Quaternion.Euler(4, 64, 0);
+            foreach (var lamp in car.GetComponentsInChildren<Light>()) lamp.enabled = false;
+            // Probe the light itself, without relying on roof shadows or vehicle layers.
+            foreach (var surface in car.GetComponentsInChildren<Renderer>()) surface.enabled = false;
+            var target = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            var camera = new GameObject("Beacon probe").AddComponent<Camera>();
+            camera.nearClipPlane = .01f;
+            camera.orthographic = true;
+            camera.orthographicSize = .1f;
+            camera.renderingPath = RenderingPath.Forward;
+            var rt = RenderTexture.GetTemporary(32, 32, 16);
+            var pixel = new Texture2D(1, 1, TextureFormat.RGB24, false);
+            var previous = RenderTexture.active;
+            float Spill(Light lamp, Vector3 local)
+            {
+                var p = car.transform.TransformPoint(local);
+                var forward = (p - lamp.transform.position).normalized;
+                target.transform.SetPositionAndRotation(p, Quaternion.LookRotation(forward));
+                camera.transform.SetPositionAndRotation(p - forward * .15f, target.transform.rotation);
+                camera.targetTexture = rt;
+                Color Read()
+                {
+                    camera.Render();
+                    RenderTexture.active = rt;
+                    pixel.ReadPixels(new Rect(16,16,1,1), 0, 0);
+                    return pixel.GetPixel(0,0);
+                }
+                lamp.enabled = false;
+                Color baseline = Read();
+                lamp.enabled = true;
+                return (Read() - baseline).maxColorComponent;
+            }
+            try
+            {
+                bar.SetFlashing(true);
+                foreach (var lamp in new[] { bar.blueLight, bar.redLight })
+                {
+                    Assert.IsTrue(lamp.enabled);
+                    Assert.That(Spill(lamp, new Vector3(-.34f,1.19f,-.08f)), Is.LessThan(.04f));
+                    Assert.That(Spill(lamp, new Vector3(0,.86f,.63f)), Is.LessThan(.04f));
+                    float side = Mathf.Sign(lamp.transform.localPosition.x);
+                    Assert.That(Spill(lamp, new Vector3(side * 1.7f,1.22f,0)), Is.GreaterThan(.1f));
+                    Assert.That(Spill(lamp, new Vector3(side * 3f,0,0)), Is.GreaterThan(.2f));
+                    Assert.That(Spill(lamp, new Vector3(side * 5f,1f,0)), Is.GreaterThan(.1f));
+                    bar.Advance(.5f);
+                }
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(rt);
+                Object.DestroyImmediate(pixel);
+            }
+        }
+
+        [Test]
         public void SamaraSideRepeatersFlashWithTheOtherIndicators()
         {
             var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -73,6 +142,31 @@ namespace Driving.Tests
                     Assert.AreEqual(elapsed < .5f, block.GetColor("_EmissionColor").r > 0f, lens.name);
                 }
             }
+        }
+
+        [Test]
+        public void WipersLosePowerMidStrokeAndWaitForRestart()
+        {
+            var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab"));
+            var engine = car.GetComponent<VehicleController>();
+            var panels = car.GetComponent<VehicleInteractions>();
+            var blade = car.GetComponentsInChildren<Transform>(true).First(t => t.name == "Left wiper");
+            engine.SetEngineRunning(true);
+            panels.SetWipersEnabled(true);
+            var parked = blade.localRotation;
+            panels.Advance(1.35f);
+            var stopped = blade.localRotation;
+            Assert.Greater(Quaternion.Angle(parked, stopped), 1f);
+            engine.SetEngineRunning(false);
+            Assert.IsFalse(panels.WipersEnabled);
+            panels.Advance(4f);
+            Assert.AreEqual(stopped, blade.localRotation);
+            engine.SetEngineRunning(true);
+            panels.Advance(.5f);
+            Assert.AreEqual(stopped, blade.localRotation);
+            panels.Advance(.7f);
+            Assert.Greater(Quaternion.Angle(stopped, blade.localRotation), 1f);
         }
 
         [Test]
@@ -121,9 +215,34 @@ namespace Driving.Tests
             Assert.That(block.GetVector("_WipeProgress").z, Is.GreaterThan(.98f));
         }
 
+        [TestCase("Glass_Windshield")]
+        [TestCase("Glass_Rear")]
+        public void FiveSpokeContactFilmFollowsItsOwnGlass(string pane)
+        {
+            var car = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab");
+            var meshes = car.GetComponentsInChildren<MeshFilter>(true);
+            var glass = meshes.Single(m => m.name == pane);
+            var film = meshes.Single(m => m.name == "Contact snow " + pane);
+            var points = glass.sharedMesh.vertices;
+            var normals = film.sharedMesh.normals;
+            var vertices = film.sharedMesh.vertices;
+            Assert.That(vertices.Length, Is.GreaterThan(30));
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var contact = glass.transform.InverseTransformPoint(film.transform.TransformPoint(vertices[i]));
+                var nearest = points.OrderBy(p => (p - contact).sqrMagnitude).First();
+                var delta = contact - nearest;
+                Assert.That(delta.magnitude, Is.InRange(.001f, .0025f));
+                Assert.That(Vector3.Dot(delta.normalized, normals[i]), Is.GreaterThan(.99f));
+            }
+        }
+
+        [TestCase("VAZ2106/VAZ2106 Parked")]
         [TestCase("VAZ2107/VAZ2107 Parked")]
         [TestCase("VAZ2109/VAZ2109 Parked")]
         [TestCase("MercedesW140/MercedesW140 Parked")]
+        [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
         public void DrivingClearsGlassAfterBody(string model)
         {
             var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -153,13 +272,37 @@ namespace Driving.Tests
                 cap.GetPropertyBlock(block);
                 return block.GetFloat("_SnowLost");
             }
-            Drive(20f);
+            var backDrift = glass.Single(r => r.name.EndsWith("· Glass_Rear"));
+            late.Invoke(cover, null);
+            Assert.IsTrue(drift.enabled && backDrift.enabled && !front.enabled && !rear.enabled);
+            var start = new[] { drift, backDrift }.ToDictionary(cap => cap,
+                cap => cap.GetComponent<MeshFilter>().sharedMesh.vertices);
+            cover.WipeWindshield(0, .6f);
+            Drive(1.6f);
+            foreach (var cap in new[] { drift, backDrift })
+            {
+                Assert.IsTrue(cap.enabled);
+                var mesh = cap.GetComponent<MeshFilter>().sharedMesh;
+                var surface = new System.Collections.Generic.List<Vector3>();
+                mesh.GetUVs(2, surface);
+                var half = mesh.vertices;
+                Assert.That(surface.Count, Is.EqualTo(half.Length));
+                for (int i = 0; i < half.Length; i++)
+                    Assert.That(Vector3.Distance(half[i], Vector3.Lerp(start[cap][i], surface[i], .5f)), Is.LessThan(.0001f));
+            }
+            Drive(1.7f);
+            Assert.IsFalse(drift.enabled || backDrift.enabled, "No floating caps once the roof has settled");
+            Assert.IsTrue(front.enabled && rear.enabled);
+            front.GetPropertyBlock(block);
+            Assert.That(block.GetVector("_WipeProgress").w, Is.Zero, "Show film outside the swept area");
+            Drive(16.7f);
             Assert.That(Loss(roof), Is.InRange(.5f,.99f));
-            Assert.That(drift.enabled && side.enabled && !front.enabled);
+            Assert.That(front.enabled && rear.enabled && side.enabled);
             Assert.That(Loss(side), Is.Zero);
             Drive(3f);
             Assert.IsFalse(roof.enabled);
-            Assert.IsTrue(drift.enabled);
+            Assert.IsTrue(front.enabled && rear.enabled);
+            Assert.That(Loss(front), Is.Zero);
             float before = Loss(side);
             Drive(60f, 0f);
             Assert.That(Loss(side), Is.EqualTo(before));
@@ -298,6 +441,73 @@ namespace Driving.Tests
                 }
             }
             finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test] public void OverheadFlurriesReuseWeatherSamplesAndRefreshAtGroundLevel()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var camera = new GameObject("View").AddComponent<Camera>();
+            camera.aspect = 1;
+            camera.transform.SetPositionAndRotation(Vector3.up * 25, Quaternion.Euler(90,0,0));
+            var lamp = new GameObject("Lamp").AddComponent<Light>();
+            lamp.transform.position = Vector3.up * 6;
+            var weather = new GameObject("Snow").AddComponent<ParticleSystem>();
+            weather.transform.position = Vector3.up * 22;
+            var main = weather.main;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            weather.Play(false);
+            var detail = new LightSnowFlurries(weather, 1);
+            var copies = weather.transform.GetChild(0).GetComponent<ParticleSystem>();
+            var sample = new ParticleSystem.Particle[8];
+            float Draw(float height)
+            {
+                sample[0] = new ParticleSystem.Particle { position = Vector3.up * height, randomSeed = 1,
+                    startLifetime = 6, remainingLifetime = 3, velocity = Vector3.down };
+                weather.SetParticles(sample, 1);
+                Assert.That(weather.GetParticles(sample), Is.EqualTo(1));
+                Assert.That(sample[0].position.y,Is.EqualTo(height).Within(.01f));
+                detail.Draw(new[] {lamp},1,0,Vector3.zero,1000,new MaterialPropertyBlock(),camera);
+                Assert.That(copies.GetParticles(sample), Is.Positive);
+                return sample[0].position.y;
+            }
+            Assert.That(Draw(3), Is.EqualTo(3).Within(.01f));
+            Assert.That(Draw(5), Is.EqualTo(3).Within(.01f), "Do not read the full weather buffer twice in one frame.");
+            camera.transform.position = Vector3.up * 8;
+            Assert.That(Draw(5), Is.EqualTo(5).Within(.01f));
+        }
+
+        [Test] public void SnowLightingIncludesEdgeOfFrameAndSkipsDistantLamps()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var world = new GameObject("Weather").AddComponent<WorldAtmosphere>();
+            var camera = new GameObject("View").AddComponent<Camera>();
+            world.follow = camera.gameObject.AddComponent<TopDownCamera>();
+            camera.orthographic = true;
+            camera.orthographicSize = 4;
+            camera.aspect = 1;
+            camera.transform.SetPositionAndRotation(Vector3.up * 20, Quaternion.Euler(90,0,0));
+            Light Lamp(float x)
+            {
+                var lamp = new GameObject("Lamp").AddComponent<Light>();
+                lamp.range = 20;
+                lamp.transform.position = new Vector3(x,6,0);
+                return lamp;
+            }
+            world.streetLights = new[] { Lamp(5), Lamp(30) };
+            var snow = new GameObject("Flakes").AddComponent<ParticleSystem>();
+            var lighting = snow.gameObject.AddComponent<SnowfallLighting>();
+            var update = typeof(SnowfallLighting).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+            var block = new MaterialPropertyBlock();
+            void Check(float cameraX, int expected)
+            {
+                camera.transform.position = new Vector3(cameraX, 20, 0);
+                update.Invoke(lighting, null);
+                snow.GetComponent<ParticleSystemRenderer>().GetPropertyBlock(block);
+                Assert.That(block.GetInteger("_SnowLightCount"), Is.EqualTo(expected));
+            }
+            Check(0, 1);
+            Check(17, 0);
+            Check(30, 1);
         }
 
         [Test] public void SnowflakesRemainVisibleAtNightAndOnlyScatterHeadlightsWithinTwoMetres()

@@ -25395,9 +25395,11 @@ MonoBehaviour:
   ruinedWallPrefab: {fileID: 3070720584756239071, guid: eb5def9e034b64bb0bcee48ee02331d2, type: 3}
   substationPrefab: {fileID: 7693609150435232974, guid: 6e08fc7eba5de4266b88f519a9eb0bef, type: 3}
   dumpsterPrefab: {fileID: 8654648979783930390, guid: 5c2df181d0e6945cbb9ae902fb7fb2c7, type: 3}
+  gopnikPrefab: {fileID: 8172738438554041758, guid: 37c624c08846a4358b52d3051bb0d1c6, type: 3}
   domeMaterial: {fileID: 2100000, guid: 7045cc0cbea6540038fef4ccdd573d90, type: 2}
   vazPrefab: {fileID: 3641322965416499633, guid: 540b787cbdb65443fb68f9803ccc544d, type: 3}
   vaz2106Prefab: {fileID: 3641322965416499633, guid: 480f6cea2179df832be9b28409bd732c, type: 3}
+  vaz2109Prefab: {fileID: 552248369919865147, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
   mercedesPrefab: {fileID: 2191748584112223738, guid: 3293e705a7104603846d58947f26c511, type: 3}
 --- !u!1 &871716148
 GameObject:

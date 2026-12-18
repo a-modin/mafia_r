@@ -11,7 +11,7 @@ namespace Driving
         public bool ClearWeather { get; private set; }
         internal bool SnowfallActive => !ClearWeather && snowEnabled && currentSnowfallRate > 0f;
         public const float MaxSnowfallRate=10000f;
-        public const float DefaultSnowfallRate=1000f;
+        public const float DefaultSnowfallRate=2000f;
         // The slider belongs to the running session. Older scenes can contain a different saved rate.
         float currentSnowfallRate=DefaultSnowfallRate;
         int settingsTab;
@@ -193,7 +193,7 @@ namespace Driving
         }
         void BindSettings()
         {
-            groundSnow=Object.FindFirstObjectByType<DeformableSnow>();
+            groundSnow=gameObject.scene.path == SceneModeSwitch.CourtyardPath ? null : Object.FindFirstObjectByType<DeformableSnow>();
             hud=Object.FindFirstObjectByType<DrivingHUD>();
             var district=GameObject.Find("Khrushchevka courtyard");
             if(!district) return;
@@ -245,6 +245,9 @@ namespace Driving
         }
         void Update()
         {
+#if UNITY_EDITOR
+            SampleFrame();
+#endif
             if (!Input.GetMouseButton(0)) GameAudio.SaveChanges();
             if (copiedLampsPending)
             {
@@ -262,6 +265,10 @@ namespace Driving
         }
         void OnDisable()
         {
+#if UNITY_EDITOR
+            frameLog?.Dispose();
+            frameLog = null;
+#endif
             GameAudio.SaveChanges();
             FightSettings.Save();
             if (winterBreeze) winterBreeze.Stop();
@@ -562,6 +569,8 @@ namespace Driving
             float width=Screen.width/scale;
             // Move below scene navigation when there isn't room beside it.
             float top=width<1060 ? 180 : 24;
+            if ((width - 356) * scale < SceneModeSwitch.ToolbarArea.xMax)
+                top = Mathf.Max(top, (SceneModeSwitch.ControlsBottom + 6f) / scale);
             return new Rect(Mathf.Max(0,width-356),top,340,352);
         }
 
@@ -569,7 +578,7 @@ namespace Driving
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
             if (follow && follow.TryGetComponent<CourtyardObjectEditor>(out var editor) && editor.MenuOpen) return;
-            if ((!groundSnow || !houses[0]) && Event.current.type == EventType.Layout) BindSettings();
+            if ((!groundSnow || !houses[0]) && Event.current.type == EventType.Layout && gameObject.scene.path != SceneModeSwitch.CourtyardPath) BindSettings();
             float scale=SettingsScale;
             var previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
@@ -671,6 +680,8 @@ namespace Driving
                     Mathf.Log(DeformableSnow.MaxSnowHeight/DeformableSnow.MinSnowHeight));
                 groundSnow.SetSnowHeight(Mathf.Round(DeformableSnow.MinSnowHeight*Mathf.Exp(log)*1000)*.001f);
             }
+            else if (gameObject.scene.path == SceneModeSwitch.CourtyardPath)
+                GUI.Label(new Rect(15,52,310,58), "Высоту и неровность снега можно\nизменить в редакторе дорог\nв разделе «Покрытие».");
             GUI.Label(new Rect(15,122,310,24),"Снег на зданиях и объектах · "+Mathf.RoundToInt(houseSnowAmount*100)+"%");
             float amount=Mathf.Round(GUI.HorizontalSlider(new Rect(15,144,310,18),houseSnowAmount,0,1)*100)/100;
             if(!Mathf.Approximately(amount,houseSnowAmount)) SetHouseSnowAmount(amount);
@@ -709,11 +720,11 @@ namespace Driving
             if(GUI.Button(new Rect(122,86,95,25),"Вечер")) { hour=17.5f; ApplyLighting(); }
             if(GUI.Button(new Rect(229,86,95,25),"Ночь")) { hour=0; ApplyLighting(); }
             runClock=GUI.Toggle(new Rect(15,112,310,24),runClock,"Автоматическая смена суток");
-            GUI.Label(new Rect(15,141,310,24),"Хрущёвки · "+houseCount);
-            int count=Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,165,310,20),houseCount,0,houses.Length));
-            if(count!=houseCount) SetHouseCount(count);
             if (houses[0])
             {
+                GUI.Label(new Rect(15,141,310,24),"Хрущёвки · "+houseCount);
+                int count=Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,165,310,20),houseCount,0,houses.Length));
+                if(count!=houseCount) SetHouseCount(count);
                 int percent = Mathf.RoundToInt(houses[0].litWindows * 100);
                 GUI.Label(new Rect(15,229,310,22), $"Свет в окнах · {percent}%");
                 int selectedPercent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,252,310,18), percent, 0, 100));

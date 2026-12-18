@@ -56,6 +56,7 @@ namespace Driving
         Transform world, player, gun;
         CharacterController controller;
         Camera view;
+        VhsDropout defeatEffect;
         AudioSource audioSource;
         AudioClip shotSound;
         LineRenderer aimLine;
@@ -150,6 +151,8 @@ namespace Driving
         public void ResetRound()
         {
             if(!controller) return;
+            if(defeatEffect) defeatEffect.enabled=false;
+            defeatEffect=null;
             player.rotation=Quaternion.identity;
             walker.SetWalking(true,Spawn);
             recoil=0;
@@ -338,6 +341,15 @@ namespace Driving
                 round.trail.SetPosition(1,round.position);
             }
         }
+        internal void TakeHit()
+        {
+            if(down) return;
+            health=Mathf.Max(0,health-Current.damage);
+            damageFlash=Time.time+.14f;
+            if(health>0) return;
+            down=true;
+            defeatEffect=FindFirstObjectByType<SceneModeSwitch>()?.PlayDropout();
+        }
         void Impact(Round round,RaycastHit hit)
         {
             if(round.friendly)
@@ -354,9 +366,7 @@ namespace Driving
             }
             else if(hit.collider==controller)
             {
-                health=Mathf.Max(0,health-Current.damage);
-                damageFlash=Time.time+.14f;
-                if(health<=0) down=true;
+                TakeHit();
                 return;
             }
             for(int i=0;i<5;i++)

@@ -12,9 +12,9 @@ Shader "Hidden/Driving/VhsDropout"
             #pragma fragment frag
             #include "UnityCG.cginc"
 
-            sampler2D _MainTex;
+            sampler2D _MainTex, _Still;
             float4 _MainTex_TexelSize;
-            float4 _Tape; // Normalized time, per-event seed and 50 Hz field index.
+            float4 _Tape; // Normalized time, per-event seed, 50 Hz field index, VhsDropout.Style.
 
             float noise2(float2 p)
             {
@@ -25,6 +25,66 @@ Shader "Hidden/Driving/VhsDropout"
 
             float luma(float3 c) { return dot(c, float3(.299, .587, .114)); }
 
+            float3 defeat(float2 uv, float aspect, float row, float jitter, float field)
+            {
+                float t = _Tape.x;
+                float2 p = uv - .5;
+                float x = p.x / aspect;
+                float grain = noise2(float2(floor(x * 680), row + field * 481));
+                float streak = noise2(float2(floor(x * 8 + jitter * 5), row + field * 481));
+                float scratch = smoothstep(.974, 1, jitter) * smoothstep(.35, .82, streak);
+                float scan = .94 + .06 * cos(row * UNITY_PI);
+                float edge = smoothstep(.035, .43, dot(p, p));
+                float3 live = tex2D(_MainTex, uv).rgb;
+                float3 signal;
+
+                if (_Tape.w < .5)
+                {
+                    // A jammed tape holds one frame. Only the two fields and RF noise move.
+                    float impact = exp2(-t * 21);
+                    float split = aspect * (.0025 + .021 * impact + .009 * scratch);
+                    float2 q = uv + float2((jitter - .5) * split, .00065 * cos(row * UNITY_PI + field));
+                    float3 c = tex2D(_Still, saturate(q)).rgb;
+                    float3 ghost = tex2D(_Still, saturate(q - float2(split * 2, 0))).rgb;
+                    float y = luma(c);
+                    float fringe = luma(ghost) - y;
+                    float3 cold = float3(.80, .93, 1.07) * (y * 1.18 - .055);
+                    signal = lerp(c, cold, smoothstep(0, .21, t));
+                    signal += fringe * float3(.65, .12, .09) + .11 * impact;
+                    signal = signal * scan * (1 - .73 * edge) + (grain - .5) * .09 + scratch * .5;
+                    signal *= 1 - .40 * smoothstep(.4, .85, t);
+                }
+                else if (_Tape.w < 1.5)
+                {
+                    // Sync fails in stationary patches, then the picture gives way to snow.
+                    float patch = noise2(float2(floor(row / 6), floor(field / 4)));
+                    float loss = smoothstep(.08, .55, t + .12 * (patch - .5));
+                    float2 q = uv + float2(aspect * loss * (.036 * (patch - .5) + .012 * (jitter - .5)), 0);
+                    float y = luma(tex2D(_MainTex, saturate(q)).rgb);
+                    float snow = grain * .60 + streak * .14 + jitter * .13;
+                    signal = lerp(lerp(live, y.xxx, saturate(t * 6)), snow.xxx, loss);
+                    signal = (signal * scan + scratch * .5) * (1 - .40 * edge);
+                    signal *= lerp(1, .08, smoothstep(.56, .83, t));
+                }
+                else
+                {
+                    // CRT power-off: collapse vertically, then pinch the line into a dot.
+                    float h = 1 - smoothstep(.25, .42, t);
+                    float w = 1 - smoothstep(.45, .59, t);
+                    float2 size = max(float2(w, h), .001);
+                    float2 q = p / size + .5;
+                    float mask = 1 - smoothstep(.48, .5, max(abs(q.x - .5), abs(q.y - .5)));
+                    float y = luma(tex2D(_MainTex, saturate(q)).rgb);
+                    signal = lerp(live, float3(.86, 1, .94) * y, smoothstep(0, .24, t));
+                    signal = (signal * scan + (grain - .5) * .06 + scratch * .46) * mask * (1 - .52 * edge);
+                    float2 d = float2(max(0, abs(p.x) - .5 * w) / aspect, p.y);
+                    float beam = exp2(-abs(d.y) * 340 - d.x * 112) + .33 * exp2(-length(d) * 55);
+                    signal += float3(.77, 1, .94) * beam * smoothstep(.32, .42, t) * (1 - smoothstep(.55, .72, t));
+                }
+                float mixAmount = smoothstep(0, .025, t) * (1 - smoothstep(.84, 1, t));
+                return lerp(live, max(signal, 0), mixAmount);
+            }
+
             float4 frag(v2f_img i) : SV_Target
             {
                 float t = _Tape.x;
@@ -33,6 +93,7 @@ Shader "Hidden/Driving/VhsDropout"
                 float aspect = abs(_MainTex_TexelSize.x / _MainTex_TexelSize.y);
                 float row = floor(uv.y * 480);
                 float jitter = noise2(float2(row, field));
+                if (_Tape.w < 2.5) return float4(defeat(uv, aspect, row, jitter, field), 1);
                 float flutter = noise2(float2(17, field));
                 // Three uneven passes with a partial recovery between them.
                 float travel = t < .26 ? t * 5.9 :

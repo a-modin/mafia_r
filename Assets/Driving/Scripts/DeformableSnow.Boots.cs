@@ -72,9 +72,32 @@ namespace Driving
 
         // Half-widths along the heel, waist, ball and toe, measured on the hero's boot.
         static readonly float[] widths={.025f,.042f,.046f,.041f,.036f,.048f,.055f,.054f,.047f,.033f,.009f};
+        internal static float SoleDepth(float along,float across,bool left)
+        {
+            float t=along/.278f+.5f;
+            if(t<=0 || t>=1) return 0;
+            float u=t*(widths.Length-1);int k=(int)u;
+            float w=Mathf.Lerp(widths[k],widths[k+1],u-k);
+            float lateral=across*(left?-1f:1f);
+            float edge=w-Mathf.Abs(lateral-.009f*Mathf.Sin(t*Mathf.PI*2f));
+            edge=Mathf.Min(edge,.278f*Mathf.Min(t,1-t));
+            if(edge<=0) return 0;
+            float arch=Mathf.Clamp01(1-Mathf.Abs(t-.34f)/.13f);
+            float tread=Mathf.Min(Mathf.Abs(t-.66f),Mathf.Abs(t-.81f));
+            return .02f*Mathf.SmoothStep(0,1,Mathf.Clamp01(edge/.017f))*(1-.75f*arch)
+                *(1-.24f*Mathf.Clamp01(1-tread/.035f));
+        }
         public void StampFootprint(Vector3 point,Vector3 forward)=>StampBoot(point,forward,true);
         public void StampBoot(Vector3 point,Vector3 forward,bool left)
         {
+            if (streets != null)
+            {
+                if (!HasStreetSnow) return;
+                streets.StampBoot(point,forward,left);
+                if (SnowSurfaceY(new Vector2(point.x,point.z)) > point.y + .05f)
+                    PressPlantedBoot(point,forward,1f);
+                return;
+            }
             if(!Covers(point)) return;
             Initialize();
             forward.y=0;forward=forward.sqrMagnitude>.001f?forward.normalized:Vector3.forward;
@@ -85,18 +108,8 @@ namespace Driving
             for(int x=Mathf.CeilToInt((point.x-reach)/BootStep);x<=Mathf.FloorToInt((point.x+reach)/BootStep);x++)
             {
                 var delta=new Vector3(x*BootStep-point.x,0,z*BootStep-point.z);
-                float t=Vector3.Dot(delta,forward)/.278f+.5f;
-                if(t<=0 || t>=1) continue;
-                float u=t*(widths.Length-1);int k=(int)u;
-                float w=Mathf.Lerp(widths[k],widths[k+1],u-k);
-                float lateral=Vector3.Dot(delta,side)*(left?-1f:1f);
-                float edge=w-Mathf.Abs(lateral-.009f*Mathf.Sin(t*Mathf.PI*2f));
-                edge=Mathf.Min(edge,.278f*Mathf.Min(t,1-t));
-                if(edge<=0) continue;
-                float arch=Mathf.Clamp01(1-Mathf.Abs(t-.34f)/.13f);
-                float tread=Mathf.Min(Mathf.Abs(t-.66f),Mathf.Abs(t-.81f));
-                float d=.02f*Mathf.SmoothStep(0,1,Mathf.Clamp01(edge/.017f))*(1-.75f*arch)
-                    *(1-.24f*Mathf.Clamp01(1-tread/.035f));
+                float d=SoleDepth(Vector3.Dot(delta,forward),Vector3.Dot(delta,side),left);
+                if(d<=0) continue;
                 var key=new Vector2Int(x,z);
                 if(soles.TryGetValue(key,out float prior) && prior>=d) continue;
                 soles[key]=d;
@@ -149,6 +162,10 @@ namespace Driving
         }
         internal float PressLegPath(Vector3 from,Vector3 to,float waist,float radius=.06f,
             float floorAboveGround=.027f,float minLayer=.05f,float contactClearance=.025f)
+            => PressGroove(from,to,waist,radius,floorAboveGround,minLayer,contactClearance,false);
+
+        float PressGroove(Vector3 from,Vector3 to,float waist,float radius,
+            float floorAboveGround,float minLayer,float contactClearance,bool tyre)
         {
             var a=new Vector2(from.x,from.z);var b=new Vector2(to.x,to.z);var delta=b-a;
             float length2=delta.sqrMagnitude;
@@ -181,6 +198,13 @@ namespace Driving
                 if(surface-ground<minLayer || surface>ground+waist) continue;
                 float floor=Mathf.Max(ground+floorAboveGround,feet+contactClearance);
                 if(surface<=floor) continue;
+                if (streets != null && !tyre && surface - floor > .08f && distance > radius * .42f)
+                {
+                    // A shin breaks the rim in small clumps. Anchor these to
+                    // the ground so the same step never keeps widening a rut.
+                    float clump = Mathf.PerlinNoise(point.x * 7f + 421, point.y * 7f + 173) - .5f;
+                    distance += clump * Mathf.Min(.045f, reach - distance);
+                }
                 var key=new Vector2Int(x,z);
                 walkingGrooves.TryGetValue(key,out float old);
                 if(distance>=edge)
@@ -199,7 +223,9 @@ namespace Driving
                 displacedVolume+=(depth-Mathf.Max(0,old))*GrooveStep*GrooveStep;
                 walkingGrooves[key]=depth;changed=true;
             }
-            if(changed) MarkBootArea(lo.x-GrooveStep,lo.y-GrooveStep,hi.x+GrooveStep,hi.y+GrooveStep);
+            if (changed && streets != null)
+                streets.Disturb(lo - Vector2.one * GrooveStep, hi + Vector2.one * GrooveStep, tyre ? .115f : .057f);
+            else if (changed) MarkBootArea(lo.x-GrooveStep,lo.y-GrooveStep,hi.x+GrooveStep,hi.y+GrooveStep);
             return displacedVolume;
         }
         float GrooveSink(float surface,float x,float z)

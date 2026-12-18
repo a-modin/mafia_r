@@ -10,6 +10,7 @@ namespace Driving
         public enum Mode { Normal, Wire, ClayWire }
         public Mode Current { get; private set; }
         readonly Dictionary<Mesh,Mesh> edges = new();
+        readonly HashSet<(int, int)> uniqueEdges = new();
         readonly Dictionary<SkinnedMeshRenderer,Mesh> poses = new();
         readonly Plane[] planes = new Plane[6];
         MeshFilter[] filters;
@@ -52,11 +53,23 @@ namespace Driving
 
         Mesh Edges(Mesh source)
         {
-            if (edges.TryGetValue(source, out var result)) return result;
+            if (edges.TryGetValue(source, out var result))
+            {
+                if (result.vertexCount == source.vertexCount) return result;
+                edges.Remove(source);
+                Destroy(result);
+            }
             if (!source.isReadable) return null;
             result = new Mesh { name = source.name + " edges", indexFormat = source.indexFormat };
             result.vertices = source.vertices;
             var indices = new List<int>();
+            uniqueEdges.Clear();
+            void Line(int a, int b)
+            {
+                if (!uniqueEdges.Add(a < b ? (a,b) : (b,a))) return;
+                indices.Add(a);
+                indices.Add(b);
+            }
             for (int sub = 0; sub < source.subMeshCount; sub++)
             {
                 if (source.GetTopology(sub) != MeshTopology.Triangles) continue;
@@ -64,7 +77,9 @@ namespace Driving
                 for (int i = 0; i < tris.Length; i += 3)
                 {
                     int a = tris[i], b = tris[i+1], c = tris[i+2];
-                    indices.Add(a); indices.Add(b); indices.Add(b); indices.Add(c); indices.Add(c); indices.Add(a);
+                    Line(a, b);
+                    Line(b, c);
+                    Line(c, a);
                 }
             }
             result.SetIndices(indices, MeshTopology.Lines, 0);
@@ -72,7 +87,7 @@ namespace Driving
             return result;
         }
 
-        bool Visible(Renderer r) => r && r.enabled && r.gameObject.activeInHierarchy &&
+        bool Visible(Renderer r) => r && r.enabled && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly && r.gameObject.activeInHierarchy &&
             (view.cullingMask & (1 << r.gameObject.layer)) != 0 && GeometryUtility.TestPlanesAABB(planes, r.bounds);
 
         void OnPreCull()
@@ -113,6 +128,8 @@ namespace Driving
             foreach (var mesh in edges.Values) Destroy(mesh);
             foreach (var mesh in poses.Values) Destroy(mesh);
             edges.Clear(); poses.Clear(); filters = null;
+            uniqueEdges.Clear();
+            uniqueEdges.TrimExcess();
             Destroy(ink);
         }
     }

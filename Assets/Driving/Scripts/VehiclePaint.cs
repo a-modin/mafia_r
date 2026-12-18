@@ -9,7 +9,9 @@ namespace Driving
         [SerializeField] VehicleLightbar lightbar;
         public VehicleLightbar Lightbar => lightbar && lightbar.gameObject.activeSelf ? lightbar : null;
 
-        public string ColourName=>palette!=null&&palette.Length>0&&palette[colourIndex%palette.Length]?palette[colourIndex%palette.Length].name.Replace("VAZ2106 Paint ",""):"";
+        public string ColourName => palette is { Length: > 0 } ? ColourNameAt(colourIndex % palette.Length) : "";
+        internal string ColourNameAt(int index) =>
+            palette[index] ? palette[index].name.Replace("VAZ2106 Paint ", "") : "";
         public void Apply(int index)
         {
             if(palette==null||palette.Length==0) return;

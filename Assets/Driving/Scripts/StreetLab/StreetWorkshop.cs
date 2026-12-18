@@ -10,6 +10,10 @@ namespace Driving.Streets
         public Shader surfaceShader;
         public Texture2D asphalt, footway, kerbConcrete;
         public GameObject carPrefab;
+        [SerializeField] GameObject samaraPrefab;
+        GameObject drivePrefab;
+        [SerializeField] Material snowPowder, snowClods;
+        internal DeformableSnow Banks { get; private set; }
         internal StreetPlan plan;
         StreetGround ground;
         SceneModeSwitch modes;
@@ -17,6 +21,13 @@ namespace Driving.Streets
         string snapshot, notice;
         float noticeUntil;
         Street selected, draft;
+        readonly List<Vector2> brush = new();
+        readonly List<Vector2> entrances = new();
+        float brushWidth = .8f;
+        bool Painting => tool == (int)Feature.Footpath + 1 || (tool != 0 && draft?.mode == DrawMode.Brush);
+        bool Outlining => tool != 0 && draft?.Outline == true;
+        bool StrokeActive => Painting && brush.Count > 0;
+        bool ConnectingWalk => (tool != 0 || handle is 0 or 1) && draft?.kind == Feature.Path;
         int tool, clicks, handle = -1;
         bool curved, snapping = true, grid, dirty, splitting;
         Vector2 pointer, first, bend, panOrigin, focus, handleStart;
@@ -31,22 +42,90 @@ namespace Driving.Streets
         float Width => Screen.width / Scale;
         float Height => Screen.height / Scale;
         Vector2 Mouse => new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) / Scale;
-        static string FilePath => Path.Combine(Application.persistentDataPath, "StreetWorkshop.json");
+        CourtyardObjectEditor courtyard;
+        string FilePath => Path.Combine(Application.persistentDataPath, courtyard ? "NewCourtyard.Streets.json" : "StreetWorkshop.json");
         static Vector3 World(Vector2 p, float y = 0) => new(p.x, y, p.y);
         static Vector2 Flat(Vector3 p) => new(p.x, p.z);
         Street Current => tool == 0 ? selected : draft;
 
         void Start()
         {
+            if (ground == null) Initialize(new StreetPlan());
+        }
+
+        internal void Initialize(StreetPlan initial, CourtyardObjectEditor owner = null)
+        {
+            courtyard = owner;
             modes = FindFirstObjectByType<SceneModeSwitch>();
-            ground = new StreetGround(transform, surfaceShader, asphalt, footway, kerbConcrete);
-            plan = new StreetPlan();
-            snapshot = plan.Save();
-            ground.Build(plan);
+            plan = initial;
+            CreateGround();
+            Banks = DeformableSnow.CreateStreetBanks(this, ground, snowPowder, snowClods);
             PositionView();
         }
 
-        void OnDestroy() => ground?.Dispose();
+        void CreateGround()
+        {
+            ground = new StreetGround(transform, surfaceShader, asphalt, footway, kerbConcrete);
+            snapshot = plan.Save();
+            ground.Build(plan);
+            if (courtyard || car) ground.Drive(true);
+#if UNITY_EDITOR
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ReleaseGround;
+#endif
+        }
+
+        internal void EditRoads(bool edit)
+        {
+            if (!edit)
+            {
+                if (car) StopDrive();
+                if (dirty) Commit();
+                SetTool(0);
+                validPointer = panning = draggingIron = false;
+            }
+            enabled = edit;
+            view.gameObject.SetActive(edit);
+            if (edit)
+            {
+                entrances.Clear();
+                foreach (var door in FindObjectsByType<EntranceDoor>(FindObjectsSortMode.None))
+                    if (door.gameObject.scene == gameObject.scene && door.transform.parent)
+                        entrances.Add(Flat(door.Threshold));
+                PositionView();
+            }
+        }
+
+        internal float HeightAt(Vector3 position) => ground.HeightAt(Flat(position));
+
+        void Rebuild()
+        {
+            ground.Build(plan);
+            Banks.ResetStreetBanks();
+            if (!courtyard) return;
+            ground.Drive(true);
+            courtyard.OnStreetsChanged();
+        }
+
+        // During play-mode recompilation the plan and scene objects survive,
+        // but the procedural mesh builder and texture buffers do not.
+#if UNITY_EDITOR
+        internal StreetGround RestoreGround(DeformableSnow banks)
+        {
+            Banks = banks;
+            if (ground == null) CreateGround();
+            return ground;
+        }
+#endif
+        void ReleaseGround()
+        {
+#if UNITY_EDITOR
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= ReleaseGround;
+#endif
+            ground?.Dispose();
+            ground = null;
+        }
+
+        void OnDestroy() => ReleaseGround();
 
         void Message(string text)
         {
@@ -63,8 +142,11 @@ namespace Driving.Streets
             if (undo.Count > 60) undo.RemoveAt(0);
             redo.Clear();
             snapshot = next;
-            ground.Build(plan);
+            Rebuild();
         }
+
+        internal void UndoStroke() => History(undo, redo);
+        internal void RedoStroke() => History(redo, undo);
 
         void History(List<string> source, List<string> target)
         {
@@ -81,7 +163,7 @@ namespace Driving.Streets
             selected = null;
             SetTool(0);
             if (record) Commit();
-            else ground.Build(plan);
+            else Rebuild();
         }
 
         void Save()
@@ -91,7 +173,7 @@ namespace Driving.Streets
                 File.WriteAllText(FilePath + ".tmp", plan.Save());
                 if (File.Exists(FilePath)) File.Replace(FilePath + ".tmp", FilePath, null);
                 else File.Move(FilePath + ".tmp", FilePath);
-                Message("План сохранён · StreetWorkshop.json");
+                Message("План сохранён · " + Path.GetFileName(FilePath));
             }
             catch (System.Exception e) { Message(e.Message); }
         }
@@ -102,8 +184,12 @@ namespace Driving.Streets
             catch (System.Exception e) { Message(e.Message); }
         }
 
-        void SetTool(int value)
+        internal void SetTool(int value)
         {
+            brush.Clear();
+            editingIron = draggingIron = false;
+            ironIndex = -1;
+            ironMode = 0;
             tool = value;
             handle = -1;
             splitting = false;
@@ -112,8 +198,20 @@ namespace Driving.Streets
             if (tool > 0)
             {
                 var kind = (Feature)(tool - 1);
-                draft = selected?.kind == kind ? selected.Copy() : new Street(kind, default, Vector2.up);
+                draft = selected?.kind == kind && (!selected.Area || kind == Feature.Snow)
+                    ? selected.CopyProfile() : new Street(kind, default, Vector2.up);
+                if (kind == Feature.Footpath) draft.width = brushWidth;
             }
+        }
+
+        internal void BeginPaving(Feature kind, DrawMode mode)
+        {
+            SetTool((int)kind + 1);
+            if (mode == DrawMode.Line) return;
+            draft = new Street(kind, default, Vector2.up)
+            {
+                mode = mode, width = kind == Feature.Path ? 1.5f : 4, height = 0
+            };
         }
 
         void PositionView()
@@ -131,27 +229,88 @@ namespace Driving.Streets
             return Flat(ray.GetPoint(-ray.origin.y / Mathf.Min(-.01f, ray.direction.y)));
         }
 
+        internal void MoveEditorCamera(GamepadControls.Frame controls, float delta)
+        {
+            yaw += controls.Look.x * 120 * delta;
+            pitch = Mathf.Clamp(pitch - controls.Look.y * 120 * delta, 24, 90);
+            float speed = (controls.RunHeld ? 5 : 1) * delta;
+            zoom = Mathf.Clamp(zoom * Mathf.Exp(controls.Throttle * speed), 1.3f, 170);
+            focus += Flat(Quaternion.Euler(0,yaw,0) * World(controls.Move)) * (zoom * .58f * speed);
+        }
+
+        internal Vector2 WalkTarget(Vector2 point, Street ignore = null)
+        {
+            float best = 1.65f;
+            Vector2 hit = default;
+            foreach (var entrance in entrances)
+            {
+                float distance = Vector2.Distance(entrance, point);
+                if (distance >= best) continue;
+                hit = entrance;
+                best = distance;
+            }
+            return best < 1.65f ? hit : plan.SnapWalk(point, ignore);
+        }
+
+        // The preview never rebuilds the terrain. Release commits one editable stroke.
+        internal void Paint(Vector2 point)
+        {
+            if (brush.Count == 0 || (point - brush[^1]).sqrMagnitude >= .01f) brush.Add(point);
+        }
+
+        internal void FinishStroke()
+        {
+            if (brush.Count == 0) return;
+            var points = new List<Vector2>();
+            if (Outlining || brush.Count < 3) points.AddRange(brush);
+            else LineUtility.Simplify(brush, .035f, points);
+            var stroke = tool != 0 && draft.Area ? draft.Copy() :
+                new Street(Feature.Footpath, points[0], points[^1]) { width = brushWidth };
+            stroke.a = points[0];
+            stroke.b = points[^1];
+            stroke.stroke = points.ToArray();
+            if (!stroke.Valid())
+            {
+                if (Outlining) Message("Нужны хотя бы три точки и контур без самопересечений");
+                else brush.Clear();
+                return;
+            }
+            if (stroke.Area && stroke.kind != Feature.Snow) plan.MatchPaving(stroke);
+            brush.Clear();
+            noticeUntil = 0;
+            plan.items.Add(stroke);
+            selected = stroke;
+            Commit();
+        }
+
         void Update()
         {
             if (SceneModeSwitch.IsPaused) return;
             if (car)
             {
-                if (Input.GetKeyDown(KeyCode.Escape)) { StopDrive(); return; }
-                if (Input.GetKeyDown(KeyCode.R) || !StreetPlan.Inside(Flat(car.transform.position))) Spawn();
-                car.SetInput(Input.GetAxisRaw("Vertical"), Input.GetAxisRaw("Horizontal"), Input.GetKey(KeyCode.Space), true);
+                var pad = GamepadControls.Current;
+                if (Input.GetKeyDown(KeyCode.Escape) || pad.EnterPressed) { StopDrive(); return; }
+                if (Input.GetKeyDown(KeyCode.R) || pad.ResetPressed || !StreetPlan.Inside(Flat(car.transform.position))) Spawn();
+                var drive = VehicleInput.DrivingControls(pad);
+                car.SetInput(drive.throttle, drive.steering, drive.handbrake, drive.digital, drive.brake);
                 return;
             }
 
+            var controls = GamepadControls.Current;
+            if (!panning && !StrokeActive) MoveEditorCamera(controls, Time.unscaledDeltaTime);
+            focus = Vector2.Min(Vector2.Max(focus, Vector2.one * -59), Vector2.one * 59);
             PositionView();
             if (!SceneModeSwitch.InterfaceVisible)
             {
-                validPointer = panning = false;
+                if (Painting) brush.Clear();
+                validPointer = panning = draggingIron = false;
                 return;
             }
             if (dirty && !Input.GetMouseButton(0)) Commit();
             if (Input.GetKeyDown(KeyCode.Escape))
             {
-                if (handle >= 0) Replace(StreetPlan.Read(snapshot), false);
+                if (brush.Count > 0) brush.Clear();
+                else if (handle >= 0) Replace(StreetPlan.Read(snapshot), false);
                 else if (clicks > 0) clicks = 0;
                 else SetTool(0);
             }
@@ -159,14 +318,18 @@ namespace Driving.Streets
                 Input.GetKey(KeyCode.RightControl) || Input.GetKey(KeyCode.RightCommand);
             if (command && Input.GetKeyDown(KeyCode.Z))
             {
-                if (Input.GetKey(KeyCode.LeftShift)) History(redo, undo);
-                else History(undo, redo);
+                if (Outlining && brush.Count > 0) brush.RemoveAt(brush.Count - 1);
+                else if (brush.Count > 0) brush.Clear();
+                else if (Input.GetKey(KeyCode.LeftShift)) RedoStroke();
+                else UndoStroke();
             }
             if (command && Input.GetKeyDown(KeyCode.S)) Save();
-            if (tool == 0 && selected != null && (Input.GetKeyDown(KeyCode.Delete) || Input.GetKeyDown(KeyCode.Backspace))) Remove();
+            if (!editingIron && tool == 0 && selected != null && (Input.GetKeyDown(KeyCode.Delete) || Input.GetKeyDown(KeyCode.Backspace))) Remove();
 
             bool over = Mouse.x >= Panel && Mouse.y >= Header && Mouse.y < Height - 71 && Mouse.x < Width &&
                 (!modes || !modes.PointerOverControls(Mouse * Scale));
+            if (StrokeActive && (Input.GetMouseButton(1) || Input.GetMouseButtonDown(2) || !over))
+                FinishStroke();
             if (over && Input.GetMouseButton(1))
             {
                 yaw += Input.GetAxis("Mouse X") * 3;
@@ -175,10 +338,15 @@ namespace Driving.Streets
             if (over && Input.GetMouseButtonDown(2)) { panning = true; panOrigin = UnderMouse(); }
             if (!Input.GetMouseButton(2)) panning = false;
             if (panning && over) focus += panOrigin - UnderMouse();
-            else if (!command)
-                focus += Flat(Quaternion.Euler(0,yaw,0) * new Vector3(Input.GetAxisRaw("Horizontal"), 0, Input.GetAxisRaw("Vertical")))
-                    * (zoom * .58f * Time.unscaledDeltaTime);
-            if (over && Input.mouseScrollDelta.y != 0)
+            else if (!command && !StrokeActive)
+            {
+                // Legacy Horizontal/Vertical also include raw joystick axes.
+                var keys = WalkingPlayer.KeyboardMovement;
+                keys.x += (Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
+                keys.y += (Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.DownArrow) ? 1 : 0);
+                focus += Flat(Quaternion.Euler(0,yaw,0) * World(keys)) * (zoom * .58f * Time.unscaledDeltaTime);
+            }
+            if (over && !StrokeActive && Input.mouseScrollDelta.y != 0)
             {
                 var anchor = UnderMouse();
                 zoom = Mathf.Clamp(zoom * Mathf.Exp(-Input.mouseScrollDelta.y * .11f), 1.3f, 170);
@@ -190,17 +358,46 @@ namespace Driving.Streets
             if (over)
             {
                 pointer = UnderMouse();
-                if (grid) pointer = new Vector2(Mathf.Round(pointer.x * 2), Mathf.Round(pointer.y * 2)) * .5f;
-                if (snapping && (tool != 0 || handle >= 0) && !Input.GetKey(KeyCode.LeftShift))
-                    pointer = plan.Snap(pointer, handle >= 0 ? selected : null);
+                if (!editingIron && !Painting && grid) pointer = new Vector2(Mathf.Round(pointer.x * 2), Mathf.Round(pointer.y * 2)) * .5f;
+                if (!Painting && !Outlining && snapping && (tool != 0 || (handle >= 0 && !draft.Area)) && !Input.GetKey(KeyCode.LeftShift))
+                {
+                    var ignore = handle >= 0 ? selected : null;
+                    pointer = ConnectingWalk && !(tool != 0 && curved && clicks == 1)
+                        ? WalkTarget(pointer, ignore) : plan.Snap(pointer, ignore);
+                }
             }
             validPointer = over && StreetPlan.Inside(pointer);
+            if (editingIron) { UpdateIron(); return; }
+            if (Painting)
+            {
+                if (draft.kind == Feature.Snow && plan.cover == Cover.Dry) return;
+                if (validPointer && (Input.GetMouseButtonDown(0) || brush.Count > 0)) Paint(pointer);
+                if (!validPointer || !Input.GetMouseButton(0)) FinishStroke();
+                return;
+            }
+            if (Outlining)
+            {
+                if (Input.GetKeyDown(KeyCode.Backspace) && brush.Count > 0) brush.RemoveAt(brush.Count - 1);
+                if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) FinishStroke();
+                else if (validPointer && Input.GetMouseButtonDown(0))
+                {
+                    if (brush.Count >= 3 && Hit(brush[0])) FinishStroke();
+                    else Paint(pointer);
+                }
+                return;
+            }
             if (validPointer && Input.GetMouseButtonDown(0)) Click();
             if (handle >= 0)
             {
                 if (validPointer && Input.GetMouseButton(0) && (Mouse - handleStart).sqrMagnitude > 4)
                 {
-                    if (handle == 0) draft.a = pointer;
+                    if (draft.Outline)
+                    {
+                        draft.stroke[handle] = pointer;
+                        draft.a = draft.stroke[0];
+                        draft.b = draft.stroke[^1];
+                    }
+                    else if (handle == 0) draft.a = pointer;
                     else if (handle == 1) draft.b = pointer;
                     else draft.BendThrough(pointer);
                 }
@@ -212,7 +409,7 @@ namespace Driving.Streets
                         selected = draft;
                         Commit();
                     }
-                    else Message("Участок слишком короткий или выходит за границы");
+                    else Message(draft.Outline ? "Проверь контур на самопересечения" : "Участок слишком короткий или выходит за границы");
                     handle = -1;
                 }
             }
@@ -254,7 +451,19 @@ namespace Driving.Streets
                 Commit();
                 return;
             }
-            if (selected != null)
+            if (selected?.Outline == true)
+            {
+                for (int i = 0; i < selected.stroke.Length; i++)
+                {
+                    if (!Hit(selected.stroke[i])) continue;
+                    handle = i;
+                    handleStart = Mouse;
+                    draft = selected.Copy();
+                    draft.stroke = (Vector2[])selected.stroke.Clone();
+                    return;
+                }
+            }
+            else if (selected != null && !selected.Area && selected.kind != Feature.Footpath)
             {
                 if (Hit(selected.a)) handle = 0;
                 else if (Hit(selected.b)) handle = 1;
@@ -267,7 +476,7 @@ namespace Driving.Streets
             {
                 float d = s.Closest(pointer, out _);
                 if (d > s.Reach + .45f) continue;
-                float score = d - (s.kind == Feature.Road ? 0 : .5f);
+                float score = s.Area ? Mathf.Max(0, d - s.Reach) - .6f : d - (s.kind == Feature.Road ? 0 : .5f);
                 if (score > closest) continue;
                 selected = s;
                 closest = score;
@@ -283,8 +492,9 @@ namespace Driving.Streets
             Commit();
         }
 
-        internal void StartDrive(Street street)
+        internal void StartDrive(Street street, bool samara = false)
         {
+            drivePrefab = samara ? samaraPrefab : carPrefab;
             driveStreet = street;
             SetTool(0);
             view.rect = new Rect(0,0,1,1);
@@ -305,14 +515,33 @@ namespace Driving.Streets
             if (driveStreet.width >= 5.6f && StreetPlan.Inside(lane)) p = lane;
             if (dir.sqrMagnitude < .1f) dir = (driveStreet.b - driveStreet.a).normalized * (reverse ? -1 : 1);
             var rot = Quaternion.LookRotation(World(dir));
-            float height = new StreetSurface(plan).Sample(p).height;
-            var instance = Instantiate(carPrefab, World(p, height + .12f), rot, transform);
+            float height = ground.HeightAt(p);
+            var instance = Instantiate(drivePrefab, World(p, height + .12f), rot, transform);
             car = instance.GetComponent<VehicleController>();
             instance.GetComponent<ParkedVehicle>().enabled = false;
+            BindVehicle(car);
             instance.GetComponent<VehicleSnowCover>().covered = false;
-            if (plan.cover != Cover.Dry) instance.GetComponent<TireMarks>().enabled = false;
             car.SetEngineRunning(true);
             followYaw = rot.eulerAngles.y;
+        }
+
+        internal void BindVehicle(VehicleController vehicle)
+        {
+            if (vehicle.TryGetComponent<TireMarks>(out var marks)) marks.enabled = plan.cover == Cover.Dry;
+            if (vehicle.TryGetComponent<SnowWheelTracks>(out var tracks)) tracks.streetBanks = Banks;
+
+            // A long overhang can reach the crown before the axle climbs the
+            // approach. Clear the underside of the chassis box on these cars
+            // only, retaining the roof, bumper extents and suspension geometry.
+            foreach (var box in vehicle.GetComponents<BoxCollider>())
+            {
+                if (box.isTrigger || box.size.z < 3f) continue;
+                const float clearance = .28f;
+                float lift = clearance - (box.center.y - box.size.y * .5f);
+                if (lift <= 0 || lift >= box.size.y) continue;
+                box.size -= Vector3.up * lift;
+                box.center += Vector3.up * (lift * .5f);
+            }
         }
 
         internal void StopDrive()
@@ -320,14 +549,13 @@ namespace Driving.Streets
             car.gameObject.SetActive(false);
             Destroy(car.gameObject);
             car = null;
-            ground.Drive(false);
+            if (!courtyard) ground.Drive(false);
             PositionView();
         }
 
         void LateUpdate()
         {
             if (!car) return;
-            ground.Stamp(car.wheels);
             followYaw = Mathf.LerpAngle(followYaw, car.transform.eulerAngles.y, 1 - Mathf.Exp(-6 * Time.deltaTime));
             var rot = Quaternion.Euler(20, followYaw, 0);
             view.transform.SetPositionAndRotation(car.transform.position + Vector3.up * .95f - rot * Vector3.forward * 7, rot);

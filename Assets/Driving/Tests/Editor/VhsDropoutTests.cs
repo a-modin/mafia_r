@@ -39,6 +39,138 @@ namespace Driving.Tests
             finally { Object.DestroyImmediate(go); }
         }
 
+        [Test]
+        public void FreezeHoldsTheFrameUntilRetriggerAndOtherStylesLoseTheSignal()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires graphics");
+            var go = new GameObject("VHS styles");
+            var source = RenderTexture.GetTemporary(128, 128);
+            var target = RenderTexture.GetTemporary(128, 128);
+            var image = new Texture2D(128, 128, TextureFormat.RGBA32, false);
+            var previous = RenderTexture.active;
+            try
+            {
+                var tape = go.AddComponent<VhsDropout>();
+                void Render(Texture input)
+                {
+                    Graphics.Blit(input, source);
+                    tape.OnRenderImage(source, target);
+                    RenderTexture.active = target;
+                    image.ReadPixels(new Rect(0, 0, 128, 128), 0, 0);
+                }
+
+                tape.Play(13, style: VhsDropout.Style.Freeze);
+                tape.Advance(.7f);
+                Render(Texture2D.whiteTexture);
+                tape.Advance(.5f);
+                Render(Texture2D.blackTexture);
+                Assert.That(image.GetPixel(64, 64).g, Is.GreaterThan(.65f));
+                tape.Play(14, style: VhsDropout.Style.Freeze);
+                tape.Advance(.7f);
+                Render(Texture2D.blackTexture);
+                Assert.That(image.GetPixel(64, 64).g, Is.LessThan(.2f));
+
+                tape.Play(13, style: VhsDropout.Style.SignalLoss);
+                tape.Advance(1.65f);
+                Render(Texture2D.blackTexture);
+                float min = 1f, max = 0f;
+                for (int x = 32; x < 96; x++)
+                {
+                    float value = image.GetPixel(x, 64).g;
+                    min = Mathf.Min(value, min);
+                    max = Mathf.Max(value, max);
+                }
+                Assert.That(max - min, Is.GreaterThan(.25f));
+
+                tape.Play(13, style: VhsDropout.Style.Shutdown);
+                tape.Advance(1.34f);
+                Render(Texture2D.whiteTexture);
+                Assert.That(image.GetPixel(64, 64).g, Is.GreaterThan(.45f));
+                Assert.That(image.GetPixel(64, 32).g, Is.LessThan(.02f));
+                tape.Advance(1f);
+                Render(Texture2D.whiteTexture);
+                Assert.That(image.GetPixel(64, 64).g, Is.LessThan(.02f));
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(source);
+                RenderTexture.ReleaseTemporary(target);
+                Object.DestroyImmediate(image);
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator OnlyDefeatStartsVhsAndResetStopsIt()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires graphics");
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene(SceneModeSwitch.CourtyardPath);
+            yield return new EnterPlayMode();
+            var hero = Object.FindFirstObjectByType<VehicleInput>().walker;
+            var camera = Camera.main;
+            hero.ApplyBlast(Vector3.forward);
+            Assert.That(hero.IsFallen);
+            Assert.That(camera.GetComponent<VhsDropout>(), Is.Null, "The hero will stand back up");
+            hero.ReturnToSafeGround();
+
+            var car = new GameObject("Bumper");
+            var box = car.AddComponent<BoxCollider>();
+            box.size = new Vector3(2, 1, 3);
+            car.transform.position = hero.controller.bounds.center - Vector3.forward * (1.49f + hero.controller.radius);
+            var body = car.AddComponent<VehicleController>().body;
+            body.mass = 1300;
+            body.linearVelocity = Vector3.forward * 8;
+            Physics.SyncTransforms();
+            hero.FixedUpdate();
+            Object.DestroyImmediate(car);
+            Assert.That(hero.IsFallen);
+            var tape = camera.GetComponent<VhsDropout>();
+            Assert.That(tape && tape.enabled, Is.True);
+            hero.ReturnToSafeGround();
+            Assert.That(tape.enabled, Is.False);
+
+            Object.FindFirstObjectByType<SceneModeSwitch>().SwitchTo(SceneModeSwitch.CombatPath);
+            var deadline = Time.realtimeSinceStartup + 15;
+            while (!Object.FindFirstObjectByType<CombatSandbox>() && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            yield return null;
+            var combat = Object.FindFirstObjectByType<CombatSandbox>();
+            combat.mode = CombatSandbox.CombatMode.Tactical;
+            combat.TakeHit();
+            combat.TakeHit();
+            Assert.That(Camera.main.GetComponent<VhsDropout>(), Is.Null);
+            combat.TakeHit();
+            Assert.That(combat.PlayerHealth, Is.Zero);
+            tape = Camera.main.GetComponent<VhsDropout>();
+            Assert.That(tape && tape.enabled, Is.True);
+            combat.ResetRound();
+            Assert.That(tape.enabled, Is.False);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator CanPreviewDropoutOnPausedGameWithoutResumingIt()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires graphics");
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene(SceneModeSwitch.CourtyardPath);
+            yield return new EnterPlayMode();
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            modes.SetPaused(true);
+            try
+            {
+                modes.PlayDropout();
+                var tape = Camera.main.GetComponent<VhsDropout>();
+                Assert.That(tape && tape.enabled, Is.True);
+                yield return new WaitForSecondsRealtime(VhsDropout.Duration + .2f);
+                Assert.That(tape.enabled, Is.False);
+                Assert.That(SceneModeSwitch.IsPaused, Is.True);
+                Assert.That(Time.timeScale, Is.Zero);
+            }
+            finally { modes.SetPaused(false); }
+            yield return new ExitPlayMode();
+        }
+
         [UnityTest]
         public IEnumerator CameraLosesColourDuringDropoutThenReturnsToOriginalImage()
         {

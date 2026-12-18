@@ -120,6 +120,7 @@ namespace Driving
         bool recoverOnPlayground;
         float settledTime, nextStandAttempt;
         TopDownCamera fallCamera;
+        VhsDropout defeatEffect;
         Collider[] impactCandidates = new Collider[32];
         RaycastHit[] walkingObstacles = new RaycastHit[8];
         public bool IsWalking {get;private set;}
@@ -149,6 +150,7 @@ namespace Driving
         [Min(.1f)] public float runAccelerationTime=1.2f;
         [Min(.05f)] public float runDecelerationTime=.3f;
         float runProgress;
+        internal float RunBlend => Mathf.Min(runProgress, GroundVelocity.magnitude / Mathf.Max(.1f, runSpeed));
         WalkStopPose walkStop;
         Vector3 lastStride;
         float stopTime, strideRun;
@@ -254,6 +256,8 @@ namespace Driving
             }
             if (IsFallen)
             {
+                if (defeatEffect) defeatEffect.enabled = false;
+                defeatEffect = null;
                 if (fallCamera && fallCamera.target == ragdoll.Pelvis) fallCamera.target = transform;
                 ragdoll.Restore();
                 ragdoll = null;
@@ -334,6 +338,9 @@ namespace Driving
             ragdoll = new WalkerRagdoll(this, velocity, contact, rollover);
             fallCamera = Object.FindFirstObjectByType<TopDownCamera>();
             if (fallCamera && fallCamera.target == transform) fallCamera.target = ragdoll.Pelvis;
+            // Boxers and playground pedestrians get back up on their own.
+            if (!recover && FindFirstObjectByType<VehicleInput>()?.walker == this)
+                defeatEffect = FindFirstObjectByType<SceneModeSwitch>()?.PlayDropout();
         }
 
         internal static Vector2 KeyboardMovement => new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
@@ -626,7 +633,7 @@ namespace Driving
 
         void ApplyMovement(Vector3 movement,float deltaTime,bool runHeld, bool finishStep = false)
         {
-            var snow=DeformableSnow.Active;
+            var snow = footprints ? footprints.Ground : DeformableSnow.Active;
             var bounds=controller.bounds;
             var feet=new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
             float waist=bounds.size.y*.55f;
@@ -791,9 +798,12 @@ namespace Driving
                 else
                 {
                     // A fast bumper can cross the capsule axis between two physics ticks.
+                    if (!vehicle) continue;
                     var travel = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up).normalized;
+                    // An overlapping parked car has no approach direction to raycast along.
+                    if (travel == Vector3.zero) continue;
                     float reach = shape.bounds.size.magnitude + radius;
-                    if (!vehicle || !shape.Raycast(new Ray(axis + travel * reach, -travel), out var hit, reach)) continue;
+                    if (!shape.Raycast(new Ray(axis + travel * reach, -travel), out var hit, reach)) continue;
                     contact = hit.point;
                     normal = hit.normal;
                 }
@@ -933,7 +943,7 @@ namespace Driving
         {
             if (step.sqrMagnitude <= 0f || !controller || !controller.enabled) return;
             var bounds = controller.bounds;
-            var snow = DeformableSnow.Active;
+            var snow = footprints ? footprints.Ground : DeformableSnow.Active;
             if (snow) step = snow.LimitWalkingStep(bounds.center - Vector3.up * bounds.extents.y,
                 step, bounds.extents.x, bounds.size.y * .55f);
             if (step.sqrMagnitude > 0f) controller.Move(LimitStepAtVehicle(bounds, step));

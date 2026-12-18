@@ -53,6 +53,27 @@ namespace Driving.Tests
             controls.Advance(.5f);
             Assert.That(Quaternion.Angle(controls.panels[0].localRotation, Quaternion.identity), Is.LessThan(.01f));
         }
+        [Test]
+        public void ParkedHeadlightsCanRunWithoutIgnitionUntilDriverTakesOver()
+        {
+            AddInteractions();
+            var controls = (VehicleInteractions)interactions;
+            controls.useZhiguliDrivingPose = true;
+            car.SetEngineRunning(false);
+            controls.SetParkedHeadlights(true);
+            Assert.IsTrue(controls.ResolveHeadlights(false));
+            Assert.IsFalse(car.EngineRunning);
+            car.EquipmentDisabled = true;
+            Assert.IsFalse(controls.ResolveHeadlights(true));
+            car.EquipmentDisabled = false;
+            controls.CycleHeadlights();
+            Assert.IsFalse(controls.ResolveHeadlights(true));
+            controls.SetParkedHeadlights(true);
+            controls.StartEngineWithHeadlights();
+            car.SetEngineRunning(false);
+            Assert.IsFalse(controls.ResolveHeadlights(true));
+        }
+
         [Test] public void HeadlightsOfferAutoOnOffAndHazardsBlinkWithEngineOff()
         {
             AddInteractions();

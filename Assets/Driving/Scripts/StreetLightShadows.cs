@@ -52,7 +52,8 @@ namespace Driving
                 light.shadows=active?LightShadows.Soft:LightShadows.None;
                 if(active)
                 {
-                    int resolution = atmosphere.follow && atmosphere.follow.LightReachesView(light) ? 1024 : 256;
+                    int resolution = atmosphere.follow && atmosphere.follow.LightReachesView(light)
+                        ? (atmosphere.follow.ReduceShadowMaps ? 512 : 1024) : 256;
                     if(light.shadowCustomResolution!=resolution) light.shadowCustomResolution=resolution;
                     light.shadowBias=.03f; light.shadowNormalBias=.2f;
                     light.shadowNearPlane=.1f; light.shadowStrength=1f;

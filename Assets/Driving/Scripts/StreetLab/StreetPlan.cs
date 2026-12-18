@@ -5,7 +5,8 @@ using UnityEngine;
 namespace Driving.Streets
 {
     internal enum Cover { Dry, Fresh, Packed, Cleared }
-    internal enum Feature { Road, Kerb, Path, Ramp }
+    internal enum Feature { Road, Kerb, Path, Ramp, Footpath, Snow }
+    internal enum DrawMode { Line, Brush, Outline }
     internal enum Profile { Residential, Centre, Yard, Shoulder }
 
     [Serializable]
@@ -30,11 +31,21 @@ namespace Driving.Streets
     {
         public Feature kind;
         public Vector2 a, control, b;
+        public Vector2[] stroke;
+        public DrawMode mode;
+        public bool Area => mode != DrawMode.Line;
+        public bool Outline => mode == DrawMode.Outline;
         public bool curved, symmetric = true;
         public float width, wear = .62f, height = .15f;
+        // A snow stroke stores a signed change in metres. Its inner disk
+        // gets full strength, with at least one mesh cell of falloff.
+        public float hardness, roughness;
+        public float CoreRadius => hardness * Mathf.Max(0, Reach - .1f);
         public Verge left, right;
+        public bool manualIron;
+        public IronAnchor[] iron = Array.Empty<IronAnchor>();
         public Verge Right => symmetric ? left : right;
-        public float Reach => width * .5f + (kind == Feature.Road ? Mathf.Max(left.Width, Right.Width) : 0);
+        public float Reach => Outline ? 0 : width * .5f + (!Area && kind == Feature.Road ? Mathf.Max(left.Width, Right.Width) : 0);
         public Street(Feature kind, Vector2 start, Vector2 end, Profile profile = Profile.Residential)
         {
             this.kind = kind;
@@ -42,6 +53,13 @@ namespace Driving.Streets
             b = end;
             control = (a + b) * .5f;
             Preset(profile);
+            if (kind == Feature.Snow)
+            {
+                mode = DrawMode.Brush;
+                width = 3;
+                hardness = .35f;
+                roughness = .04f;
+            }
         }
 
         public void Preset(Profile profile)
@@ -50,15 +68,31 @@ namespace Driving.Streets
             left = right = Verge.Preset(profile);
             width = kind switch
             {
-                Feature.Kerb => .2f, Feature.Path => 1.5f, Feature.Ramp => 3,
+                Feature.Kerb => .2f, Feature.Path => 1.5f, Feature.Ramp => 3, Feature.Footpath => .8f,
                 _ => profile == Profile.Yard ? 4 : profile == Profile.Shoulder ? 5 : 7
             };
         }
 
         public Street Copy() => (Street)MemberwiseClone();
-        public Vector2 At(float t) => curved
-            ? Vector2.Lerp(Vector2.Lerp(a, control, t), Vector2.Lerp(control, b, t), t)
-            : Vector2.Lerp(a, b, t);
+        public Street CopyProfile()
+        {
+            var copy = Copy();
+            copy.manualIron = false;
+            copy.iron = Array.Empty<IronAnchor>();
+            return copy;
+        }
+
+        public Vector2 At(float t)
+        {
+            if ((Area || kind == Feature.Footpath) && stroke is { Length: > 0 })
+            {
+                float u = Mathf.Clamp01(t) * (Outline ? stroke.Length : stroke.Length - 1);
+                int i = (int)u;
+                return Vector2.Lerp(stroke[i % stroke.Length], stroke[(i+1) % stroke.Length], u-i);
+            }
+            return curved ? Vector2.Lerp(Vector2.Lerp(a, control, t), Vector2.Lerp(control, b, t), t)
+                : Vector2.Lerp(a, b, t);
+        }
         public Vector2 Direction(float t) => (curved ? Vector2.Lerp(control - a, b - control, t) : b - a).normalized;
         public void BendThrough(Vector2 point)
         {
@@ -70,6 +104,16 @@ namespace Driving.Streets
         public Street Split(float t)
         {
             var tail = Copy();
+            if (manualIron && t > 0 && t < 1)
+            {
+                var first = new List<IronAnchor>();
+                var second = new List<IronAnchor>();
+                foreach (var a in iron)
+                    if (a.t < t) first.Add(new IronAnchor(a.grate, a.t / t, a.side, a.open));
+                    else second.Add(new IronAnchor(a.grate, (a.t - t) / (1 - t), a.side, a.open));
+                iron = first.ToArray();
+                tail.iron = second.ToArray();
+            }
             tail.a = At(t);
             tail.control = Vector2.Lerp(control, b, t);
             control = Vector2.Lerp(a, control, t);
@@ -81,7 +125,8 @@ namespace Driving.Streets
         {
             float best = float.MaxValue;
             t = 0;
-            int n = curved ? 64 : 1;
+            if (Outline && Contains(p)) return 0;
+            int n = Outline ? stroke.Length : Area || kind == Feature.Footpath ? Mathf.Max(1, stroke.Length - 1) : curved ? 64 : 1;
             Vector2 start = a;
             for (int i = 0; i < n; i++)
             {
@@ -95,8 +140,66 @@ namespace Driving.Streets
             return Mathf.Sqrt(best);
         }
 
+        // Even/odd crossing works for concave courtyards as well as rectangles.
+        public bool Contains(Vector2 p)
+        {
+            if (!Outline) return false;
+            bool inside = false;
+            Vector2 prev = stroke[^1];
+            foreach (var v in stroke)
+            {
+                if ((prev.y > p.y) != (v.y > p.y) &&
+                    p.x < prev.x + (p.y - prev.y) * (v.x - prev.x) / (v.y - prev.y))
+                    inside = !inside;
+                prev = v;
+            }
+            return inside;
+        }
+
+        static float Cross(Vector2 a, Vector2 b) => a.x * b.y - a.y * b.x;
+
+        bool SimpleOutline()
+        {
+            if (stroke.Length < 3) return false;
+            float area = 0;
+            for (int i = 0; i < stroke.Length; i++)
+            {
+                var p = stroke[i];
+                var q = stroke[(i + 1) % stroke.Length];
+                if ((q - p).sqrMagnitude < .01f) return false;
+                area += Cross(p, q);
+                for (int j = i + 2; j < stroke.Length; j++)
+                {
+                    if (i == 0 && j == stroke.Length - 1) continue;
+                    var r = stroke[j];
+                    var s = stroke[(j + 1) % stroke.Length];
+                    if (Mathf.Max(p.x,q.x) < Mathf.Min(r.x,s.x) || Mathf.Max(r.x,s.x) < Mathf.Min(p.x,q.x) ||
+                        Mathf.Max(p.y,q.y) < Mathf.Min(r.y,s.y) || Mathf.Max(r.y,s.y) < Mathf.Min(p.y,q.y)) continue;
+                    if (Cross(q-p,r-p) * Cross(q-p,s-p) <= 0 && Cross(s-r,p-r) * Cross(s-r,q-r) <= 0)
+                        return false;
+                }
+            }
+            return Mathf.Abs(area) >= .2f;
+        }
+
         public bool Valid()
         {
+            if (manualIron && (kind != Feature.Road || Area || iron == null ||
+                !Array.TrueForAll(iron, a => a.Valid))) return false;
+            if (kind == Feature.Snow)
+                return mode == DrawMode.Brush && !curved && stroke is { Length: > 0 } &&
+                    a == stroke[0] && b == stroke[^1] && Array.TrueForAll(stroke, StreetPlan.Inside) &&
+                    width >= .5f && width <= 16 && Mathf.Abs(height) >= .01f && Mathf.Abs(height) <= .8f &&
+                    hardness >= 0 && hardness <= 1 && roughness >= 0 && roughness <= .15f;
+            if (Area)
+                return (kind == Feature.Road || kind == Feature.Path) && !curved &&
+                    stroke is { Length: > 0 } && a == stroke[0] && b == stroke[^1] &&
+                    Array.TrueForAll(stroke, StreetPlan.Inside) && wear >= 0 && wear <= 1 &&
+                    height >= 0 && height <= .3f && width >= .5f && width <= 20 &&
+                    (mode == DrawMode.Brush || (Outline && SimpleOutline()));
+            if (kind == Feature.Footpath)
+                return stroke is { Length: > 0 } && a == stroke[0] && b == stroke[^1] &&
+                    width >= GroundEdit.MinFootpathWidth && width <= 4 && Array.TrueForAll(stroke, StreetPlan.Inside);
             if ((uint)kind > (uint)Feature.Ramp || !(width >= .1f && width <= 20 && wear >= 0 && wear <= 1 &&
                 height >= 0 && height <= .3f && (a - b).sqrMagnitude >= .25f)) return false;
             for (int i = 0; i <= 32; i++)
@@ -112,8 +215,11 @@ namespace Driving.Streets
     internal sealed class StreetPlan
     {
         public const int Limit = 60;
+        public const int MinSnowCm = 10, MaxSnowCm = 60, MaxReliefCm = 8;
+        const int DefaultSnowCm = 45, DefaultReliefCm = 4;
         public int version = 1;
         public Cover cover;
+        public int groundSnowCm = DefaultSnowCm, snowReliefCm = DefaultReliefCm;
         public List<Street> items = new();
         public static bool Inside(Vector2 p) => Mathf.Abs(p.x) <= Limit - 1 && Mathf.Abs(p.y) <= Limit - 1;
         public string Save() => JsonUtility.ToJson(this);
@@ -121,10 +227,63 @@ namespace Driving.Streets
         public static StreetPlan Read(string json)
         {
             var plan = JsonUtility.FromJson<StreetPlan>(json);
-            if (plan == null || plan.version != 1 || plan.items == null || (uint)plan.cover > (uint)Cover.Cleared ||
-                plan.items.Exists(s => s == null || !s.Valid()))
-                throw new ArgumentException("Повреждённый или несовместимый план улиц");
+            if (plan == null) throw new ArgumentException("Пустой план улиц");
+            plan.Validate();
             return plan;
+        }
+
+        internal void Validate()
+        {
+            // Older plans, including embedded courtyard plans, have no snow settings.
+            if (groundSnowCm == 0 && snowReliefCm == 0)
+            {
+                groundSnowCm = DefaultSnowCm;
+                snowReliefCm = DefaultReliefCm;
+            }
+            if (version != 1 || items == null || (uint)cover > (uint)Cover.Cleared ||
+                groundSnowCm < MinSnowCm || groundSnowCm > MaxSnowCm ||
+                snowReliefCm < 0 || snowReliefCm > MaxReliefCm ||
+                items.Exists(s => s == null || !s.Valid()))
+                throw new ArgumentException("Повреждённый или несовместимый план улиц");
+        }
+
+        // Copy settings once, so the extension can be edited independently.
+        // Sample along long sides too, since an outline may straddle a full street.
+        internal void MatchPaving(Street area)
+        {
+            float radius = area.Reach + .25f;
+            Vector2 prev = area.Outline ? area.b : area.a;
+            foreach (var point in area.stroke)
+            {
+                int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(prev, point) * 2));
+                for (int k = 0; k <= steps; k++)
+                {
+                    Vector2 p = Vector2.Lerp(prev, point, (float)k / steps);
+                    foreach (var s in items)
+                    {
+                        if (s.kind != area.kind && (s.Area || s.kind != Feature.Road)) continue;
+                        float distance = s.Closest(p, out float t);
+                        float height = s.Area ? s.height : 0;
+                        if (s.kind == area.kind)
+                        {
+                            if (distance > (s.Outline ? 0 : s.width * .5f) + radius) continue;
+                        }
+                        else
+                        {
+                            var dir = s.Direction(t);
+                            var side = Vector2.Dot(p - s.At(t), new Vector2(dir.y,-dir.x)) < 0 ? s.left : s.Right;
+                            if (!side.pavement) continue;
+                            float offset = distance - s.width * .5f - side.Lip - (side.grass ? side.strip : 0);
+                            if (offset < -radius || offset > side.walk + radius) continue;
+                            if (side.kerb) height = side.lowered ? Mathf.Min(.015f, side.height) : side.height;
+                        }
+                        area.wear = s.wear;
+                        area.height = height;
+                        return;
+                    }
+                }
+                prev = point;
+            }
         }
 
         public Vector2 Snap(Vector2 p, Street ignore = null)
@@ -133,13 +292,38 @@ namespace Driving.Streets
             var hit = p;
             foreach (var s in items)
             {
-                if (s == ignore) continue;
+                if (s == ignore || s.Area || s.kind == Feature.Footpath) continue;
                 float d = s.Closest(p, out float t);
                 if (d >= best) continue;
                 best = d;
                 hit = Vector2.Distance(p, s.a) < 1 ? s.a : Vector2.Distance(p, s.b) < 1 ? s.b : s.At(t);
             }
             return hit;
+        }
+
+        // Snap a paved spur to the middle of the walk, not the road axis.
+        internal Vector2 SnapWalk(Vector2 p, Street ignore = null)
+        {
+            float best = float.MaxValue;
+            Vector2 hit = default;
+            foreach (var road in items)
+            {
+                if (road.Area || road.kind != Feature.Road) continue;
+                road.Closest(p, out float t);
+                var axis = road.Direction(t);
+                var normal = new Vector2(axis.y, -axis.x);
+                var centre = road.At(t);
+                bool left = Vector2.Dot(p - centre, normal) < 0;
+                var verge = left ? road.left : road.Right;
+                if (!verge.pavement) continue;
+                float offset = road.width * .5f + verge.Lip + (verge.grass ? verge.strip : 0) + verge.walk * .5f;
+                var anchor = centre + normal * (left ? -offset : offset);
+                float distance = Vector2.Distance(p, anchor);
+                if (distance > verge.walk * .5f + .45f || distance >= best) continue;
+                best = distance;
+                hit = anchor;
+            }
+            return best < float.MaxValue ? hit : Snap(p, ignore);
         }
 
         public static StreetPlan Example()

@@ -135,8 +135,7 @@ namespace Driving.Tests
         [UnityTest]
         public System.Collections.IEnumerator PointBlankHitsOnSparringCars()
         {
-            UnityEditor.SceneManagement.EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             for (int i = 0; i < 20; i++) yield return null;
             var player = Object.FindFirstObjectByType<WalkingPlayer>();
             var cars = Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None);

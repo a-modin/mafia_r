@@ -23,6 +23,42 @@ namespace Driving.Tests
             method.Invoke(follow,new[]{value});
         }
         void Step(int count=200) { for(int i=0;i<count;i++) follow.FollowStep(.02f); }
+        [Test]
+        public void SustainedSlowFramesAlsoReduceWorkInASmallGameView()
+        {
+            var budget = new TopDownCamera.RenderBudget();
+            Assert.That(budget.Scale(1211,715), Is.EqualTo(1));
+            for (int i=0;i<18;i++) budget.Sample(1f/16);
+            float first = budget.Scale(1211,715);
+            Assert.That(first, Is.LessThan(1f));
+            for (int i=0;i<18;i++) budget.Sample(1f/16);
+            Assert.That(budget.Scale(1211,715), Is.LessThan(first).And.GreaterThanOrEqualTo(.75f));
+            Assert.That(budget.Scale(960,540), Is.EqualTo(1));
+            for (int i=0;i<420;i++) budget.Sample(1f/60);
+            Assert.That(budget.Scale(1211,715), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CourtyardBudgetIgnoresHitchesAndRecoversWithoutOscillating()
+        {
+            var budget = new TopDownCamera.RenderBudget();
+            void Frames(int n, float dt) { for (int i = 0; i < n; i++) budget.Sample(dt); }
+            Frames(1, .76f);
+            Frames(56, 1f/64);
+            Assert.That(budget.Level, Is.Zero);
+            Assert.That(budget.Scale(3840, 2160), Is.EqualTo(.5f));
+            Frames(8, .125f);
+            Assert.That(budget.Level, Is.EqualTo(1));
+            Frames(8, .125f);
+            Assert.That(budget.Level, Is.EqualTo(2));
+            Assert.That(budget.Scale(1920, 1080), Is.EqualTo(2f/3).Within(.001f));
+            Assert.That(budget.Scale(960, 540), Is.EqualTo(1));
+            Frames(2 * 64, 1f/64);
+            Assert.That(budget.Level, Is.EqualTo(2));
+            Frames(4 * 64, 1f/64);
+            Assert.That(budget.Level, Is.Zero);
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void OverheadMouseRotatesOnlyDuringWheelDragAndKeepsPitch(bool onFoot)
@@ -332,13 +368,60 @@ namespace Driving.Tests
             }
             finally { Object.DestroyImmediate(view.gameObject); QualitySettings.shadowDistance=previous; }
         }
-        [Test] public void WalkingUsesTwentyFiveMetresAndRestoresDrivingHeight()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RunningGraduallyRaisesTheWalkingCameraAndReleasesIt(bool perspective)
+        {
+            follow.SetTopDownPerspective(perspective);
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            ground.transform.position = new Vector3(0,-.5f,0);
+            ground.transform.localScale = new Vector3(100,1,100);
+            var hero = new GameObject("Runner").AddComponent<WalkingPlayer>();
+            hero.controller = hero.GetComponent<CharacterController>();
+            hero.controller.center = Vector3.up;
+            hero.SetWalking(true, Vector3.up * .05f);
+            follow.target = hero.transform;
+            follow.targetBody = null;
+            Physics.SyncTransforms();
+            float Height() => view.transform.position.y - hero.transform.position.y;
+            void Move(int frames, bool run)
+            {
+                for (int i = 0; i < frames; i++)
+                {
+                    hero.Move(Vector2.up, .02f, run);
+                    Step(1);
+                }
+            }
+            Move(100, false);
+            Assert.That(Height(), Is.EqualTo(20f).Within(.02f));
+            Move(30, true);
+            Assert.That(Height(), Is.InRange(20.1f,24.9f));
+            Move(90, true);
+            Assert.That(Height(), Is.EqualTo(25f).Within(.02f));
+            Move(15, false);
+            Assert.That(Height(), Is.InRange(22f,24f));
+            Move(100, false);
+            Assert.That(Height(), Is.EqualTo(20f).Within(.02f));
+            Move(120, true);
+            hero.Move(Vector2.zero, .02f, false);
+            Step(15);
+            // After 300 ms at rest the previous 100 ms response is reached.
+            Assert.That(Height(), Is.EqualTo(20f + 5f * Mathf.Exp(-1f)).Within(.02f));
+            Step(100);
+            Assert.That(Height(), Is.EqualTo(20f).Within(.02f));
+            follow.target = car.transform;
+            follow.targetBody = car;
+            Step();
+            Assert.That(view.transform.position.y, Is.EqualTo(26f).Within(.02f));
+        }
+
+        [Test] public void WalkingUsesTwentyMetresAndRestoresDrivingHeight()
         {
             Step(); Assert.That(view.transform.position.y,Is.EqualTo(26f).Within(.01f));
             follow.SetHeightScale(.9f); Step();
             float driving=view.transform.position.y;
             follow.targetBody=null; Step();
-            Assert.That(view.transform.position.y,Is.EqualTo(25f).Within(.01f));
+            Assert.That(view.transform.position.y,Is.EqualTo(20f).Within(.01f));
             follow.SetHeightScale(.55f);
             follow.targetBody=car; Step();
             Assert.That(view.transform.position.y,Is.EqualTo(driving).Within(.01f));

@@ -15,7 +15,7 @@ namespace Driving
         static readonly int[] cutIndices = BuildCutIndices();
 
         // A shallow packed shoulder supports a tyre. A deeper bank collapses under it.
-        static float PackedSupport(float layer) => Mathf.Lerp(layer, .025f,
+        internal static float PackedSupport(float layer) => Mathf.Lerp(layer, .025f,
             Mathf.SmoothStep(0,1,Mathf.InverseLerp(.09f,.15f,layer+Residual)));
 
         sealed class BankSupport
@@ -58,13 +58,15 @@ namespace Driving
         {
             // Packed snow still covers a cleared street. Loose, deeper snow shears more easily.
             if (OnSnowRoad(point)) return .80f;
-            float depth = Mathf.Max(0f, UndisturbedDepthAt(point.x, point.z) - SampleDepth(point));
+            float depth = streets != null ? SnowSurfaceY(new Vector2(point.x,point.z)) - point.y :
+                Mathf.Max(0f, UndisturbedDepthAt(point.x, point.z) - SampleDepth(point));
             return Mathf.Lerp(.80f, .48f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Residual, .15f, depth)));
         }
 
-        float OriginalLayer(Vector2Int key) => UndisturbedDepthAt(key.x*CutStep,key.y*CutStep);
+        float OriginalLayer(Vector2Int key) => streets != null ? BankProfile(key).x : UndisturbedDepthAt(key.x*CutStep,key.y*CutStep);
         void SetOffset(Vector2Int key,float value)
         {
+            if (streets != null) { WriteBankCut(key, value); return; }
             offsets[key]=value;
             int tx=Mathf.FloorToInt(key.x/(float)CutCells),tz=Mathf.FloorToInt(key.y/(float)CutCells);
             int left=key.x%CutCells==0 ? tx-1 : tx, bottom=key.y%CutCells==0 ? tz-1 : tz;
@@ -102,7 +104,7 @@ namespace Driving
         internal float PloughDepthAt(Vector2 point, float wheelBottom, out Vector3 contact)
         {
             contact = new Vector3(point.x, wheelBottom, point.y);
-            if (network == null) return 0;
+            if (network == null && !HasStreetSnow) return 0;
             contact.y = SnowSurfaceY(point);
             return Mathf.Max(0, contact.y-wheelBottom-PloughThreshold-1e-6f);
         }
@@ -141,7 +143,7 @@ namespace Driving
         {
             contact=default;
             peakDepth=0;
-            if(network==null) return 0;
+            if(network==null && !HasStreetSnow) return 0;
             var side=new Vector2(direction.y,-direction.x);
             float excess=0;
             // Sample just ahead of the cut, including the heap from previous passes.
@@ -161,7 +163,7 @@ namespace Driving
         }
         public void PushSnow(Vector2 bumper,Vector2 direction,float halfWidth, Vector2 wheelBottoms, float wheelTrack,float airborneFraction=0f)
         {
-            if(network==null) return;
+            if(network==null && !HasStreetSnow) return;
             var side=new Vector2(direction.y,-direction.x);
             float radius=halfWidth+.6f;
             float moved=0;
@@ -182,12 +184,24 @@ namespace Driving
                 float surfaceY=VisualBaseHeight(x*CutStep,z*CutStep)+layer;
                 if(surfaceY<=wheelY+PloughThreshold+1e-6f) continue;
                 float target=Mathf.Lerp(.035f,original,Mathf.SmoothStep(0,1,Mathf.InverseLerp(halfWidth-.24f,halfWidth,across)));
+                if (streets != null)
+                {
+                    // The bumper packs a shallow bed. The tyres cut their own
+                    // narrow tracks further down towards the support beneath it.
+                    float support = original - BankProfile(key).y;
+                    target = Mathf.Max(target, support + .075f);
+                }
                 if(layer<=target+.001f) continue;
                 SetOffset(key,target-original);
                 float displaced=layer-target;
                 moved+=displaced*(1f-airborneFraction);
             }
             if(moved<=0) return;
+            if (streets != null)
+            {
+                SpreadStreetSnow(bumper, direction, side, halfWidth, moved);
+                return;
+            }
             // Distribute the displaced volume across the nose; spill the excess to either side.
             int count=Mathf.Max(3,Mathf.CeilToInt(2*halfWidth/CutStep));
             for(int i=0;i<count;i++)
@@ -295,16 +309,23 @@ namespace Driving
             mesh.RecalculateNormals();
             return mesh;
         }
-        internal bool OnSnowRoad(Vector3 point) => network!=null && network.OnCarriageway(point.x,point.z);
+        internal bool OnSnowRoad(Vector3 point) => streets != null
+            ? BankProfile(Vector2Int.RoundToInt(new Vector2(point.x,point.z) / CutStep)).y <= 0
+            : network!=null && network.OnCarriageway(point.x,point.z);
         internal bool DirtyAt(Vector3 point) => network != null && network.DirtyAt(point.x, point.z);
 
         bool EnsureSnowPowder(ref ParticleSystem powder, string label, int limit,
             float gravity = PowderGravity, float fadeStart = 1f)
         {
             if(powder) return true;
-            var world=FindFirstObjectByType<WorldAtmosphere>();
-            if(!world || !world.snow) return false;
-            powder=CreateSpray(label,limit,world.snow.GetComponent<ParticleSystemRenderer>().sharedMaterial,gravity);
+            var powderMaterial = streetPowder;
+            if (!powderMaterial)
+            {
+                var world=FindFirstObjectByType<WorldAtmosphere>();
+                if(!world || !world.snow) return false;
+                powderMaterial=world.snow.GetComponent<ParticleSystemRenderer>().sharedMaterial;
+            }
+            powder=CreateSpray(label,limit,powderMaterial,gravity);
             powder.gameObject.AddComponent<SnowfallLighting>().GroundSpray=true;
             if (fadeStart < 1f) FadePowder(powder, fadeStart);
             return true;

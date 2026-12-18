@@ -102,6 +102,7 @@ namespace Driving
             if (settingsUndoTarget == placed) return;
             var state = placed.item.Copy();
             state.CaptureSnow(placed.root);
+            if (!state.hasHeadlightSetting) state.CaptureVehicleSetup(placed.root, weather && weather.VehicleLightsOn);
             if (placed.root.TryGetComponent<VehiclePaint>(out var paint))
             {
                 state.hasPaint = true;

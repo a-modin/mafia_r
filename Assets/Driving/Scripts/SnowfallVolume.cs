@@ -26,7 +26,7 @@ namespace Driving
             var delta=centre-previousCentre; delta.y=0;
             if(initialized&&delta.sqrMagnitude<.25f) return;
             previousCentre=centre; initialized=true;
-            int capacity=snow.main.maxParticles;
+            int capacity=Mathf.NextPowerOfTwo(Mathf.Max(256, snow.particleCount));
             if(particles==null||particles.Length<capacity) particles=new ParticleSystem.Particle[capacity];
             LastParticleCount=snow.GetParticles(particles);
             float halfExtent=Mathf.Max(8,snow.shape.scale.x*.5f);

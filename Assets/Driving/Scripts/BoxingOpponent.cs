@@ -47,7 +47,69 @@ namespace Driving
         internal WalkingPlayer Fighter => fighter;
         internal GopnikGathering Gathering { get; set; }
         internal SparringGroup Group => arenaPlayer && arenaPlayer.Arena ? arenaPlayer.Arena.Group :
-            Gathering ? Gathering.Fight : null;
+            Gathering ? Gathering.Fight : Retaliating ? residents?.Group : null;
+        ResidentFight residents;
+
+        internal void BindResident(VehicleInput owner, ResidentFight neighbours)
+        {
+            Bind(owner);
+            placedResident = true;
+            residents = neighbours;
+        }
+
+        // Shared by the two kinds of residents placed in one courtyard.
+        internal sealed class ResidentFight
+        {
+            const float HelpRadius = 5f;
+            readonly List<BoxingOpponent> members = new();
+            internal SparringGroup Group { get; private set; }
+
+            internal void Alert(BoxingOpponent struck)
+            {
+                bool changed = !struck.Retaliating;
+                struck.Retaliating = true;
+                foreach (var npc in opponents)
+                {
+                    if (!npc || npc.residents != this || npc.Retaliating || !npc.isActiveAndEnabled ||
+                        !npc.fighter.IsWalking || npc.fighter.IsFallen || npc.fighter.ControlsLocked) continue;
+                    var delta = npc.transform.position - struck.transform.position;
+                    if (delta.sqrMagnitude > HelpRadius * HelpRadius || Mathf.Abs(delta.y) > 1.2f) continue;
+                    // Other residents in the same crowd don't block the alert.
+                    bool blocked = false;
+                    foreach (var hit in Physics.RaycastAll(struck.transform.position + Vector3.up * 1.2f,
+                        delta.normalized, delta.magnitude, ~0, QueryTriggerInteraction.Ignore))
+                    {
+                        if (hit.collider.GetComponentInParent<WalkingPlayer>()) continue;
+                        blocked = true;
+                        break;
+                    }
+                    if (blocked) continue;
+                    npc.Retaliating = true;
+                    changed = true;
+                }
+                if (!changed) return;
+                members.Clear();
+                members.Add(struck);
+                foreach (var npc in opponents)
+                    if (npc && npc != struck && npc.residents == this && npc.Fighting(struck.Player))
+                        members.Add(npc);
+                Group = members.Count > 1 ? new SparringGroup(struck.Player, members.ToArray()) : null;
+            }
+
+            internal void Advance(VehicleInput owner, float dt)
+            {
+                if (Group == null || !owner || owner.vehicle || owner.IsTransitioning ||
+                    !owner.walker || owner.walker.ControlsLocked) return;
+                foreach (var npc in members)
+                    if (npc && npc.Fighting(owner.walker))
+                    {
+                        Group.Advance(dt);
+                        return;
+                    }
+                Group = null;
+                members.Clear();
+            }
+        }
 
         internal static BoxingOpponent SpawnInArena(WalkingPlayer player, BoxingOpponent prefab, bool wave = false,
             Vector3? direction = null)
@@ -510,7 +572,11 @@ namespace Driving
                 fighter.ContactBone == fighter.animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal) &&
                 TryGetComponent<GopnikResident>(out _) && Random.Range(0, 100) < DoublePercent;
             // Alert friends before a first-hit knockdown selects the next opponent.
-            if (receiver == fighter && Gathering) Gathering.JoinFight(this);
+            if (receiver == fighter)
+            {
+                if (Gathering) Gathering.JoinFight(this);
+                residents?.Alert(this);
+            }
             receiver.TakePunch(attacker, point, jab);
             if (jab && !receiver.IsFallen)
             {
@@ -530,6 +596,7 @@ namespace Driving
                 var pool = new GameObject("Спарринг · капли и пятна");
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(pool, gameObject.scene);
                 Blood = pool.AddComponent<BoxingBlood>();
+                Blood.Footprints = fighter.GetComponent<SnowFootprints>();
             }
             Blood.Emit(point, direction, headKick);
         }

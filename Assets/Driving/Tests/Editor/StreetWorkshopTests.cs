@@ -14,6 +14,361 @@ namespace Driving.Tests
         static StreetSurface Build(params Street[] entries) =>
             new(new StreetPlan { items = entries.ToList() });
 
+        static Street Area(Feature kind, DrawMode mode, params Vector2[] points) =>
+            new(kind, points[0], points[^1]) { mode = mode, stroke = points, width = 2, height = 0 };
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ParkingOpensOnlyItsOwnEntranceAndDoesNotBakeExtraTraffic(bool outline)
+        {
+            var road = Road();
+            road.left.edging = true;
+            road.wear = .18f;
+            var parking = outline
+                ? Area(Feature.Road, DrawMode.Outline, new(3,-2), new(13,-2), new(13,2), new(3,2))
+                : Area(Feature.Road, DrawMode.Brush, new(3,0), new(9,0), new(12,0));
+            foreach (var cover in new[] { Cover.Dry, Cover.Fresh, Cover.Packed, Cover.Cleared })
+            {
+                var plan = new StreetPlan { cover = cover, items = { road } };
+                var original = new StreetSurface(plan);
+                plan.MatchPaving(parking);
+                Assert.AreEqual(road.wear, parking.wear);
+                plan.items.Add(parking);
+                var surface = new StreetSurface(StreetPlan.Read(plan.Save()));
+                Assert.AreEqual(original.TrafficKey, surface.TrafficKey);
+                for (int i = 29; i <= 119; i++)
+                {
+                    var p = surface.Sample(new(i * .1f,0));
+                    Assert.That(p.asphalt, Is.EqualTo(1));
+                    Assert.That(p.pavement + p.kerb + p.bank, Is.Zero);
+                    Assert.That(p.drive, Is.LessThan(.06f));
+                    Assert.That(p.height, Is.LessThan(.06f));
+                }
+                Assert.That(surface.Sample(new(3.6f,6)).kerb, Is.EqualTo(1));
+                Assert.That(surface.Sample(new(4.7f,6)).pavement, Is.EqualTo(1));
+                Assert.That(surface.Sample(new(11,5)).asphalt, Is.Zero);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void WalkExtensionKeepsTheSlabHeightAndOnlyCutsTheOuterKerb(bool outline)
+        {
+            var road = Road();
+            road.left.edging = true;
+            road.left.height = .19f;
+            road.wear = .21f;
+            var area = outline
+                ? Area(Feature.Path, DrawMode.Outline, new(4.6f,1), new(12,1), new(12,-1), new(4.6f,-1))
+                : Area(Feature.Path, DrawMode.Brush, new(4.6f,0), new(11,0));
+            var plan = new StreetPlan { items = { road } };
+            plan.MatchPaving(area);
+            Assert.AreEqual(.19f, area.height);
+            Assert.AreEqual(road.wear, area.wear);
+            plan.items.Add(area);
+            foreach (var cover in new[] { Cover.Dry, Cover.Fresh, Cover.Packed, Cover.Cleared })
+            {
+                plan.cover = cover;
+                var surface = new StreetSurface(StreetPlan.Read(plan.Save()));
+                Assert.That(surface.Sample(new(3.6f,0)).kerb, Is.EqualTo(1));
+                Assert.That(surface.Sample(new(5.8f,4)).kerb, Is.EqualTo(1));
+                for (int i = 42; i <= 110; i++)
+                {
+                    var p = surface.Sample(new(i * .1f,0));
+                    Assert.That(p.pavement, Is.EqualTo(1));
+                    Assert.That(p.kerb + p.trail + p.bank, Is.Zero);
+                    Assert.That(p.drive, Is.InRange(.19f, .26f));
+                }
+            }
+        }
+
+        [Test]
+        public void AbuttingAreasBridgeBothEdgesWithoutOverlappingTheExistingPaving()
+        {
+            var road = Road();
+            road.left.edging = true;
+            road.wear = 0;
+            var parking = Area(Feature.Road, DrawMode.Outline,
+                new(3.7f,1),new(9,1),new(9,-1),new(3.7f,-1));
+            var plaza = Area(Feature.Path, DrawMode.Outline,
+                new(5.9f,5),new(9,5),new(9,8),new(5.9f,8));
+            var plan = new StreetPlan { items = { road } };
+            plan.MatchPaving(parking);
+            plan.MatchPaving(plaza);
+            Assert.That(plaza.height, Is.EqualTo(.15f));
+            plan.items.Add(parking);
+            plan.items.Add(plaza);
+            var surface = new StreetSurface(plan);
+            for (int i = 0; i <= 10; i++)
+            {
+                var entry = surface.Sample(new(3.5f + i * .02f, 0));
+                Assert.That(entry.asphalt, Is.EqualTo(1));
+                Assert.That(entry.drive, Is.Zero.Within(.002f));
+                var walk = surface.Sample(new(5.7f + i * .02f, 6));
+                Assert.That(walk.pavement, Is.EqualTo(1));
+                Assert.That(walk.drive, Is.EqualTo(.162f).Within(.002f));
+            }
+        }
+
+        [Test]
+        public void LongBrushStillCoversEveryRun()
+        {
+            var points = Enumerable.Range(0, 81).Select(i => new Vector2(i - 40, i % 2)).ToArray();
+            var road = Area(Feature.Road, DrawMode.Brush, points);
+            var surface = Build(road);
+            foreach (var p in points) Assert.That(surface.Sample(p).asphalt, Is.EqualTo(1));
+            Assert.That(surface.Sample(new(30,6)).asphalt, Is.Zero);
+        }
+
+        [Test]
+        public void ConcavePlazaFillsInteriorTilesButNotTheNotch()
+        {
+            var area = Area(Feature.Road, DrawMode.Outline,
+                new(-40,-40),new(40,-40),new(40,0),new(0,0),new(0,40),new(-40,40));
+            Assert.IsTrue(area.Valid());
+            var surface = Build(area);
+            var point = new Vector2(-15,-15);
+            var tile = surface.Tile(point, 7.08f, out _, out var dense);
+            Assert.IsTrue(dense);
+            Assert.AreEqual(1, tile.Sample(point).asphalt);
+            Assert.AreEqual(0, surface.Sample(new(10,10)).asphalt);
+            Assert.AreEqual(0, area.Closest(point, out _));
+            Assert.That(area.Closest(new(10,10), out _), Is.EqualTo(10).Within(.001f));
+            Assert.IsFalse(Area(Feature.Path, DrawMode.Outline, new(0,2),new(2,0),new(3,2),new(0,0)).Valid());
+            Assert.IsFalse(Area(Feature.Path, DrawMode.Outline, new(3,2),new(3,3),new(3,4)).Valid());
+            Assert.IsFalse(Area(Feature.Kerb, DrawMode.Brush, Vector2.zero).Valid());
+        }
+
+        [Test]
+        public void BrushAcceptsADabAndFollowsTheBendWithoutAClosingChord()
+        {
+            var bend = Area(Feature.Path, DrawMode.Brush, new(0,0), new(0,10), new(10,10));
+            var dab = Area(Feature.Road, DrawMode.Brush, new Vector2(8,0));
+            var surface = Build(bend, dab);
+            Assert.That(surface.Sample(new(5,5)).pavement, Is.Zero);
+            Assert.That(surface.Sample(new(0,5)).pavement, Is.EqualTo(1));
+            Assert.That(surface.Sample(new(8,0)).asphalt, Is.EqualTo(1));
+            Assert.That(surface.Sample(new(8,2)).asphalt, Is.Zero);
+        }
+
+        [TestCase("Dry")]
+        [TestCase("Fresh")]
+        [TestCase("Packed")]
+        [TestCase("Cleared")]
+        public void EntranceWalkContinuesAcrossTheOuterKerbAndOutOfTheSnow(string cover)
+        {
+            var road = Road();
+            road.left.edging = true;
+            var path = new Street(Feature.Path, new(4.7f,2), new(11,2));
+            var surface = new StreetSurface(new StreetPlan
+                { cover = System.Enum.Parse<Cover>(cover), items = { road, path } });
+            var previous = surface.Sample(path.a);
+            for (int i = 48; i <= 110; i++)
+            {
+                var next = surface.Sample(new(i * .1f, 2));
+                Assert.That(next.pavement, Is.GreaterThan(.95f));
+                Assert.That(next.widths.y, Is.Zero, "No outer stone through the passage");
+                Assert.That(Mathf.Abs(next.drive - previous.drive), Is.LessThan(.027f), $"step at {i}");
+                Assert.That(Mathf.Abs(next.height - previous.height), Is.LessThan(.027f));
+                Assert.That(next.snowDepth, Is.LessThan(.06f));
+                previous = next;
+            }
+            Assert.That(surface.Sample(new(5.95f,2)).drive, Is.GreaterThan(.115f));
+            Assert.That(previous.drive, Is.LessThan(.08f));
+        }
+
+        [Test]
+        public void BrushFollowsThePaintedBendAcrossTilesAndPreservesTheRoad()
+        {
+            var stroke = new Street(Feature.Footpath, new(0,2), new(15,9))
+                { stroke = new Vector2[] { new(0,2), new(12,2), new(12,9), new(15,9) } };
+            var plan = new StreetPlan { cover = Cover.Packed, items = { Road(), stroke } };
+            var saved = StreetPlan.Read(plan.Save());
+            var surface = new StreetSurface(saved);
+            var tile = surface.Tile(new(15,5), 7.08f, out var key, out bool dense);
+            Assert.IsTrue(dense);
+            Assert.That(surface.Sample(new(0,2)).trail, Is.Zero);
+            var cleanWalk = new StreetSurface(new StreetPlan { cover = Cover.Packed, items = { Road() } }).Sample(new(4.7f,2));
+            Assert.That(cleanWalk.trail, Is.Zero);
+            var paintedWalk = surface.Sample(new(4.7f,2));
+            Assert.That(paintedWalk.trail, Is.GreaterThan(.7f));
+            Assert.That(paintedWalk.bed, Is.EqualTo(cleanWalk.bed).Within(.001f));
+            Assert.That(surface.Sample(new(10,6)).snowDepth, Is.GreaterThan(.3f), "No chord across the bend");
+            foreach (var p in new Vector2[] { new(10,2), new(12,5), new(14,9) })
+            {
+                var at = surface.Sample(p);
+                Assert.That(at.trail, Is.GreaterThan(.7f));
+                Assert.That(at.pavement, Is.Zero);
+                Assert.That(at.snowDepth, Is.LessThan(.05f));
+                Assert.That(at.drive, Is.EqualTo(at.bed).Within(.001f));
+                Assert.That(tile.Sample(p).bed, Is.EqualTo(at.bed));
+            }
+            saved.items.RemoveAt(1);
+            new StreetSurface(saved).Tile(new(15,5), 7.08f, out var after, out _);
+            Assert.AreNotEqual(key, after);
+            stroke.stroke[1] = new(float.NaN,0);
+            Assert.Throws<System.ArgumentException>(() => StreetPlan.Read(plan.Save()));
+        }
+
+        [Test]
+        public void BrushTapersAtTheEndsAndASingleDabOnlyTouchesNearbyTiles()
+        {
+            var p = new Vector2(3, 5);
+            var q = p + Vector2.right * 8;
+            var line = new Street(Feature.Footpath, p, q) { stroke = new[] { p, q } };
+            var painted = Build(line);
+            Assert.That(painted.Sample(p).trail, Is.InRange(.25f, .68f));
+            Assert.That(painted.Sample(p + Vector2.right * 4).trail, Is.GreaterThan(.8f));
+            Assert.That(painted.Sample(q + Vector2.right * 1.6f).trail, Is.Zero);
+            var dab = Build(new Street(Feature.Footpath, p, p) { stroke = new[] { p } });
+            Assert.That(dab.Sample(p).trail, Is.GreaterThan(.7f));
+            dab.Tile(new(35, 5), 7.08f, out _, out bool dense);
+            Assert.IsFalse(dense);
+        }
+
+        [Test]
+        public void WalkSnapsToEitherSideOfARotatedStreet()
+        {
+            var road = new Street(Feature.Road, new(-20,0), new(20,0)) { symmetric = false };
+            road.left.walk = 3;
+            var plan = new StreetPlan { items = { road } };
+            Assert.That(plan.SnapWalk(new(0,6.8f)).y, Is.EqualTo(5.2f).Within(.01f));
+            Assert.That(plan.SnapWalk(new(0,-5.8f)).y, Is.EqualTo(-4.7f).Within(.01f));
+        }
+
+        [Test]
+        public void WorkshopRebuildsEmptyGuiStylesAfterScriptReload()
+        {
+            var root = new GameObject("Road controls");
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                var skin = EditorGUIUtility.GetBuiltinSkin(EditorSkin.Game);
+                var fields = typeof(StreetWorkshop).GetFields(System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic).Where(f => f.FieldType == typeof(GUIStyle)).ToArray();
+                GUIStyle Style(string key) => (GUIStyle)fields.Single(f => f.Name == key).GetValue(workshop);
+                workshop.Styles(skin);
+                foreach (var field in fields) field.SetValue(workshop, new GUIStyle());
+                workshop.Styles(skin);
+                Assert.That(Style("label").normal.textColor, Is.EqualTo(Color.white));
+                Assert.That(Style("button").fixedHeight, Is.EqualTo(28));
+                Assert.That(Style("toggle").fixedHeight, Is.EqualTo(23));
+                Assert.That(Style("button").normal.background, Is.SameAs(skin.button.normal.background));
+                Assert.That(Style("toggle").onNormal.background, Is.SameAs(skin.toggle.onNormal.background));
+                Assert.That(Style("hint").wordWrap, Is.True);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void WornRoadIncludesBroadDepressionsWithSteepBrokenEdges()
+        {
+            int longest = 0, steep = 0;
+            for (int x = -60; x <= 60; x++)
+            {
+                int run = 0;
+                float last = 0;
+                for (int z = -300; z <= 300; z++)
+                {
+                    float depth = StreetDamage.Potholes.Sample(new Vector2(x,z) * .1f, .62f);
+                    run = depth > .025f ? run + 1 : 0;
+                    longest = Mathf.Max(longest, run);
+                    if (z > -300 && Mathf.Abs(depth - last) > .029f) steep++;
+                    last = depth;
+                }
+            }
+            Assert.That(longest, Is.GreaterThanOrEqualTo(15), "Long, sunken patches of asphalt");
+            Assert.That(steep, Is.GreaterThan(20), "Exposed lips at the edge of a pothole");
+        }
+
+        [TestCase("Dry")]
+        [TestCase("Packed")]
+        public void WornKerbsHaveRealGapsWithoutBridgingSnowCaps(string mode)
+        {
+            var road = Road();
+            var builder = new StreetMesh();
+            var mesh = new Mesh();
+            var uv = new System.Collections.Generic.List<Vector4>();
+            var field = new StreetSurface(new StreetPlan { cover = System.Enum.Parse<Cover>(mode), items = { road } });
+            int missing = 0, present = 0;
+            try
+            {
+                for (int z = -20; z < 20; z += StreetMesh.Size)
+                {
+                    builder.Build(field, new Vector2(0,z), true);
+                    builder.Upload(mesh);
+                    mesh.GetUVs(0, uv);
+                    var points = mesh.vertices;
+                    var occupied = new bool[StreetMesh.Steps];
+                    var triangles = mesh.triangles;
+                    for (int i = 0; i < triangles.Length; i += 3)
+                    {
+                        if (uv[triangles[i]].w != -1) continue;
+                        float a = points[triangles[i]].z, b = points[triangles[i+1]].z, c = points[triangles[i+2]].z;
+                        int start = Mathf.RoundToInt((Mathf.Min(a, Mathf.Min(b,c)) - z) * 10);
+                        int end = Mathf.RoundToInt((Mathf.Max(a, Mathf.Max(b,c)) - z) * 10);
+                        for (int j = start; j < end; j++) occupied[j] = true;
+                    }
+                    int gap = 0;
+                    foreach (bool stone in occupied)
+                    {
+                        gap = stone ? 0 : gap + 1;
+                        if (stone) present++;
+                        if (gap == 8) missing++;
+                    }
+                }
+                Assert.That(missing, Is.GreaterThanOrEqualTo(2));
+                Assert.That(present, Is.GreaterThan(280));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void WornStraightKerbsIncludeLongUnitsWithUnevenJoints()
+        {
+            var field = Build(Road());
+            var builder = new StreetMesh();
+            var mesh = new Mesh();
+            var uv = new System.Collections.Generic.List<Vector4>();
+            int longUnits = 0;
+            try
+            {
+                for (int z = -20; z < 20; z += StreetMesh.Size)
+                {
+                    builder.Build(field, new Vector2(0,z), true);
+                    builder.Upload(mesh);
+                    mesh.GetUVs(0,uv);
+                    // Each unit has one tint, including its broken ends.
+                    var units = mesh.vertices.Select((p,i) => (p, detail: uv[i]))
+                        .Where(v => v.detail.w == -1 && v.p.y > .04f)
+                        .GroupBy(v => v.detail.x);
+                    foreach (var unit in units)
+                        if (unit.Max(v => v.p.z) - unit.Min(v => v.p.z) > 1.15f) longUnits++;
+                }
+                Assert.That(longUnits, Is.GreaterThan(4));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void GapsInStandaloneKerbsLeaveNoInvisibleStep()
+        {
+            var kerb = new Street(Feature.Kerb, new(4,-28), new(4,28)) { wear = 1 };
+            var surface = Build(kerb);
+            int gaps = 0;
+            float previous = surface.Sample(new(4,-25)).drive;
+            for (int i = -249; i <= 250; i++)
+            {
+                var sample = surface.Sample(new(4,i * .1f));
+                Assert.That(Mathf.Abs(sample.drive - previous), Is.LessThan(.04f));
+                previous = sample.drive;
+                if (sample.widths.z > 0 || sample.drive > .001f) continue;
+                Assert.That(sample.height, Is.Zero.Within(.001f));
+                gaps++;
+            }
+            Assert.That(gaps, Is.GreaterThan(5));
+        }
+
         [Test]
         public void ShoulderAndIndependentSides()
         {
@@ -113,8 +468,24 @@ namespace Driving.Tests
                 var level = new StreetSurface(new StreetPlan { cover = mode, items = { smooth } });
                 float drop = level.Sample(deepest).height - dent.height;
                 Assert.That(dent.hole, Is.EqualTo(depth));
-                Assert.That(drop, Is.InRange(.015f,.055f));
+                Assert.That(drop, Is.InRange(.02f,.073f));
             }
+            // The kerb approach deliberately bridges pits along the edge.
+            // Compare wheel travel in the lane, clear of that ramp.
+            var flat = new StreetSurface(new StreetPlan { cover = Cover.Packed, items = { smooth } });
+            float wheelDrop = 0;
+            for (int x = -20; x <= 20; x++)
+            for (int z = -290; z <= 290; z++)
+            {
+                var p = new Vector2(x,z) * .1f;
+                var dent = packed.Sample(p);
+                if (dent.hole <= .5f) continue;
+                var reference = flat.Sample(p);
+                float drop = reference.drive - dent.drive;
+                Assert.That(drop, Is.EqualTo(reference.bed - dent.bed).Within(.001f));
+                wheelDrop = Mathf.Max(wheelDrop, drop);
+            }
+            Assert.That(wheelDrop, Is.InRange(.046f,.068f));
             Assert.That(clear.Sample(Vector2.zero).snow, Is.Zero);
             Assert.That(Build(smooth).Sample(Vector2.zero).height, Is.Zero);
         }
@@ -172,14 +543,72 @@ namespace Driving.Tests
             Assert.That(new StreetSurface(plan).Sample(new(2.4f,-5)).height, Is.LessThan(.01f));
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void PackedTrafficTurnsIntoEachExitAndKeepsThroughLanes(bool tee, bool split)
+        {
+            var branch = new Street(Feature.Road, new(-20,0), Vector2.zero) { width = 4 };
+            var main = new Street(Feature.Road, tee ? new(0,-20) : Vector2.zero, new(0,20)) { width = 4 };
+            var plan = new StreetPlan { items = { branch, main }, cover = Cover.Packed };
+            if (split) plan.items.Add(main.Split(.5f));
+            var map = StreetTraffic.Bake(plan, true);
+            try
+            {
+                float Wear(float x, float z) => map.GetPixelBilinear(.5f+x/120, .5f+z/120).r;
+                // At x = -2.2 m we are beyond the through road's outer tyre.
+                // The inside wheel should already have left the branch on each turn.
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float best = 0;
+                    for (int i = 37; i <= 80; i++)
+                        best = Mathf.Max(best, Wear(-2.2f, side * i * .05f));
+                    if (tee || side > 0) Assert.Greater(best, .2f, "Missing turn " + side);
+                    else Assert.Zero(best);
+                }
+                float straight = 0;
+                for (int i = -30; i <= 30; i++)
+                    straight += Wear(i * .05f, -1);
+                if (tee) Assert.Greater(straight, 5);
+                else Assert.Less(straight, 4, "Tracks continue past the corner");
+            }
+            finally { Object.DestroyImmediate(map); }
+        }
+
+        [TestCase(4.47f, true)]
+        [TestCase(7.6f, false)]
+        public void CurvedResidentialApproachJoinsShoulderOnlyWhenPavingOverlaps(float gap, bool joins)
+        {
+            // The courtyard's centre line stops 17 cm short of the 8.6 m street.
+            var branch = new Street(Feature.Road, new(0,-gap), new(-.1f,-38))
+                { width = 5.6f, curved = true, control = new(-.05f,-21) };
+            var main = new Street(Feature.Road, new(-42,0), new(42,0), Profile.Shoulder) { width = 8.6f };
+            var plan = new StreetPlan { items = { branch, main }, cover = Cover.Packed };
+            var map = StreetTraffic.Bake(plan, true);
+            try
+            {
+                // Check the strip between the end of the branch and the outer
+                // tyres of the through road. Both exits must receive turning cars.
+                foreach (int side in new[] { -1, 1 })
+                {
+                    float ink = 0;
+                    for (int i = 1; i <= 75; i++)
+                        ink += map.GetPixelBilinear(.5f + side * i * .05f / 120, .5f - 4.23f / 120).r;
+                    if (joins) Assert.Greater(ink, 2f);
+                    else Assert.Zero(ink);
+                }
+            }
+            finally { Object.DestroyImmediate(map); }
+        }
+
         [Test]
         public void PackedTrafficHasOverlappingPassesThatWanderAcrossTheLane()
         {
-            var texture = new Texture2D(2048,2048,TextureFormat.R8,true,true);
+            var texture = StreetTraffic.Bake(new StreetPlan { items = { Road() }, cover = Cover.Packed }, keepReadable: true);
             try
             {
-                StreetTraffic.Draw(texture, new StreetPlan { items = { Road() }, cover = Cover.Packed });
                 float Wear(float x, float z) => texture.GetPixelBilinear(.5f+x/120,.5f+z/120).r;
+                Assert.That(Wear(40, 40), Is.Zero);
                 int varying = 0, distinct = 0;
                 bool previous = false;
                 for (int i = -58; i <= 58; i++)
@@ -264,6 +693,466 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void SnowSettingsSurviveOldPlansAndEditsWithoutRaisingTheStreet()
+        {
+            var plan = StreetPlan.Read("{\"version\":1,\"cover\":2,\"items\":[]}");
+            Assert.That(plan.groundSnowCm, Is.EqualTo(45));
+            Assert.That(plan.snowReliefCm, Is.EqualTo(4));
+            plan.items.Add(Road());
+            plan.items.Add(new Street(Feature.Path, new(11,-4), new(11,4)));
+            var original = new StreetSurface(plan);
+            plan.groundSnowCm = 41;
+            plan.snowReliefCm = 0;
+            var edited = new StreetSurface(StreetPlan.Read(plan.Save()));
+            foreach (float x in new[] { 0f, 3.6f, 4.6f, 11f })
+                Assert.That(edited.Sample(new(x,0)).height, Is.EqualTo(original.Sample(new(x,0)).height).Within(.0001f));
+            Assert.That(edited.Sample(new(8,0)).height, Is.EqualTo(.41f).Within(.0001f));
+            plan.cover = Cover.Dry;
+            Assert.That(new StreetSurface(plan).Sample(new(8,0)).height, Is.Zero);
+            plan.snowReliefCm = StreetPlan.MaxReliefCm + 1;
+            Assert.Throws<System.ArgumentException>(() => StreetPlan.Read(plan.Save()));
+        }
+
+        [Test]
+        public void RollingSnowIsSparseAndContinuousAboveTheCompactedBase()
+        {
+            var root = new GameObject("Snow depth test");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var plan = new StreetPlan { cover = Cover.Fresh };
+                var point = new Vector2(3.7f, 6.1f);
+                float drift = 0;
+                foreach (int depth in new[] { 28, 36 })
+                {
+                    plan.groundSnowCm = depth;
+                    ground.Build(plan);
+                    ground.Drive(true);
+                    Physics.SyncTransforms();
+                    var tiles = root.GetComponentsInChildren<MeshCollider>();
+                    MeshCollider Tile(float x) => tiles.Single(t => t.bounds.center.x == x && t.bounds.center.z == 5);
+                    var floor = Tile(5);
+                    var tile = floor.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.That(tile.GetIndexCount(0), Is.EqualTo(32 * 3));
+                    Assert.That(tile.vertices.Max(v => v.y) - tile.vertices.Min(v => v.y), Is.GreaterThan(.01f));
+                    Assert.That(tile.vertices.All(v => Mathf.Abs(v.y - depth * .01f) <= .04001f));
+                    var edge = tile.vertices.Where(v => v.x == 10).OrderBy(v => v.z);
+                    Assert.That(Tile(15).GetComponent<MeshFilter>().sharedMesh.vertices.Where(v => v.x == 10).OrderBy(v => v.z), Is.EqualTo(edge));
+                    Assert.That(floor.sharedMesh, Is.Not.SameAs(tile));
+                    Assert.That(floor.Raycast(new Ray(new(point.x, 2, point.y), Vector3.down), out var hit, 3), Is.True);
+                    Assert.That(hit.point.y, Is.EqualTo(ground.HeightAt(point)).Within(.0001f));
+                    Assert.That(hit.point.y, Is.EqualTo(.025f).Within(.0001f));
+                    float depthAtPoint = ground.SnowDepth(hit.point);
+                    Assert.That(depthAtPoint, Is.EqualTo(new StreetSurface(plan).Sample(point).height).Within(.0001f));
+                    if (depth == 28) drift = depthAtPoint - .28f;
+                    else Assert.That(depthAtPoint, Is.EqualTo(.36f + drift).Within(.0001f));
+                    ground.Drive(false);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [TestCase("Gopnik/Gopnik")]
+        [TestCase("WinterWoman/Resources/BoxingGrandma")]
+        public void FallingResidentCompressesStreetSnowAcrossTiles(string model)
+        {
+            var root = new GameObject("Fall in snow");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            var previous = Physics.simulationMode;
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 });
+                ground.Drive(true);
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/" + model + ".prefab");
+                var npc = Object.Instantiate(prefab, root.transform).GetComponent<WalkingPlayer>();
+                npc.GetComponent<SnowFootprints>().StreetSnow = snow;
+                npc.controller.enabled = false;
+                npc.animator.Rebind();
+                npc.animator.Update(0);
+                npc.animator.enabled = false;
+                // Drop sideways across x=10 with no horizontal impulse. The
+                // impression must deepen as the body sinks straight down.
+                npc.transform.SetPositionAndRotation(new Vector3(9, 1, 4), Quaternion.Euler(0, 0, -90));
+                var body = new WalkerRagdoll(npc, Vector3.zero, npc.transform.position);
+                body.AdvanceBumperContact(.02f);
+                Assert.That(snow.SnowSurfaceY(new Vector2(10,4)), Is.EqualTo(.45f).Within(.01f));
+                for (int i = 0; i < 70; i++)
+                {
+                    Physics.Simulate(.02f);
+                    body.AdvanceBumperContact(.02f);
+                }
+                var pelvis = body.Pelvis.position;
+                body.Restore();
+                ground.FlushRelief(snow);
+                Assert.Less(snow.SnowSurfaceY(new Vector2(pelvis.x,pelvis.z)), .20f);
+                foreach (var x in new[] { 0, 10 })
+                {
+                    var mesh = root.GetComponentsInChildren<MeshFilter>().Single(f => f.name == $"Покрытие {x} / 0").sharedMesh;
+                    Assert.IsTrue(mesh.vertices.Any(v => v.y < .18f && Mathf.Abs(v.z-4) < .55f));
+                }
+                Assert.That(snow.SnowSurfaceY(new Vector2(10,6)), Is.EqualTo(.45f).Within(.01f));
+            }
+            finally
+            {
+                Physics.simulationMode = previous;
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void QuietFootstepsFollowPavingAndTrailsWithoutRemovingPrints()
+        {
+            var root = new GameObject("Step surfaces");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var trail = new Street(Feature.Footpath, new(8,2), new(14,2))
+                    { stroke = new Vector2[] { new(8,2), new(14,2) } };
+                var pile = Area(Feature.Snow, DrawMode.Brush, new Vector2(0,7));
+                pile.height = .25f;
+                var plan = new StreetPlan { cover = Cover.Packed, items = { Road(), trail, pile } };
+                ground.Build(plan);
+                var snow = DeformableSnow.CreateStreetBanks(root.AddComponent<StreetWorkshop>(), ground, null, null);
+                foreach (var p in new[] { Vector3.zero, new Vector3(4.7f,0,2), new Vector3(11,0,2) })
+                {
+                    Assert.That(ground.SnowDepth(p), Is.Positive);
+                    Assert.AreEqual(FootstepAudio.Surface.Asphalt, FootstepAudio.SurfaceAt(snow,p));
+                }
+                Assert.AreEqual(FootstepAudio.Surface.Loose, FootstepAudio.SurfaceAt(snow,new(11,0,5)));
+                Assert.AreEqual(FootstepAudio.Surface.Loose, FootstepAudio.SurfaceAt(snow,new(0,0,7)));
+                plan.cover = Cover.Dry;
+                ground.Build(plan);
+                Assert.AreEqual(FootstepAudio.Surface.Asphalt, FootstepAudio.SurfaceAt(snow,new(11,0,5)));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void BloodLandsOnSnowButDoesNotStickToAPropCollider()
+        {
+            var root = new GameObject("Street");
+            var prop = new GameObject("Bench collision box");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            var state = Random.state;
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 30, snowReliefCm = 0 });
+                ground.Drive(true);
+                var banks = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var actor = new GameObject("Fighter");
+                actor.transform.SetParent(root.transform);
+                var blood = actor.AddComponent<BoxingBlood>();
+                blood.Footprints = actor.AddComponent<SnowFootprints>();
+                blood.Footprints.StreetSnow = banks;
+                prop.transform.position = new Vector3(5,.45f,5);
+                prop.AddComponent<BoxCollider>().size = new Vector3(8,.5f,8);
+                void Spray()
+                {
+                    Physics.SyncTransforms();
+                    Random.InitState(53);
+                    blood.Emit(new Vector3(5,1.5f,5), Vector3.forward);
+                    for (int i = 0; i < 60; i++) blood.Advance(.025f);
+                    Assert.That(blood.Airborne, Is.Zero);
+                }
+                Spray();
+                Assert.That(blood.Stains, Is.Zero);
+                prop.SetActive(false);
+                Spray();
+                Assert.That(blood.Stains, Is.Positive);
+                Assert.That(blood.GetComponent<MeshFilter>().sharedMesh.bounds.center.y, Is.EqualTo(.306f).Within(.01f));
+            }
+            finally
+            {
+                Random.state = state;
+                Object.DestroyImmediate(prop);
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void SnowBrushHasFalloffAndStacksOncePerStrokeAcrossTiles()
+        {
+            var pile = Area(Feature.Snow, DrawMode.Brush, new(8,3), new(12,3), new(12,8));
+            pile.width = 4;
+            pile.height = .2f;
+            pile.hardness = pile.roughness = 0;
+            var plan = new StreetPlan { cover = Cover.Packed, groundSnowCm = 30, snowReliefCm = 0, items = { pile } };
+            var surface = new StreetSurface(plan);
+            Assert.That(surface.Sample(new(12,3)).snowDepth, Is.EqualTo(.5f).Within(.001f));
+            Assert.That(surface.Sample(new(10,2)).snowDepth, Is.EqualTo(.4f).Within(.001f));
+            Assert.That(surface.Sample(new(8,8)).snowDepth, Is.EqualTo(.3f).Within(.001f));
+            foreach (int x in new[] { 5, 15 })
+            {
+                var tile = surface.Tile(new(x,5), 7.08f, out _, out bool dense);
+                Assert.IsTrue(dense);
+                Assert.That(tile.Sample(new(10,3)).snowDepth, Is.EqualTo(.5f).Within(.001f));
+            }
+            pile.hardness = .9f;
+            Assert.That(new StreetSurface(plan).Sample(new(10,2)).snowDepth, Is.EqualTo(.5f).Within(.001f));
+            var cut = pile.Copy();
+            cut.height = -.1f;
+            plan.items.Add(cut);
+            Assert.That(new StreetSurface(plan).Sample(new(10,3)).snowDepth, Is.EqualTo(.4f).Within(.001f));
+            cut.height = -.8f;
+            var cleared = new StreetSurface(plan).Sample(new(10,3));
+            Assert.That(cleared.snowDepth, Is.Zero);
+            Assert.That(cleared.snow, Is.Zero);
+            plan.cover = Cover.Dry;
+            new StreetSurface(plan).Tile(new(5,5), 7.08f, out _, out bool dryDense);
+            Assert.IsFalse(dryDense);
+        }
+
+        [Test]
+        public void PaintedSnowSurvivesReloadAndCanBePackedByFeet()
+        {
+            var root = new GameObject("Snow brush");
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                workshop.view = root.AddComponent<Camera>();
+                workshop.surfaceShader = Shader.Find("Driving/Street Lab");
+                workshop.Initialize(new StreetPlan { cover = Cover.Packed, groundSnowCm = 30, snowReliefCm = 0 });
+                workshop.SetTool((int)Feature.Snow + 1);
+                var centre = new Vector2(5,5);
+                workshop.Paint(centre);
+                workshop.FinishStroke();
+                workshop.UndoStroke();
+                Assert.IsEmpty(workshop.plan.items);
+                Assert.That(workshop.Banks.SnowSurfaceY(centre), Is.EqualTo(.3f).Within(.01f));
+                workshop.RedoStroke();
+                var plan = StreetPlan.Read(workshop.plan.Save());
+                Assert.AreEqual(Feature.Snow, plan.items.Single().kind);
+                var saved = new StreetSurface(plan);
+                var depth = saved.Sample(centre).snowDepth;
+                Assert.That(depth, Is.InRange(.40f,.50f));
+                Assert.That(depth, Is.EqualTo(new StreetSurface(workshop.plan).Sample(centre).snowDepth));
+                Assert.AreNotEqual(depth, saved.Sample(centre + Vector2.right * .3f).snowDepth);
+                Assert.That(workshop.Banks.SnowSurfaceY(centre), Is.EqualTo(depth).Within(.01f));
+                workshop.Banks.PressLegPath(new(5,.025f,4.7f), new(5,.025f,5.3f), 1);
+                Assert.Less(workshop.Banks.SnowSurfaceY(centre), .12f);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void SeparateTracksInOneFrameLeaveTheSnowBetweenThemCoarse()
+        {
+            var root = new GameObject("Two tracks");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 });
+                ground.Drive(true);
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                snow.PressLegPath(new(1.5f,.025f,1), new(1.5f,.025f,2), 1);
+                snow.StampStreetTyre(new(8.5f,.025f,8), new(8.5f,.025f,9));
+                ground.FlushRelief(snow);
+                var mesh = root.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Покрытие 0 / 0").sharedMesh;
+                var points = mesh.vertices;
+                Assert.That(points.Any(v => v.x < 2 && v.y < .12f));
+                Assert.That(points.Any(v => v.x > 8 && v.y < .12f));
+                Assert.That(points.Count(v => v.x > 4 && v.x < 6 && v.z > 4 && v.z < 6), Is.LessThan(20),
+                    "The untouched centre should only need a few vertices for the transition.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void PloughAndWheelTracksStayBoundedAcrossSuccessiveTiles()
+        {
+            var root = new GameObject("Three passes");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 28, snowReliefCm = 4 });
+                ground.Drive(true);
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var tiles = root.GetComponentsInChildren<MeshFilter>().Where(f => f.name.StartsWith("Покрытие ")).ToArray();
+                long Triangles() => tiles.Sum(f => (long)f.sharedMesh.GetIndexCount(0) / 3);
+                long before = Triangles();
+                for (int pass = 0; pass < 3; pass++)
+                for (int step = 0; step < 55; step++)
+                {
+                    float x = -5 + pass * 2.8f, z = -2 + step * .25f;
+                    snow.PushSnow(new Vector2(x, z + 1.1f), Vector2.up, .84f, Vector2.one * .025f, 1.4f);
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        var tyre = new Vector3(x + .7f * side, .025f, z);
+                        snow.StampStreetTyre(tyre - Vector3.forward * .25f, tyre);
+                    }
+                    ground.FlushRelief(snow);
+                }
+                Assert.That(Triangles() - before, Is.InRange(1L, 90000L));
+                snow.ResetStreetBanks();
+                Assert.That(Triangles(), Is.EqualTo(before));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void WalkingThroughPowderLeavesLocalGroovesWithoutMovingTheCollider()
+        {
+            var root = new GameObject("Powder");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 });
+                ground.Drive(true);
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                Physics.SyncTransforms();
+                var tiles = root.GetComponentsInChildren<MeshCollider>();
+                var floor = tiles.Single(t => t.bounds.center.x == 5 && t.bounds.center.z == 5);
+                var view = floor.GetComponent<MeshFilter>();
+                var original = view.sharedMesh;
+                var support = floor.sharedMesh;
+                var path = new Vector2(4.37f, 3.2f);
+                Assert.That(snow.SnowSurfaceY(path), Is.EqualTo(.45f).Within(.001f));
+                snow.PressLegPath(new(4.37f,.025f,2.5f), new(4.37f,.025f,4), 1);
+                ground.FlushRelief(snow);
+                Assert.That(snow.SnowSurfaceY(path), Is.LessThan(.1f));
+                Assert.That(view.sharedMesh.vertices.Min(v => v.y), Is.LessThan(.12f));
+                Assert.That(view.sharedMesh.vertices.Max(v => v.y), Is.GreaterThan(.46f));
+                Assert.That(floor.sharedMesh, Is.SameAs(support));
+                Assert.That(original.GetIndexCount(0), Is.EqualTo(6));
+                Assert.That(tiles.Count(t => t.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0) > 6), Is.EqualTo(1));
+                // A tyre crossing a tile boundary should cut one continuous rut.
+                var from = new Vector3(9.6f, .025f, 5.2f);
+                var to = new Vector3(10.4f, .025f, 5.2f);
+                snow.StampStreetTyre(from, to);
+                ground.FlushRelief(snow);
+                var next = tiles.Single(t => t.bounds.center.x == 15 && t.bounds.center.z == 5);
+                Vector3[] Edge(MeshFilter f) => f.sharedMesh.vertices.Where(v => v.x == 10 && Mathf.Abs(v.z - 5.2f) < .2f)
+                    .OrderBy(v => v.z).ToArray();
+                var edge = Edge(view);
+                Assert.That(edge.Min(v => v.y), Is.LessThan(.08f));
+                Assert.That(Edge(next.GetComponent<MeshFilter>()), Is.EqualTo(edge));
+                var count = view.sharedMesh.vertexCount;
+                snow.StampStreetTyre(to, from);
+                ground.FlushRelief(snow);
+                Assert.That(view.sharedMesh.vertexCount, Is.EqualTo(count));
+                snow.ResetStreetBanks();
+                Assert.That(view.sharedMesh, Is.SameAs(original));
+                Assert.That(snow.SnowSurfaceY(path), Is.EqualTo(.45f).Within(.001f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void RollingTreadIsContinuousAcrossTilesAndSkidsSmearIt()
+        {
+            var root = new GameObject("Tread test");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                ground.Build(new StreetPlan { cover = Cover.Fresh, snowReliefCm = 0 });
+                // Compare a single sweep across z = 0 with two uneven steps.
+                // All three tracks are centred on the same sub-texel offset.
+                ground.StampTyre(new(1.25f,-1), new(1.25f,1));
+                float phase = ground.StampTyre(new(2.5f,-1), new(2.5f,.07f));
+                ground.StampTyre(new(2.5f,.07f), new(2.5f,1), phase);
+                ground.StampTyre(new(3.75f,-1), new(3.75f,1), skid: 1);
+                ground.FlushTracks();
+                var block = new MaterialPropertyBlock();
+                int tiles = 0;
+                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
+                {
+                    renderer.GetPropertyBlock(block);
+                    if (block.GetTexture("_Tracks") is not Texture2D marks) continue;
+                    int first = block.GetVector("_TrackOrigin").y < 0 ? marks.height - 40 : 0;
+                    int grooves = 0;
+                    for (int i = first; i < first + 40; i++)
+                    {
+                        float rolling = marks.GetPixel(marks.width / 8, i).r;
+                        if (rolling < .8f) grooves++;
+                        Assert.That(marks.GetPixel(marks.width / 4, i).r, Is.EqualTo(rolling).Within(.01f));
+                        Assert.That(marks.GetPixel(marks.width * 3 / 8, i).r, Is.GreaterThan(.99f));
+                    }
+                    Assert.That(grooves, Is.InRange(6, 25));
+                    tiles++;
+                }
+                Assert.AreEqual(2, tiles);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void FlatSnowHasTwoFacesAndBootPrintsCrossTileBorders()
+        {
+            var root = new GameObject("Snow test");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var plan = new StreetPlan { cover = Cover.Fresh, snowReliefCm = 0 };
+                ground.Build(plan);
+                var mesh = new Mesh();
+                var builder = new StreetMesh();
+                builder.Build(new StreetSurface(plan), Vector2.zero, true);
+                builder.Upload(mesh);
+                Assert.That(mesh.GetIndexCount(0), Is.EqualTo(6));
+                Object.DestroyImmediate(mesh);
+
+                ground.StampBoot(Vector3.zero, Vector3.forward, true);
+                ground.FlushTracks();
+                var block = new MaterialPropertyBlock();
+                int marked = 0;
+                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
+                {
+                    renderer.GetPropertyBlock(block);
+                    var mask = block.GetTexture("_Tracks") as Texture2D;
+                    if (!mask) continue;
+                    var origin = block.GetVector("_TrackOrigin");
+                    var print = mask.GetPixel(origin.x < 0 ? mask.width - 1 : 0, origin.y < 0 ? mask.height - 1 : 0);
+                    Assert.That(print.g, Is.GreaterThan(.3f));
+                    Assert.That(print.r, Is.Zero);
+                    marked++;
+                }
+                Assert.That(marked, Is.EqualTo(4));
+                plan.cover = Cover.Dry;
+                ground.Build(plan);
+                ground.StampBoot(Vector3.zero, Vector3.forward, true);
+                Assert.That(root.GetComponentsInChildren<MeshRenderer>().Any(r => r.HasPropertyBlock()), Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
         public void RebuiltColliderMatchesVisibleRoadAcrossWeatherChanges()
         {
             var root = new GameObject("Street physics test");
@@ -280,10 +1169,28 @@ namespace Driving.Tests
                     Physics.SyncTransforms();
                     var tile = root.GetComponentsInChildren<MeshCollider>().Single(c =>
                         c.bounds.Contains(new Vector3(ray.origin.x, c.bounds.center.y, ray.origin.z)));
+                    var traffic = tile.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Traffic") as Texture2D;
+                    if (cover == Cover.Packed)
+                    {
+                        Assert.That(traffic.width, Is.EqualTo(2048));
+                        Assert.That(traffic.isReadable, Is.False, "Do not retain the baked mask on the CPU.");
+                    }
+                    else Assert.That(traffic, Is.EqualTo(Texture2D.blackTexture));
                     Assert.That(tile.Raycast(ray, out var hit, 4), Is.True, cover.ToString());
                     float expected = new StreetSurface(plan).Sample(new Vector2(1.7f,-22)).height;
                     Assert.That(hit.point.y, Is.EqualTo(expected).Within(.002f));
                     ground.Drive(false);
+                    if (cover != Cover.Packed) continue;
+                    var mat = tile.GetComponent<MeshRenderer>().sharedMaterial;
+                    Assert.AreSame(Texture2D.blackTexture, mat.GetTexture("_Footpaths"));
+                    var p = new Vector2(12, 5);
+                    plan.items.Add(new Street(Feature.Footpath, p, p) { stroke = new[] { p } });
+                    ground.Build(plan);
+                    Assert.AreSame(traffic, mat.GetTexture("_Traffic"));
+                    Assert.AreNotSame(Texture2D.blackTexture, mat.GetTexture("_Footpaths"));
+                    plan.items.RemoveAt(1);
+                    ground.Build(plan);
+                    Assert.AreSame(Texture2D.blackTexture, mat.GetTexture("_Footpaths"));
                 }
             }
             finally
@@ -327,8 +1234,44 @@ namespace Driving.Tests
                         bottom = points[i].y;
                     }
                 }
-                Assert.That(bottom, Is.InRange(-.056f,-.02f));
+                Assert.That(bottom, Is.InRange(-.073f,-.04f));
                 Assert.That(faces, Is.LessThan(20000), "Four straight tiles must use less than one full 10 cm grid");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [TestCase("Dry")]
+        [TestCase("Fresh")]
+        [TestCase("Packed")]
+        [TestCase("Cleared")]
+        public void TyresRollOverKerbsWithoutHittingTheStoneFaces(string mode)
+        {
+            var road = Road();
+            road.left.height = .22f;
+            road.left.edging = true;
+            var kerb = new Street(Feature.Kerb, new(8,1), new(8,9)) { height = .22f };
+            var field = new StreetSurface(new StreetPlan { items = { road, kerb }, cover = System.Enum.Parse<Cover>(mode) });
+            var builder = new StreetMesh();
+            var mesh = new Mesh();
+            var root = new GameObject("Wheel support");
+            try
+            {
+                builder.Build(field, Vector2.zero, true);
+                builder.UploadContact(mesh);
+                var collider = root.AddComponent<MeshCollider>();
+                collider.sharedMesh = mesh;
+                float previous = 0;
+                for (int i = 20; i < 99; i++)
+                {
+                    Assert.That(collider.Raycast(new Ray(new(i * .1f, 1, 4.21f), Vector3.down), out var hit, 2));
+                    if (i > 20) Assert.That(Mathf.Abs(hit.point.y - previous), Is.LessThan(.045f), $"x = {i * .1f}");
+                    if (i == 36 || i == 80) Assert.That(hit.point.y, Is.GreaterThan(.20f));
+                    previous = hit.point.y;
+                }
             }
             finally
             {
@@ -342,7 +1285,8 @@ namespace Driving.Tests
         {
             var street = Road();
             var cut = new Street(Feature.Ramp, new(2,5), new(6,5));
-            var free = new Street(Feature.Kerb, new(8,1), new(8,9));
+            // Check the exact design line on a new stone. Worn units can lean or be absent.
+            var free = new Street(Feature.Kerb, new(8,1), new(8,9)) { wear = 0 };
             var builder = new StreetMesh();
             var mesh = new Mesh();
             var root = new GameObject("Kerb face test");

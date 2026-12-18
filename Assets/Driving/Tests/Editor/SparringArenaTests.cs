@@ -1,6 +1,5 @@
 using System.Collections;
 using NUnit.Framework;
-using UnityEditor.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine;
 
@@ -11,8 +10,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator CanDriveEachArenaCarAndReturnToSparring()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             for (int i = 0; i < 20; i++) yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var driver = arena.GetComponent<VehicleInput>();
@@ -82,8 +80,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator HeroCanTurnInGuardAndStepAlongScreenAxes()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var hero = Object.FindFirstObjectByType<WalkingPlayer>();
             Assert.IsTrue(hero.animator.isHuman);
@@ -122,8 +119,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator SchemesSeparateCameraFromAttackAndKeepNormalPlayback()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var hero = Object.FindFirstObjectByType<WalkingPlayer>();
             var arena = hero.Arena;
@@ -187,8 +183,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator SparringAutoCameraIsOptionalAndLowersHeightByTenPercent()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -227,8 +222,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator GroupClickSwitchesDuringRecoveryEvenWithFullQueue()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -283,8 +277,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator GroupWindupFollowsLatestClickWithoutChargingTwice()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -329,8 +322,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator GroupAttackSelectsFlankAndBlockReturnsToLead()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -365,8 +357,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator ThreeRivalsShareOnlyOneAttackAndReplaceDefeatedLeader()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -430,8 +421,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator EndlessWavesRushHeroAfterEachKnockoutAndRespectManualRemoval()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -475,8 +465,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator DefeatedGopnikIsReplacedWithFreshFighter()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -511,8 +500,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator HeroTracksActiveOpponentUntilRemoved()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -543,8 +531,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator FloorSwitchIsReversibleAndBlockingPreservesFacing()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var hero = Object.FindFirstObjectByType<WalkingPlayer>();
             var arena = hero.Arena;
@@ -592,8 +579,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator ArenaStrikeStepsTowardTheSpawnedOpponentWithoutTurning()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -623,8 +609,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator CursorTurnsHeroOnlyWhenTheRequestedStrikeStarts()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -652,8 +637,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator BlockIgnoresCursorDuringFightAndContinuesTracking()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -681,8 +665,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator AttacksFollowTheRivalRegardlessOfCameraSchemeAndQueuedAim()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
@@ -721,8 +704,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator ResumeClosesEscapeMenuAndRestoresPunchAndBlock()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();

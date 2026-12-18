@@ -20,13 +20,16 @@ namespace Driving
         public const float StartingOnFootYaw = 46f;
         const float TopDownPitch=60f;
         float vehicleHeightScale=1f,walkingHeightScale=1f;
+        const float WalkHeightMetres = 20f, RunHeightMetres = 25f;
         const float HighSpeedHeightMetres = 35f;
         Vector3 drivingLead;
         float speedHeightBlend;
         bool DrivingTopDown => targetBody && !Boarding && !OrbitMode && !CloseView && !FirstPersonMode;
         // Manual zoom scales distance and visible area together. Only speed and
         // entering/leaving a vehicle can change the lens angle.
-        float displayedScale = 1f, unscaledSize, highSpeedLift;
+        const float ZoomRate = 10f;
+        float baseScale = 1f, runLift = 1f, unscaledSize, highSpeedLift;
+        float displayedScale => baseScale * runLift;
         float SpeedLift => DrivingTopDown ? Mathf.Lerp(1f, highSpeedLift, speedHeightBlend) : 1f;
         float TopDownDistance => heightDistance * SpeedLift * displayedScale;
         internal bool Boarding {get;set;}
@@ -80,7 +83,10 @@ namespace Driving
 
         internal bool OverheadView => !FreeMode && !OrbitMode && !CloseView && !FirstPersonMode;
 
-        internal bool LightReachesView(Light lamp)
+        // A lamp can be off screen while the volume it lights is visible.
+        internal bool LightReachesView(Light lamp) => SphereReachesView(lamp.transform.position, lamp.range + 4f);
+
+        internal bool SphereReachesView(Vector3 centre, float radius)
         {
             if (!view) view = GetComponent<Camera>();
             var matrix = view.cullingMatrix;
@@ -89,14 +95,53 @@ namespace Driving
                 GeometryUtility.CalculateFrustumPlanes(matrix, shadowViewPlanes);
                 shadowViewMatrix = matrix;
             }
-            // Include offscreen lamps whose pool of light crosses the edge of the frame.
-            float radius = lamp.range + 4f;
             foreach (var plane in shadowViewPlanes)
-                if (plane.GetDistanceToPoint(lamp.transform.position) < -radius) return false;
+                if (plane.GetDistanceToPoint(centre) < -radius) return false;
             return true;
         }
         float originalRenderWidth=1f,originalRenderHeight=1f;
         bool renderScaleActive,originalDynamicResolution;
+        [SerializeField] bool adaptiveRenderScale;
+        float requestedScale, appliedWidth, appliedHeight;
+        RenderBudget budget;
+        internal bool ReduceShadowMaps => budget.Level == 2;
+
+        // Only sustained slow frames should change quality. A single import,
+        // tab switch or shader compilation must not drop the resolution.
+        internal struct RenderBudget
+        {
+            int samples, slow, fast, goodWindows;
+            float elapsed;
+            internal int Level { get; private set; }
+
+            internal void Sample(float seconds)
+            {
+                elapsed += Mathf.Min(seconds, .125f);
+                samples++;
+                if (seconds > (Level == 0 ? 1f / 50 : 1f / 40)) slow++;
+                if (seconds < (Level == 2 ? 1f / 52 : 1f / 58)) fast++;
+                if (elapsed < 1f || samples < 8) return;
+                if (slow * 2 > samples) Level = Mathf.Min(2, Level + 1);
+                goodWindows = fast * 5 >= samples * 4 ? goodWindows + 1 : 0;
+                if (goodWindows >= 3)
+                {
+                    Level = Mathf.Max(0, Level - 1);
+                    goodWindows = 0;
+                }
+                samples = slow = fast = 0;
+                elapsed = 0;
+            }
+
+            internal float Scale(int width, int height)
+            {
+                // A 720-line ceiling alone gives a smaller Game view no relief.
+                // The HUD stays at the native resolution.
+                float size = Mathf.Max(1f, Mathf.Max(height, width * (9f / 16)));
+                float lines = Level == 2 ? Mathf.Clamp(size * .8f, 540, 720) :
+                    Level == 1 ? Mathf.Clamp(size * .9f, 540, 900) : 1080;
+                return Mathf.Min(1f, lines / size);
+            }
+        }
         void Start()
         {
             navigation = Object.FindFirstObjectByType<SceneModeSwitch>();
@@ -106,9 +151,10 @@ namespace Driving
             orbitMode=false; view.orthographic=!PerspectiveTopDown;
             float baseHeight=Mathf.Max(.01f,heightDistance)*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
             vehicleHeightScale=Mathf.Clamp(startingHeightMetres/baseHeight,.2f,1.4f);
-            walkingHeightScale=Mathf.Clamp(25f/baseHeight,.2f,1.4f);
+            walkingHeightScale=Mathf.Clamp(WalkHeightMetres/baseHeight,.2f,1.4f);
             highSpeedLift = Mathf.Max(1f, HighSpeedHeightMetres / (baseHeight * vehicleHeightScale));
-            displayedScale = heightScale;
+            baseScale = heightScale;
+            runLift = 1f;
             unscaledSize = WalkingTopDown ? walkingSize : restingSize;
             if(target) focus=target.position;
             yaw = targetBody && target ? target.eulerAngles.y : StartingOnFootYaw;
@@ -343,14 +389,25 @@ namespace Driving
             originalDynamicResolution=view.allowDynamicResolution;
             originalRenderWidth=ScalableBufferManager.widthScaleFactor;
             originalRenderHeight=ScalableBufferManager.heightScaleFactor;
+            budget = default;
+            requestedScale = -1;
             renderScaleActive=true; view.allowDynamicResolution=true;
             UpdateRenderScale();
         }
         void UpdateRenderScale()
         {
-            float scale=Mathf.Min(1f,1920f/Mathf.Max(1,Screen.width),1080f/Mathf.Max(1,Screen.height));
-            if(Mathf.Abs(ScalableBufferManager.widthScaleFactor-scale)>.001f || Mathf.Abs(ScalableBufferManager.heightScaleFactor-scale)>.001f)
-                ScalableBufferManager.ResizeBuffers(scale,scale);
+            if (adaptiveRenderScale && !SceneModeSwitch.IsPaused && Application.isFocused)
+                budget.Sample(Time.unscaledDeltaTime);
+            float scale = budget.Scale(Screen.width, Screen.height);
+            // Metal quantizes the scale (e.g. .67 becomes .70). Compare each
+            // value to its own previous value, including changes by other views.
+            float width = ScalableBufferManager.widthScaleFactor, height = ScalableBufferManager.heightScaleFactor;
+            if (scale == requestedScale && width == appliedWidth && height == appliedHeight) return;
+            if (Mathf.Abs(width - scale) > .001f || Mathf.Abs(height - scale) > .001f)
+                ScalableBufferManager.ResizeBuffers(scale, scale);
+            requestedScale = scale;
+            appliedWidth = ScalableBufferManager.widthScaleFactor;
+            appliedHeight = ScalableBufferManager.heightScaleFactor;
         }
         public void RotateOrbit(Vector2 mouseDelta)
         {
@@ -470,7 +527,20 @@ namespace Driving
             }
             float size = targetBody ? Mathf.Lerp(restingSize, speedSize, speedBlend) : walkingSize;
             unscaledSize = Mathf.Lerp(unscaledSize, size, 1f - Mathf.Exp(-2f * deltaTime));
-            displayedScale = Mathf.Lerp(displayedScale, heightScale, 1f - Mathf.Exp(-(FightView ? 4f : 10f) * deltaTime));
+            // Slow only the descent from running, independently of manual zoom.
+            if (walker && !FightView)
+            {
+                float lift = Mathf.SmoothStep(1f, RunHeightMetres / WalkHeightMetres, walker.RunBlend);
+                float rate = lift < runLift ? ZoomRate / 3f : ZoomRate;
+                runLift = Mathf.Lerp(runLift, lift, 1f - Mathf.Exp(-rate * deltaTime));
+            }
+            else if (runLift != 1f)
+            {
+                // Begin a vehicle or combat transition from the current visible height.
+                baseScale = displayedScale;
+                runLift = 1f;
+            }
+            baseScale = Mathf.Lerp(baseScale, heightScale, 1f - Mathf.Exp(-(FightView ? 4f : ZoomRate) * deltaTime));
             if(!OrbitMode && targetBody)
                 yaw=Mathf.SmoothDampAngle(yaw,target.eulerAngles.y+topDownYawOffset,ref yawVelocity,Mathf.Max(0.05f,rotationSmoothTime),Mathf.Max(1f,maximumRotationSpeed),deltaTime);
             else yawVelocity=0;
@@ -496,9 +566,18 @@ namespace Driving
                 if (ground.Raycast(ray, out float distance))
                     farthest = Mathf.Max(farthest, Vector3.Distance(view.transform.position, ray.GetPoint(distance)));
             }
-            QualitySettings.shadowDistance = Mathf.Min(view.farClipPlane, farthest * 1.15f + 4f);
+            float distanceLimit = Mathf.Min(view.farClipPlane, farthest * 1.15f + 4f);
+            if (Mathf.Abs(QualitySettings.shadowDistance - distanceLimit) > .01f)
+                QualitySettings.shadowDistance = distanceLimit;
             if (QualitySettings.shadowCascades != 1) QualitySettings.shadowCascades = 1;
-            if (QualitySettings.shadowResolution < ShadowResolution.High) QualitySettings.shadowResolution = ShadowResolution.High;
+            if (ReduceShadowMaps)
+            {
+                if (QualitySettings.shadowResolution != ShadowResolution.Medium)
+                    QualitySettings.shadowResolution = ShadowResolution.Medium;
+            }
+            else if (QualitySettings.shadowResolution < ShadowResolution.High)
+                QualitySettings.shadowResolution = originalShadowResolution > ShadowResolution.High
+                    ? originalShadowResolution : ShadowResolution.High;
         }
         void RestoreShadowDistance()
         {
@@ -639,6 +718,7 @@ namespace Driving
             if (!renderScaleActive) return;
             ScalableBufferManager.ResizeBuffers(originalRenderWidth,originalRenderHeight);
             if(view) view.allowDynamicResolution=originalDynamicResolution;
+            budget = default;
             renderScaleActive=false;
         }
         void OnApplicationFocus(bool focused) { if(!focused) ReleaseCursor(); }

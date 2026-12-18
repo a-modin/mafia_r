@@ -16,6 +16,7 @@ namespace Driving
         ParticleSystemRenderer target;
         MaterialPropertyBlock block;
         LightSnowFlurries fineSnow;
+        Camera view;
         void LateUpdate()
         {
             if(!world) world=Object.FindFirstObjectByType<WorldAtmosphere>();
@@ -51,7 +52,8 @@ namespace Driving
             {
                 float rate=world.SnowfallActive ? world.SnowfallRate : 0f;
                 if(fineSnow==null && count>0 && rate>0f) fineSnow=new LightSnowFlurries(world.snow,Limit);
-                fineSnow?.Draw(selected,count,beams,focus,rate,block);
+                if (!view && world.follow) view = world.follow.GetComponent<Camera>();
+                fineSnow?.Draw(selected,count,beams,focus,rate,block,view);
             }
         }
         int Select(Light[] lights,Vector3 focus,float maxRange,int start,int end)
@@ -60,11 +62,23 @@ namespace Driving
             int count=0;
             foreach(var lamp in lights) {
                 if(!lamp||!lamp.isActiveAndEnabled||lamp.intensity<=0) continue;
-                float score=(lamp.transform.position-focus).sqrMagnitude;
+                var position=lamp.transform.position;
+                float range=Mathf.Min(lamp.range,maxRange);
+                // The snow shader scatters light only within this short radius.
+                // Cull before sorting, so off-screen lamps cannot displace visible ones.
+                if (world.follow)
+                {
+                    // Street flakes are below the fixture, in an 8 m high pool
+                    // of radius 3.4 m. Headlights scatter around their origin.
+                    bool beam = maxRange == HeadlightSnowRange;
+                    var centre = beam ? position : position - Vector3.up * 4f;
+                    if (!world.follow.SphereReachesView(centre, beam ? range : 5.26f)) continue;
+                }
+                float score=(position-focus).sqrMagnitude;
                 for(int i=start;i<end;i++) if(score<scores[i]) {
                     for(int j=end-1;j>i;j--) { scores[j]=scores[j-1]; selected[j]=selected[j-1]; scatteringRanges[j]=scatteringRanges[j-1]; }
                     count=Mathf.Min(count+1,end-start);
-                    scores[i]=score; selected[i]=lamp; scatteringRanges[i]=Mathf.Min(lamp.range,maxRange); break;
+                    scores[i]=score; selected[i]=lamp; scatteringRanges[i]=range; break;
                 }
             }
             return count;

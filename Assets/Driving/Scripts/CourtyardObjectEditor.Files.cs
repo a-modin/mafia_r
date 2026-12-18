@@ -7,7 +7,9 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor
     {
         const string LayoutFormat = "DrivingPlayground.Layout";
-        const string FileName = "courtyard-layout.json";
+        string FileName => streets ? "new-courtyard.json" : "courtyard-layout.json";
+        string CurrentFormat => streets ? YardFormat : LayoutFormat;
+        string LayoutKey => streets ? YardKey : SaveKey;
 
         [Serializable]
         sealed class BenchSettings
@@ -132,6 +134,7 @@ namespace Driving
                 source = string.IsNullOrEmpty(item.source) ? item.original : item.source
             };
             clipboard.CaptureSnow(selected.root);
+            clipboard.CaptureVehicleSetup(selected.root, weather && weather.VehicleLightsOn);
             if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
                 clipboard.house = house.CaptureSettings();
             if (selected.root.TryGetComponent<BenchMetalWear>(out var bench))
@@ -161,10 +164,10 @@ namespace Driving
             lastPasteFrame = Time.frameCount;
             EndGrab(cancel: false);
             Vector3 point = pasteAnchor + Vector3.right * pasteSpacing;
-            if (!DeformableSnow.WithinMap(point.x, point.z))
+            if (!InsideMap(point))
             {
                 point = pasteAnchor + Vector3.forward * pasteRowSpacing;
-                if (!DeformableSnow.WithinMap(point.x, point.z)) { status = "Нет места для копии у края карты"; return; }
+                if (!InsideMap(point)) { status = "Нет места для копии у края карты"; return; }
                 pasteSpacing = -pasteSpacing;
             }
             if (!PasteAt(point)) return;
@@ -184,12 +187,12 @@ namespace Driving
             }
             var item = JsonUtility.FromJson<Item>(JsonUtility.ToJson(clipboard));
             item.copyId = Guid.NewGuid().ToString("N");
-            item.position = position;
+            item.position = streets ? OnGround(position, (Model)item.model == Model.Car ? .08f : .02f) : position;
             selected = Spawn(item);
             return true;
         }
 
-        static string DefaultPath => Path.Combine(Application.persistentDataPath, FileName);
+        string DefaultPath => Path.Combine(Application.persistentDataPath, FileName);
 
         void ExportLayout()
         {
@@ -213,10 +216,12 @@ namespace Driving
 
         void WriteLayout(string path) => File.WriteAllText(path, JsonUtility.ToJson(CaptureLayout(), true));
 
-        static Layout ReadLayout(string path)
+        Layout ReadLayout(string path)
         {
-            var layout = JsonUtility.FromJson<Layout>(File.ReadAllText(path));
-            if (layout == null || layout.format != LayoutFormat || layout.version != 2 || layout.items == null ||
+            var json = File.ReadAllText(path);
+            if (streets) return ReadYard(json) ?? throw new InvalidDataException("Пустой файл двора");
+            var layout = JsonUtility.FromJson<Layout>(json);
+            if (layout == null || layout.format != CurrentFormat || layout.version != 2 || layout.items == null ||
                 layout.items.Exists(item => item == null || item.model < 0 || item.model >= ModelNames.Length))
                 throw new InvalidDataException("Unsupported playground layout.");
             return layout;
@@ -235,9 +240,9 @@ namespace Driving
                 var scenes = FindFirstObjectByType<SceneModeSwitch>();
                 if (!scenes) { status = "Сцена недоступна для перезапуска"; return; }
                 EndGrab(cancel: false);
-                WriteLayout(Path.Combine(Application.persistentDataPath, "courtyard-layout-before-import.json"));
+                WriteLayout(Path.Combine(Application.persistentDataPath, streets ? "new-courtyard-before-import.json" : "courtyard-layout-before-import.json"));
                 savePending = false;
-                PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(layout));
+                PlayerPrefs.SetString(LayoutKey, JsonUtility.ToJson(layout));
                 PlayerPrefs.Save();
                 scenes.RestartGame();
             }

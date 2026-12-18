@@ -8,6 +8,9 @@ namespace Driving
         Vector2 pressedAt;
         bool click;
 
+        // This transform is the hinge. The opening stays fixed as the leaf swings.
+        internal Vector3 Threshold => transform.position - transform.parent.right * .696f;
+
         internal void SetInitialAngle(float angle)
         {
             targetAngle = angle;

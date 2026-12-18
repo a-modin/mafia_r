@@ -168,25 +168,11 @@ namespace Driving
                     byte path = oldPath;
                     if (edit.tool == GroundTool.Footpath && distance < edit.radius + shoulder)
                     {
-                        // Keep the trough continuous, with small width changes over several steps.
-                        float drift = Mathf.PerlinNoise(p.x * .53f + 81f, p.y * .53f + 7f);
-                        float radius = edit.radius + shoulder * (2f * drift - 1f);
-                        if (distance >= radius) continue;
-                        // Keep a narrow bed visible even when its centre falls between texels.
-                        float core = Mathf.Max(.30f * radius, .4f * Texel);
-                        float worn = 1f - Ease(core, radius, distance);
-                        float strength = 1f;
-                        if (run > 0f)
-                        {
-                            // Project past internal caps as well, so short overlapping segments
-                            // cannot stamp a full-strength disk back onto the end of a stroke.
-                            float station = offset + Vector2.Dot(p - edit.from, direction);
-                            float remaining = Mathf.Min(station, run - station);
-                            strength = Ease(-tail, Mathf.Min(fade, run * .45f), remaining);
-                        }
-                        path = Channel(255f * worn * strength);
+                        var sample = PaintFootpath(p, distance, edit.radius, shoulder,
+                            offset + Vector2.Dot(p - edit.from, direction), run, fade, tail);
+                        path = sample.wear;
                         if (path <= oldPath) continue;
-                        profile = Channel(255f * worn);
+                        profile = sample.profile;
                         // Apply only the extra compression, including on raised roadside banks.
                         float fraction = (path - oldPath) / (255f - oldPath);
                         // Cut through the ploughed bank even as the dirt fades into the road.
@@ -405,6 +391,23 @@ namespace Driving
                 touchedTiles?.Add(tile);
                 undo?.tiles.Add(tile);
             }
+        }
+
+        // Both cities paint the same two channels. Preserve the full profile
+        // separately so the raised lip can taper with the rest of the stroke.
+        internal static PathPixel PaintFootpath(Vector2 p, float distance, float radius, float shoulder,
+            float station, float run, float fade, float tail)
+        {
+            float drift = Mathf.PerlinNoise(p.x * .53f + 81f, p.y * .53f + 7f);
+            radius += shoulder * (2f * drift - 1f);
+            if (distance >= radius) return default;
+            float core = Mathf.Max(.30f * radius, .4f * Texel);
+            float worn = 1f - Ease(core, radius, distance);
+            // Project past internal caps too, so an overlapping segment cannot
+            // stamp a full-strength disk back onto the end of a stroke.
+            float remaining = Mathf.Min(station, run - station);
+            float strength = run > 0 ? Ease(-tail, Mathf.Min(fade, run * .45f), remaining) : 1f;
+            return new PathPixel { wear = Channel(255f * worn * strength), profile = Channel(255f * worn) };
         }
 
         static float Ease(float min, float max, float x) =>

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 namespace Driving
 {
@@ -150,6 +151,9 @@ namespace Driving
             body.AddTorque(transform.right*angularKick,ForceMode.VelocityChange);
             nextRearLiftAt=Time.time+.7f;
         }
+        // Contact modification runs on PhysX workers. Publish a read-only snapshot
+        // when cars enter or leave the scene, never query components from a worker.
+        static volatile HashSet<int> chassisIds = new();
         int contactBodyId;
         Vector3 barrierNormal;
         float reboundWindow;
@@ -172,9 +176,28 @@ namespace Driving
             float outward = Vector3.Dot(body.linearVelocity, barrierNormal);
             if (outward > 0f) body.linearVelocity -= barrierNormal * outward;
         }
+        float scrapeSlip;
         void OnCollisionStay(Collision collision)
         {
-            SampleScrape(collision);
+            var other = collision.rigidbody;
+            var car = other ? other.GetComponent<VehicleController>() : null;
+            // At parking speeds the tyres can hold the nose wedged against
+            // a door even after the panels start sliding. Let the leading
+            // axle scrub sideways while the driver pushes into an oblique contact.
+            if (car && body && !body.isKinematic && !handbrake && Mathf.Abs(throttleDemand) > .05f)
+            {
+                var travel = transform.forward * Mathf.Sign(throttleDemand);
+                for (int i = 0; i < collision.contactCount; i++)
+                {
+                    var hit = collision.GetContact(i);
+                    if (Mathf.Abs(hit.normal.y) > .45f) continue;
+                    float into = -Vector3.Dot(travel, hit.normal);
+                    float leading = Vector3.Dot(hit.point - body.position, travel);
+                    if (leading < .65f || into <= .12f || into >= .85f) continue;
+                    scrapeSlip = Mathf.Max(scrapeSlip, Mathf.InverseLerp(.12f,.55f,into) * Mathf.InverseLerp(.85f,.72f,into));
+                }
+            }
+            SampleScrape(collision, car);
             PreventSecondaryRebound();
         }
         void OnCollisionExit(Collision _) => PreventSecondaryRebound();
@@ -186,23 +209,39 @@ namespace Driving
             foreach (var shape in GetComponentsInChildren<Collider>(true))
                 if (shape.attachedRigidbody == chassis && !(shape is WheelCollider) && !shape.isTrigger)
                     shape.hasModifiableContacts = true;
-            Physics.ContactModifyEvent += RemoveRestitution;
-            Physics.ContactModifyEventCCD += RemoveRestitution;
+            chassisIds = new HashSet<int>(chassisIds) { contactBodyId };
+            if (chassisIds.Count != 1) return;
+            Physics.ContactModifyEvent += ModifyChassisContacts;
+            Physics.ContactModifyEventCCD += ModifyChassisContacts;
         }
 
         void OnDisable()
         {
-            Physics.ContactModifyEvent -= RemoveRestitution;
-            Physics.ContactModifyEventCCD -= RemoveRestitution;
+            var remaining = new HashSet<int>(chassisIds);
+            remaining.Remove(contactBodyId);
+            chassisIds = remaining;
+            if (remaining.Count != 0) return;
+            Physics.ContactModifyEvent -= ModifyChassisContacts;
+            Physics.ContactModifyEventCCD -= ModifyChassisContacts;
         }
 
-        void RemoveRestitution(PhysicsScene scene, Unity.Collections.NativeArray<ModifiableContactPair> pairs)
+        static void ModifyChassisContacts(PhysicsScene scene, Unity.Collections.NativeArray<ModifiableContactPair> pairs)
         {
-            // PhysX calls this on its worker threads, before applying contact impulses.
+            var ids = chassisIds;
             foreach (var pair in pairs)
             {
-                if (pair.bodyInstanceID != contactBodyId && pair.otherBodyInstanceID != contactBodyId) continue;
-                for (int i = 0; i < pair.contactCount; i++) pair.SetBounciness(i, 0f);
+                bool first = ids.Contains(pair.bodyInstanceID);
+                bool second = ids.Contains(pair.otherBodyInstanceID);
+                if (!first && !second) continue;
+                for (int i = 0; i < pair.contactCount; i++)
+                {
+                    pair.SetBounciness(i, 0f);
+                    // Only sheet metal against sheet metal. Keep the normal impulse,
+                    // wheel traction, ground contacts and fixed obstacles intact.
+                    if (!first || !second || Mathf.Abs(pair.GetNormal(i).y) > .65f) continue;
+                    pair.SetStaticFriction(i, .09f);
+                    pair.SetDynamicFriction(i, .06f);
+                }
             }
         }
 
@@ -324,7 +363,8 @@ namespace Driving
         Quaternion spawnRotation;
         bool initialized;
 
-        void Awake() { Initialize(); InstallPlates(); }
+        SnowWheelTracks snowTracks;
+        void Awake() { snowTracks = GetComponent<SnowWheelTracks>(); Initialize(); InstallPlates(); }
         void Start() { Initialize(); CaptureSpawnPose(); VehicleAntenna.Install(this); }
         void Initialize()
         {
@@ -420,7 +460,14 @@ namespace Driving
             float torque = TransmissionTorque(drive, dt) * powerFade * EnginePower;
             float steerAngle=steering*Mathf.Lerp(lowSpeedSteer,highSpeedSteer,Mathf.InverseLerp(0,90,SpeedKph));
             float slidingRearGrip = Mathf.Lerp(1f, lockedWheelGrip, rearGripBlend);
-            var snow = DeformableSnow.Active;
+            var snow = snowTracks && snowTracks.streetBanks ? snowTracks.streetBanks : DeformableSnow.Active;
+            bool climbing = snow && snow.IsStreetGround && !parkBrakeEngaged && brake == 0 &&
+                torque != 0 && Mathf.Abs(speed) < 5f;
+            var travel = climbing ? Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized * Mathf.Sign(torque) : Vector3.zero;
+            float scrub = !parkBrakeEngaged && brake == 0 && torque != 0
+                ? scrapeSlip * Mathf.InverseLerp(3f, .6f, Mathf.Abs(speed)) : 0f;
+            scrapeSlip = 0f;
+            float kerbResistance = 0;
             int grounded=0;
             for(int i=0;i<4;i++)
             {
@@ -441,11 +488,21 @@ namespace Driving
                 wheel.brakeTorque=coastingAfterBlast ? 0f :
                     ((BrakeBurnout && rear ? 0f : brake)*brakeTorque+coast+(rear && parkBrakeEngaged ? handbrakeTorque : 0f))*collisionGrip;
                 bool inContact = wheel.GetGroundHit(out var contact);
+                if (inContact && climbing)
+                {
+                    // Cancel only the uphill reaction from the artificial kerb
+                    // ramp. Leave braking, potholes and snow bank resistance alone.
+                    float uphill = -Vector3.Dot(contact.normal, travel);
+                    if (uphill > .03f && snow.OnKerbApproach(contact))
+                        kerbResistance += Mathf.Min(uphill, .24f) * Mathf.Min(contact.force, body.mass * 4.5f);
+                }
                 float grip = collisionGrip;
-                if (inContact && snow && snow.isActiveAndEnabled && DeformableSnow.Covers(contact.point))
+                if (inContact && snow && snow.isActiveAndEnabled &&
+                    (snow.IsStreetGround ? snow.StreetContact(contact) : DeformableSnow.Covers(contact.point)))
                     grip *= snow.TireGripAt(contact.point);
                 var friction=wheel.sidewaysFriction;
                 friction.stiffness=(rear ? Mathf.Lerp(rearGrip,handbrakeGrip,rearGripBlend) : frontGrip)*grip;
+                if (rear == (torque < 0)) friction.stiffness *= 1f - .76f * scrub;
                 wheel.sidewaysFriction=friction;
                 var forwardFriction=wheel.forwardFriction;
                 if(forwardGrip[i]<=0) forwardGrip[i]=forwardFriction.stiffness;
@@ -454,6 +511,11 @@ namespace Driving
                 if (BrakeBurnout && rear) forwardFriction.stiffness *= .18f;
                 wheel.forwardFriction=forwardFriction;
                 if(inContact) grounded++;
+            }
+            if (kerbResistance > 0)
+            {
+                float assist = Mathf.InverseLerp(.01f, .09f, Mathf.Abs(drive)) * Mathf.InverseLerp(5f, 2f, Mathf.Abs(speed));
+                body.AddForce(travel * (kerbResistance * assist));
             }
             ApplyAntiRoll(wheels[0],wheels[1]); ApplyAntiRoll(wheels[2],wheels[3]);
             if (grounded >= 2)
@@ -497,6 +559,7 @@ namespace Driving
             body.position=spawnPosition; body.rotation=spawnRotation;
             body.linearVelocity=Vector3.zero; body.angularVelocity=Vector3.zero;
             serviceBrakeDemand=0f;
+            scrapeSlip = 0f;
             throttleDemand=steeringDemand=throttle=steering=rearGripBlend=0f; handbrake=false; holdSteering=false;
             foreach(var wheel in wheels) if(wheel && wheel.enabled)
             { wheel.motorTorque=0; wheel.brakeTorque=0; wheel.steerAngle=0; }

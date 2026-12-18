@@ -192,7 +192,7 @@ namespace Driving
         public void ResetDoor()
         {
             player.animator.speed = previousAnimatorSpeed;
-            if (!doorMissing) door.SetLocalPositionAndRotation(closedPosition, closedRotation);
+            if (!doorMissing && door) door.SetLocalPositionAndRotation(closedPosition, closedRotation);
         }
     }
 }

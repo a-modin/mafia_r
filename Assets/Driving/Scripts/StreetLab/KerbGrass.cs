@@ -6,6 +6,7 @@ namespace Driving.Streets
     // One visual mesh for all the grass in the joints, separate from the wheel colliders.
     internal sealed class KerbGrass
     {
+        internal readonly GameObject root;
         internal readonly Mesh mesh = new() { name = "Трава в швах" };
         readonly List<Vector3> vertices = new();
         readonly List<Color> colours = new();
@@ -14,7 +15,7 @@ namespace Driving.Streets
 
         internal KerbGrass(Transform parent, Material material)
         {
-            var go = new GameObject(mesh.name);
+            var go = root = new GameObject(mesh.name);
             go.transform.SetParent(parent, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = material;

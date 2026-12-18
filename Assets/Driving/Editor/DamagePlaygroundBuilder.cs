@@ -52,7 +52,7 @@ namespace Driving.Editor
             SessionState.SetBool("Driving.DamagePlayground.Validate", false);
             try { ValidatePlaying(); }
             catch (Exception e) { File.WriteAllText(Output + "result.txt", e.ToString()); Debug.LogException(e); }
-            finally { EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.SparringPath); }
+            finally { EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.StartupPath); }
         }
 
         [MenuItem("Driving/Damage/Build crash test playground")]

@@ -83,12 +83,8 @@ namespace Driving
         ParticleSystem particleFlames;
         float previewFireLevel;
 
-        AudioSource fireAudio;
-        float audiblePreviewLevel;
-
         internal void SetPreviewFireLevel(float percent, bool particlesOnly = false)
         {
-            audiblePreviewLevel = percent;
             if (particlesOnly) percent = 0f;
             if (percent <= 0f && previewFireLevel > 0f && engineStage != EngineStage.Burning)
                 foreach (var window in glass) window.heat = 0f;
@@ -125,37 +121,14 @@ namespace Driving
 
         void OnDisable()
         {
-            if (fireAudio) fireAudio.Stop();
             spreadingFires.Remove(this);
             heatExposure = 0f;
             chainReaction.Clear();
         }
 
-        void UpdateFireAudio(float percent)
-        {
-            if (!Application.isPlaying || SceneModeSwitch.IsPaused) return;
-            if (percent <= 0f)
-            {
-                if (fireAudio && fireAudio.isPlaying) fireAudio.Stop();
-                return;
-            }
-            if (!fireAudio) fireAudio = VehicleAudio.CreateFireLoop(transform);
-            float strength = Mathf.Clamp01(percent * .01f);
-            fireAudio.transform.localPosition = new Vector3(0f, .9f, 1.4f * (1f - strength));
-            if (!fireAudio.isPlaying)
-            {
-                fireAudio.volume = 0f;
-                // Stagger nearby cars so their crackles don't repeat in unison.
-                fireAudio.timeSamples = (GetInstanceID() & 0x7fff) * 13 % fireAudio.clip.samples;
-                fireAudio.Play();
-            }
-            fireAudio.volume = Mathf.MoveTowards(fireAudio.volume, .32f * Mathf.Sqrt(strength), Time.deltaTime);
-        }
-
         void UpdateNearbyFire()
         {
             float percent = BurningPercent;
-            UpdateFireAudio(Mathf.Max(percent, audiblePreviewLevel));
             if (percent >= SpreadThreshold) spreadingFires.Add(this);
             else spreadingFires.Remove(this);
 
@@ -579,7 +552,6 @@ namespace Driving
             body.WakeUp();
             float side = doorIndex % 2 == 0 ? -1f : 1f;
             Vector3 centre = transform.TransformPoint(side * .3f, .95f, .25f);
-            VehicleAudio.PlayExplosion(centre);
             TriggerNearbyChainReactions();
             shockwave = ExplosionShockwave.Create(centre);
             PushNearbyObjects(centre);
@@ -1482,8 +1454,6 @@ namespace Driving
             engineFlames = null;
             particleFlames = null;
             previewFireLevel = 0f;
-            audiblePreviewLevel = 0f;
-            if (fireAudio) fireAudio.Stop();
             bool wasExploded = HasExploded;
             HasExploded = false;
             if (wasExploded && TryGetComponent<CarFirePreview>(out var wreckFire)) wreckFire.StopWreckFire();

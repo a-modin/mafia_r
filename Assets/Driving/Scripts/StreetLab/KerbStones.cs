@@ -5,7 +5,7 @@ using static Driving.Streets.StreetMesh;
 namespace Driving.Streets
 {
     // Follow the merged street outline, including radiused junctions and driveway drops.
-    // Each tile batches its stones into the ground mesh and collider.
+    // Each tile batches its stones into the visible ground mesh.
     internal sealed class KerbStones
     {
         struct Node
@@ -117,30 +117,43 @@ namespace Driving.Streets
             int a = 0;
             while (a < path.Count - 1)
             {
+                // Pick a stock length once per start point, independently of
+                // how many fractures the previous stone happened to need.
+                Seed(path[a].centre);
+                float age = Mathf.Clamp01(path[a].wear * 1.6f);
+                float length = Mathf.Lerp(1, 1.28f + .94f * Next(), age);
+                float bow = .014f + age * (.033f + .037f * Next());
                 int b = a + 1;
-                while (b + 1 < path.Count && Fits(a, b + 1)) b++;
+                while (b + 1 < path.Count && Fits(a, b + 1, length, bow)) b++;
                 Stone(path[a], path[b]);
                 a = b;
             }
         }
 
-        // Approximately metre-long units on straights, shorter pieces where the profile bends.
-        bool Fits(int a, int b)
+        // Span a bend with a straight chord, but still follow driveway drops.
+        bool Fits(int a, int b, float length, float bow)
         {
             Vector3 chord = path[b].centre - path[a].centre;
             float len2 = chord.sqrMagnitude;
-            if (len2 > 1.002f || len2 < .000001f) return false;
+            if (len2 > length * length + .002f || len2 < .000001f) return false;
             for (int i = a + 1; i < b; i++)
             {
                 var q = path[i].centre - path[a].centre;
                 float t = Mathf.Clamp01(Vector3.Dot(q, chord) / len2);
-                if ((q - chord * t).sqrMagnitude > .000196f) return false;
+                var error = q - chord * t;
+                if (Mathf.Abs(error.y) > .014f || error.sqrMagnitude > bow * bow) return false;
             }
             return true;
         }
 
         // Local to this worker. The same street keeps its chips when neighbouring tiles rebuild.
         uint state;
+        void Seed(Vector3 key)
+        {
+            state = unchecked((uint)(Mathf.RoundToInt(key.x * 50) * 73856093 ^
+                Mathf.RoundToInt(key.z * 50) * 19349663 ^ 1234567));
+        }
+
         float Next()
         {
             state ^= state << 13;
@@ -154,14 +167,14 @@ namespace Driving.Streets
         void Section(Vector3[] v, Vector3 centre, Vector3 right, float half, float wear, float bite)
         {
             float bevel = .012f + wear * (.014f * Next() - .006f);
-            float loss = bite * (.046f + .035f * Next());
-            float depth = bevel + bite * (.079f + .023f * Next());
-            float reach = Mathf.Min(half * 1.38f, bevel + bite * (.069f + .079f * Next()));
+            float loss = bite * (.065f + .062f * Next());
+            float depth = Mathf.Max(loss + .012f, bevel + bite * (.098f + .055f * Next()));
+            float reach = Mathf.Min(half * 1.42f, bevel + bite * (.082f + .112f * Next()));
             float backWear = Next();
             float back = Mathf.Min(half * .4f, .012f + wear * .022f * backWear);
-            float cant = (Next() - .5f) * .018f * wear - bite * bite * (.004f + .031f * backWear);
+            float cant = (Next() - .5f) * .038f * wear - bite * bite * (.014f + .067f * backWear);
             v[0] = centre - right * half + Vector3.down * .29f;
-            v[1] = centre - right * (half - Mathf.Min(half * .62f, bite * (.022f + .024f * Next()))) + Vector3.down * depth;
+            v[1] = centre - right * (half - Mathf.Min(half * .62f, bite * (.012f + .027f * Next()))) + Vector3.down * depth;
             v[2] = centre - right * (half - reach) + Vector3.down * loss;
             v[3] = centre + right * (half - back) + Vector3.up * cant;
             v[4] = centre + right * half + Vector3.up * (cant - back);
@@ -196,72 +209,114 @@ namespace Driving.Streets
                 along = -along;
                 right = -right;
             }
-            var key = a.centre + b.centre;
-            state = unchecked((uint)(Mathf.RoundToInt(key.x * 50) * 73856093 ^
-                Mathf.RoundToInt(key.z * 50) * 19349663 ^ 1234567));
+            Seed(a.centre + b.centre);
             float tint = Next();
             float wear = Mathf.Min(a.wear, b.wear);
             float scale = Mathf.Clamp01(Mathf.Min(a.centre.y,b.centre.y) / .145f);
             float age = wear * scale;
             float moss = Next() * wear;
-            float gap = Mathf.Min(length * .12f, .003f + age * (.004f + .01f * Next()));
-            Vector3 shift = right * ((Next() - .5f) * .014f * age);
-            a.centre += along * gap + shift + Vector3.up * ((Next() - .7f) * .023f * age);
-            b.centre += -along * gap + shift * .6f + Vector3.up * ((Next() - .7f) * .023f * age);
+            float gap = Mathf.Min(length * .14f, .003f + age * (.009f + .058f * Next()));
+            // Settle and yaw each unit independently. Short fragments need
+            // smaller lateral offsets to avoid folding over their neighbours.
+            float play = Mathf.Min(.062f, length * .09f) * age;
+            float shift = (Next() - .5f) * play;
+            float yaw = (Next() - .5f) * play;
+            a.centre += along * gap + right * (shift + yaw) + Vector3.up * ((Next() - .68f) * .078f * age);
+            b.centre += -along * gap + right * (shift - yaw) + Vector3.up * ((Next() - .68f) * .078f * age);
 
             // Add sections only around a break. Short pieces on curves keep their simple profile.
-            float severity = Mathf.Min(1, age * 1.24f) * (.67f + .33f * Next());
+            float severity = Mathf.Min(1, age * 1.6f) * (.67f + .33f * Next());
             float kind = Next();
-            bool broken = length > .32f && Next() < age * 1.45f;
-            bool notch = broken && kind < .38f;
-            bool leftEnd = broken && !notch && kind < .79f;
-            bool rightEnd = broken && kind > .68f;
-            float from = .09f + Next() * .13f, to = .78f + Next() * .13f;
-            float centre = .28f + Next() * .44f;
-            float radius = .065f + Next() * .147f;
-            float last = 0, damage = leftEnd ? severity : severity * Next() * .43f;
-            float tail = rightEnd ? severity : severity * Next() * .45f;
+            bool broken = length > .32f && Next() < age * 1.49f;
+            bool notch = broken && kind < .42f;
+            bool leftEnd = broken && !notch && kind < .82f;
+            bool rightEnd = broken && kind > .67f;
+            float from = .14f + Next() * .22f, to = .64f + Next() * .22f;
+            float centre = .31f + Next() * .38f;
+            float radius = .055f + Next() * .142f;
+            float last = 0, damage = leftEnd ? severity : severity * Next() * .48f;
+            float tail = rightEnd ? severity : severity * Next() * .49f;
+            // A sheared-off end leaves a sunken stump. Keep the fracture
+            // oblique across the face, including under the cap of snow.
+            float stump = (leftEnd || rightEnd) && Next() < age * .58f
+                ? length * severity * (.12f + Next() * .31f) : 0;
+            if (leftEnd) a.centre += along * stump + Vector3.down * (stump * .15f);
+            else if (rightEnd) b.centre -= along * stump + Vector3.up * (stump * .15f);
+            float remaining = length - stump - gap * 2;
             var prev = start;
             var next = end;
             bool snowy = Mathf.Max(a.cap, b.cap) > .001f;
             int points = snowy ? 8 : 6;
             Section(prev, a.centre, right, a.half, age, damage);
+            if (leftEnd) Fracture(prev, damage, from * .47f);
             if (snowy) SnowCap(prev, a.cap);
             Cap(prev, false);
             if (notch)
             {
-                Join(centre - radius, severity * .07f);
+                Join(centre - radius, severity * (.02f + Next() * .14f));
                 // Offset the broken edge along the stone so the fracture cuts
                 // obliquely across the crown. Stay inside the neighbouring rings.
                 Join(centre, severity, (tint - .5f) * radius * length * .74f);
-                Join(centre + radius * (.5f + .67f * Next()), severity * .13f);
+                Join(centre + radius * (.54f + .57f * Next()), severity * (.14f + Next() * .49f));
             }
             else
             {
                 if (leftEnd)
                 {
-                    Join(from * .47f, severity * (.27f + .61f * Next()));
-                    Join(from, 0);
+                    Join(from * .47f, severity * (.32f + .61f * Next()));
+                    Join(from, severity * .08f);
                 }
                 if (rightEnd)
                 {
-                    Join(to, 0);
+                    Join(to, severity * .09f);
                     if (!leftEnd) Join(to + (1 - to) * .65f, severity * (.21f + .59f * Next()));
                 }
             }
             Join(1, tail);
             Cap(prev, true);
 
+            // A few chipped-off pieces share the tile mesh. Keep them off the
+            // wheel collider and bury the loose fragments under winter cover.
+            if (!snowy && channel == 0 && stump > .075f)
+            {
+                Vector3 front = leftEnd ? a.centre - right * a.half : b.centre - right * b.half;
+                int pieces = 2 + (int)(Next() * 3);
+                for (int i = 0; i < pieces; i++)
+                {
+                    var p = front + along * ((leftEnd ? -1 : 1) * stump * (.12f + .8f * Next()))
+                        - right * (.012f + Next() * .072f);
+                    p.y = -.009f;
+                    float size = .017f + Next() * .034f;
+                    int piece = Fragment(p - along * size);
+                    Fragment(p + right * (size * .75f));
+                    Fragment(p + along * (size * 1.24f) - right * (size * .6f));
+                    Fragment(p + Vector3.up * (size * (.72f + .51f * Next())) - right * (size * .15f));
+                    mesh.Triangle(piece, piece + 3, piece + 1);
+                    mesh.Triangle(piece + 1, piece + 3, piece + 2);
+                    mesh.Triangle(piece + 2, piece + 3, piece);
+                }
+            }
+
+            int Fragment(Vector3 p) => mesh.StoneVertex(p, tint, .45f, wear, .66f, 0, true, 0);
+
             // Visual only. Roots sit in the joint at road level, in front of the stone.
-            if (!snowy && channel == 0 && length > .45f && moss * scale > .37f && a.centre.y > .09f)
+            if (!snowy && channel == 0 && length > .45f && moss * scale > .32f && a.centre.y > .09f)
             {
                 Vector3 root = a.centre - along * gap - right * (a.half + .014f);
                 mesh.tufts.Add(new Vector4(root.x, -.003f, root.z, tint));
-                if (moss > .58f)
+                if (moss > .58f && stump == 0)
                 {
                     var joint = a.centre - along * gap + right * (a.half * .75f);
                     mesh.tufts.Add(new Vector4(joint.x, joint.y - .025f, joint.z, tint * .37f));
                 }
+            }
+
+            void Fracture(Vector3[] ring, float bite, float span)
+            {
+                Vector3 cut = along * (Mathf.Clamp(span * remaining * .82f, -.078f, .078f) * bite);
+                ring[1] += cut * .43f;
+                ring[2] += cut;
+                ring[3] += cut * .24f;
             }
 
             int Vertex(Vector3[] ring, int i, float t, float bite)
@@ -280,6 +335,7 @@ namespace Driving.Streets
             void Join(float t, float bite, float skew = 0)
             {
                 Section(next, Vector3.Lerp(a.centre,b.centre,t), right, Mathf.Lerp(a.half,b.half,t), age, bite);
+                if (rightEnd && t == 1) Fracture(next, bite, last - t);
                 next[1] += along * skew;
                 next[2] -= along * (skew * .7f);
                 if (snowy) SnowCap(next, Mathf.Lerp(a.cap, b.cap, t));

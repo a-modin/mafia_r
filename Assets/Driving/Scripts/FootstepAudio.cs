@@ -59,7 +59,7 @@ namespace Driving
         }
         internal static Surface SurfaceAt(DeformableSnow snow, Vector3 contact)
         {
-            if (!snow || !DeformableSnow.Covers(contact)) return Surface.None;
+            if (!snow || (!snow.IsStreetGround && !DeformableSnow.Covers(contact))) return Surface.None;
             float depth = snow.FootstepDepthAt(contact);
             if (depth < .006f) return Surface.Asphalt;
             return depth < .055f ? Surface.Packed : Surface.Loose;
@@ -85,7 +85,7 @@ namespace Driving
                 walker.ControlsLocked || walker.IsFallen || !walker.controller ||
                 !walker.controller.enabled || !walker.controller.isGrounded || walker.MovementAmount <= .01f)
                 return;
-            var surface = SurfaceAt(DeformableSnow.Active, contact);
+            var surface = SurfaceAt(footprints.Ground, contact);
             if (surface == Surface.None) return;
             var clips = surface == Surface.Asphalt ? asphalt :
                 snowTakes.Length > 0 ? snowTakes : surface == Surface.Loose ? loose : packed;
@@ -101,7 +101,7 @@ namespace Driving
             source.transform.position = contacts[voice] = contact;
             source.pitch = Random.Range(.97f, 1.03f);
             source.clip = clips[index];
-            source.volume = volume * (walker.IsRunning ? 1f : .78f);
+            source.volume = volume * (walker.IsRunning ? 1f : .78f) * (surface == Surface.Asphalt ? .75f : 1f);
             source.PlayDelayed(delayMs * .001f);
             lastStepPosition = transform.position;
             moving = true;
@@ -155,6 +155,7 @@ namespace Driving
             var origin = new Vector3(bounds.center.x, bounds.min.y + .25f, bounds.center.z);
             if (!Physics.Raycast(origin, Vector3.down, out var hit, .55f, ~0, QueryTriggerInteraction.Ignore)
                 || hit.normal.y <= .7f || hit.transform.IsChildOf(transform)) return;
+            if (footprints.StreetSnow && !footprints.OnGround(hit)) return;
             int before = nextVoice;
             PlayStep(hit.point);
             if (nextVoice != before) suppressPlantUntil = Time.time + .11f;

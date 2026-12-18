@@ -214,6 +214,58 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void HittingPlacedWomanAlertsNearbyGopnikButNotDistantOrHiddenResidents()
+        {
+            BindHero();
+            var driver = hero.GetComponent<VehicleInput>();
+            var residents = new BoxingOpponent.ResidentFight();
+            opponent.BindResident(driver, residents);
+            opponent.BloodPercent = 0;
+            var centre = fighter.transform.position;
+            hero.SetWalking(true, centre - Vector3.forward * .79f);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Gopnik/Gopnik.prefab");
+            var crowd = new GameObject("Residents");
+            BoxingOpponent Place(Vector3 offset)
+            {
+                var root = Object.Instantiate(prefab, centre + offset, Quaternion.identity, crowd.transform);
+                root.GetComponent<GopnikResident>().enabled = false;
+                var npc = root.GetComponent<BoxingOpponent>();
+                npc.BindResident(driver, residents);
+                npc.Fighter.SetWalking(true, centre + offset);
+                return npc;
+            }
+            try
+            {
+                var near = Place(Vector3.right * 3);
+                var far = Place(Vector3.forward * 6);
+                var hidden = Place(Vector3.left * 3);
+                var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                wall.transform.SetParent(crowd.transform);
+                wall.transform.position = centre + Vector3.left * 1.5f + Vector3.up;
+                wall.transform.localScale = new Vector3(.1f, 2, 2);
+                Physics.SyncTransforms();
+                hero.Strike();
+                for (int i = 0; i < 60 && fighter.HitsTaken == 0; i++)
+                {
+                    Assert.IsFalse(near.Retaliating);
+                    Frames(1);
+                    hero.animator.Update(Dt);
+                    hero.AdvancePose(Dt);
+                    opponent.React();
+                }
+                Assert.AreEqual(1, fighter.HitsTaken);
+                Assert.IsTrue(opponent.Retaliating && near.Retaliating);
+                Assert.IsFalse(far.Retaliating || hidden.Retaliating);
+                Assert.IsNotNull(near.Group);
+                Assert.AreSame(opponent.Group, near.Group);
+                opponent.Defeated(hero);
+                residents.Advance(driver, Dt);
+                Assert.AreSame(near, near.Group.Lead);
+            }
+            finally { Object.DestroyImmediate(crowd); }
+        }
+
+        [Test]
         public void RunsInAlternatesAndFollowsAgainWhenPlayerRetreats()
         {
             opponent.Retaliating = true;

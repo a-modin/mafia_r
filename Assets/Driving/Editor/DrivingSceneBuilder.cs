@@ -181,6 +181,8 @@ namespace Driving.Editor
             scenes.Insert(4, new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
             scenes.RemoveAll(scene => scene.path == SceneModeSwitch.SparringPath);
             scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.SparringPath, true));
+            scenes.RemoveAll(scene => scene.path == SceneModeSwitch.StartupPath);
+            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.StartupPath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
             AssetDatabase.SaveAssets();
             Debug.Log("DRIVING_SCENE_READY: "+ScenePath);
@@ -662,7 +664,7 @@ namespace Driving.Editor
                     if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     DrivingSceneBuilder.Build();
                 }
-                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.SparringPath);
+                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.StartupPath);
             };
         }
     }

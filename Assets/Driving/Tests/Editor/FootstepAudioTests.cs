@@ -37,6 +37,14 @@ namespace Driving.Tests
         {
             UnityEditor.SceneManagement.EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
             yield return new EnterPlayMode();
+            // The play-mode startup scene is the sparring arena, even when
+            // the courtyard is open in the editor.
+            var modes = UnityEngine.Object.FindFirstObjectByType<SceneModeSwitch>();
+            modes.SwitchTo(SceneModeSwitch.GamePath);
+            float timeout = Time.realtimeSinceStartup + 30;
+            while (UnityEngine.SceneManagement.SceneManager.GetActiveScene().path != SceneModeSwitch.GamePath
+                && Time.realtimeSinceStartup < timeout) yield return null;
+            Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.GamePath));
             yield return null;
             var input = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
             var hero = input.walker;

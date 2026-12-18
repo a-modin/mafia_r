@@ -18,6 +18,34 @@ namespace Driving.Tests
         }
         T Field<T>(object frame,string name)=>(T)frame.GetType().GetField(name).GetValue(frame);
         void State(GamepadState state) { InputSystem.QueueStateEvent(pad,state); InputSystem.Update(); }
+        [Test] public void DisabledCurrentDeviceDoesNotBlockAConnectedPad()
+        {
+            State(new GamepadState { rightTrigger = 1 });
+            var other = InputSystem.AddDevice<Gamepad>();
+            InputSystem.DisableDevice(other);
+            other.MakeCurrent();
+            Assert.IsTrue(GamepadControls.Connected);
+            Assert.AreSame(pad, GamepadControls.Active);
+        }
+
+        [Test] public void IdleSecondPadDoesNotStealSteeringOrBrakeFromTheTestDrive()
+        {
+            State(new GamepadState { leftStick = Vector2.right * .65f, rightTrigger = .8f, leftTrigger = .4f }
+                .WithButton(GamepadButton.South));
+            var other = InputSystem.AddDevice<Gamepad>();
+            InputSystem.QueueStateEvent(other, new GamepadState { rightStick = Vector2.up * .02f });
+            InputSystem.Update();
+            other.MakeCurrent();
+            var input = VehicleInput.DrivingControls(GamepadControls.Read(GamepadControls.Active));
+            Assert.That(input.throttle, Is.InRange(.7f,.85f));
+            Assert.That(input.brake, Is.InRange(.3f,.45f));
+            Assert.That(input.steering, Is.InRange(.4f,.9f));
+            Assert.IsTrue(input.handbrake);
+            Assert.IsFalse(input.digital);
+            InputSystem.RemoveDevice(pad);
+            Assert.AreSame(other, GamepadControls.Active);
+        }
+
         [Test] public void CombatAimIsIndependentOfRunningAndPersistsAtRest()
         {
             State(new GamepadState{leftStick=Vector2.left,rightStick=new Vector2(.6f,.6f),rightTrigger=1});

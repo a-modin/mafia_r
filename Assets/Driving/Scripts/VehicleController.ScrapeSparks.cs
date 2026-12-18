@@ -17,19 +17,19 @@ namespace Driving
         ParticleSystem scrapeSparks;
         Material scrapeSparkMaterial;
 
-        void SampleScrape(Collision collision)
+        void SampleScrape(Collision collision, VehicleController car)
         {
             if (!isActiveAndEnabled || SceneModeSwitch.IsPaused || !body || body.isKinematic) return;
 
             var other = collision.rigidbody;
             // Two moving cars share the contact. Let one of them emit the spark.
-            if (other && !other.isKinematic && !other.IsSleeping() &&
-                other.TryGetComponent<VehicleController>(out var car) && car.isActiveAndEnabled &&
+            if (car && !other.isKinematic && !other.IsSleeping() && car.isActiveAndEnabled &&
                 car.GetInstanceID() < GetInstanceID()) return;
 
             ContactPoint best = default;
             Vector3 slide = Vector3.zero;
-            float speedSquared = MinimumScrapeSpeed * MinimumScrapeSpeed;
+            float minimumSpeed = car ? .55f : MinimumScrapeSpeed;
+            float speedSquared = minimumSpeed * minimumSpeed;
             for (int i = 0; i < collision.contactCount; i++)
             {
                 var contact = collision.GetContact(i);
@@ -55,12 +55,13 @@ namespace Driving
             else if (now > lastScrapeAt)
                 scrapeDistance += Mathf.Sqrt(speedSquared) * (now - lastScrapeAt);
             lastScrapeAt = now;
-            if (now - scrapeStarted < MinimumScrapeTime || scrapeDistance < MinimumScrapeDistance) return;
+            if (now - scrapeStarted < MinimumScrapeTime || scrapeDistance < (car ? .17f : MinimumScrapeDistance)) return;
             // Keep tracking contact during the cooldown so sustained scraping
             // produces a continuous shower rather than restarting its warm-up.
             if (now < nextScrapeSpark) return;
 
-            nextScrapeSpark = now + UnityEngine.Random.Range(.10f, .18f);
+            nextScrapeSpark = now + (speedSquared < MinimumScrapeSpeed * MinimumScrapeSpeed
+                ? UnityEngine.Random.Range(.24f, .36f) : UnityEngine.Random.Range(.10f, .18f));
             EmitScrapeSpark(best.point, best.normal, slide);
         }
 

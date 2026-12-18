@@ -96,10 +96,21 @@ namespace Driving
         float StoredDepth(int x,int z) => depths.TryGetValue(new Vector2Int(x,z),out float d)?d:0;
         float Depth(int x,int z) => StoredDepth(x,z)*DepthScale;
         public float SampleDepth(Vector3 p) => Mathf.Max(Depth(Mathf.RoundToInt(p.x/Spacing),Mathf.RoundToInt(p.z/Spacing)),BootDepth(p.x,p.z));
-        void Awake() { Active=this; Initialize(); }
+        void Awake() { if (!streetOwner) { Active=this; Initialize(); } }
         void OnEnable()
         {
             if(!Application.isPlaying) return;
+            if (streetOwner)
+            {
+#if UNITY_EDITOR
+                if (streets == null)
+                {
+                    streets = streetOwner.RestoreGround(this);
+                    ResetStreetBanks();
+                }
+#endif
+                return;
+            }
             Active=this;
 #if UNITY_EDITOR
             // A script reload preserves Unity objects, but drops the procedural tile index.
@@ -298,6 +309,13 @@ namespace Driving
 
         void LateUpdate()
         {
+            if (streets != null)
+            {
+                streets.FlushTracks();
+                streets.FlushRelief(this);
+                SettleVehicleClods(Time.deltaTime);
+                return;
+            }
             if (restoreRoadAppearance)
             {
                 restoreRoadAppearance = false;

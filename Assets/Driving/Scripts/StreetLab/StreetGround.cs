@@ -4,15 +4,19 @@ using UnityEngine;
 
 namespace Driving.Streets
 {
-    internal sealed class StreetGround
+    internal sealed partial class StreetGround
     {
-        const int Size = StreetMesh.Size, Resolution = 2048;
-        const float Scale = Resolution / (2f * StreetPlan.Limit);
+        const int Size = StreetMesh.Size;
+        const int TrackSize = 512, TileCount = 2 * StreetPlan.Limit / Size;
+        const float Scale = TrackSize / (float)Size;
+        readonly MaterialPropertyBlock block = new();
+        readonly List<Tile> changedTracks = new();
         readonly Material material;
-        readonly Texture2D marks;
-        Texture2D traffic;
+        readonly Texture2D snowNoise;
+        Texture2D traffic, footpaths;
         readonly KerbGrass grass;
-        readonly Vector2?[] previous = new Vector2?[4];
+        readonly Transform owner;
+        readonly List<ParticleSystem> steam = new();
         readonly List<Tile> tiles = new();
         // Reuse a small batch of vertex buffers. Mesh uploads stay on Unity's main thread.
         const int BatchSize = 8;
@@ -22,16 +26,47 @@ namespace Driving.Streets
         {
             internal readonly StreetMesh mesh = new();
             internal Tile tile;
-            internal StreetSurface part;
-            internal bool detailed;
         }
 
         Cover? lastCover;
+        StreetSurface surface;
+        internal List<StreetIron> Iron => surface.iron;
+        internal bool RoomForLid(StreetIron part) => part.RoomForLid(surface);
+        internal bool FitsIron(StreetIron part, int ignore) => part.Fits(surface, ignore);
+        internal bool HasSnow => lastCover.HasValue && lastCover != Cover.Dry;
+        internal Vector2 BankProfile(Vector2 point)
+        {
+            if (!HasSnow) return Vector2.zero;
+            var sample = surface.Sample(point);
+            float loose = sample.bed - sample.drive;
+            return loose > .001f ? new Vector2(sample.bed, loose) : Vector2.zero;
+        }
+        internal float HeightAt(Vector2 point) => surface.Sample(point).drive;
+
+        internal bool OnKerbApproach(WheelHit hit)
+        {
+            int Cell(float v) => Mathf.Clamp(Mathf.FloorToInt((v + StreetPlan.Limit) / Size), 0, TileCount - 1);
+            var p = hit.point;
+            var tile = tiles[Cell(p.z) * TileCount + Cell(p.x)];
+            return tile.collider == hit.collider && tile.part.Sample(new Vector2(p.x, p.z)).kerbApproach;
+        }
 
         sealed class Tile
         {
             public Vector2 origin;
-            public Mesh mesh;
+            public readonly StreetMesh.Border border = new();
+            public StreetSurface part;
+            public bool detailed;
+            public Mesh mesh, contact;
+            public Mesh relief;
+            public MeshFilter filter;
+            public Rect disturbed;
+            public bool pending;
+            public List<(Rect bounds, float spacing)> patches;
+            public float[] refinement;
+            public MeshRenderer renderer;
+            public Texture2D marks;
+            public bool dirty;
             public MeshCollider collider;
             public string key;
             public readonly List<Vector4> tufts = new();
@@ -40,14 +75,18 @@ namespace Driving.Streets
         public StreetGround(Transform parent, Shader shader, Texture2D asphalt, Texture2D footway, Texture2D kerbConcrete)
         {
             for (int i = 0; i < BatchSize; i++) buffers[i] = new Buffer();
+            owner = parent;
             material = new Material(shader);
+            snowNoise = CreateSnowNoise();
+            material.SetTexture("_SnowNoise", snowNoise);
+            material.SetTexture("_Traffic", Texture2D.blackTexture);
             material.SetTexture("_Asphalt", asphalt);
             material.SetTexture("_Footway", footway);
             material.SetTexture("_KerbConcrete", kerbConcrete);
+            material.SetTexture("_SoleRelief", Resources.Load<Texture2D>("FootpathSoleRelief"));
+            const float half = StreetPlan.Limit;
+            material.SetVector("_RoadFieldMap", new Vector4(half, half, .5f / half, .5f / half));
             grass = new KerbGrass(parent, material);
-            marks = new Texture2D(Resolution, Resolution, TextureFormat.R8, false, true)
-                { wrapMode = TextureWrapMode.Clamp };
-            material.SetTexture("_Tracks", marks);
             material.SetFloat("_Span", StreetPlan.Limit * 2);
             for (int z = -StreetPlan.Limit; z < StreetPlan.Limit; z += Size)
             for (int x = -StreetPlan.Limit; x < StreetPlan.Limit; x += Size)
@@ -55,21 +94,57 @@ namespace Driving.Streets
                 var go = new GameObject($"Покрытие {x} / {z}");
                 go.transform.SetParent(parent, false);
                 var mesh = new Mesh { name = go.name };
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                go.AddComponent<MeshRenderer>().sharedMaterial = material;
+                var filter = go.AddComponent<MeshFilter>();
+                filter.sharedMesh = mesh;
+                var renderer = go.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
                 var collider = go.AddComponent<MeshCollider>();
                 collider.enabled = false;
-                tiles.Add(new Tile { origin = new Vector2(x,z), mesh = mesh, collider = collider });
+                var tile = new Tile { origin = new Vector2(x,z), mesh = mesh, filter = filter, collider = collider, renderer = renderer };
+                if (x > -StreetPlan.Limit) tile.border.Link(2, tiles[tiles.Count - 1].border);
+                if (z > -StreetPlan.Limit) tile.border.Link(0, tiles[tiles.Count - 2 * StreetPlan.Limit / Size].border);
+                tiles.Add(tile);
             }
+        }
+
+        // A single 85 KiB mipmapped table serves the entire courtyard. The
+        // sampler filters out grains smaller than a pixel as the camera rises.
+        static Texture2D CreateSnowNoise()
+        {
+            var texture = new Texture2D(256, 256, TextureFormat.R8, true, true)
+                { name = "Snow grains", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };
+            var values = texture.GetRawTextureData<byte>();
+            uint seed = 381027;
+            int count = texture.width * texture.height;
+            for (int i = 0; i < count; i++)
+            {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                values[i] = (byte)(seed >> 24);
+            }
+            texture.Apply(true, true);
+            return texture;
         }
 
         public void Dispose()
         {
-            foreach (var tile in tiles) Release(tile.mesh);
+            foreach (var tile in tiles)
+            {
+                if (tile.renderer) Release(tile.renderer.gameObject);
+                if (tile.marks) Release(tile.marks);
+                Release(tile.mesh);
+                Release(tile.relief);
+                Release(tile.contact);
+            }
+            foreach (var plume in steam) if (plume) Release(plume.gameObject);
+            steam.Clear();
+            if (grass.root) Release(grass.root);
             Release(grass.mesh);
+            Release(snowNoise);
             Release(material);
-            Release(marks);
             if (traffic) Release(traffic);
+            if (footpaths) Release(footpaths);
         }
 
         static void Release(Object asset)
@@ -83,13 +158,24 @@ namespace Driving.Streets
             Parallel.For(0, count, i =>
             {
                 var buffer = buffers[i];
-                buffer.mesh.Build(buffer.part, buffer.tile.origin, buffer.detailed);
+                var tile = buffer.tile;
+                buffer.mesh.Build(tile.part, tile.origin, tile.detailed, tile.border);
             });
             for (int i = 0; i < count; i++)
             {
                 var buffer = buffers[i];
                 buffer.tile.collider.sharedMesh = null;
                 buffer.mesh.Upload(buffer.tile.mesh);
+                if (buffer.tile.detailed || HasSnow)
+                {
+                    if (!buffer.tile.contact) buffer.tile.contact = new Mesh { name = "Street contact" };
+                    buffer.mesh.UploadContact(buffer.tile.contact);
+                }
+                else if (buffer.tile.contact)
+                {
+                    Release(buffer.tile.contact);
+                    buffer.tile.contact = null;
+                }
                 buffer.tile.tufts.Clear();
                 buffer.tile.tufts.AddRange(buffer.mesh.tufts);
             }
@@ -97,39 +183,58 @@ namespace Driving.Streets
 
         public void Build(StreetPlan plan)
         {
-            var surface = new StreetSurface(plan);
+            string oldTraffic = surface?.TrafficKey;
+            surface = new StreetSurface(plan);
             bool changed = lastCover != plan.cover;
             lastCover = plan.cover;
             int count = 0;
             foreach (var tile in tiles)
             {
                 var part = surface.Tile(tile.origin + Vector2.one * (Size * .5f), Size * .708f, out var key, out bool detailed);
+                // Reuse the mesh, but don't pin an older plan's entire footpath field.
+                tile.part = part;
                 if (tile.key == key) continue;
                 changed = true;
                 tile.key = key;
-                var buffer = buffers[count++];
-                buffer.tile = tile;
-                buffer.part = part;
-                buffer.detailed = detailed;
+                tile.detailed = detailed;
+                buffers[count++].tile = tile;
                 if (count < BatchSize) continue;
                 Flush(count);
                 count = 0;
             }
             if (count > 0) Flush(count);
             if (!changed) return;
+            count = 0;
+            foreach (var tile in tiles)
+            {
+                if (!tile.border.Gather()) continue;
+                buffers[count++].tile = tile;
+                if (count < BatchSize) continue;
+                Flush(count);
+                count = 0;
+            }
+            if (count > 0) Flush(count);
+            SyncSteam();
             grass.Clear();
             if (plan.cover == Cover.Dry)
                 foreach (var tile in tiles)
                 foreach (var root in tile.tufts) grass.Add(root);
             grass.Upload();
-            if (plan.cover == Cover.Packed)
+            if (oldTraffic != surface.TrafficKey)
             {
-                if (!traffic) traffic = new Texture2D(Resolution, Resolution, TextureFormat.R8, true, true)
-                    { wrapMode = TextureWrapMode.Clamp };
-                StreetTraffic.Draw(traffic, plan);
-                material.SetTexture("_Traffic", traffic);
+                if (traffic) Release(traffic);
+                traffic = surface.TrafficKey != null ? StreetTraffic.Bake(plan) : null;
+                material.SetTexture("_Traffic", traffic ? traffic : Texture2D.blackTexture);
             }
-            else material.SetTexture("_Traffic", Texture2D.blackTexture);
+            if (surface.PathPixels != null)
+            {
+                const int size = StreetSurface.PathSize;
+                if (!footpaths) footpaths = new Texture2D(size, size, TextureFormat.RGBA32, false, true)
+                    { name = "Painted footpaths", wrapMode = TextureWrapMode.Clamp };
+                footpaths.SetPixels32(surface.PathPixels);
+                footpaths.Apply(false);
+            }
+            material.SetTexture("_Footpaths", surface.PathPixels != null ? footpaths : Texture2D.blackTexture);
             ClearTracks();
         }
 
@@ -140,50 +245,131 @@ namespace Driving.Streets
                 tile.collider.enabled = enabled;
                 if (enabled && !tile.collider.sharedMesh)
                 {
-                    tile.mesh.RecalculateBounds();
-                    Physics.BakeMesh(tile.mesh.GetEntityId(), false);
-                    tile.collider.sharedMesh = tile.mesh;
+                    var contact = tile.contact ? tile.contact : tile.mesh;
+                    contact.RecalculateBounds();
+                    Physics.BakeMesh(contact.GetEntityId(), false);
+                    tile.collider.sharedMesh = contact;
                 }
             }
-            System.Array.Clear(previous, 0, previous.Length);
         }
 
         public void ClearTracks()
         {
-            marks.SetPixelData(new byte[Resolution * Resolution], 0);
-            marks.Apply(false);
-            System.Array.Clear(previous, 0, previous.Length);
+            ClearRelief();
+            foreach (var tile in tiles)
+            {
+                if (!tile.marks) continue;
+                tile.renderer.SetPropertyBlock(null);
+                Release(tile.marks);
+                tile.marks = null;
+                tile.dirty = false;
+            }
+            changedTracks.Clear();
         }
 
-        public void Stamp(WheelCollider[] wheels)
+        internal void FlushTracks()
         {
-            if (lastCover == Cover.Dry) return;
-            var pixels = marks.GetRawTextureData<byte>();
-            bool dirty = false;
-            for (int i = 0; i < wheels.Length; i++)
+            foreach (var tile in changedTracks)
             {
-                if (!wheels[i].GetGroundHit(out var hit)) { previous[i] = null; continue; }
-                var end = new Vector2(hit.point.x, hit.point.z) * Scale + Vector2.one * (Resolution * .5f - .5f);
-                var start = previous[i] ?? end;
-                float length = (end - start).magnitude;
-                if (previous[i].HasValue && length < .6f) continue;
-                previous[i] = end;
-                int count = length > Scale * 5 ? 1 : Mathf.Max(1, Mathf.CeilToInt(length));
-                for (int j = 1; j <= count; j++)
-                {
-                    var p = Vector2.Lerp(start, end, (float)j / count);
-                    for (int y = (int)p.y - 2; y <= (int)p.y + 3; y++)
-                    for (int x = (int)p.x - 2; x <= (int)p.x + 3; x++)
-                    {
-                        if ((uint)x >= Resolution || (uint)y >= Resolution) continue;
-                        int index = x + y * Resolution;
-                        float mask = Mathf.Clamp01(2.4f - Vector2.Distance(p, new Vector2(x,y)));
-                        pixels[index] = (byte)Mathf.Max(pixels[index], mask * 255);
-                    }
-                }
-                dirty = true;
+                tile.marks.Apply(false);
+                tile.dirty = false;
             }
-            if (dirty) marks.Apply(false);
+            changedTracks.Clear();
+        }
+
+        internal float SnowDepth(Vector3 contact, bool forAudio = false)
+        {
+            if (!HasSnow) return 0;
+            var s = surface.Sample(new Vector2(contact.x, contact.z));
+            if (s.snow < .1f) return 0;
+            // A thin film still takes a footprint, but the sole hits the hard
+            // surface. A bank or a pile painted over the path is loose again.
+            if (forAudio && s.snowDepth < .08f &&
+                (s.asphalt >= .5f || s.pavement >= .5f || s.kerb >= .5f || s.trail >= .45f)) return 0;
+            return s.snowDepth;
+        }
+
+        internal void StampBoot(Vector3 point, Vector3 forward, bool left)
+        {
+            if (SnowDepth(point) <= 0) return;
+            var axis = new Vector2(forward.x, forward.z);
+            Paint(new Vector2(point.x, point.z), true, axis.sqrMagnitude > .001f ? axis.normalized : Vector2.up, left);
+        }
+
+        // Paint a swept contact patch rather than overlapping discs every 6 cm.
+        // Carry the tread phase across physics steps, turns and tile boundaries.
+        const float Pitch = .105f;
+        internal float StampTyre(Vector2 start, Vector2 end, float travel = 0, float skid = 0)
+        {
+            var delta = end - start;
+            float length = delta.magnitude;
+            var axis = length > .0001f ? delta / length : Vector2.up;
+            int count = Mathf.Max(1, Mathf.CeilToInt(length / .4f));
+            float step = length / count;
+            for (int i = 0; i < count; i++)
+                Paint(start + axis * (step * i), false, axis, false, step, travel + step * i, skid);
+            return Mathf.Repeat(travel + length, Pitch);
+        }
+
+        // A footprint can straddle four tiles. Only upload touched tiles once
+        // per frame. Red stores tyres and green stores left/right boot soles.
+        void Paint(Vector2 point, bool boot, Vector2 axis, bool left, float length = 0, float travel = 0, float skid = 0)
+        {
+            float reach = boot ? .17f : .137f;
+            var end = point + axis * length;
+            var low = Vector2.Min(point, end) - Vector2.one * reach;
+            var high = Vector2.Max(point, end) + Vector2.one * reach;
+            int Cell(float value) => Mathf.Clamp(Mathf.FloorToInt((value + StreetPlan.Limit) / Size), 0, TileCount - 1);
+            for (int row = Cell(low.y); row <= Cell(high.y); row++)
+            for (int col = Cell(low.x); col <= Cell(high.x); col++)
+            {
+                var tile = tiles[row * TileCount + col];
+                if (!tile.marks)
+                {
+                    tile.marks = new Texture2D(TrackSize, TrackSize, TextureFormat.RG16, false, true)
+                        { wrapMode = TextureWrapMode.Clamp };
+                    tile.marks.GetRawTextureData<byte>().AsSpan().Clear();
+                    block.SetTexture("_Tracks", tile.marks);
+                    block.SetVector("_TrackOrigin", new Vector4(tile.origin.x, tile.origin.y, 1f / Size, 0));
+                    tile.renderer.SetPropertyBlock(block);
+                }
+                var pixels = tile.marks.GetRawTextureData<byte>();
+                var p = (point - tile.origin) * Scale - Vector2.one * .5f;
+                var a = (low - tile.origin) * Scale;
+                var b = (high - tile.origin) * Scale;
+                int x0 = Mathf.Max(0, (int)a.x), x1 = Mathf.Min(TrackSize - 1, (int)b.x);
+                int y0 = Mathf.Max(0, (int)a.y), y1 = Mathf.Min(TrackSize - 1, (int)b.y);
+                for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float dx = (x - p.x) / Scale, dy = (y - p.y) / Scale;
+                    float along = dx * axis.x + dy * axis.y;
+                    float across = dx * axis.y - dy * axis.x;
+                    float mask;
+                    if (boot) mask = DeformableSnow.SoleDepth(along, across, left) / .02f;
+                    else
+                    {
+                        float over = along - Mathf.Clamp(along, 0, length);
+                        float r2 = across * across + over * over;
+                        if (r2 >= reach * reach) continue;
+                        // Two shoulders and diagonal grooves in the existing R8
+                        // channel. A locked wheel smears the pattern away.
+                        float side = Mathf.Abs(across);
+                        float phase = (travel + along - side * .64f) / Pitch;
+                        float slot = Mathf.Abs(phase - Mathf.Floor(phase + .5f));
+                        float groove = Mathf.Clamp01((.25f - slot) * 8);
+                        float rib = Mathf.Clamp01(1 - Mathf.Abs(side - .047f) * 68);
+                        float tread = Mathf.Max(groove, rib) * (1 - skid);
+                        mask = Mathf.Clamp01((reach * reach - r2) * 112) * (1 - .42f * tread);
+                    }
+                    if (mask <= 0) continue;
+                    int index = 2 * (x + y * TrackSize) + (boot ? 1 : 0);
+                    pixels[index] = (byte)Mathf.Max(pixels[index], mask * 255);
+                }
+                if (tile.dirty) continue;
+                tile.dirty = true;
+                changedTracks.Add(tile);
+            }
         }
     }
 }

@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
 namespace Driving
@@ -9,6 +8,8 @@ namespace Driving
     public sealed class SceneModeSwitch : MonoBehaviour
     {
         public const string GamePath = "Assets/Driving/Scenes/DrivingPlayground.unity";
+        public const string CourtyardPath = "Assets/Driving/Scenes/NewCourtyard.unity";
+        public const string StartupPath = CourtyardPath;
         public const string ViewerPath = "Assets/Driving/Scenes/ModelViewer.unity";
         public const string WorkshopPath = "Assets/Driving/Scenes/KhrushchevkaWorkshop.unity";
 
@@ -24,17 +25,20 @@ namespace Driving
         public static bool InterfaceVisible { get; private set; } = true;
         public static bool IsPaused { get; private set; }
         internal static event System.Action Resumed;
-        static readonly string[] Paths = { GamePath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, StreetWorkshopPath };
-        static readonly string[] Labels = { "Игра", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг", "Улицы" };
+        static readonly string[] Paths = { GamePath, CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, StreetWorkshopPath };
+        static readonly string[] Labels = { "Игра", "Новый двор", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг", "Улицы" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
-        GUIStyle button, hint, fpsStyle;
+        [System.NonSerialized] GUIStyle button, hint, fpsStyle;
         float frameSeconds;
         int frameCount;
         internal float DisplayFPS { get; private set; }
         bool showFPS = true;
+        const string TapeKey = "Driving.VhsStyle";
+        static readonly string[] TapeLabels = { "Стоп-кадр  ›  F8", "Нет сигнала  ›  F8", "Кинескоп  ›  F8", "Перемотка  ›  F8" };
         readonly System.Random tapeRandom = new();
+        VhsDropout.Style tapeStyle;
         bool ownsPause, previousAudioPause;
         float previousTimeScale;
 
@@ -47,15 +51,27 @@ namespace Driving
             controls.AddComponent<SceneModeSwitch>();
         }
 
-        void OnEnable() => SceneManager.sceneLoaded += OnSceneLoaded;
+        void OnEnable()
+        {
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            tapeStyle = (VhsDropout.Style)Mathf.Clamp(PlayerPrefs.GetInt(TapeKey, 0), 0, TapeLabels.Length - 1);
+        }
 
-        void PlayDropout()
+        void NextDropout()
+        {
+            tapeStyle = (VhsDropout.Style)(((int)tapeStyle + 1) % TapeLabels.Length);
+            PlayerPrefs.SetInt(TapeKey, (int)tapeStyle);
+            PlayDropout();
+        }
+
+        internal VhsDropout PlayDropout()
         {
             var camera = Camera.main;
-            if (!camera || IsPaused || loadingPath != null) return;
+            if (!camera || loadingPath != null) return null;
             if (!camera.TryGetComponent<VhsDropout>(out var tape))
                 tape = camera.gameObject.AddComponent<VhsDropout>();
-            tape.Play(tapeRandom.Next(1024));
+            tape.Play(tapeRandom.Next(1024), preview: IsPaused, style: tapeStyle);
+            return tape;
         }
 
         void OnDisable()
@@ -110,6 +126,13 @@ namespace Driving
 
         void OnGUI()
         {
+            var camera = Camera.main;
+            string current = SceneManager.GetActiveScene().path;
+            // The street camera renders only to the right of its panel. Clear the
+            // full toolbar before drawing translucent buttons over that viewport.
+            if (InterfaceVisible && camera && camera.rect.xMin > 0 &&
+                (current == CourtyardPath || current == StreetWorkshopPath))
+                Streets.StreetWorkshop.DrawHeaderBackground();
             if (showFPS)
             {
                 fpsStyle ??=new GUIStyle(GUI.skin.label) { fontSize=28,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter };
@@ -127,14 +150,13 @@ namespace Driving
                 InterfaceVisible = false;
                 return;
             }
-            bool onPlayground = SceneManager.GetActiveScene().path == RagdollPath;
+            bool onPlayground = current == RagdollPath;
             if (loadingPath == null && GUI.Button(new Rect(toggleRect.xMax + 5, 72, 150, 28), onPlayground ? "Сбросить всех · F5" : "Начать заново · F5"))
                 RestartGame();
             button ??= new GUIStyle(GUI.skin.button) { fontSize = 15, fontStyle = FontStyle.Bold };
             hint ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
             var toolbar = ToolbarArea;
             float width = (toolbar.width - (Paths.Length - 1) * 4) / Paths.Length;
-            string current = SceneManager.GetActiveScene().path;
             bool enabled = GUI.enabled;
 
             for (int i = 0; i < Paths.Length; i++)
@@ -145,18 +167,19 @@ namespace Driving
                     requestedPath = Paths[i];
             }
             GUI.enabled = enabled;
-            var camera=Camera.main;
             if (camera && (current==WorkshopPath || current==BenchWorkshopPath))
             {
                 var inspect=SceneMeshView.For(camera);
                 int choice=GUI.Toolbar(new Rect(toolbar.x,106,toolbar.width,27),(int)inspect.Current,MeshModes);
                 if (choice!=(int)inspect.Current) inspect.SetMode((SceneMeshView.Mode)choice);
             }
-            float hintWidth = Mathf.Min(206, toolbar.width - 134);
-            float left = toolbar.center.x - (hintWidth + 134) / 2;
+            float hintWidth = Mathf.Clamp(toolbar.width - 258, 0, 206);
+            float left = toolbar.center.x - (hintWidth + 258) / 2;
             GUI.Label(new Rect(left, 49, hintWidth, 20), hintWidth < 190 ? "F2 / Select" : "F2 / Select — следующий режим", hint);
-            GUI.enabled = enabled && loadingPath == null && !IsPaused;
-            if (GUI.Button(new Rect(left + hintWidth + 6, 49, 128, 20), "Сбой VHS · F7")) PlayDropout();
+            GUI.enabled = enabled && loadingPath == null;
+            if (GUI.Button(new Rect(left + hintWidth + 6, 49, 92, 20), "VHS · F7")) PlayDropout();
+            if (GUI.Button(new Rect(left + hintWidth + 102, 49, 156, 20), TapeLabels[(int)tapeStyle]))
+                NextDropout();
             GUI.enabled = enabled;
         }
 
@@ -171,13 +194,14 @@ namespace Driving
                 frameSeconds=0; frameCount=0;
             }
             if(Input.GetKeyDown(KeyCode.H)) InterfaceVisible=!InterfaceVisible;
-            var pad = Gamepad.current;
+            var pad = GamepadControls.Active;
             string destination = requestedPath;
             requestedPath = null;
             if (loadingPath != null) return;
             if (Input.GetKeyDown(KeyCode.P)) SetPaused(!IsPaused);
             if (Input.GetKeyDown(KeyCode.F5)) { RestartGame(); return; }
-            if (Input.GetKeyDown(KeyCode.F7)) PlayDropout();
+            if (Input.GetKeyDown(KeyCode.F8)) NextDropout();
+            else if (Input.GetKeyDown(KeyCode.F7)) PlayDropout();
             if (destination == null && (Input.GetKeyDown(KeyCode.F2) ||
                 (pad != null && pad.selectButton.wasPressedThisFrame)))
             {
@@ -189,7 +213,7 @@ namespace Driving
         }
 
         static bool RestartInPlace(string path) =>
-            path == RagdollPath || path == SparringPath || path == StreetWorkshopPath;
+            path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath;
 
         internal void RestartGame()
         {

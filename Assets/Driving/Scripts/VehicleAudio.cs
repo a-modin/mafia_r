@@ -219,31 +219,6 @@ namespace Driving
             source.clip = clips[Random.Range(0, clips.Length)];
             source.Play();
         }
-        static AudioClip explosionClip, fireClip;
-        internal static void PlayExplosion(Vector3 point)
-        {
-            if (!Application.isPlaying || SceneModeSwitch.IsPaused) return;
-            if (!explosionClip) explosionClip = Resources.Load<AudioClip>("CarExplosion01");
-            if (!explosionClip) explosionClip = Resources.Load<AudioClip>("VehicleBlast");
-            if (!explosionClip) { Debug.LogError("Missing vehicle explosion audio"); return; }
-            // Keep the blast at the point of ignition even if the wreck moves or despawns.
-            var source = CreateSpatialSource("Car explosion", null, SoundGroup.Explosion);
-            source.transform.position = point;
-            source.clip = explosionClip;
-            source.volume = .65f;
-            source.priority = 48;
-            source.Play();
-            Destroy(source.gameObject, explosionClip.length + .1f);
-        }
-        internal static AudioSource CreateFireLoop(Transform car)
-        {
-            if (!fireClip) fireClip = Resources.Load<AudioClip>("VehicleFireLoop");
-            var source = CreateSpatialSource("Vehicle fire", car, SoundGroup.Fire);
-            source.clip = fireClip;
-            source.loop = true;
-            source.volume = 0f;
-            return source;
-        }
         AudioSource CreateImpactSource(string sourceName) => CreateSpatialSource(sourceName, transform, SoundGroup.Impacts);
         static AudioSource CreateSpatialSource(string sourceName, Transform parent, SoundGroup group)
         {
@@ -317,7 +292,6 @@ namespace Driving
         }
         internal static void SetPerspective(AudioSource source, VehicleAudio audio, bool occupied)
         {
-            if (fireClip && source.clip == fireClip) return;
             if (audio && (source == audio.collisionSource || source == audio.carBodyImpactSource ||
                 source == audio.headlightBreakSource || source == audio.hoodSource || source == audio.windshieldSource)) return;
             if (audio && (source == audio.loadedEngine || source == audio.idleEngine || source == audio.engineStart)

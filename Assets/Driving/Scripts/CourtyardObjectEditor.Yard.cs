@@ -1,0 +1,114 @@
+using System;
+using Driving.Streets;
+using UnityEngine;
+
+namespace Driving
+{
+    public sealed partial class CourtyardObjectEditor
+    {
+        [SerializeField] StreetWorkshop streets;
+        [SerializeField] KhrushchevkaWorkshop houseTemplate;
+        [SerializeField] GameObject treeTemplate, lampTemplate;
+        const string TreeSource = "catalog:birch", LampSource = "catalog:lamp";
+        internal const string YardKey = "NewCourtyard.Layout.v1";
+        const string YardFormat = "NewCourtyard.Layout";
+        static readonly string[] YardTabs = { "Объекты", "Машины", "NPC" };
+        static Rect RoadsRect => new(222, 112, 134, 28);
+        Cover lastCover;
+
+        static Layout ReadYard(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            var layout = JsonUtility.FromJson<Layout>(json);
+            if (layout == null || layout.version != 2 || layout.format != YardFormat || layout.streets == null ||
+                layout.items == null || layout.items.Exists(i => i == null || i.model < 0 || i.model >= ModelNames.Length))
+                throw new ArgumentException("Несовместимый файл двора");
+            layout.streets.Validate();
+            return layout;
+        }
+
+        bool InsideMap(Vector3 p) => streets ? StreetPlan.Inside(new Vector2(p.x, p.z)) : DeformableSnow.WithinMap(p.x, p.z);
+
+        Vector3 OnGround(Vector3 p, float offset)
+        {
+            p.y = streets.HeightAt(p) + offset;
+            return p;
+        }
+
+        void InitializeYard(Layout saved)
+        {
+            streets.Initialize(saved?.streets ?? new StreetPlan { cover = Cover.Packed }, this);
+            lastCover = streets.plan.cover;
+            if (saved == null) weather.SetHouseSnowAmount(1);
+            else if (lastCover != Cover.Dry)
+            {
+                // Ground old cars that were parked on top of the snow.
+                // Attached benches use house-local coordinates and follow the house.
+                foreach (var item in saved.items)
+                {
+                    if (!string.IsNullOrEmpty(item.original)) continue;
+                    bool car = (Model)item.model == Model.Car;
+                    var floor = OnGround(item.position, car ? .08f : .02f);
+                    if (car || item.position.y < floor.y) item.position = floor;
+                }
+            }
+            // Keep the player and vehicles on the finite mesh, including during test drives.
+            const float edge = StreetPlan.Limit;
+            foreach (var axis in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+            {
+                var wall = streets.gameObject.AddComponent<BoxCollider>();
+                wall.center = axis * (edge + .5f) + Vector3.up * 2;
+                wall.size = axis.x == 0 ? new Vector3(2 * edge, 6, 1) : new Vector3(1, 6, 2 * edge);
+            }
+        }
+
+        internal void SetPlacement(bool value)
+        {
+            if (driver.IsTransitioning || SceneModeSwitch.IsPaused) return;
+            cameraMode.SetFreeMode(value);
+            SetOpen(value);
+        }
+
+        internal void EnterRoads()
+        {
+            if (driver.IsTransitioning || SceneModeSwitch.IsPaused) return;
+            SetPlacement(false);
+            if (driver.vehicle) driver.vehicle.ParkWithCurrentSteering();
+            driver.gameObject.SetActive(false);
+            streets.EditRoads(true);
+        }
+
+        internal void ExitRoads(bool placement)
+        {
+            streets.EditRoads(false);
+            var walker = driver.walker;
+            if (walker.IsWalking && !walker.IsFallen)
+            {
+                var p = walker.transform.position;
+                var floor = OnGround(p, .03f);
+                if (p.y < floor.y) walker.transform.position = floor;
+            }
+            driver.gameObject.SetActive(true);
+            SetPlacement(placement);
+        }
+
+        internal void OnStreetsChanged()
+        {
+            if ((lastCover == Cover.Dry) != (streets.plan.cover == Cover.Dry))
+                weather.SetHouseSnowAmount(streets.plan.cover == Cover.Dry ? 0f : 1f);
+            lastCover = streets.plan.cover;
+            foreach (var placed in objects)
+            {
+                // Benches attached to a building use local coordinates. Live cars move with physics.
+                if (!placed.root || placed.space) continue;
+                bool car = (Model)placed.item.model == Model.Car;
+                placed.item.position = OnGround(placed.item.position, car ? .08f : .02f);
+                if (!car) placed.root.transform.position = placed.item.position;
+                else if (placed.root.TryGetComponent<TireMarks>(out var marks)) marks.enabled = streets.plan.cover == Cover.Dry;
+            }
+            if (hasStartPoint) startPoint = OnGround(startPoint, .05f);
+            Save();
+        }
+
+    }
+}

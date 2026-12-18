@@ -21,6 +21,7 @@ namespace Driving
         const float Eaves = Base + Floors * FloorHeight;
 
         readonly Dictionary<(string group, Material material), Geometry> parts = new();
+        Geometry shadow;
         readonly System.Random details, interiors;
         readonly ApartmentLights lighting;
         string roomGroup;
@@ -69,6 +70,14 @@ namespace Driving
             var litWindows = Pick(settings.ApartmentWindowCount, settings.litWindows, settings.seed ^ 0x52A1);
             var openLandings = Pick(settings.Sections * (Floors - 1), .1f, settings.seed ^ 0x132CA);
             int balconyIndex = 0, grilleIndex = 0, windowIndex = 0;
+            if (settings.placedInWorld && settings.gameObject.scene.path == SceneModeSwitch.CourtyardPath)
+            {
+                // Each lamp and the moon draw this silhouette. Keep it inside the
+                // window recesses so it doesn't shadow the detailed facade itself.
+                shadow = Part(materials.recess, "Тень дома");
+                shadow.Box(Vector3.up * (Eaves * .5f), new Vector3(Length - .7f, Eaves, 10.2f), Quaternion.identity);
+                shadow.Box(Vector3.up * .43f, new Vector3(Length, .86f, Depth), Quaternion.identity);
+            }
             PlinthLayer(materials.plinthFoot, .065f, .13f, 11.27f, .25f);
             PlinthLayer(materials.plinth, .47f, .76f, 11.32f, .32f);
             PlinthLayer(materials.plinthCap, .827f, .105f, 11.46f, .46f);
@@ -140,6 +149,8 @@ namespace Driving
                 var renderer = child.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = pair.Key.material;
                 lighting?.Bind(pair.Key.group, renderer);
+                if (shadow != null)
+                    renderer.shadowCastingMode = pair.Value == shadow ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.Off;
                 if (pair.Key.material == materials.windowGlass || pair.Key.material == materials.balconyGlass ||
                     pair.Key.material == materials.brickPatina)
                 {
@@ -164,6 +175,7 @@ namespace Driving
                 var handle = root.transform.Find($"Ручка подъезда {index + 1}");
                 leaf.SetParent(hinge, true);
                 handle.SetParent(hinge, true);
+                if (shadow != null) leaf.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.On;
                 var hit = hinge.gameObject.AddComponent<BoxCollider>();
                 hit.center = hinge.InverseTransformPoint(leaf.position);
                 hit.size = leaf.GetComponent<MeshFilter>().sharedMesh.bounds.size;
@@ -546,6 +558,8 @@ namespace Driving
                 Box(materials.window, x + hand * .34f, 2.58f, doorZ, .635f, .70f, .036f);
 
             Box(materials.canopyConcrete ? materials.canopyConcrete : materials.concrete, x, CanopyCenterY, side * CanopyCenterDepth, 2.62f, CanopyThickness, CanopyDepth);
+            shadow?.Box(new Vector3(x, CanopyCenterY, side * CanopyCenterDepth),
+                new Vector3(2.62f, CanopyThickness, CanopyDepth), Quaternion.identity);
             Box(materials.roof, x, 3.24f, side * 6.19f, 2.66f, .022f, 1.79f);
             Box(materials.roof, x, 3.205f, side * 7.08f, 2.66f, .085f, .02f);
             foreach (int hand in new[] { -1, 1 })
@@ -589,6 +603,9 @@ namespace Driving
         {
             const float slabCenter = -.075f, slabThickness = .16f, slabDepth = BalconyProjection + .05f;
             Box(materials.concrete, x, y + slabCenter, side * (BalconyFront - slabDepth / 2), 2.24f, slabThickness, slabDepth);
+            // The parapet is solid even on open balconies.
+            shadow?.Box(new Vector3(x, y + .45f, side * (BalconyFront - slabDepth / 2)),
+                new Vector3(2.24f, 1.2f, slabDepth), Quaternion.identity);
             var pattern = new System.Random(unchecked(settings.seed + index * 73856093)).Next(1024);
             BalconyParapet(x, y, pattern, side);
             if (!glazed)
@@ -635,6 +652,8 @@ namespace Driving
             }
             if (!exposed) return;
             SnowCap(x, y + 2.260f, side * (Depth / 2 + BalconyProjection / 2 - .005f), 2.32f, (BalconyProjection + .15f), .26f, canopy: true);
+            shadow?.Box(new Vector3(x, y + 2.23f, side * (Depth + BalconyProjection) * .5f),
+                new Vector3(2.32f, .06f, BalconyProjection + .15f), Quaternion.identity);
             Box(materials.zinc, x, y + 2.228f, side * (Depth / 2 + BalconyProjection / 2 - .005f), 2.32f, .064f, (BalconyProjection + .15f));
         }
 
@@ -731,10 +750,15 @@ namespace Driving
             var ridgeLeft = RoofPoint(-ridgeEnd, 0);
             var ridgeRight = RoofPoint(ridgeEnd, 0);
             var metal = Part(materials.roof, null);
-            metal.Face(frontLeft, ridgeLeft, ridgeRight, frontRight);
-            metal.Face(backRight, ridgeRight, ridgeLeft, backLeft);
-            metal.Face(frontLeft, backLeft, ridgeLeft);
-            metal.Face(frontRight, ridgeRight, backRight);
+            void Slopes(Geometry mesh)
+            {
+                mesh.Face(frontLeft, ridgeLeft, ridgeRight, frontRight);
+                mesh.Face(backRight, ridgeRight, ridgeLeft, backLeft);
+                mesh.Face(frontLeft, backLeft, ridgeLeft);
+                mesh.Face(frontRight, ridgeRight, backRight);
+            }
+            Slopes(metal);
+            if (shadow != null) Slopes(shadow);
 
             SnowCap(0, 0, 0, RoofHalfLength * 2, RoofHalfDepth * 2, .28f, pitched: true);
             StandingSeams(metal, RoofHalfLength, RoofHalfDepth, false);

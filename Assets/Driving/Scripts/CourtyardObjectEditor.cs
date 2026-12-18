@@ -8,7 +8,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor : MonoBehaviour
     {
         // Keep existing IDs stable in saved layouts.
-        enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster }
+        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman }
         enum Tool { Select, Place, StartPoint }
 
         [Serializable]
@@ -19,6 +19,19 @@ namespace Driving
             public bool hasPaint;
             // Older layouts inherit each car's own scene or prefab setting.
             public bool hasSnowCover, snowCovered;
+            public bool hasVehicleSetup, engineRunning;
+            public bool hasHeadlightSetting, headlightsOn;
+            public int openPanels;
+
+            public void CaptureVehicleSetup(GameObject root, bool automaticLights)
+            {
+                if (model != (int)Model.Car || !root.TryGetComponent<VehicleInteractions>(out var panels)) return;
+                hasVehicleSetup = true;
+                engineRunning = panels.EngineRunning;
+                openPanels = PanelMask(panels);
+                hasHeadlightSetting = true;
+                headlightsOn = panels.ResolveHeadlights(automaticLights);
+            }
 
             public void CaptureSnow(GameObject root)
             {
@@ -50,6 +63,7 @@ namespace Driving
             public List<Item> items = new();
             public List<string> deleted = new();
             public List<GroundEdit> terrain = new();
+            public Streets.StreetPlan streets;
             public int version;
             public string format;
             public HouseEnvironment houseEnvironment;
@@ -57,6 +71,7 @@ namespace Driving
             public Vector3 startPoint;
         }
 
+        [Serializable]
         sealed class PlacedObject
         {
             public GameObject root;
@@ -71,11 +86,15 @@ namespace Driving
 
         const string KioskLampId = "lamp:kiosk";
         const string SaveKey = "DrivingPlayground.PlacedObjects.v1";
-        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер" };
-        static readonly Model[] PlaceableModels = { Model.Bench, Model.Dome, Model.Sandbox, Model.Slide, Model.Swing, Model.Kiosk, Model.RuinedWall, Model.Substation, Model.Dumpster };
+        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина" };
+        static readonly Model[] NpcModels = { Model.Gopnik, Model.Woman };
+        static readonly Model[] PlaceableModels = { Model.House, Model.Tree, Model.StreetLamp, Model.Bench, Model.Dome, Model.Sandbox, Model.Slide, Model.Swing, Model.Kiosk, Model.RuinedWall, Model.Substation, Model.Dumpster };
         [SerializeField] GameObject benchPrefab, domePrefab, sandboxPrefab, slidePrefab, swingPrefab, kioskPrefab, ruinedWallPrefab;
         [SerializeField] GameObject substationPrefab;
         [SerializeField] GameObject dumpsterPrefab;
+        [SerializeField] GameObject gopnikPrefab;
+        GameObject womanPrefab;
+        readonly BoxingOpponent.ResidentFight residents = new();
         [SerializeField] Material domeMaterial;
 
         readonly HashSet<string> deleted = new();
@@ -85,25 +104,27 @@ namespace Driving
         readonly List<Item> deferredCopies = new();
         Item clipboard;
         int nextHouseNumber = 30;
-        enum EditorTab { Objects, Cars, Terrain }
-        static readonly string[] EditorTabs = { "Объекты", "Машины", "Дороги и снег" };
+        enum EditorTab { Objects, Cars, Npc, Terrain }
+        static readonly string[] EditorTabs = { "Объекты", "Машины", "NPC", "Дороги и снег" };
         EditorTab activeTab;
         bool terrainMode => activeTab == EditorTab.Terrain;
 
-        const string VazSource = "catalog:vaz2107", Vaz2106Source = "catalog:vaz2106", MercedesSource = "catalog:w140";
-        [SerializeField] GameObject vazPrefab, vaz2106Prefab, mercedesPrefab;
+        const string VazSource = "catalog:vaz2107", Vaz2106Source = "catalog:vaz2106",
+            Vaz2109Source = "catalog:vaz2109", MercedesSource = "catalog:w140";
+        [SerializeField] GameObject vazPrefab, vaz2106Prefab, vaz2109Prefab, mercedesPrefab;
         string carSource;
         bool hasStartPoint;
         Vector3 startPoint;
-        internal void ConfigureCars(GameObject vaz2107, GameObject vaz2106, GameObject mercedes)
+        internal void ConfigureCars(GameObject vaz2107, GameObject vaz2106, GameObject vaz2109, GameObject mercedes)
         {
             vazPrefab = vaz2107;
             vaz2106Prefab = vaz2106;
+            vaz2109Prefab = vaz2109;
             mercedesPrefab = mercedes;
         }
         Transform houses;
         bool worldObjectsDirty;
-        readonly List<PlacedObject> objects = new();
+        List<PlacedObject> objects = new();
         readonly Dictionary<Transform, PlacedObject> byRoot = new();
         TopDownCamera cameraMode;
         Camera view;
@@ -140,8 +161,42 @@ namespace Driving
             ruinedWallPrefab = ruinedWall;
         }
 
+        internal void ConfigureGopnik(GameObject prefab) => gopnikPrefab = prefab;
+
+        void RegisterTemplates()
+        {
+            // Same winter model, with a humanoid avatar and combat-compatible idle.
+            womanPrefab = Resources.Load<GameObject>("BoxingGrandma");
+            if (vazPrefab) copySources[VazSource] = vazPrefab;
+            if (vaz2106Prefab) copySources[Vaz2106Source] = vaz2106Prefab;
+            if (vaz2109Prefab) copySources[Vaz2109Source] = vaz2109Prefab;
+            if (mercedesPrefab) copySources[MercedesSource] = mercedesPrefab;
+            if (streets)
+            {
+                copySources[TreeSource] = treeTemplate;
+                copySources[LampSource] = lampTemplate;
+            }
+        }
+
         void OnEnable()
         {
+#if UNITY_EDITOR
+            // Hot reload restores the placed objects but not lookup dictionaries.
+            if (streets && cameraMode && !copySources.ContainsKey(TreeSource))
+            {
+                RegisterTemplates();
+                foreach (var placed in objects)
+                {
+                    if (!placed.root) continue;
+                    byRoot[placed.root.transform] = placed;
+                    if (!string.IsNullOrEmpty(placed.item.original)) generated[placed.item.original] = placed;
+                }
+                selected = hovered = grabbed = null;
+                weather.HouseSnowChanged += SetSnowAmount;
+                weather.HouseObjectsChanged += QueueWorldObjects;
+            }
+#endif
+            if (streets && open && cameraMode) cameraMode.SetFreeMode(true);
             if (Application.isPlaying && gameObject.scene.path == SceneModeSwitch.GamePath)
                 StreetLitter.EnsureInScene(gameObject.scene);
         }
@@ -202,10 +257,14 @@ namespace Driving
             weather = FindFirstObjectByType<WorldAtmosphere>();
             CaptureHouseEnvironment();
             houses = GameObject.Find("Khrushchevka courtyard")?.transform;
-            if (vazPrefab) copySources[VazSource] = vazPrefab;
-            if (vaz2106Prefab) copySources[Vaz2106Source] = vaz2106Prefab;
-            if (mercedesPrefab) copySources[MercedesSource] = mercedesPrefab;
+            RegisterTemplates();
             Restore();
+            if (streets)
+            {
+                driver.walker.GetComponent<SnowFootprints>().StreetSnow = streets.Banks;
+                var spawn = hasStartPoint ? startPoint : Vector3.zero;
+                driver.walker.SetWalking(true, OnGround(spawn, .05f));
+            }
             // Old layouts stored only the kiosk pose, with its lamp parented to it.
             if (kiosk && kioskLamp && savedOriginals.ContainsKey("kiosk:products") && !savedOriginals.ContainsKey(KioskLampId))
                 kioskLamp.transform.SetPositionAndRotation(kiosk.transform.TransformPoint(lampOffset), kiosk.transform.rotation * lampRotation);
@@ -376,6 +435,9 @@ namespace Driving
 
         GameObject PlacementPrefab(Model type) => type switch
         {
+            Model.House => houseTemplate ? houseTemplate.gameObject : null,
+            Model.Tree => treeTemplate,
+            Model.StreetLamp => lampTemplate,
             Model.Bench => benchPrefab,
             Model.Dome => domePrefab,
             Model.Sandbox => sandboxPrefab,
@@ -385,12 +447,18 @@ namespace Driving
             Model.RuinedWall => ruinedWallPrefab,
             Model.Substation => substationPrefab,
             Model.Dumpster => dumpsterPrefab,
+            Model.Gopnik => gopnikPrefab,
+            Model.Woman => womanPrefab,
             _ => null
         };
 
-        bool CanSpawn(Item item) => PlacementPrefab((Model)item.model) ||
-            ((Model)item.model == Model.House && houses) ||
-            (!string.IsNullOrEmpty(item.source) && copySources.TryGetValue(item.source, out var source) && source);
+        bool CanSpawn(Item item) => (Model)item.model switch
+        {
+            Model.House => houseTemplate || houses,
+            Model.Tree or Model.StreetLamp or Model.Car or Model.FireCube =>
+                !string.IsNullOrEmpty(item.source) && copySources.TryGetValue(item.source, out var source) && source,
+            _ => PlacementPrefab((Model)item.model)
+        };
 
         internal static bool ValidStartPoint(Vector3 point) =>
             float.IsFinite(point.y) && DeformableSnow.WithinMap(point.x, point.z);
@@ -424,8 +492,16 @@ namespace Driving
         void Restore()
         {
             Layout saved;
-            try { saved = ReadCurrentLayout<Layout>(); }
-            catch (ArgumentException) { status = "Не удалось прочитать сохранённую расстановку"; return; }
+            try
+            {
+                saved = streets ? ReadYard(PlayerPrefs.GetString(YardKey)) : ReadCurrentLayout<Layout>();
+            }
+            catch (ArgumentException)
+            {
+                status = "Не удалось прочитать сохранённую расстановку";
+                saved = null;
+            }
+            if (streets) InitializeYard(saved);
             if (saved?.items == null) return;
             // An explicit marker distinguishes a saved zero from a missing legacy object.
             if (saved.houseEnvironment?.version == 1)
@@ -433,7 +509,7 @@ namespace Driving
                 houseEnvironment = saved.houseEnvironment;
                 restoreHouseEnvironmentPending = true;
             }
-            hasStartPoint = saved.hasStartPoint && ValidStartPoint(saved.startPoint);
+            hasStartPoint = saved.hasStartPoint && ValidStartPoint(saved.startPoint) && InsideMap(saved.startPoint);
             startPoint = saved.startPoint;
             if (saved.deleted != null) deleted.UnionWith(saved.deleted);
             if (saved.terrain != null) terrainEdits.AddRange(saved.terrain);
@@ -485,6 +561,18 @@ namespace Driving
             var prefab = PlacementPrefab(type);
             var root = Instantiate(prefab, item.position, Quaternion.Euler(0, item.yaw, 0) * prefab.transform.rotation, courtyard);
             root.name = ModelNames[item.model];
+            if (type is Model.Gopnik or Model.Woman)
+            {
+                // Override the original scene's patrol and entrance placement before Start.
+                var walker = root.GetComponent<WalkingPlayer>();
+                walker.stationaryPedestrian = true;
+                walker.patrolOffset = Vector2.zero;
+                walker.patrolWaypoints = Array.Empty<Vector3>();
+                if (root.TryGetComponent<GopnikResident>(out var resident)) resident.enabled = false;
+                if (!root.TryGetComponent<BoxingOpponent>(out var fighter)) fighter = root.AddComponent<BoxingOpponent>();
+                fighter.BindResident(driver, residents);
+                if (streets) root.GetComponent<SnowFootprints>().StreetSnow = streets.Banks;
+            }
             if (type == Model.Dome)
             {
                 foreach (var part in root.GetComponentsInChildren<MeshFilter>())
@@ -508,7 +596,7 @@ namespace Driving
 
         PlacedObject SpawnHouse(Item item)
         {
-            var template = houses.GetComponentInChildren<KhrushchevkaWorkshop>(true);
+            var template = houseTemplate ? houseTemplate : houses.GetComponentInChildren<KhrushchevkaWorkshop>(true);
             if (item.houseNumber < 30) item.houseNumber = nextHouseNumber;
             nextHouseNumber = Mathf.Max(nextHouseNumber, item.houseNumber + 1);
             var root = new GameObject($"Courtyard House {item.houseNumber}");
@@ -544,6 +632,18 @@ namespace Driving
                     Destroy(child.gameObject);
                 }
             }
+            // An original parked on the map may already have open doors. Its
+            // clone must learn the closed pose before applying the saved angles.
+            if ((Model)item.model == Model.Car && template.scene.IsValid() &&
+                template.TryGetComponent<VehicleInteractions>(out var sourcePanels) &&
+                root.TryGetComponent<VehicleInteractions>(out var copyPanels))
+            {
+                for (int i = 0; i < copyPanels.panels.Length; i++)
+                {
+                    if (!copyPanels.panels[i] || !sourcePanels.IsPanelOpen(i)) continue;
+                    copyPanels.panels[i].localRotation = sourcePanels.ClosedPanelRotation(i);
+                }
+            }
             var placed = Track(root, item);
             root.SetActive(true);
             if (root.TryGetComponent<VehicleController>(out var car))
@@ -553,6 +653,7 @@ namespace Driving
                     Array.Resize(ref driver.vehicles, (driver.vehicles?.Length ?? 0) + 1);
                     driver.vehicles[^1] = car;
                 }
+                if (streets) streets.BindVehicle(car);
                 car.CaptureSpawnPose();
                 if (weather) weather.RegisterVehicle(car);
             }
@@ -573,6 +674,13 @@ namespace Driving
                 item.bench.Apply(bench);
             if (item.hasPaint && placed.root.TryGetComponent<VehiclePaint>(out var paint))
                 paint.Apply(item.paintIndex);
+            if (item.model == (int)Model.Car && item.hasVehicleSetup &&
+                placed.root.TryGetComponent<VehicleInteractions>(out var panels))
+            {
+                panels.GetComponent<VehicleController>().SetEngineRunning(item.engineRunning);
+                panels.RestoreParkedPanels(item.openPanels);
+                if (item.hasHeadlightSetting) panels.SetParkedHeadlights(item.headlightsOn);
+            }
             if (item.model == (int)Model.Car && item.hasSnowCover &&
                 placed.root.TryGetComponent<VehicleSnowCover>(out var cover))
                 cover.covered = item.snowCovered;
@@ -663,14 +771,14 @@ namespace Driving
         void Save()
         {
             // During a script reload Unity can discard the runtime tracking collections.
-            if (Application.isPlaying && objects.Count == 0)
+            if (!streets && Application.isPlaying && objects.Count == 0)
             {
                 savePending = false;
                 Debug.LogWarning("Список объектов двора пуст. Сохранение пропущено. Перезапусти сцену.");
                 return;
             }
             var layout = CaptureLayout();
-            PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(layout));
+            PlayerPrefs.SetString(LayoutKey, JsonUtility.ToJson(layout));
             PlayerPrefs.Save();
             savePending = false;
         }
@@ -678,7 +786,8 @@ namespace Driving
         Layout CaptureLayout()
         {
             CaptureChangedHouseSettings();
-            var layout = new Layout { version = 2, format = LayoutFormat, deleted = new List<string>(deleted),
+            var layout = new Layout { version = 2, format = CurrentFormat,
+                streets = streets ? streets.plan : null, deleted = new List<string>(deleted),
                 houseEnvironment = houseEnvironment, hasStartPoint = hasStartPoint, startPoint = startPoint };
             layout.items.AddRange(deferredCopies);
             layout.terrain.AddRange(terrainEdits);
@@ -731,8 +840,9 @@ namespace Driving
         static Rect ToggleRect => new(16, 112, 200, 28);
         static Rect PanelRect => new(16, 144, 340, Mathf.Max(72, Mathf.Min(375, Screen.height - 154)));
         internal bool MenuOpen => enabled && open && cameraMode && cameraMode.FreeMode && SceneModeSwitch.InterfaceVisible;
-        internal bool PointerOverMenu(Vector2 pointer) => enabled && cameraMode && cameraMode.FreeMode &&
-            SceneModeSwitch.InterfaceVisible && (ToggleRect.Contains(pointer) || open && PanelRect.Contains(pointer));
+        internal bool PointerOverMenu(Vector2 pointer) => enabled && cameraMode && SceneModeSwitch.InterfaceVisible &&
+            ((streets || cameraMode.FreeMode) && ToggleRect.Contains(pointer) || streets && RoadsRect.Contains(pointer) ||
+             cameraMode.FreeMode && open && PanelRect.Contains(pointer));
 
         void SetOpen(bool value)
         {
@@ -740,6 +850,7 @@ namespace Driving
             CancelTerrainAction();
             hovered = null;
             open = value;
+            paintMenu = null;
             tool = Tool.Select;
             status = null;
         }
@@ -761,6 +872,7 @@ namespace Driving
 
         void Update()
         {
+            if (!SceneModeSwitch.IsPaused) residents.Advance(driver, Time.deltaTime);
             RestoreHouseEnvironment();
             if (worldObjectsDirty) SyncWorldObjects();
             CaptureChangedHouseSettings();
@@ -770,13 +882,21 @@ namespace Driving
                 settingsUndoTarget = null;
                 if (savePending) Save();
             }
+            if (streets && SceneModeSwitch.InterfaceVisible && Input.GetKeyDown(KeyCode.B) && (!open || !textFieldActive))
+                SetPlacement(!open);
             if (!cameraMode || !cameraMode.FreeMode || !SceneModeSwitch.InterfaceVisible)
             {
                 if (open) SetOpen(false);
                 return;
             }
-            if (Input.GetKeyDown(KeyCode.B)) SetOpen(!open);
+            if (!streets && Input.GetKeyDown(KeyCode.B)) SetOpen(!open);
             if (!open) return;
+            if (paintMenu)
+            {
+                if (selected == null || paintMenu.gameObject != selected.root || Input.GetKeyDown(KeyCode.Escape))
+                    paintMenu = null;
+                return;
+            }
             if (!terrainMode && !textFieldActive && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
                 Input.GetKey(KeyCode.LeftCommand) || Input.GetKey(KeyCode.RightCommand)))
             {
@@ -792,6 +912,7 @@ namespace Driving
                 }
                 else if (grabbed != null) EndGrab(cancel: true);
                 else if (tool != Tool.Select) { tool = Tool.Select; status = null; }
+                else if (streets) SetPlacement(false);
                 else SetOpen(false);
                 return;
             }
@@ -838,10 +959,23 @@ namespace Driving
                 SetStartPoint(point);
                 return;
             }
-            var item = new Item { model = (int)model, position = point };
-            if (model == Model.Car)
+            Place(model, point, carSource);
+        }
+
+        internal void Place(Model type, Vector3 point, string source = null)
+        {
+            var item = new Item { model = (int)type, position = point };
+            if (type == Model.Tree) item.source = TreeSource;
+            if (type == Model.StreetLamp) item.source = LampSource;
+            if (type == Model.House) item.copyId = Guid.NewGuid().ToString("N");
+            if (type == Model.Car)
             {
-                item.source = carSource;
+                if (streets)
+                {
+                    item.hasSnowCover = true;
+                    item.snowCovered = streets.plan.cover != Streets.Cover.Dry;
+                }
+                item.source = source;
                 item.position += Vector3.up * .06f;
                 item.copyId = Guid.NewGuid().ToString("N");
             }
@@ -870,7 +1004,8 @@ namespace Driving
         void MoveGrab(Vector3 ground)
         {
             var point = ground + grabOffset;
-            if (!DeformableSnow.WithinMap(point.x, point.z)) return;
+            if (!InsideMap(point)) return;
+            if (streets && !grabbed.space) point = OnGround(point, (Model)grabbed.item.model == Model.Car ? .08f : .02f);
             if (!moving && grabbed.root.TryGetComponent<VehicleController>(out var car))
             {
                 grabbedBody = car.GetComponent<Rigidbody>();
@@ -913,7 +1048,7 @@ namespace Driving
             {
                 if (hit.distance >= nearest || FindOwner(hit.transform) != null || hit.rigidbody ||
                     hit.normal.y < .75f || hit.point.y > .55f ||
-                    !DeformableSnow.WithinMap(hit.point.x, hit.point.z)) continue;
+                    !InsideMap(hit.point)) continue;
                 nearest = hit.distance;
                 point = hit.point + Vector3.up * .02f;
             }
@@ -1018,8 +1153,31 @@ namespace Driving
 
         void OnGUI()
         {
-            if (!cameraMode || !cameraMode.FreeMode || !SceneModeSwitch.InterfaceVisible) return;
-            if (GUI.Button(ToggleRect, open ? "Закрыть расстановку · B" : "Расстановка объектов · B")) SetOpen(!open);
+            if (!cameraMode || !SceneModeSwitch.InterfaceVisible || (!streets && !cameraMode.FreeMode)) return;
+            // Keep one control order for layout, input and repaint. While the
+            // menu is open its scroll wheel and clicks belong only to the list.
+            var input = Event.current;
+            bool capture = paintMenu && (input.isMouse || input.type == EventType.ScrollWheel);
+            var eventType = input.type;
+            if (capture) input.type = EventType.Ignore;
+            DrawPlacementPanel();
+            if (capture) input.type = eventType;
+            if (paintMenu && selected?.root != paintMenu.gameObject) paintMenu = null;
+            if (paintMenu) DrawPaintMenu();
+            if (capture && input.type != EventType.Used) input.Use();
+        }
+
+        void DrawPlacementPanel()
+        {
+            if (streets)
+            {
+                bool previous = GUI.enabled;
+                GUI.enabled = previous && !driver.IsTransitioning && !SceneModeSwitch.IsPaused;
+                if (GUI.Button(ToggleRect, open ? "В игру · B" : "Расстановка объектов · B")) SetPlacement(!open);
+                if (GUI.Button(RoadsRect, "Редактор дорог")) EnterRoads();
+                GUI.enabled = previous;
+            }
+            else if (GUI.Button(ToggleRect, open ? "Закрыть расстановку · B" : "Расстановка объектов · B")) SetOpen(!open);
             if (!open) return;
             if (clearFieldFocus) { GUI.FocusControl(null); GUIUtility.keyboardControl = 0; clearFieldFocus = false; }
             if (!terrainMode && tool == Tool.Select)
@@ -1042,7 +1200,7 @@ namespace Driving
             if (GUILayout.Button("Сохранить JSON")) ExportLayout();
             if (GUILayout.Button("Открыть JSON")) ImportLayout();
             GUILayout.EndHorizontal();
-            var nextTab = (EditorTab)GUILayout.Toolbar((int)activeTab, EditorTabs);
+            var nextTab = (EditorTab)GUILayout.Toolbar((int)activeTab, streets ? YardTabs : EditorTabs);
             if (nextTab != activeTab)
             {
                 EndGrab(cancel: false);
@@ -1064,17 +1222,18 @@ namespace Driving
                 GUILayout.Label("Добавить на карту");
                 if (vazPrefab && GUILayout.Button("ВАЗ-2107")) ChooseCar(VazSource);
                 if (vaz2106Prefab && GUILayout.Button("ВАЗ-2106")) ChooseCar(Vaz2106Source);
+                if (vaz2109Prefab && GUILayout.Button("ВАЗ-2109")) ChooseCar(Vaz2109Source);
                 if (mercedesPrefab && GUILayout.Button("Mercedes W140")) ChooseCar(MercedesSource);
             }
             else
             {
-                if (GUILayout.Button("Точка старта игрока"))
+                if (activeTab == EditorTab.Objects && GUILayout.Button("Точка старта игрока"))
                 {
                     tool = Tool.StartPoint;
                     status = "Кликни по земле, где герой появится при запуске";
                 }
                 GUILayout.Label("Добавить на карту");
-                foreach (var option in PlaceableModels)
+                foreach (var option in activeTab == EditorTab.Npc ? NpcModels : PlaceableModels)
                     if (PlacementPrefab(option) && GUILayout.Button(ModelNames[(int)option]))
                     {
                         model = option;
@@ -1087,6 +1246,9 @@ namespace Driving
             {
                 GUILayout.Space(6);
                 GUILayout.Label(SelectionLabel(selected));
+                if ((Model)selected.item.model == Model.Car &&
+                    selected.root.TryGetComponent<VehicleInteractions>(out var panels))
+                    DrawVehicleSetup(panels);
                 if (selected.item.model == (int)Model.Car &&
                     selected.root.TryGetComponent<VehicleSnowCover>(out var cover))
                 {
@@ -1105,15 +1267,8 @@ namespace Driving
                     selected.item.house = house.CaptureSettings();
                     savePending = true;
                 }
-                if (selected.root.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 0 &&
-                    GUILayout.Button("Цвет · " + paint.ColourName))
-                {
-                    RememberSettings(selected);
-                    paint.Apply(paint.colourIndex + 1);
-                    selected.item.hasPaint = true;
-                    selected.item.paintIndex = paint.colourIndex;
-                    Save();
-                }
+                if (selected.root.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 0)
+                    DrawPaintPicker(paint);
                 if ((Model)selected.item.model == Model.StreetLamp)
                     DrawLampSettings();
                 if ((Model)selected.item.model is Model.Bench or Model.Sandbox)
@@ -1133,10 +1288,7 @@ namespace Driving
                     DrawBenchSettings(benchFinish);
                 bool uiEnabled = GUI.enabled;
                 GUI.enabled = uiEnabled && SafeToEdit(selected);
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("↶ 15°")) Rotate(-15);
-                if (GUILayout.Button("↷ 15°")) Rotate(15);
-                GUILayout.EndHorizontal();
+                DrawRotation();
                 if (GUILayout.Button("Копировать")) CopySelected();
                 if (GUILayout.Button("Удалить · ⌫")) DeleteSelected();
                 GUI.enabled = uiEnabled;
@@ -1160,6 +1312,95 @@ namespace Driving
                 GUI.Box(new Rect(label.x - 55, Screen.height - label.y - 25, 110, 23), SelectionLabel(selected));
         }
 
+        VehiclePaint paintMenu;
+        Vector2 paintAnchor, paintScroll;
+        const int PaintRow = 25;
+        float paintWidth;
+
+        static void DrawPaintSample(Rect row, Material material)
+        {
+            if (!material || Event.current.type != EventType.Repaint) return;
+            var swatch = new Rect(row.x + 8, row.center.y - 7, 22, 14);
+            GUI.DrawTexture(swatch, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, Color.gray, 0, 2);
+            var colour = material.HasProperty("_Color") ? material.color : Color.white;
+            colour.a = 1;
+            GUI.DrawTexture(new Rect(swatch.x+1, swatch.y+1, 20, 12), Texture2D.whiteTexture,
+                ScaleMode.StretchToFill, true, 0, colour, 0, 1);
+        }
+
+        void DrawPaintPicker(VehiclePaint paint)
+        {
+            var row = GUILayoutUtility.GetRect(1, PaintRow, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+            {
+                paintAnchor = GUIUtility.GUIToScreenPoint(row.position);
+                paintWidth = row.width;
+            }
+            if (GUI.Button(row, "Цвет · " + paint.ColourName))
+            {
+                paintMenu = paint;
+                paintScroll = new Vector2(0, Mathf.Max(0, paint.colourIndex - 3) * PaintRow);
+            }
+            DrawPaintSample(row, paint.palette[paint.colourIndex]);
+            GUI.Label(new Rect(row.xMax - 22, row.y + 2, 20, 22), paintMenu ? "▴" : "▾");
+        }
+
+        // Draw outside the panel's scroll clip. Open upwards near the bottom
+        // of the screen and keep long factory palettes independently scrollable.
+        void DrawPaintMenu()
+        {
+            var origin = GUIUtility.ScreenToGUIPoint(paintAnchor);
+            float below = Screen.height - origin.y - PaintRow - 6;
+            float above = origin.y - PanelRect.y;
+            float full = paintMenu.palette.Length * PaintRow;
+            bool up = below < full && above > below;
+            float height = Mathf.Min(full, Mathf.Max(PaintRow, up ? above : below));
+            var menu = new Rect(origin.x, up ? origin.y - height : origin.y + PaintRow, paintWidth, height);
+            var evt = Event.current;
+            if (evt.type == EventType.MouseDown && !menu.Contains(evt.mousePosition))
+            {
+                paintMenu = null;
+                evt.Use();
+                return;
+            }
+            GUI.DrawTexture(menu, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
+                new Color(.09f,.11f,.14f), 0, 2);
+            float width = paintWidth - (full > height ? GUI.skin.verticalScrollbar.fixedWidth + 4 : 0);
+            paintScroll = GUI.BeginScrollView(menu, paintScroll, new Rect(0, 0, width, full));
+            int choice = -1;
+            for (int i = 0; i < paintMenu.palette.Length; i++)
+            {
+                var row = new Rect(0, i * PaintRow, width, PaintRow);
+                bool current = paintMenu.colourIndex == i;
+                if (current || row.Contains(evt.mousePosition))
+                    GUI.DrawTexture(row, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
+                        current ? new Color(.10f,.35f,.34f) : new Color(.21f,.24f,.28f), 0, 0);
+                DrawPaintSample(row, paintMenu.palette[i]);
+                GUI.Label(new Rect(36, row.y + 2, width - 60, 22), paintMenu.ColourNameAt(i));
+                if (current) GUI.Label(new Rect(width - 22, row.y + 2, 22, 22), "✓");
+                if (GUI.Button(row, GUIContent.none, GUIStyle.none)) choice = i;
+            }
+            GUI.EndScrollView();
+            if (choice >= 0)
+            {
+                paintMenu = null;
+                SetSelectedPaint(choice);
+            }
+        }
+
+        internal void SetSelectedPaint(int index)
+        {
+            if (selected == null || !selected.root || !selected.root.TryGetComponent<VehiclePaint>(out var paint) ||
+                paint.palette == null || (uint)index >= paint.palette.Length || !paint.palette[index] ||
+                index == paint.colourIndex) return;
+            RememberSettings(selected);
+            paint.Apply(index);
+            selected.item.hasPaint = true;
+            selected.item.paintIndex = paint.colourIndex;
+            selected.localPickBounds = null;
+            Save();
+        }
+
         bool DeleteSelected()
         {
             if (selected == null || !selected.root || !SafeToEdit(selected)) return false;
@@ -1180,6 +1421,62 @@ namespace Driving
             hasStartPoint = true;
             tool = Tool.Select;
             status = "Точка старта сохранена";
+            Save();
+        }
+
+        static readonly string[] PanelLabels =
+            { "Передняя левая", "Передняя правая", "Задняя левая", "Задняя правая", "Капот", "Багажник" };
+
+        static int PanelMask(VehicleInteractions panels)
+        {
+            int mask = 0;
+            for (int i = 0; i < PanelLabels.Length; i++)
+                if (panels.IsPanelOpen(i)) mask |= 1 << i;
+            return mask;
+        }
+
+        void DrawVehicleSetup(VehicleInteractions panels)
+        {
+            bool enabledBefore = GUI.enabled;
+            GUI.enabled = enabledBefore && SafeToEdit(selected);
+            var item = selected.item;
+            bool running = item.hasVehicleSetup ? item.engineRunning : panels.EngineRunning;
+            int mask = item.hasVehicleSetup ? item.openPanels : PanelMask(panels);
+            bool lights = item.hasHeadlightSetting ? item.headlightsOn :
+                panels.ResolveHeadlights(weather && weather.VehicleLightsOn);
+            GUILayout.BeginHorizontal();
+            bool nextRunning = GUILayout.Toggle(running, "Двигатель заведён");
+            bool nextLights = GUILayout.Toggle(lights, "Фары включены");
+            GUILayout.EndHorizontal();
+            GUILayout.Label("Открыто при старте");
+            int nextMask = mask;
+            bool editable = GUI.enabled;
+            for (int i = 0; i < PanelLabels.Length; i++)
+            {
+                if (i % 2 == 0) GUILayout.BeginHorizontal();
+                GUI.enabled = editable && i < panels.panels.Length && panels.panels[i] && panels.panels[i].gameObject.activeSelf;
+                bool opened = (mask & (1 << i)) != 0;
+                if (GUILayout.Toggle(opened, PanelLabels[i], GUILayout.ExpandWidth(true)) != opened) nextMask ^= 1 << i;
+                if (i % 2 == 1) GUILayout.EndHorizontal();
+            }
+            GUI.enabled = enabledBefore;
+            if (running != nextRunning || mask != nextMask || nextLights != lights)
+                SetSelectedVehicleSetup(nextRunning, nextMask, nextLights);
+        }
+
+        internal void SetSelectedVehicleSetup(bool running, int mask, bool? headlights = null)
+        {
+            if (selected == null || !selected.root || (Model)selected.item.model != Model.Car || !SafeToEdit(selected)) return;
+            RememberSettings(selected);
+            selected.item.hasVehicleSetup = true;
+            selected.item.engineRunning = running;
+            if (headlights.HasValue)
+            {
+                selected.item.hasHeadlightSetting = true;
+                selected.item.headlightsOn = headlights.Value;
+            }
+            selected.item.openPanels = mask & 63;
+            ApplySettings(selected);
             Save();
         }
 
@@ -1212,12 +1509,30 @@ namespace Driving
             car.CaptureSpawnPose();
         }
 
-        void Rotate(float degrees)
+        void DrawRotation()
         {
-            RememberObjectState(selected);
-            selected.item.yaw = Mathf.Repeat(selected.item.yaw + degrees, 360);
+            int angle = Mathf.RoundToInt(Mathf.Repeat(selected.item.yaw, 360)) % 360;
+            GUILayout.Label($"Поворот · {angle}°   (колесо ±1°)");
+            int next = Mathf.RoundToInt(GUILayout.HorizontalSlider(angle, 0, 359));
+            // Narrow panels may have fewer than 360 pixels. The wheel can
+            // still reach every degree without scrolling the object list.
+            var evt = Event.current;
+            if (GUI.enabled && evt.type == EventType.ScrollWheel && evt.delta.y != 0 &&
+                GUILayoutUtility.GetLastRect().Contains(evt.mousePosition))
+            {
+                next = (angle + (evt.delta.y < 0 ? 1 : 359)) % 360;
+                evt.Use();
+            }
+            if (next != angle && GUI.enabled) SetSelectedYaw(next);
+        }
+
+        internal void SetSelectedYaw(int degrees)
+        {
+            if (selected == null || !selected.root || !SafeToEdit(selected)) return;
+            RememberSettings(selected);
+            selected.item.yaw = Mathf.Repeat(degrees, 360);
             SetPose(selected, selected.root.transform.position, selected.item.yaw);
-            Save();
+            savePending = true;
         }
     }
 }

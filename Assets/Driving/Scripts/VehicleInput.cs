@@ -149,16 +149,24 @@ namespace Driving
         float serviceBrake;
         bool ReadDrivingInput(GamepadControls.Frame pad)
         {
+            var drive = DrivingControls(pad);
+            Throttle = drive.throttle;
+            Steering = drive.steering;
+            Handbrake = drive.handbrake;
+            serviceBrake = drive.brake;
+            return drive.digital;
+        }
+
+        internal static (float throttle, float steering, bool handbrake, bool digital, float brake)
+            DrivingControls(GamepadControls.Frame pad)
+        {
             bool gas = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow);
             bool brake = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
-            Throttle = gas ? 1f : brake ? -1f : pad.Throttle;
-            serviceBrake = gas && brake ? 1f : pad.Brake;
-            Steering=(Input.GetKey(KeyCode.D)||Input.GetKey(KeyCode.RightArrow)?1f:0f)-(Input.GetKey(KeyCode.A)||Input.GetKey(KeyCode.LeftArrow)?1f:0f);
-            bool keyboardSteering = Steering != 0 || pad.Move.x == 0;
-            if(Throttle==0) Throttle=pad.Throttle;
-            if(Steering==0) Steering=pad.Move.x;
-            Handbrake=Input.GetKey(KeyCode.Space)||pad.Handbrake;
-            return keyboardSteering;
+            float steering = (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1f : 0f)
+                - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
+            return (gas ? 1f : brake ? -1f : pad.Throttle,
+                steering == 0 ? pad.Move.x : steering, Input.GetKey(KeyCode.Space) || pad.Handbrake,
+                steering != 0 || pad.Move.x == 0, gas && brake ? 1f : pad.Brake);
         }
 
         internal void AdvanceBoardingInput(float deltaTime, GamepadControls.Frame pad)

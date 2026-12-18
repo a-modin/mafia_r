@@ -30,8 +30,11 @@ Shader "Driving/Soft Snowflake"
                 float3 illumination=_SnowAmbient.rgb;
                 for(int j=0;j<_SnowLightCount;j++) {
                     float3 delta=wp-_SnowLightPosition[j].xyz;
-                    float dist=max(length(delta),.01);
-                    float atten=1-smoothstep(.40,1,dist*_SnowLightPosition[j].w);
+                    float distSq=dot(delta,delta);
+                    float invRange=_SnowLightPosition[j].w;
+                    if (distSq*invRange*invRange >= 1) continue;
+                    float dist=max(sqrt(distSq),.01);
+                    float atten=1-smoothstep(.40,1,dist*invRange);
                     float cone=_SnowLightDirection[j].w;
                     float3 lightColour=_SnowLightColour[j].rgb;
                     float luminance=dot(lightColour,float3(.2126,.7152,.0722));

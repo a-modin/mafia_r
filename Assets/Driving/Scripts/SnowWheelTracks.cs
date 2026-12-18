@@ -5,6 +5,7 @@ namespace Driving
     [DefaultExecutionOrder(100)]
     public sealed class SnowWheelTracks : MonoBehaviour
     {
+        internal DeformableSnow streetBanks;
         VehicleController vehicle;
         BoxCollider hull;
         TrafficDriver traffic;
@@ -16,7 +17,7 @@ namespace Driving
         readonly Vector3[] previous=new Vector3[4], sides=new Vector3[4];
         readonly bool[] connected=new bool[4];
         readonly float[] sprayCarry=new float[4];
-        readonly float[] previousSkid=new float[4];
+        readonly float[] previousSkid=new float[4], treadTravel=new float[4];
         readonly Collider[] surfaces=new Collider[4];
         struct FaceSweep
         {
@@ -47,8 +48,11 @@ namespace Driving
         public void BreakTrails() { haveHull=false; for(int i=0;i<4;i++) connected[i]=false; }
         void FixedUpdate()
         {
-            var snow=DeformableSnow.Active;
+            var snow=streetBanks ? streetBanks : DeformableSnow.Active;
             if(!snow || !vehicle || vehicle.wheels==null) return;
+            if (streetBanks && (!streetBanks.HasStreetSnow || !vehicle.body || vehicle.body.isKinematic))
+            { BreakTrails(); return; }
+            if (streetBanks && haveHull && vehicle.body.IsSleeping()) return;
             // Distant AI still pushes banks and feels their resistance. Its tiny spray particles
             // would otherwise expand the shared particle renderer to the size of the district.
             var camera = traffic && traffic.enabled ? Camera.main : null;
@@ -59,7 +63,7 @@ namespace Driving
             {
                 var wheel=vehicle.wheels[i];
                 if(!wheel || !wheel.enabled || !wheel.GetGroundHit(out var hit)) { connected[i]=false; continue; }
-                bool onSnowMap = DeformableSnow.Covers(hit.point);
+                bool onSnowMap = streetBanks ? snow.StreetContact(hit) : DeformableSnow.Covers(hit.point);
                 grounded |= onSnowMap;
                 if (!drawDetail)
                 {
@@ -135,12 +139,17 @@ namespace Driving
                 float distance=Vector3.Distance(previous[i],hit.point);
                 // Reject resets/pooling teleports, not ordinary high-speed FixedUpdate segments.
                 float maximum=Mathf.Max(1.5f,vehicle.SpeedKph/3.6f*Time.fixedDeltaTime*3f);
-                bool join=connected[i] && surfaces[i]==hit.collider && distance<maximum;
+                bool join=connected[i] && (streetBanks || surfaces[i]==hit.collider) && distance<maximum;
                 float skid=Mathf.Max(spin,Mathf.Max(slide,braking));
                 if(!join || distance>0.015f || skid>previousSkid[i]+1f/255f)
                 {
                     var from=join ? previous[i] : hit.point;
-                    snow.Stamp(from,hit.point,join?sides[i]:side,side,.185f,skid,join?previousSkid[i]:skid,tyre:true);
+                    if (streetBanks)
+                    {
+                        if (!join) treadTravel[i] = 0;
+                        treadTravel[i] = snow.StampStreetTyre(from, hit.point, treadTravel[i], skid);
+                    }
+                    else snow.Stamp(from,hit.point,join?sides[i]:side,side,.185f,skid,join?previousSkid[i]:skid,tyre:true);
                     previousSkid[i]=skid;
                     previous[i]=hit.point; sides[i]=side; surfaces[i]=hit.collider; Samples++;
                 }

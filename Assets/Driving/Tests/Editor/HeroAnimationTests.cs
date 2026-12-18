@@ -247,6 +247,74 @@ namespace Driving.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void StraightPunchKeepsJacketOverShoulder(bool right)
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"));
+            try
+            {
+                hero.transform.localScale = Vector3.one * 1.8f;
+                var skin = hero.GetComponentInChildren<SkinnedMeshRenderer>();
+                var rig = hero.GetComponent<Animator>();
+                rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+                rig.applyRootMotion = false;
+                rig.Rebind();
+                rig.Update(0f);
+                var punch = new HeroPunch(rig);
+                if (right) punch.Strike();
+                var knuckle = rig.GetBoneTransform(right ? HumanBodyBones.RightMiddleProximal : HumanBodyBones.LeftMiddleProximal);
+                for (int i = 0; i < 60 && punch.ContactBone != knuckle; i++)
+                {
+                    rig.Update(1f / 60f);
+                    punch.Advance(1f / 60f, false);
+                }
+                Assert.AreSame(knuckle, punch.ContactBone);
+
+                // Measure the sleeve itself. The bones can line up even when the seam collapses.
+                Assert.That(skin.quality, Is.EqualTo(SkinQuality.Bone4),
+                    "The default High preset drops two of the jacket's four influences.");
+                var shoulder = rig.GetBoneTransform(right ? HumanBodyBones.RightUpperArm : HumanBodyBones.LeftUpperArm);
+                var mesh = skin.sharedMesh;
+                var bones = skin.bones;
+                var matrices = mesh.bindposes;
+                var centre = matrices[System.Array.IndexOf(bones, shoulder)].inverse.MultiplyPoint3x4(Vector3.zero);
+                for (int i = 0; i < bones.Length; i++)
+                    matrices[i] = bones[i].localToWorldMatrix * matrices[i];
+                var weights = mesh.boneWeights;
+                var rest = mesh.vertices;
+                var posed = new Vector3[rest.Length];
+                var triangles = mesh.triangles;
+                float height = 0f, stretch = 0f;
+                for (int i = 0; i < rest.Length; i++)
+                {
+                    var v = rest[i];
+                    rest[i] = skin.transform.TransformVector(v - centre);
+                    if (rest[i].magnitude > .17f) continue;
+                    var w = weights[i];
+                    posed[i] = matrices[w.boneIndex0].MultiplyPoint3x4(v) * w.weight0
+                             + matrices[w.boneIndex1].MultiplyPoint3x4(v) * w.weight1
+                             + matrices[w.boneIndex2].MultiplyPoint3x4(v) * w.weight2
+                             + matrices[w.boneIndex3].MultiplyPoint3x4(v) * w.weight3;
+                    var offset = posed[i] - shoulder.position;
+                    if (Mathf.Abs(offset.x) < .065f && Mathf.Abs(offset.z) < .016f)
+                        height = Mathf.Max(height, offset.y);
+                }
+                for (int i = 0; i < triangles.Length; i++)
+                {
+                    int a = triangles[i], b = triangles[i % 3 == 2 ? i - 2 : i + 1];
+                    if (rest[a].magnitude > .17f || rest[b].magnitude > .17f) continue;
+                    float length = Vector3.Distance(rest[a], rest[b]);
+                    if (length < .003f) continue;
+                    stretch = Mathf.Max(stretch, Vector3.Distance(posed[a], posed[b]) / length);
+                }
+                Assert.That(height, Is.GreaterThan(.04f), $"Shoulder cover in metres, max stretch {stretch:F2}");
+                Assert.That(stretch, Is.LessThan(2.6f), "Jacket seam stretch at contact");
+            }
+            finally { Object.DestroyImmediate(hero); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void BoxingAlternatesFromGuardAndReturnsToLocomotion(bool running)
         {
             const string folder = "Assets/Driving/Models/TripoHero/";

@@ -11,7 +11,8 @@ namespace Driving
         internal static readonly Rect PracticeLot = new Rect(-299, -157, 600, 50);
         internal static Vector2 PracticeLotEntrance => new Vector2(11, PracticeLot.yMax - 2);
         internal const int HalfWidth=350, HalfHeight=205;
-        const float Texel=.3125f, Reach=7;
+        internal const float Texel=.3125f;
+        const float Reach=7;
         const float TileSize=5f;
         const int Width=(int)(2*HalfWidth/Texel), Height=(int)(2*HalfHeight/Texel);
         internal static readonly Vector4 FieldMapping = new Vector4(HalfWidth, HalfHeight, 1f/(2*HalfWidth), 1f/(2*HalfHeight));
@@ -30,6 +31,24 @@ namespace Driving
         Vector2 trackOrigin;
         public bool OverlapsTile(int x,int z) => roadTiles.Contains(new Vector2Int(x,z));
         public bool OverlapsSurfaceTile(int x,int z) => surfaceTiles.Contains(new Vector2Int(x,z));
+
+        // Signed distance from the road edge, in metres. Shared with the street editor.
+        internal static float BankLayer(float wx, float wz, float distance)
+        {
+            float pile=Mathf.PerlinNoise(wx*.39f+81,wz*.39f+91);
+            float chips=Mathf.PerlinNoise(wx*3.6f+35,wz*3.6f+45);
+            float mound=Mathf.PerlinNoise(wx*.18f+47,wz*.18f+12);
+            float clumps=Mathf.PerlinNoise(wx*1.55f+23,wz*1.55f+56);
+            float edge=distance+(pile-.5f)*1.12f+(chips-.5f)*.32f;
+            float shoulder=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.36f,.28f,edge));
+            // Windrows have staggered crests and an apron of loose snow behind them.
+            float crest=.27f+.58f*mound;
+            float ridge=Mathf.SmoothStep(0,1,Mathf.Clamp01(1-Mathf.Abs(edge-crest)/(.67f+.77f*pile)));
+            float apron=Mathf.Exp(-3.2f*(edge-1.12f)*(edge-1.12f));
+            float outerFade=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(5.65f,6.75f,distance+4.65f));
+            return shoulder*(1+outerFade*(ridge*(.32f+1.52f*mound)*(.77f+.44f*clumps)
+                +apron*(.14f+.30f*clumps)));
+        }
 
         // Broad wind drifts sampled on a 2.5 m lattice. Physics and the sparse
         // off-road mesh interpolate the same two triangles in each cell.
@@ -139,19 +158,7 @@ namespace Driving
                 int bottom=Mathf.FloorToInt((wz-margin)/TileSize), top=Mathf.FloorToInt((wz+margin)/TileSize);
                 for(int tz=bottom;tz<=top;tz++)
                 for(int tx=left;tx<=right;tx++) surfaceTiles.Add(new Vector2Int(tx,tz));
-                float pile=Mathf.PerlinNoise(wx*.39f+81,wz*.39f+91);
-                float chips=Mathf.PerlinNoise(wx*3.6f+35,wz*3.6f+45);
-                float mound=Mathf.PerlinNoise(wx*.18f+47,wz*.18f+12);
-                float clumps=Mathf.PerlinNoise(wx*1.55f+23,wz*1.55f+56);
-                float edge=pixels[i].r*Reach/255-4.65f+(pile-.5f)*1.12f+(chips-.5f)*.32f;
-                float shoulder=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.36f,.28f,edge));
-                // Windrows have staggered crests and an apron of loose snow behind them.
-                float crest=.27f+.58f*mound;
-                float ridge=Mathf.SmoothStep(0,1,Mathf.Clamp01(1-Mathf.Abs(edge-crest)/(.67f+.77f*pile)));
-                float apron=Mathf.Exp(-3.2f*(edge-1.12f)*(edge-1.12f));
-                float outerFade=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(5.65f,6.75f,pixels[i].r*Reach/255));
-                float height=shoulder*(1+outerFade*(ridge*(.32f+1.52f*mound)*(.77f+.44f*clumps)
-                    +apron*(.14f+.30f*clumps)));
+                float height=BankLayer(wx,wz,pixels[i].r*Reach/255-4.65f);
                 // A cleared pedestrian path retains a little powder for boot impressions.
                 if (pixels[i].a == 0) height = Mathf.Max(height, 3f / 64f);
                 pixels[i].a=(byte)Mathf.Clamp(Mathf.RoundToInt(height*64),0,255);

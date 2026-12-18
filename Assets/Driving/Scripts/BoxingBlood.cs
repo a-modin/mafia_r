@@ -24,6 +24,7 @@ namespace Driving
         Mesh mesh;
         Material material;
 
+        internal SnowFootprints Footprints { get; set; }
         internal int Airborne => drops.Count;
         internal int Stains { get; private set; }
 
@@ -124,7 +125,16 @@ namespace Driving
                 floor = hit;
             }
             if (!floor.collider) return false;
-            var point = GroundAsh.SurfacePoint(floor.point);
+            // A bench or another prop can have an invisible box above the
+            // visible boards. Consume the drop there, without a world-space quad.
+            var snow = Footprints ? Footprints.Ground : DeformableSnow.Active;
+            if (snow && !(Footprints ? Footprints.OnGround(floor) : DeformableSnow.Covers(floor.point)))
+                return drop.point.y <= floor.point.y;
+
+            var point = floor.point;
+            if (snow && snow.IsStreetGround)
+                point.y = snow.StreetStainHeight(point);
+            else point = GroundAsh.SurfacePoint(point);
             if (drop.point.y > point.y) return false;
             var normal = point.y > floor.point.y + .01f ? Vector3.up : floor.normal;
             var along = Vector3.ProjectOnPlane(drop.velocity, normal).normalized;

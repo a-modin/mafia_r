@@ -24,7 +24,8 @@ namespace Driving
         [SerializeField] bool wipersEnabled = true;
         VehicleDamage wiperDamage;
         bool WindshieldBroken => wiperDamage && wiperDamage.WindshieldBroken;
-        public bool WipersEnabled => wipersEnabled && !Car.EquipmentDisabled && !WindshieldBroken;
+        bool WiperPower => EngineRunning && !WindshieldBroken;
+        public bool WipersEnabled => wipersEnabled && WiperPower;
         const float WiperStrokeSeconds = 1.1f;
         const float WiperPauseSeconds = 2f;
         const float WiperStartDelay = 1f;
@@ -45,14 +46,14 @@ namespace Driving
 
         public void SetWipersEnabled(bool value)
         {
-            if (Car.EquipmentDisabled || WindshieldBroken || wipersEnabled == value) return;
+            if (wipersEnabled == value || (value && !WiperPower)) return;
             wipersEnabled = value;
             if (wiperClock >= WiperStrokeSeconds) { wipePass = Mathf.Min(2, wipePass + 1); wiperClock = 0f; }
         }
 
         void AdvanceWipers(float dt)
         {
-            if (!EngineRunning || WindshieldBroken)
+            if (!WiperPower)
             {
                 startDelayRemaining = WiperStartDelay;
                 return;
@@ -102,6 +103,7 @@ namespace Driving
 
         public enum HeadlightMode { Auto, On, Off }
         public HeadlightMode Headlights {get;private set;}
+        bool parkedLights;
         public bool WindowsOpen {get;private set;}
         public bool VentsOpen {get;private set;}
         public bool HazardsEnabled {get;private set;}
@@ -493,12 +495,27 @@ namespace Driving
             ApplyPanel(index,Mathf.Clamp01(value));
         }
         public void ReleasePanel(int index) { Initialize(); if(index>=0&&index<controlledPanels.Length) controlledPanels[index]=false; }
-        void ApplyPanel(int i,float next)
+        // Placement restores the pose immediately, without playing door sounds
+        // or knocking snow off a parked car as a layout loads.
+        internal void RestoreParkedPanels(int mask)
+        {
+            Initialize();
+            for (int i = 0; i < panels.Length && i < 6; i++)
+            {
+                if (!panels[i] || !panels[i].gameObject.activeSelf) continue;
+                SetPanelOpen(i, (mask & (1 << i)) != 0);
+                ReleasePanel(i);
+                ApplyPanel(i, open[i] ? 1 : 0, true);
+            }
+        }
+
+        void ApplyPanel(int i,float next, bool silent = false)
         {
 
             float angle=i<4?(i%2==0?58:-58):i==4?hoodOpenAngle:65;
             panels[i].localRotation=closedPanels[i]*Quaternion.AngleAxis(angle*Mathf.SmoothStep(0,1,next),panelAxes[i]);
-            RecordPanelProgress(i,next);
+            if (silent) progress[i] = next;
+            else RecordPanelProgress(i,next);
         }
 
         internal void TrackAnimatedPanel(int i, float next)
@@ -574,14 +591,28 @@ namespace Driving
             Initialize(); for(int i=0;i<open.Length;i++) SetPanelOpen(i,false);
             WindowsOpen=false; VentsOpen=false;
         }
-        public void CycleHeadlights() { if (!Car.EquipmentDisabled) Headlights=(HeadlightMode)(((int)Headlights+1)%3); }
+        // A parked scene can start with just the lights on. Normal driver
+        // controls take over on the next light switch or ignition sequence.
+        internal void SetParkedHeadlights(bool on)
+        {
+            parkedLights = on;
+            Headlights = on ? HeadlightMode.On : HeadlightMode.Off;
+        }
+
+        public void CycleHeadlights()
+        {
+            if (Car.EquipmentDisabled) return;
+            parkedLights = false;
+            Headlights = (HeadlightMode)(((int)Headlights + 1) % 3);
+        }
         public bool ResolveHeadlights(bool automatic)=>!Car.EquipmentDisabled &&
-            (!useZhiguliDrivingPose || Car.EngineRunning) &&
+            (!useZhiguliDrivingPose || Car.EngineRunning || parkedLights) &&
             (Headlights==HeadlightMode.Auto?automatic:Headlights==HeadlightMode.On);
         public void SetHazards(bool value) { HazardsEnabled=value; signalTime=0; }
         public void StartEngineWithHeadlights()
         {
             if (Car.EquipmentDisabled) return;
+            parkedLights = false;
             Car.BeginIgnition();
             Headlights = HeadlightMode.On;
         }

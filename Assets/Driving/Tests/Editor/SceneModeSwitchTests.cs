@@ -87,29 +87,270 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator StartsInSparringAndCanSwitchToTheGameAndBack()
+        public IEnumerator StartsInCourtyardAndCanSwitchToTheGameAndBack()
         {
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
             EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
             yield return new EnterPlayMode();
-            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
-            var arena = Object.FindFirstObjectByType<SparringArena>();
-            Assert.That(arena, Is.Not.Null);
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
+            var yard = Object.FindFirstObjectByType<CourtyardObjectEditor>();
+            Assert.That(yard, Is.Not.Null);
+            Assert.That(Object.FindFirstObjectByType<SparringArena>(), Is.Null);
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             switcher.SwitchTo(SceneModeSwitch.GamePath);
             yield return WaitFor(SceneModeSwitch.GamePath);
             Assert.IsTrue(Object.FindFirstObjectByType<VehicleInput>().walker.IsWalking);
             switcher.SwitchTo(SceneModeSwitch.SparringPath);
             yield return WaitFor(SceneModeSwitch.SparringPath);
-            Assert.IsTrue(arena.isActiveAndEnabled);
+            Assert.IsTrue(Object.FindFirstObjectByType<SparringArena>().isActiveAndEnabled);
+            switcher.SwitchTo(SceneModeSwitch.CourtyardPath);
+            yield return WaitFor(SceneModeSwitch.CourtyardPath);
+            Assert.AreSame(yard, Object.FindFirstObjectByType<CourtyardObjectEditor>());
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator NewCourtyardStartsEmptyAndRestoresStreetsAndObjectsTogether()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            const string key = CourtyardObjectEditor.YardKey;
+            const string gameKey = "DrivingPlayground.PlacedObjects.v1";
+            string original = PlayerPrefs.GetString(gameKey);
+            bool hadYard = PlayerPrefs.HasKey(key);
+            string previous = PlayerPrefs.GetString(key);
+            PlayerPrefs.DeleteKey(key);
+            try
+            {
+                modes.SwitchTo(SceneModeSwitch.CourtyardPath);
+                yield return WaitFor(SceneModeSwitch.CourtyardPath);
+                yield return null;
+                var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
+                var driver = Object.FindFirstObjectByType<VehicleInput>();
+                var workshop = Object.FindFirstObjectByType<Streets.StreetWorkshop>();
+                Assert.That(driver.walker.IsWalking);
+                Assert.That(driver.vehicles, Is.Empty);
+                Assert.That(GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform.childCount, Is.Zero);
+                Assert.That(workshop.plan.items, Is.Empty);
+                var weather = Object.FindFirstObjectByType<WorldAtmosphere>();
+                Assert.That(workshop.Banks.HasStreetSnow, Is.True);
+                Assert.That(workshop.Banks.SnowSurfaceY(Vector2.zero) - workshop.HeightAt(Vector3.zero), Is.GreaterThan(.35f));
+                Assert.That(weather.NightAmount, Is.EqualTo(1));
+                Assert.That(weather.reflections.shadowDistance, Is.Zero);
+                Assert.That(weather.reflections.farClipPlane, Is.LessThanOrEqualTo(48));
+                Assert.That(weather.SnowfallActive && weather.snow.isPlaying, Is.True);
+                Assert.That(workshop.enabled, Is.False);
+                editor.EnterRoads();
+                yield return null;
+                Assert.That(Camera.main, Is.EqualTo(workshop.view));
+                Assert.That(driver.isActiveAndEnabled, Is.False);
+                var initialRotation = workshop.view.transform.rotation;
+                workshop.MoveEditorCamera(new GamepadControls.Frame { Look = Vector2.right }, .1f);
+                yield return null;
+                Assert.That(Quaternion.Angle(initialRotation, workshop.view.transform.rotation), Is.EqualTo(12).Within(.1f));
+                var road = new Streets.Street(Streets.Feature.Road, new Vector2(0,-35), new Vector2(0,14));
+                workshop.Replace(new Streets.StreetPlan { cover = Streets.Cover.Packed, groundSnowCm = 31, snowReliefCm = 3, items = { road } });
+                Assert.That(PlayerPrefs.HasKey(key), "Roads must save before the first object is placed.");
+                workshop.Paint(new(-15,2));
+                workshop.Paint(new(-20,2));
+                workshop.Paint(new(-20,8));
+                Assert.That(workshop.plan.items.Count, Is.EqualTo(1), "Do not bake every mouse sample.");
+                workshop.FinishStroke();
+                workshop.BeginPaving(Streets.Feature.Path, Streets.DrawMode.Outline);
+                workshop.Paint(new(-4,0));
+                workshop.Paint(new(-10,0));
+                workshop.Paint(new(-10,4));
+                workshop.Paint(new(-4,4));
+                workshop.FinishStroke();
+                workshop.BeginPaving(Streets.Feature.Road, Streets.DrawMode.Brush);
+                workshop.Paint(new(2,-12));
+                workshop.Paint(new(9,-12));
+                workshop.FinishStroke();
+                workshop.StartDrive(road, true);
+                yield return null;
+                Assert.IsTrue(workshop.GetComponentInChildren<VehicleController>().name.StartsWith("VAZ2109"));
+                workshop.StopDrive();
+                editor.ExitRoads(true);
+                yield return null;
+                Assert.That(editor.MenuOpen);
+                Assert.That(Camera.main.gameObject, Is.EqualTo(editor.gameObject));
+                Assert.That(Physics.Raycast(new Vector3(1, 4, -6), Vector3.down, out var hit, 5));
+                Assert.That(hit.collider.transform.parent, Is.EqualTo(workshop.transform));
+                editor.Place(CourtyardObjectEditor.Model.Gopnik, new Vector3(14, .02f, 12));
+                editor.SetSelectedYaw(53);
+                editor.Place(CourtyardObjectEditor.Model.Woman, new Vector3(16, .02f, 12));
+                editor.SetSelectedYaw(127);
+                editor.Place(CourtyardObjectEditor.Model.House, new Vector3(0, .02f, 24));
+                editor.SetSelectedYaw(1);
+                editor.Place(CourtyardObjectEditor.Model.StreetLamp, new Vector3(-6, .02f, 2));
+                editor.Place(CourtyardObjectEditor.Model.Tree, new Vector3(-7, .02f, -4));
+                editor.Place(CourtyardObjectEditor.Model.Car, hit.point, "catalog:vaz2107");
+                editor.SetSelectedVehicleSetup(false, 0, true);
+                editor.Place(CourtyardObjectEditor.Model.Car, new Vector3(8, .04f, -12), "catalog:vaz2109");
+                const int openPanels = (1 << 0) | (1 << 3) | (1 << 4) | (1 << 5);
+                editor.SetSelectedVehicleSetup(true, openPanels, false);
+                editor.SetSelectedPaint(3);
+                editor.SetPlacement(false);
+                yield return null;
+                Assert.That(driver.vehicles.Length, Is.EqualTo(2));
+                var house = Object.FindObjectsByType<KhrushchevkaWorkshop>(FindObjectsSortMode.None)
+                    .Single(h => h.placedInWorld);
+                Assert.That(house.transform.eulerAngles.y, Is.EqualTo(1).Within(.01f));
+                var facade = house.GetComponentsInChildren<MeshRenderer>()
+                    .Where(r => !r.GetComponentInParent<BenchMetalWear>()).ToArray();
+                long Triangles(MeshRenderer r) => (long)r.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0) / 3;
+                var casters = facade.Where(r => r.shadowCastingMode != ShadowCastingMode.Off).ToArray();
+                Assert.That(casters.Sum(Triangles), Is.LessThan(5000), "Each street lamp redraws the house shadow.");
+                Assert.That(casters.Length, Is.LessThan(24));
+                Assert.That(casters.Any(r => r.bounds.size.y > 12 && Mathf.Max(r.bounds.size.x, r.bounds.size.z) > 35),
+                    "The apartment block still needs to cast a full-height shadow.");
+                Assert.That(facade.Where(r => r.shadowCastingMode != ShadowCastingMode.ShadowsOnly).Sum(Triangles),
+                    Is.GreaterThan(30000), "Keep the detailed facade visible.");
+                var walker = driver.walker;
+                var soles = walker.GetComponent<SnowFootprints>();
+                Assert.That(soles.Ground, Is.EqualTo(workshop.Banks));
+                Assert.That(FootstepAudio.SurfaceAt(soles.Ground, Vector3.zero), Is.EqualTo(FootstepAudio.Surface.Asphalt));
+                walker.enabled = false;
+                var snowPoint = new Vector3(12, 0, 2);
+                walker.SetWalking(true, snowPoint + Vector3.up * (workshop.HeightAt(snowPoint) + .05f));
+                int prints = soles.FootprintCount;
+                int contacts = 0;
+                float maxOffset = 0;
+                void CheckContact(Vector3 point)
+                {
+                    float Offset(HumanBodyBones ankle, HumanBodyBones toes)
+                    {
+                        var centre = Vector3.Lerp(walker.animator.GetBoneTransform(ankle).position,
+                            walker.animator.GetBoneTransform(toes).position, .38f);
+                        return Vector3.ProjectOnPlane(centre - point, Vector3.up).magnitude;
+                    }
+                    contacts++;
+                    maxOffset = Mathf.Max(maxOffset, Mathf.Min(Offset(HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes),
+                        Offset(HumanBodyBones.RightFoot, HumanBodyBones.RightToes)));
+                }
+                soles.FootPlanted += CheckContact;
+                // The animator advances in game time, independent of render FPS.
+                float stepDeadline = Time.realtimeSinceStartup + 5;
+                while (Time.realtimeSinceStartup < stepDeadline && soles.FootprintCount < prints + 2)
+                {
+                    walker.Move(Vector2.up, Time.deltaTime);
+                    yield return null;
+                }
+                soles.FootPlanted -= CheckContact;
+                Assert.That(soles.FootprintCount, Is.GreaterThanOrEqualTo(prints + 2));
+                Assert.That(contacts, Is.EqualTo(soles.FootprintCount - prints));
+                Assert.That(maxOffset, Is.LessThan(.005f), "Every stride should land under an animated boot.");
+                Assert.That(walker.transform.position.y, Is.LessThan(.13f), "The player should sink into loose snow.");
+                Assert.That(workshop.GetComponentsInChildren<MeshFilter>().Any(f => f.sharedMesh &&
+                    f.name.StartsWith("Покрытие ") && f.sharedMesh.bounds.min.x >= 10 &&
+                    f.sharedMesh.vertices.Any(v => Mathf.Abs(v.x - 12) < .5f && v.y < .17f)),
+                    "Movement in the new courtyard should cut the visible surface.");
+                Assert.That(walker.GetComponentsInChildren<AudioSource>().Any(source => source.name == "Footstep audio"
+                    && source.clip && source.volume > 0 && source.maxDistance > Vector3.Distance(source.transform.position, Camera.main.transform.position)));
+                walker.enabled = true;
+                Assert.That(Object.FindFirstObjectByType<WorldAtmosphere>().streetLights.Length, Is.EqualTo(1));
+                modes.SwitchTo(SceneModeSwitch.StreetWorkshopPath);
+                yield return WaitFor(SceneModeSwitch.StreetWorkshopPath);
+                yield return null;
+                Assert.That(Object.FindFirstObjectByType<Streets.StreetWorkshop>().plan.items, Is.Empty);
+                modes.SwitchTo(SceneModeSwitch.CourtyardPath);
+                yield return WaitFor(SceneModeSwitch.CourtyardPath);
+                Assert.That(editor.isActiveAndEnabled);
+                modes.RestartGame();
+                float deadline = Time.realtimeSinceStartup + 45;
+                while (editor && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(editor == null);
+                yield return null;
+                Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
+                var restored = Object.FindFirstObjectByType<Streets.StreetWorkshop>();
+                Assert.That(restored.plan.cover, Is.EqualTo(Streets.Cover.Packed));
+                Assert.That(restored.plan.groundSnowCm, Is.EqualTo(31));
+                Assert.That(restored.plan.snowReliefCm, Is.EqualTo(3));
+                Assert.That(restored.plan.items.Count, Is.EqualTo(4));
+                Assert.That(restored.plan.items.Single(s => s.Outline).stroke.Length, Is.EqualTo(4));
+                Assert.That(restored.plan.items.Single(s => s.mode == Streets.DrawMode.Brush).kind, Is.EqualTo(Streets.Feature.Road));
+                var restoredHouse = Object.FindObjectsByType<KhrushchevkaWorkshop>(FindObjectsSortMode.None)
+                    .Single(h => h.placedInWorld);
+                Assert.That(restoredHouse.transform.eulerAngles.y, Is.EqualTo(1).Within(.01f));
+                Assert.That(restored.plan.items.Single(s => !s.Area && s.kind == Streets.Feature.Road).a, Is.EqualTo(road.a));
+                var trail = restored.plan.items.Single(s => s.kind == Streets.Feature.Footpath);
+                Assert.That(trail.stroke[1], Is.EqualTo(new Vector2(-20,2)));
+                var playground = GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform;
+                Assert.That(playground.childCount, Is.EqualTo(7));
+                yield return null;
+                yield return null;
+                foreach (var (name, x, yaw) in new[] { ("Гопник", 14, 53), ("Женщина", 16, 127) })
+                {
+                    var npc = playground.Find(name).GetComponent<WalkingPlayer>();
+                    Assert.IsTrue(npc.stationaryPedestrian);
+                    Assert.IsEmpty(npc.patrolWaypoints);
+                    Assert.That(npc.transform.position.x, Is.EqualTo(x).Within(.01f));
+                    Assert.That(npc.transform.position.z, Is.EqualTo(12).Within(.01f));
+                    Assert.That(npc.transform.eulerAngles.y, Is.EqualTo(yaw).Within(.01f));
+                }
+                driver = Object.FindFirstObjectByType<VehicleInput>();
+                var samara = driver.vehicles.Single(v => v.GetComponentsInChildren<Transform>(true).Any(t => t.name == "VAZ2109 Visual"));
+                Assert.That(samara.GetComponent<SnowWheelTracks>().streetBanks, Is.EqualTo(restored.Banks));
+                Assert.IsTrue(samara.EngineRunning);
+                var panels = samara.GetComponent<VehicleInteractions>();
+                Assert.IsFalse(panels.ResolveHeadlights(true));
+                Assert.AreEqual(3, samara.GetComponent<VehiclePaint>().colourIndex);
+                for (int i = 0; i < 6; i++)
+                {
+                    bool opened = (openPanels & (1 << i)) != 0;
+                    Assert.That(panels.IsPanelOpen(i), Is.EqualTo(opened));
+                    float angle = Quaternion.Angle(panels.ClosedPanelRotation(i), panels.panels[i].localRotation);
+                    Assert.That(angle > 30, Is.EqualTo(opened));
+                }
+                var car = driver.vehicles.Single(v => v != samara);
+                Assert.IsFalse(car.EngineRunning);
+                Assert.IsTrue(car.GetComponent<VehicleInteractions>().ResolveHeadlights(false));
+                Assert.IsFalse(car.GetComponent<VehicleInteractions>().IsPanelOpen(0));
+                Assert.That(car.GetComponent<SnowWheelTracks>().streetBanks, Is.EqualTo(restored.Banks));
+                Assert.That(DeformableSnow.Active == null);
+                driver.walker.SetWalking(true, car.transform.TransformPoint(new Vector3(-1.45f, .1f, .4f)));
+                Assert.That(driver.BeginEnterNearestVehicle());
+                deadline = Time.realtimeSinceStartup + 12;
+                while (driver.IsTransitioning && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(driver.vehicle, Is.EqualTo(car));
+                // A batch player has no focused window. Feed the driver's pedal frame directly.
+                driver.enabled = false;
+                var start = car.body.position;
+                driver.HandleDrivingInput(new GamepadControls.Frame { Throttle = 1f });
+                deadline = Time.realtimeSinceStartup + 8;
+                while (car.body.position.z < start.z + 1 && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(car.body.position.z, Is.GreaterThanOrEqualTo(start.z + 1));
+                Assert.That(car.body.position.y, Is.InRange(-.3f, .8f));
+                // Restart in the open field and pull away from rest using just the throttle.
+                car.body.position = new Vector3(13, .1f, -9);
+                car.body.rotation = Quaternion.identity;
+                car.body.linearVelocity = car.body.angularVelocity = Vector3.zero;
+                driver.HandleDrivingInput(new GamepadControls.Frame { Throttle = 1f });
+                deadline = Time.realtimeSinceStartup + 10;
+                while (car.body.position.z < -4 && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(car.body.position.z, Is.GreaterThanOrEqualTo(-4));
+                Assert.That(car.body.position.y, Is.LessThan(.17f));
+                Assert.That(restored.Banks.SnowSurfaceY(new Vector2(13, -5)), Is.LessThan(.18f));
+                Assert.That(restored.Banks.SnowSurfaceY(new Vector2(16, -5)), Is.GreaterThan(.26f));
+                driver.HandleDrivingInput(new GamepadControls.Frame { Handbrake = true });
+                driver.enabled = true;
+                Assert.That(PlayerPrefs.GetString(gameKey), Is.EqualTo(original));
+                modes.SwitchTo(SceneModeSwitch.SparringPath);
+                yield return WaitFor(SceneModeSwitch.SparringPath);
+            }
+            finally
+            {
+                if (hadYard) PlayerPrefs.SetString(key, previous);
+                else PlayerPrefs.DeleteKey(key);
+                PlayerPrefs.Save();
+            }
             yield return new ExitPlayMode();
         }
 
         [UnityTest]
         public IEnumerator StreetTabKeepsThePlanAndDriveWhenReturningFromSparring()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
-            yield return new EnterPlayMode();
+            yield return SceneModeSwitchTests.EnterSparring();
             var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
             var arena = Object.FindFirstObjectByType<SparringArena>();
             Assert.That(Application.CanStreamedLevelBeLoaded(SceneModeSwitch.StreetWorkshopPath), Is.True);
@@ -160,17 +401,20 @@ namespace Driving.Tests
         public IEnumerator ModesKeepTheirOwnStateAcrossSwitches()
         {
             Assert.That(EditorSceneManager.playModeStartScene, Is.Not.Null);
-            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.SparringPath));
+            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.CourtyardPath));
             EditorSceneManager.OpenScene(SceneModeSwitch.WorkshopPath);
             yield return new EnterPlayMode();
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             Assert.That(switcher, Is.Not.Null);
-            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
             yield return null;
             switcher.SwitchTo(SceneModeSwitch.ViewerPath);
             yield return WaitFor(SceneModeSwitch.ViewerPath);
-            var model = GameObject.Find("Mercedes W140");
+            yield return null;
+            var firstModel = Object.FindFirstObjectByType<ModelViewer>().entries[0];
+            Assert.That(firstModel.label, Does.StartWith("Mercedes W140"));
+            var model = GameObject.Find(firstModel.label);
             Assert.That(model, Is.Not.Null);
             Assert.That(model.GetComponent<VehicleInteractions>(), Is.Not.Null);
             switcher.SwitchTo(SceneModeSwitch.RagdollPath);
@@ -626,6 +870,15 @@ namespace Driving.Tests
                 Assert.That(walker.runSpeed, Is.EqualTo(5f));
             }
             yield return new ExitPlayMode();
+        }
+
+        // These tests need the arena before any courtyard save is loaded.
+        // DrivingFirstOpen restores the regular startup asset on domain reload.
+        internal static EnterPlayMode EnterSparring()
+        {
+            EditorSceneManager.OpenScene(SceneModeSwitch.SparringPath);
+            EditorSceneManager.playModeStartScene = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(SceneModeSwitch.SparringPath);
+            return new EnterPlayMode();
         }
 
         static IEnumerator WaitFor(string path)

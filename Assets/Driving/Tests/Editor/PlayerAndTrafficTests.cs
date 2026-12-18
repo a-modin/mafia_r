@@ -221,7 +221,7 @@ namespace Driving.Tests
             typeof(TopDownCamera).GetMethod("Start",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(camera,null);
             var view=camera.GetComponent<Camera>();
             float drivingSize=view.orthographicSize;
-            float walkingSize=camera.walkingSize*25f/(camera.heightDistance*Mathf.Sin(60f*Mathf.Deg2Rad));
+            float walkingSize=camera.walkingSize*20f/(camera.heightDistance*Mathf.Sin(60f*Mathf.Deg2Rad));
             Physics.SyncTransforms(); Assert.That(driver.ExitVehicle(),Is.True);
             var step=typeof(TopDownCamera).GetMethod("FollowStep");
             Assert.That(step,Is.Not.Null,"Camera needs a deterministic frame step to verify transitions.");

@@ -4,7 +4,7 @@ using UnityEngine.Audio;
 
 namespace Driving
 {
-    internal enum SoundGroup { Master, Steps, Engine, Tires, Doors, Impacts, Fire, Explosion, Combat, Wind }
+    internal enum SoundGroup { Master, Steps, Engine, Tires, Doors, Impacts, Combat, Wind }
 
     internal static class GameAudio
     {
@@ -12,7 +12,7 @@ namespace Driving
         const string DelayKey = Prefix + "StepDelay";
         const int DefaultDelay = 370;
         static readonly string[] Names = Enum.GetNames(typeof(SoundGroup));
-        static readonly string[] Labels = { "Общая", "Шаги", "Двигатель", "Шины и тормоза", "Двери и посадка", "Столкновения", "Огонь", "Взрывы", "Бой", "Ветер" };
+        static readonly string[] Labels = { "Общая", "Шаги", "Двигатель", "Шины и тормоза", "Двери и посадка", "Столкновения", "Бой", "Ветер" };
         static readonly int[] levels = new int[Names.Length];
         static readonly AudioMixerGroup[] outputs = new AudioMixerGroup[Names.Length];
         static AudioMixer mixer;
@@ -94,12 +94,12 @@ namespace Driving
                 SetLevel((SoundGroup)i, level);
                 GUI.Label(new Rect(283, y, 51, 22), level + "%");
             }
-            GUI.Label(new Rect(14, 257, 310, 22), $"Задержка шагов · {StepDelay} мс");
-            float delay = GUI.HorizontalSlider(new Rect(15, 282, 310, 18), StepDelay, 0, 1000);
-            if (GUI.Button(new Rect(15, 306, 66, 29), "−10 мс")) delay -= 10;
-            if (GUI.Button(new Rect(85, 306, 50, 29), "0 мс")) delay = 0;
-            if (GUI.Button(new Rect(139, 306, 66, 29), "+10 мс")) delay += 10;
-            if (GUI.Button(new Rect(211, 306, 114, 29), "Сброс аудио"))
+            GUI.Label(new Rect(14, 215, 310, 22), $"Задержка шагов · {StepDelay} мс");
+            float delay = GUI.HorizontalSlider(new Rect(15, 240, 310, 18), StepDelay, 0, 1000);
+            if (GUI.Button(new Rect(15, 264, 66, 29), "−10 мс")) delay -= 10;
+            if (GUI.Button(new Rect(85, 264, 50, 29), "0 мс")) delay = 0;
+            if (GUI.Button(new Rect(139, 264, 66, 29), "+10 мс")) delay += 10;
+            if (GUI.Button(new Rect(211, 264, 114, 29), "Сброс аудио"))
             {
                 for (int i = 0; i < Names.Length; i++) SetLevel((SoundGroup)i, DefaultLevel((SoundGroup)i));
                 delay = DefaultDelay;

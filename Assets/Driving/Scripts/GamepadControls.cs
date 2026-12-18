@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace Driving
 {
@@ -15,14 +16,51 @@ namespace Driving
             public bool LightsPressed, HazardsPressed, EnginePressed, CloseAllPressed;
         }
 
-        public static bool Connected => Gamepad.current != null && Gamepad.current.added && Gamepad.current.enabled;
-        public static Frame Current => Application.isFocused ? Read(Gamepad.current) : default;
+        static bool Available(Gamepad pad) => pad != null && pad.added && pad.enabled;
+        const float TriggerDeadzone = .05f;
+
+        static bool InUse(Gamepad pad)
+        {
+            // Raw HID state includes drift. Read processed sticks and apply the
+            // same trigger dead zone used by the vehicle before changing pads.
+            if (pad.leftStick.ReadValue() != Vector2.zero || pad.rightStick.ReadValue() != Vector2.zero ||
+                pad.leftTrigger.ReadValue() > TriggerDeadzone || pad.rightTrigger.ReadValue() > TriggerDeadzone)
+                return true;
+            for (var key = GamepadButton.DpadUp; key <= GamepadButton.Select; key++)
+                if (pad[key].isPressed || pad[key].wasPressedThisFrame) return true;
+            return false;
+        }
+
+        // A synthetic device can become current while the physical pad is still held.
+        // Prefer Unity's choice when both pads are in use. Never merge their buttons.
+        internal static Gamepad Active
+        {
+            get
+            {
+                var current = Gamepad.current;
+                var pads = Gamepad.all;
+                var fallback = Available(current) ? current : null;
+                if (fallback != null && (pads.Count == 1 || InUse(fallback)))
+                    return fallback;
+                for (int i = 0; i < pads.Count; i++)
+                {
+                    var pad = pads[i];
+                    if (pad == current || !Available(pad)) continue;
+                    if (InUse(pad)) return pad;
+                    fallback ??= pad;
+                }
+                return fallback;
+            }
+        }
+
+        public static bool Connected => Active != null;
+        public static Frame Current => Application.isFocused ? Read(Active) : default;
 
         public static Frame Read(Gamepad pad)
         {
-            if (pad == null || !pad.added || !pad.enabled) return default;
-            float gas = Mathf.InverseLerp(.05f, 1f, pad.rightTrigger.ReadValue());
-            float brake = Mathf.InverseLerp(.05f, 1f, pad.leftTrigger.ReadValue());
+            if (!Available(pad)) return default;
+            float gas = Mathf.InverseLerp(TriggerDeadzone, 1f, pad.rightTrigger.ReadValue());
+            float brake = Mathf.InverseLerp(TriggerDeadzone, 1f, pad.leftTrigger.ReadValue());
             return new Frame
             {
                 RestartPressed = pad.buttonSouth.wasPressedThisFrame,

@@ -49,6 +49,7 @@ namespace Driving
         float normalSeparationLimit;
         readonly PhysicsMaterial bodyMaterial;
         readonly GameObject root;
+        readonly SnowFootprints footprints;
         readonly List<Part> parts = new();
         struct Part
         {
@@ -56,7 +57,7 @@ namespace Driving
             public Rigidbody body;
             public CapsuleCollider collider;
             public Quaternion rotationOffset, localRotation;
-            public Vector3 previousSnowContact;
+            public Vector3 previousSnowContact, previousSnowEnd;
             public bool snowContact;
             public Vector3 localPosition;
         }
@@ -66,6 +67,7 @@ namespace Driving
 
         public WalkerRagdoll(WalkingPlayer walker, Vector3 velocity, Vector3 contact, float rollover = 0f)
         {
+            footprints = walker.GetComponent<SnowFootprints>();
             root = new GameObject("Fallen player");
             root.transform.SetParent(walker.transform, false);
             var animator = walker.animator;
@@ -235,8 +237,13 @@ namespace Driving
 
         void PressSnow()
         {
-            var snow = DeformableSnow.Active;
+            var snow = footprints ? footprints.Ground : DeformableSnow.Active;
             if (!snow) return;
+            if (snow.IsStreetGround)
+            {
+                if (snow.HasStreetSnow) PressStreetSnow(snow);
+                return;
+            }
             for (int i = 0; i < parts.Count; i++)
             {
                 var part = parts[i];
@@ -262,6 +269,45 @@ namespace Driving
                     }
                 }
                 part.snowContact = touching;
+                parts[i] = part;
+            }
+        }
+
+        void PressStreetSnow(DeformableSnow snow)
+        {
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                if (part.snowContact && part.body.IsSleeping()) continue;
+                // Follow the underside of the whole capsule. Both ends move during
+                // a roll, even if the centre stays at the same spot on the map.
+                var shape = part.collider;
+                float radius = shape.radius;
+                var axis = part.body.rotation * Vector3.up;
+                var centre = part.body.position + axis * shape.center.y - Vector3.up * radius;
+                var half = axis * Mathf.Max(0, shape.height * .5f - radius);
+                var a = centre - half;
+                var b = centre + half;
+                float travel = Mathf.Max((a - part.previousSnowContact).sqrMagnitude,
+                    (b - part.previousSnowEnd).sqrMagnitude);
+                if (part.snowContact && travel < .025f * .025f) continue;
+                // A nearly vertical segment projects to a point. Sample the low
+                // end there, regardless of which way the limb is pointing.
+                float width = Mathf.Clamp(radius * 1.6f, .08f, .25f);
+                if (half.x * half.x + half.z * half.z < width * width * .0625f)
+                {
+                    var low = a.y < b.y ? a : b;
+                    snow.PressLegPath(low, low, 1f, width, .004f, .012f, .004f);
+                }
+                else snow.PressLegPath(a, b, 1f, width, .004f, .012f, .004f);
+                if (part.snowContact && travel > width * width && travel < 1f)
+                {
+                    var previous = (part.previousSnowContact + part.previousSnowEnd) * .5f;
+                    snow.PressLegPath(previous, centre, 1f, width, .004f, .012f, .004f);
+                }
+                part.previousSnowContact = a;
+                part.previousSnowEnd = b;
+                part.snowContact = true;
                 parts[i] = part;
             }
         }

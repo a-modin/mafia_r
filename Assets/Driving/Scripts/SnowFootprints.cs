@@ -8,6 +8,11 @@ namespace Driving
     {
         public const float StepDistance=0.55f;
         WalkingPlayer walker;
+        internal DeformableSnow StreetSnow { get; set; }
+        internal DeformableSnow Ground => StreetSnow ? StreetSnow : DeformableSnow.Active;
+        internal bool OnGround(RaycastHit hit) => StreetSnow
+            ? hit.collider.transform.parent == StreetSnow.transform.parent
+            : DeformableSnow.Covers(hit.point);
         struct Boot
         {
             public Transform ankle,toe,knee,hip;
@@ -30,17 +35,19 @@ namespace Driving
         {
             if(!walker || !walker.IsWalking || !walker.controller || !walker.controller.enabled)
             { ResetStride(); return; }
-            if(UsesAnimatedFeet)
+            var snow=Ground;
+            bool grounded=walker.controller.isGrounded && !walker.ControlsLocked && !walker.IsFallen;
+            if(!snow || !grounded) { ResetStride(); return; }
+            // Only use the distance stride when there is no animated sole to sample.
+            if(!UsesAnimatedFeet)
             {
-                var snow=DeformableSnow.Active;
-                if(!snow || !walker.controller.isGrounded || walker.ControlsLocked) { ResetStride(); return; }
-                if(connected && (transform.position-previous).sqrMagnitude>4f) ResetStride();
-                previous=transform.position; connected=true;
-                SampleBoot(ref leftBoot,true,snow);
-                SampleBoot(ref rightBoot,false,snow);
+                RecordPose(snow,transform.position,transform.rotation,true);
                 return;
             }
-            RecordPose(DeformableSnow.Active,transform.position,transform.rotation,walker.controller.isGrounded);
+            if(connected && (transform.position-previous).sqrMagnitude>4f) ResetStride();
+            previous=transform.position; connected=true;
+            SampleBoot(ref leftBoot,true,snow);
+            SampleBoot(ref rightBoot,false,snow);
         }
         internal bool UsesAnimatedFeet
         {
@@ -87,7 +94,7 @@ namespace Driving
                 if(hit.distance>=nearest || hit.collider.transform.IsChildOf(transform)) continue;
                 nearest=hit.distance; ground=hit;
             }
-            if(count==0 || float.IsInfinity(nearest) || ground.normal.y<.7f || !DeformableSnow.Covers(ground.point))
+            if(count==0 || float.IsInfinity(nearest) || ground.normal.y<.7f || !OnGround(ground))
             { boot.sampled=false; return; }
             // The retargeted boot pivots are above the sole. Hysteresis keeps
             // toe-off and sliding during the planted phase from making extra prints.
@@ -101,7 +108,7 @@ namespace Driving
             heel.y=ground.point.y+Mathf.Max(0,ankle.y-baseY-.13f);
             bool combatMovement=walker.InGuard && boot.sampled &&
                 Vector3.ProjectOnPlane(front-boot.lastFront,Vector3.up).sqrMagnitude>.000004f;
-            if(walker.MovementAmount>.01f || combatMovement)
+            if((!StreetSnow || StreetSnow.HasStreetSnow) && (walker.MovementAmount>.01f || combatMovement))
             {
                 float waist=walker.controller.bounds.size.y*.55f;
                 // Cut up to the rounded toe in the current animation pose, including during swing.
@@ -124,10 +131,7 @@ namespace Driving
                 else if(walker.InGuard && down &&
                     Vector3.ProjectOnPlane(ground.point-boot.lastPrint,Vector3.up).sqrMagnitude>.01f)
                 {
-                    snow.PressPlantedBoot(ground.point,toe-ankle,walker.controller.bounds.size.y*.55f);
-                    snow.StampBoot(ground.point,toe-ankle,isLeft);
-                    boot.lastPrint=ground.point;
-                    FootprintCount++;
+                    Plant(ref boot,snow,ground.point,toe-ankle,isLeft);
                 }
                 return;
             }
@@ -136,9 +140,14 @@ namespace Driving
             if(walker.MovementAmount<=.01f && !combatMovement) return;
             // Audio samples the surface before this boot compacts it.
             FootPlanted?.Invoke(ground.point);
-            snow.PressPlantedBoot(ground.point,toe-ankle,walker.controller.bounds.size.y*.55f);
-            snow.StampBoot(ground.point,toe-ankle,isLeft);
-            boot.lastPrint=ground.point;
+            Plant(ref boot,snow,ground.point,toe-ankle,isLeft);
+        }
+        void Plant(ref Boot boot,DeformableSnow snow,Vector3 contact,Vector3 forward,bool isLeft)
+        {
+            // Street StampBoot already compresses deep snow under the sole.
+            if(!StreetSnow) snow.PressPlantedBoot(contact,forward,walker.controller.bounds.size.y*.55f);
+            snow.StampBoot(contact,forward,isLeft);
+            boot.lastPrint=contact;
             FootprintCount++;
         }
         public void RecordPose(DeformableSnow snow,Vector3 position,Quaternion facing,bool grounded)
@@ -158,7 +167,7 @@ namespace Driving
                 var foot=Vector3.Lerp(previous,position,t)+rotation*Vector3.right*(left?-0.13f:0.13f);
                 // Snow has no collider. Sample the original floor below each shoe.
                 if(Physics.Raycast(foot+Vector3.up*0.3f,Vector3.down,out var hit,0.65f,~0,QueryTriggerInteraction.Ignore)
-                    && hit.normal.y>0.7f && DeformableSnow.Covers(hit.point))
+                    && hit.normal.y>0.7f && OnGround(hit))
                 {
                     FootPlanted?.Invoke(hit.point);
                     snow.StampBoot(hit.point,rotation*Vector3.forward,left);
