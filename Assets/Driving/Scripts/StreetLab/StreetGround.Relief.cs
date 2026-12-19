@@ -52,21 +52,6 @@ namespace Driving.Streets
             pendingRelief.Clear();
         }
 
-        void ClearRelief()
-        {
-            pendingRelief.Clear();
-            foreach (var tile in tiles)
-            {
-                tile.pending = false;
-                tile.patches?.Clear();
-                tile.refinement = null;
-                if (!tile.relief) continue;
-                tile.filter.sharedMesh = tile.mesh;
-                Release(tile.relief);
-                tile.relief = null;
-            }
-        }
-
         // Keep each contact's resolution local, even when two wheels or a
         // pedestrian and a car touch opposite corners in the same frame.
         const int Cells = 32;
@@ -170,11 +155,13 @@ namespace Driving.Streets
                         u.z < bottom && v.z < bottom && w.z < bottom || u.z > top && v.z > top && w.z > top) continue;
                     if (layers[a].y + layers[b].y + layers[c].y <= .001f) continue;
                     float ab = Length(a,b), bc = Length(b,c), ca = Length(c,a);
-                    if (Mathf.Max(ab, Mathf.Max(bc,ca)) <= limit) continue;
-                    // Stop at slivers thinner than the precision of the snow
-                    // surface. Bisection of a collinear face cannot improve it.
+                    float longest = Mathf.Max(ab, Mathf.Max(bc,ca));
+                    if (longest <= limit) continue;
+                    // Far from the origin a rounded midpoint can reproduce a thin
+                    // triangle indefinitely. Reject altitudes below 0.1 mm, over
+                    // three float steps at this map's outermost coordinates.
                     float twiceArea = (v.x-u.x)*(w.z-u.z) - (w.x-u.x)*(v.z-u.z);
-                    if (Mathf.Abs(twiceArea) < limit * .0001f) continue;
+                    if (twiceArea * twiceArea <= longest * 1e-8f) continue;
                     if (bc > ab && bc >= ca) (a,b,c) = (b,c,a);
                     else if (ca > ab) (a,b,c) = (c,a,b);
                     if (points.Count == vertexCount)

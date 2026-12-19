@@ -110,6 +110,42 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator RoadAndPlacementEditorsShareFreeFlightAndFraming()
+        {
+            yield return EnterSparring();
+            Object.FindFirstObjectByType<SceneModeSwitch>().SwitchTo(SceneModeSwitch.CourtyardPath);
+            yield return WaitFor(SceneModeSwitch.CourtyardPath);
+            yield return null;
+            var camera = Camera.main;
+            var editor = camera.GetComponent<CourtyardObjectEditor>();
+            var roads = Object.FindFirstObjectByType<Streets.StreetWorkshop>();
+            var start = new Vector3(17, 41, -20);
+            var rotation = Quaternion.Euler(33, 64, 0);
+            camera.transform.SetPositionAndRotation(start, rotation);
+            editor.SetPlacement(true);
+            var projection = camera.projectionMatrix;
+            editor.EnterRoads();
+            yield return null;
+            Assert.AreSame(roads.view, Camera.main);
+            Assert.Less(Vector3.Distance(start, roads.view.transform.position), .001f);
+            Assert.Less(Quaternion.Angle(rotation, roads.view.transform.rotation), .05f);
+            Assert.AreEqual(camera.rect, roads.view.rect);
+            Assert.AreEqual(projection, roads.view.projectionMatrix);
+            roads.MoveEditorCamera(new GamepadControls.Frame { Move = Vector2.up }, .1f);
+            var next = start + rotation * Vector3.forward * 1.2f;
+            Assert.Less(Vector3.Distance(next, roads.view.transform.position), .001f);
+            roads.MoveEditorCamera(new GamepadControls.Frame { Throttle = 1, RunHeld = true, Look = Vector2.left }, .1f);
+            next += Vector3.up * 6f;
+            editor.ExitRoads(true);
+            yield return null;
+            Assert.AreSame(camera, Camera.main);
+            Assert.IsTrue(editor.MenuOpen);
+            Assert.Less(Vector3.Distance(next, camera.transform.position), .001f);
+            Assert.Less(Quaternion.Angle(Quaternion.Euler(33, 52, 0), camera.transform.rotation), .05f);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator NewCourtyardStartsEmptyAndRestoresStreetsAndObjectsTogether()
         {
             yield return SceneModeSwitchTests.EnterSparring();
@@ -348,19 +384,14 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator StreetTabKeepsThePlanAndDriveWhenReturningFromSparring()
+        public IEnumerator StreetSceneKeepsThePlanAndDriveWhenReturningFromSparring()
         {
             yield return SceneModeSwitchTests.EnterSparring();
             var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
             var arena = Object.FindFirstObjectByType<SparringArena>();
             Assert.That(Application.CanStreamedLevelBeLoaded(SceneModeSwitch.StreetWorkshopPath), Is.True);
-            var pad = InputSystem.AddDevice<Gamepad>();
-            try
-            {
-                InputSystem.QueueStateEvent(pad, new GamepadState(GamepadButton.Select));
-                yield return WaitFor(SceneModeSwitch.StreetWorkshopPath);
-            }
-            finally { InputSystem.RemoveDevice(pad); }
+            modes.SwitchTo(SceneModeSwitch.StreetWorkshopPath);
+            yield return WaitFor(SceneModeSwitch.StreetWorkshopPath);
             yield return null;
             var workshop = Object.FindFirstObjectByType<Streets.StreetWorkshop>();
             Assert.That(arena.isActiveAndEnabled, Is.False);

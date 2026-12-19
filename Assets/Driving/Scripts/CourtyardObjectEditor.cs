@@ -111,10 +111,14 @@ namespace Driving
 
         const string VazSource = "catalog:vaz2107", Vaz2106Source = "catalog:vaz2106",
             Vaz2109Source = "catalog:vaz2109", MercedesSource = "catalog:w140";
+        internal const string BusSource = "catalog:ikarus280";
         [SerializeField] GameObject vazPrefab, vaz2106Prefab, vaz2109Prefab, mercedesPrefab;
+        [SerializeField] GameObject busPrefab;
         string carSource;
         bool hasStartPoint;
         Vector3 startPoint;
+        internal void ConfigureBus(GameObject prefab) => busPrefab = prefab;
+
         internal void ConfigureCars(GameObject vaz2107, GameObject vaz2106, GameObject vaz2109, GameObject mercedes)
         {
             vazPrefab = vaz2107;
@@ -171,6 +175,7 @@ namespace Driving
             if (vaz2106Prefab) copySources[Vaz2106Source] = vaz2106Prefab;
             if (vaz2109Prefab) copySources[Vaz2109Source] = vaz2109Prefab;
             if (mercedesPrefab) copySources[MercedesSource] = mercedesPrefab;
+            if (busPrefab) copySources[BusSource] = busPrefab;
             if (streets)
             {
                 copySources[TreeSource] = treeTemplate;
@@ -560,7 +565,7 @@ namespace Driving
 
             var prefab = PlacementPrefab(type);
             var root = Instantiate(prefab, item.position, Quaternion.Euler(0, item.yaw, 0) * prefab.transform.rotation, courtyard);
-            root.name = ModelNames[item.model];
+            root.name = item.source == BusSource ? "Икарус-280" : ModelNames[item.model];
             if (type is Model.Gopnik or Model.Woman)
             {
                 // Override the original scene's patrol and entrance placement before Start.
@@ -617,12 +622,22 @@ namespace Driving
             return placed;
         }
 
+        internal bool HasPatrolCars => vaz2106Prefab && vaz2109Prefab;
+        internal GameObject PatrolPrefab(bool interceptor) => interceptor ? vaz2109Prefab : vaz2106Prefab;
+
+        internal void RegisterVehicle(VehicleController car)
+        {
+            if (streets) streets.BindVehicle(car);
+            car.CaptureSpawnPose();
+            if (weather) weather.RegisterVehicle(car);
+        }
+
         PlacedObject SpawnSceneCopy(Item item)
         {
             var template = copySources[item.source];
             var baseRotation = Quaternion.Inverse(Quaternion.Euler(0, template.transform.eulerAngles.y, 0)) * template.transform.rotation;
             var root = Instantiate(template, item.position, Quaternion.Euler(0, item.yaw, 0) * baseRotation, courtyard);
-            root.name = ModelNames[item.model];
+            root.name = item.source == BusSource ? "Икарус-280" : ModelNames[item.model];
             if ((Model)item.model == Model.FireCube)
             {
                 // Clone only the burner; Start recreates its live fluid and particles.
@@ -653,9 +668,8 @@ namespace Driving
                     Array.Resize(ref driver.vehicles, (driver.vehicles?.Length ?? 0) + 1);
                     driver.vehicles[^1] = car;
                 }
-                if (streets) streets.BindVehicle(car);
-                car.CaptureSpawnPose();
-                if (weather) weather.RegisterVehicle(car);
+                RegisterVehicle(car);
+                if (car.TryGetComponent<ArticulatedBus>(out _)) car.ParkWithCurrentSteering();
             }
             else if ((Model)item.model == Model.StreetLamp && weather)
                 weather.RegisterCopiedLamp(root);
@@ -863,8 +877,11 @@ namespace Driving
             if (savePending) Save();
         }
 
+        PedestrianPopulation pedestrians;
+
         void OnDisable()
         {
+            ClearTraffic();
             EndGrab(cancel: false);
             CaptureChangedHouseSettings();
             if (savePending) Save();
@@ -872,6 +889,17 @@ namespace Driving
 
         void Update()
         {
+            if (streets && (open || streets.enabled || !driver || !driver.isActiveAndEnabled))
+                ClearTraffic();
+            else if (streets && !SceneModeSwitch.IsPaused)
+            {
+                UpdateStreetCars();
+                if (gopnikPrefab && womanPrefab)
+                {
+                    pedestrians ??= new PedestrianPopulation(streets, driver, residents, gopnikPrefab, womanPrefab);
+                    pedestrians.Update(Time.deltaTime);
+                }
+            }
             if (!SceneModeSwitch.IsPaused) residents.Advance(driver, Time.deltaTime);
             RestoreHouseEnvironment();
             if (worldObjectsDirty) SyncWorldObjects();
@@ -976,7 +1004,7 @@ namespace Driving
                     item.snowCovered = streets.plan.cover != Streets.Cover.Dry;
                 }
                 item.source = source;
-                item.position += Vector3.up * .06f;
+                item.position += Vector3.up * (.06f + (source == BusSource ? ArticulatedBus.GroundOffset : 0));
                 item.copyId = Guid.NewGuid().ToString("N");
             }
             selected = Spawn(item);
@@ -1005,13 +1033,16 @@ namespace Driving
         {
             var point = ground + grabOffset;
             if (!InsideMap(point)) return;
-            if (streets && !grabbed.space) point = OnGround(point, (Model)grabbed.item.model == Model.Car ? .08f : .02f);
+            if (streets && !grabbed.space) point = OnGround(point, PlacementHeight(grabbed.item));
             if (!moving && grabbed.root.TryGetComponent<VehicleController>(out var car))
             {
                 grabbedBody = car.GetComponent<Rigidbody>();
                 wasKinematic = grabbedBody.isKinematic;
-                grabbedBody.isKinematic = true;
+                if (car.TryGetComponent<ArticulatedBus>(out var bus)) bus.SetEditing(true);
+                else grabbedBody.isKinematic = true;
             }
+            if (grabbed.root.TryGetComponent<ArticulatedBus>(out var movingBus))
+                movingBus.SetPose(point, grabbed.root.transform.rotation);
             grabbed.root.transform.position = point;
             if (grabbedBody) grabbedBody.position = point;
             moving = true;
@@ -1023,7 +1054,8 @@ namespace Driving
             if (!grabbed.root) { grabbed = null; return; }
             if (grabbedBody)
             {
-                grabbedBody.isKinematic = wasKinematic;
+                if (grabbed.root.TryGetComponent<ArticulatedBus>(out var bus)) bus.SetEditing(false);
+                else grabbedBody.isKinematic = wasKinematic;
                 grabbedBody = null;
             }
             if (cancel) SetPose(grabbed, grabStart, grabbed.item.yaw);
@@ -1224,6 +1256,7 @@ namespace Driving
                 if (vaz2106Prefab && GUILayout.Button("ВАЗ-2106")) ChooseCar(Vaz2106Source);
                 if (vaz2109Prefab && GUILayout.Button("ВАЗ-2109")) ChooseCar(Vaz2109Source);
                 if (mercedesPrefab && GUILayout.Button("Mercedes W140")) ChooseCar(MercedesSource);
+                if (busPrefab && GUILayout.Button("Икарус-280")) ChooseCar(BusSource);
             }
             else
             {
@@ -1496,6 +1529,8 @@ namespace Driving
         {
             var rotation = Quaternion.Euler(0, yaw, 0) * placed.baseRotation;
             if (placed.space) rotation = placed.space.rotation * rotation;
+            if (placed.root.TryGetComponent<ArticulatedBus>(out var bus))
+                bus.SetPose(position, rotation);
             placed.root.transform.SetPositionAndRotation(position, rotation);
             if (!placed.root.TryGetComponent<VehicleController>(out var car)) return;
             var body = car.GetComponent<Rigidbody>();

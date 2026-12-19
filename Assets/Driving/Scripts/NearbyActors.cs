@@ -3,10 +3,11 @@ using UnityEngine;
 
 namespace Driving
 {
-    // Owns only distance suspension. Population switches still own deliberate removal.
+    // Keep nearby and visible actors. Only the old city suspends living pedestrians.
     public sealed class NearbyActors : MonoBehaviour
     {
-        const float WakeDistance = 55f, SleepDistance = 75f;
+        const float WakeDistance = 55f;
+        const float SleepDistance = 75f;
         [System.Serializable] sealed class SleepingActor
         {
             public GameObject root;
@@ -19,6 +20,8 @@ namespace Driving
         readonly Plane[] planes = new Plane[6];
         static NearbyActors active;
         WorldAtmosphere world;
+        VehicleInput driver;
+        DeformableSnow snow;
         float nextScan, nextRefresh;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -29,20 +32,38 @@ namespace Driving
         {
             if (!world || !world.follow || Time.unscaledTime < nextRefresh) return;
             nextRefresh = Time.unscaledTime + .2f;
-            if (Time.unscaledTime >= nextScan)
+            if (world.follow.FreeMode || SceneModeSwitch.IsPaused) return;
+            var view = world.follow.GetComponent<Camera>();
+            if (!view || !view.isActiveAndEnabled) return;
+            if (!driver) driver = world.traffic ? world.traffic.driver : FindFirstObjectByType<VehicleInput>();
+            if (!driver || (!driver.vehicle && !driver.walker)) return;
+            bool scan = Time.unscaledTime >= nextScan;
+            if (scan)
             {
                 Scan();
                 nextScan = Time.unscaledTime + 1f;
             }
-            Refresh(world.follow.GetComponent<Camera>(), world.traffic ? world.traffic.driver : null);
+            Refresh(view, driver);
+            if (!scan) return;
+            var focus = driver.vehicle ? driver.vehicle.transform.position : driver.walker.transform.position;
+            TireMarks.TrimTracks(gameObject.scene, focus, planes);
+            if (!snow) snow = FindFirstObjectByType<DeformableSnow>();
+            if (snow && snow.gameObject.scene == gameObject.scene)
+                snow.TrimTracks(focus, planes);
         }
+
+        internal static bool Keep(Bounds bounds, Vector3 focus, Plane[] planes) =>
+            bounds.SqrDistance(focus) <= SleepDistance * SleepDistance ||
+            GeometryUtility.TestPlanesAABB(planes, bounds);
 
         void Scan()
         {
             actors.Clear();
+            bool deadOnly = gameObject.scene.path == SceneModeSwitch.CourtyardPath;
             // Vehicles must keep participating in traffic, collisions and joint simulation off screen.
             foreach (var person in FindObjectsByType<WalkingPlayer>(FindObjectsSortMode.None))
-                if (person.gameObject.scene == gameObject.scene && !person.GetComponentInParent<VehicleController>())
+                if ((!deadOnly || person.IsDead) && person.gameObject.scene == gameObject.scene &&
+                    !person.GetComponentInParent<VehicleController>())
                     actors.Add(person.gameObject);
         }
 
@@ -56,6 +77,11 @@ namespace Driving
             {
                 var state = sleeping[i];
                 if (!state.root) { sleeping.RemoveAt(i); continue; }
+                if (RemoveDead(state.root, view, focus, player))
+                {
+                    sleeping.RemoveAt(i);
+                    continue;
+                }
                 if (state.root.TryGetComponent<VehicleController>(out _) || Protected(state.root, player) || CloseOrVisible(state.root, view, focus, WakeDistance))
                 {
                     Wake(state);
@@ -65,10 +91,22 @@ namespace Driving
             }
             foreach (var actor in actors)
             {
-                if (!actor || !actor.activeInHierarchy || Protected(actor, player) ||
+                if (!actor || !actor.activeInHierarchy) continue;
+                if (RemoveDead(actor, view, focus, player) || Protected(actor, player) ||
                     CloseOrVisible(actor, view, focus, SleepDistance)) continue;
                 Sleep(actor);
             }
+        }
+
+        bool RemoveDead(GameObject actor, Camera view, Vector3 focus, VehicleInput player)
+        {
+            if (!actor.TryGetComponent<WalkingPlayer>(out var walker) || !walker.IsDead ||
+                (player && player.walker == walker)) return false;
+            if (CloseOrVisible(actor, view, focus, SleepDistance)) return false;
+            if (player && player.opponent && player.opponent.gameObject == actor) player.opponent = null;
+            if (Application.isPlaying) Destroy(actor);
+            else DestroyImmediate(actor);
+            return true;
         }
 
         static bool Protected(GameObject actor, VehicleInput player) => player &&
@@ -79,7 +117,9 @@ namespace Driving
 
         bool CloseOrVisible(GameObject actor, Camera view, Vector3 focus, float distance)
         {
-            Vector3 position = actor.transform.position;
+            // A collision can throw the body far from the walker's disabled capsule.
+            Vector3 position = actor.TryGetComponent<WalkingPlayer>(out var walker) && walker.IsFallen
+                ? walker.CurrentRagdoll.Pelvis.position : actor.transform.position;
             // Keep a margin around the view, including airborne bodies and vehicle roofs.
             return (position - focus).sqrMagnitude <= distance * distance ||
                 (position - view.transform.position).sqrMagnitude <= distance * distance ||

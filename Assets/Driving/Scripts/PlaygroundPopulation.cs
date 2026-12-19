@@ -155,8 +155,10 @@ namespace Driving
             {
                 var materials = renderer.sharedMaterials;
                 int slot = System.Array.IndexOf(materials, originalBodyMaterial);
+                if (slot < 0) slot = System.Array.IndexOf(materials, CharacterMeshes.ForDetail(originalBodyMaterial));
                 if (slot < 0) continue;
-                materials[slot] = clothingMaterial;
+                materials[slot] = materials[slot] != originalBodyMaterial
+                    ? CharacterMeshes.ForDetail(clothingMaterial) : clothingMaterial;
                 renderer.sharedMaterials = materials;
                 renderer.GetPropertyBlock(clothingColors, slot);
                 clothingColors.SetColor(Jacket, jacket);

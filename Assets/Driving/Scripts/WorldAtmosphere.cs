@@ -62,6 +62,7 @@ namespace Driving
         public float SnowfallRate => currentSnowfallRate;
         public TrafficPopulation traffic;
         public float NightAmount { get; private set; }
+        bool clearDayLights;
         public bool VehicleLightsOn => Mathf.Sin((hour-6)*Mathf.PI/12f)<0.15f;
         public VehicleEffects[] vehicleEffects;
         public Light sun,moon;
@@ -163,7 +164,8 @@ namespace Driving
 
         void Start()
         {
-            if (gameObject.scene.path == SceneModeSwitch.GamePath && !TryGetComponent<NearbyActors>(out _))
+            if ((gameObject.scene.path == SceneModeSwitch.GamePath || gameObject.scene.path == SceneModeSwitch.CourtyardPath)
+                && !TryGetComponent<NearbyActors>(out _))
                 gameObject.AddComponent<NearbyActors>();
 
             PracticeLotLighting.Install(this);
@@ -332,6 +334,7 @@ namespace Driving
         public void RegisterVehicle(VehicleController car)
         {
             ApplyWindowFinish(car);
+            if (car.TryGetComponent<VehicleInteractions>(out var controls)) controls.SetClearDay(ClearWeather && !VehicleLightsOn);
             var effects=new System.Collections.Generic.List<VehicleEffects>(vehicleEffects); effects.Add(car.GetComponent<VehicleEffects>()); vehicleEffects=effects.ToArray();
             var lamps=new System.Collections.Generic.List<Light>(headlights); var lenses=new System.Collections.Generic.List<Renderer>(headlightLenses);
             foreach(var lamp in car.GetComponentsInChildren<Light>(true)) if(lamp.name=="Headlight beam")
@@ -436,6 +439,13 @@ namespace Driving
         public void ApplyLighting()
         {
             hour=Mathf.Repeat(hour,24f); appliedHour=hour;
+            bool sunny = ClearWeather && !VehicleLightsOn;
+            if (sunny != clearDayLights)
+            {
+                clearDayLights = sunny;
+                foreach (var controls in Object.FindObjectsByType<VehicleInteractions>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                    controls.SetClearDay(sunny);
+            }
             float altitude=Mathf.Sin((hour-6f)*Mathf.PI/12f);
             float day=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-0.15f,0.35f,altitude));
             NightAmount = 1f - day;
@@ -495,17 +505,45 @@ namespace Driving
             { DynamicGI.UpdateEnvironment(); nextEnvironmentUpdate=Time.time+2f; }
             nextReflection=Mathf.Min(nextReflection,Time.time+0.25f);
         }
+        internal static bool LimitHeadlightShadows { get; private set; } = true;
+        Rigidbody shadowCar;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetHeadlightMode() => LimitHeadlightShadows = true;
+
+        internal static void SetHeadlightLimit(bool limited)
+        {
+            LimitHeadlightShadows = limited;
+            // Update even when the game is paused and FixedUpdate isn't running.
+            foreach (var world in FindObjectsByType<WorldAtmosphere>(FindObjectsSortMode.None))
+            {
+                world.shadowCar = null;
+                world.UpdateHeadlights();
+            }
+        }
+
         Rigidbody FindNearbyHeadlightCar(Vector3 origin, Rigidbody playerBody)
         {
             Rigidbody nearest = null;
             float bestDistance = NearbyHeadlightRange * NearbyHeadlightRange;
-            foreach (var lamp in headlights)
+            for (int i = 0; i < headlights.Length; i++)
             {
+                var lamp = headlights[i];
                 if (!lamp || !lamp.isActiveAndEnabled) continue;
                 var body = lamp.GetComponentInParent<Rigidbody>();
                 if (!body || body == playerBody) continue;
                 float distance = (body.position - origin).sqrMagnitude;
+                if (distance >= NearbyHeadlightRange * NearbyHeadlightRange) continue;
+                // Keep the current car until a challenger is appreciably closer.
+                if (LimitHeadlightShadows && body == shadowCar) distance *= .81f;
                 if (distance >= bestDistance) continue;
+                if (LimitHeadlightShadows)
+                {
+                    if (follow.OverheadView && !follow.LightReachesView(lamp)) continue;
+                    var lens = headlightLenses != null && i < headlightLenses.Length ? headlightLenses[i] : null;
+                    if (body.TryGetComponent<VehicleDamage>(out var damage) &&
+                        (damage.BurningPercent > 0f || (lens && damage.IsLampBroken(lens)))) continue;
+                }
                 var controls = body.GetComponent<VehicleInteractions>();
                 if (controls && !controls.ResolveHeadlights(VehicleLightsOn)) continue;
                 nearest = body;
@@ -521,7 +559,10 @@ namespace Driving
             bool automaticLights = VehicleLightsOn;
             var playerBody = useBudget ? follow.targetBody : null;
             var origin = useBudget ? follow.target.position : Vector3.zero;
-            var nearbyCar = useBudget && !follow.OverheadView ? FindNearbyHeadlightCar(origin, playerBody) : null;
+            emission ??= new MaterialPropertyBlock();
+            bool allVisible = useBudget && !LimitHeadlightShadows && follow.OverheadView;
+            bool selectNearby = useBudget && !allVisible && (!LimitHeadlightShadows || !playerBody);
+            shadowCar = selectNearby ? FindNearbyHeadlightCar(origin, playerBody) : null;
             for(int i=0;i<headlights.Length;i++)
             {
                 var lamp=headlights[i]; if(!lamp || !lamp.gameObject.activeInHierarchy) continue;
@@ -540,9 +581,9 @@ namespace Driving
                 }
                 if (headlightHalos) headlightHalos.SetHeadlightLit(i, lit);
                 lamp.intensity = lit ? 1.25f * beamWeight : 0f;
-                bool shadowBudget = !useBudget || playerLamp || (follow.OverheadView
+                bool shadowBudget = !useBudget || playerLamp || (allVisible
                     ? follow.LightReachesView(lamp)
-                    : nearbyCar && lamp.transform.IsChildOf(nearbyCar.transform));
+                    : shadowCar && lamp.transform.IsChildOf(shadowCar.transform));
                 lamp.shadows=lit && shadowBudget && (!damage || damage.BurningPercent <= 0f)
                     ? LightShadows.Soft : LightShadows.None;
                 lamp.color=HalogenColour;
@@ -577,7 +618,8 @@ namespace Driving
         void OnGUI()
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
-            if (follow && follow.TryGetComponent<CourtyardObjectEditor>(out var editor) && editor.MenuOpen) return;
+            var editor = follow ? follow.GetComponent<CourtyardObjectEditor>() : null;
+            if (editor && editor.MenuOpen) return;
             if ((!groundSnow || !houses[0]) && Event.current.type == EventType.Layout && gameObject.scene.path != SceneModeSwitch.CourtyardPath) BindSettings();
             float scale=SettingsScale;
             var previous=GUI.matrix;
@@ -595,10 +637,13 @@ namespace Driving
                     if(follow) follow.DrawCameraSettings();
                     break;
                 case 3:
-                    if (car && GUI.Button(new Rect(15,325,310,23), showHandling ? "Назад к управлению авто" : "Ходовая"))
+                    bool hasPatrol = editor && editor.HasPatrolCars && hud && hud.driver;
+                    float buttonWidth = hasPatrol && !showHandling ? 150 : 310;
+                    if (car && GUI.Button(new Rect(15,325,buttonWidth,23), showHandling ? "Назад к управлению авто" : "Ходовая"))
                         showHandling = !showHandling;
                     if (car && showHandling) { DrawHandlingSettings(car); break; }
-                    if(hud) hud.DrawVehicleControls();
+                    if (hasPatrol) hud.DrawPursuitButton(editor, traffic && traffic.SoloDriving);
+                    if (hud) hud.DrawVehicleControls(buttonWidth);
                     bool mirror=GUI.Toggle(new Rect(15,257,160,27),mirrorWindows,"Зеркальные стёкла");
                     if(mirror!=mirrorWindows) SetMirrorWindows(mirror);
                     if(hud) hud.DrawSpeedometerSetting(new Rect(180,257,145,27));
@@ -612,7 +657,6 @@ namespace Driving
                     break;
                 case 6:
                     FightSettings.Draw(new Rect(10,48,320,FightSettings.PanelHeight(320)));
-                    GUI.Label(new Rect(14,328,310,23), "ЛКМ — удар  ·  ПКМ — блок");
                     break;
             }
             GUI.EndGroup();
@@ -752,7 +796,6 @@ namespace Driving
         void FixedUpdate()
         {
             // Damage and repairs can change a headlight without changing the time slider.
-            if(emission==null) emission=new MaterialPropertyBlock();
             UpdateHeadlights();
         }
     }

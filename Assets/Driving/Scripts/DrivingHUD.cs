@@ -6,6 +6,12 @@ namespace Driving
         public VehicleController vehicle;
         public VehicleInput driver;
         bool showSpeedometer;
+        const int MaxPatrol = 5;
+        readonly MilitiaPursuit[] patrol = new MilitiaPursuit[MaxPatrol];
+        readonly Pose[] spots = new Pose[MaxPatrol];
+        int activeCount;
+        internal int PursuitCount { get; private set; } = 2;
+        float noSpawnUntil;
 
         void Awake()
         {
@@ -133,15 +139,74 @@ namespace Driving
             }
             return nearest;
         }
+
+        internal void DrawPursuitButton(CourtyardObjectEditor editor, bool solo)
+        {
+            bool previous = GUI.enabled;
+            GUI.enabled = previous && !SceneModeSwitch.IsPaused && !driver.IsTransitioning && !solo;
+            bool crowded = Time.unscaledTime < noSpawnUntil;
+            GUI.Label(new Rect(15,302,138,22), crowded ? $"Нет места · {PursuitCount}" : $"Машин в погоне: {PursuitCount}");
+            int requested = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(154,309,171,15),
+                PursuitCount, 1, MaxPatrol));
+            if (requested != PursuitCount) SetPursuitCount(editor, requested);
+
+            string label = solo ? "Режим одной машины" :
+                activeCount > 0 ? "Завершить погоню" : "Вызвать милицию";
+            if (GUI.Button(new Rect(175,325,150,23), label)) TogglePursuit(editor);
+            GUI.enabled = previous;
+        }
+
+        internal bool SetPursuitCount(CourtyardObjectEditor editor, int requested)
+        {
+            int count = Mathf.Clamp(requested, 1, MaxPatrol);
+            if (activeCount > 0 && !ResizePatrol(editor, count)) return false;
+            PursuitCount = count;
+            noSpawnUntil = 0;
+            return true;
+        }
+
+        internal bool TogglePursuit(CourtyardObjectEditor editor) =>
+            ResizePatrol(editor, activeCount == 0 ? PursuitCount : 0);
+
+        bool ResizePatrol(CourtyardObjectEditor editor, int count)
+        {
+            // Reserve only the new places. A failed increase must leave the chase intact.
+            for (int i = 0; i < activeCount; i++)
+                spots[i] = new Pose(patrol[i].transform.position, patrol[i].transform.rotation);
+            for (int i = activeCount; i < count; i++)
+            {
+                if (!editor.HasPatrolCars ||
+                    !MilitiaPursuit.TryFindSpawn(driver, out spots[i], i, spots))
+                {
+                    noSpawnUntil = Time.unscaledTime + 2f;
+                    return false;
+                }
+            }
+
+            for (int i = count; i < activeCount; i++) patrol[i].gameObject.SetActive(false);
+            for (int i = activeCount; i < count; i++)
+            {
+                if (!patrol[i]) patrol[i] = MilitiaPursuit.Create(editor, spots[i], i % 2 == 0);
+                patrol[i].Begin(driver, spots[i], i);
+            }
+            // The first pair can trade the lead. A third car can pass on the other side.
+            for (int i = 0; i < count; i++) patrol[i].SetFormation(count >= 3 ? patrol[0] : null);
+            if (count > 0) patrol[0].SetPartner(count > 1 ? patrol[1] : null);
+            if (count > 1) patrol[1].SetPartner(patrol[0]);
+            activeCount = count;
+            noSpawnUntil = 0;
+            return true;
+        }
+
         static readonly string[] DoorLabels={"Передняя Л","Передняя П","Задняя Л","Задняя П","Капот","Багажник"};
-        internal void DrawVehicleControls()
+        internal void DrawVehicleControls(float buttonWidth)
         {
             if (driver && driver.walker && !driver.vehicle)
             {
                 var walker = driver.walker;
                 bool previous = GUI.enabled;
                 GUI.enabled = previous && walker.IsWalking && !driver.IsTransitioning && !SceneModeSwitch.IsPaused;
-                if (GUI.Button(new Rect(15,325,310,23), walker.IsBurning ? "Потушить персонажа" : "Поджечь персонажа"))
+                if (GUI.Button(new Rect(15,325,buttonWidth,23), walker.IsBurning ? "Потушить персонажа" : "Поджечь персонажа"))
                     walker.ToggleFire();
                 GUI.enabled = previous;
             }
@@ -182,9 +247,19 @@ namespace Driving
             }
             if (controls.TryGetComponent<VehicleGrime>(out var grime))
             {
-                GUI.Label(new Rect(15,278,105,22), $"Грязь {grime.Percent}%");
-                grime.Percent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(123,285,202,15), grime.Percent, 0, 100));
-                DrawSootControl(grime, 302);
+                if (buttonWidth < 310)
+                {
+                    GUI.Label(new Rect(15,278,85,22), $"Грязь {grime.Percent}%");
+                    grime.Percent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(101,285,64,15), grime.Percent, 0, 100));
+                    GUI.Label(new Rect(175,278,65,22), "Копоть");
+                    grime.SootPercent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(242,285,83,15), grime.SootPercent, 0, 100));
+                }
+                else
+                {
+                    GUI.Label(new Rect(15,278,105,22), $"Грязь {grime.Percent}%");
+                    grime.Percent = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(123,285,202,15), grime.Percent, 0, 100));
+                    DrawSootControl(grime, 302);
+                }
             }
             GUI.enabled=enabled;
         }

@@ -8,7 +8,7 @@ namespace Driving
         public const float PloughThreshold = .12f;
         const int CutCells = 16;
         const float CutStep = TileSize / CutCells;
-        readonly Dictionary<Vector2Int,float> offsets = new();
+        readonly SnowSamples<float> offsets = new(CutStep);
         readonly Dictionary<Tile,Mesh> cutMeshes = new();
         readonly HashSet<Tile> dirtyCuts = new();
         readonly Dictionary<Vector2Int, BankSupport> bankSupports = new();
@@ -122,7 +122,7 @@ namespace Driving
                 for(int j=-1;j<=1;j++)
                 {
                     var nose=centre+radius*((j==0?1f:.6f)*direction+j*.8f*side);
-                    if(!WithinMap(nose.x,nose.y) || SnowSurfaceY(nose)<=feet.y+waist) continue;
+                    if(!WithinSnowBounds(nose.x,nose.y) || SnowSurfaceY(nose)<=feet.y+waist) continue;
                     return step*((i-1f)/samples);
                 }
             }
@@ -428,7 +428,7 @@ namespace Driving
         void Deposit(ParticleSystem settled,Landing landing)
         {
             var point=landing.point;
-            point.y=(WithinMap(point.x,point.z) ? SnowSurfaceY(new Vector2(point.x,point.z)) : BaseHeight(point.x,point.z))+landing.size*.22f;
+            point.y=(WithinSnowBounds(point.x,point.z) ? SnowSurfaceY(new Vector2(point.x,point.z)) : BaseHeight(point.x,point.z))+landing.size*.22f;
             if(network==null) point.y-=SampleDepth(point);
             settled.Emit(new ParticleSystem.EmitParams {
                 position=point, velocity=Vector3.zero, rotation3D=landing.rotation,

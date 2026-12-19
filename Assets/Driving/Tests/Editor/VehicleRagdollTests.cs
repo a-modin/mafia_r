@@ -6,6 +6,84 @@ namespace Driving.Tests
 {
     public class VehicleRagdollTests
     {
+        [TestCase(20, 0, 2, 1, 20, 18, true)]
+        [TestCase(14, 0, 2, 1, 25, 16, false)]
+        [TestCase(-20, 0, 2, 1, 20, 18, false)]
+        [TestCase(20, 0, -2, 1, 20, 18, false)]
+        [TestCase(20, 0, 2, .5f, 20, 18, false)]
+        [TestCase(20, 18, 2, 1, 20, 18, false)]
+        [TestCase(20, 0, 2, 1, 20, 2, false)]
+        [TestCase(20, 0, 2, 1, 5, 15, false)]
+        public void EjectionRequiresSevereFrontalDeceleration(float speed, float sideways, float z,
+            float alignment, float closing, float loss, bool expected)
+        {
+            Assert.That(VehicleController.ShouldEjectDriver(new Vector3(sideways, 0, speed),
+                z, alignment, closing, loss), Is.EqualTo(expected));
+        }
+
+        [TestCase(0f, 0f)]
+        [TestCase(9f, 63f)]
+        [TestCase(-9f, -120f)]
+        public void SeatedDriverBreaksGlassAndClearsCarAsRagdoll(float sideways, float yaw)
+        {
+            var car = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"), Vector3.up * 100, Quaternion.Euler(0, yaw, 0));
+            var player = new GameObject("Driver");
+            var mode = Physics.simulationMode;
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                var input = player.AddComponent<VehicleInput>();
+                var walker = input.walker = player.AddComponent<WalkingPlayer>();
+                var vehicle = input.vehicle = car.GetComponent<VehicleController>();
+                car.GetComponent<Rigidbody>().isKinematic = true;
+                const string folder = "Assets/Driving/Models/TripoHero/";
+                walker.visual = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                    folder + "Hero.fbx"), player.transform).transform;
+                walker.visual.localScale = Vector3.one * 1.8f;
+                walker.animator = walker.visual.GetComponent<Animator>();
+                walker.animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(
+                    folder + "Hero.controller");
+                walker.animator.Rebind();
+                walker.SetWalking(true, car.transform.position + Vector3.left * 2);
+                walker.SitIn(vehicle, null);
+                var velocity = car.transform.forward * 20 + car.transform.right * sideways;
+                input.EjectDriver(velocity);
+                Assert.That(input.vehicle, Is.SameAs(vehicle));
+                Assert.That(player.transform.parent, Is.SameAs(car.transform));
+                Assert.That(walker.IsFallen, Is.False);
+
+                input.ejectOnFrontalImpact = true;
+                input.EjectDriver(velocity);
+                Assert.That(input.vehicle, Is.Null);
+                Assert.That(car.GetComponent<VehicleDamage>().WindshieldBroken, Is.True);
+                Assert.That(walker.IsWalking && walker.IsFallen && !walker.IsDead, Is.True);
+                Assert.That(player.transform.parent, Is.Null);
+                var pelvis = walker.CurrentRagdoll.Pelvis.GetComponent<Rigidbody>();
+                var start = pelvis.position;
+                var chassis = car.GetComponent<BoxCollider>();
+                var shape = pelvis.GetComponent<Collider>();
+                Assert.That(Physics.GetIgnoreCollision(shape, chassis), Is.True);
+                for (int i = 0; i < 12; i++)
+                {
+                    Physics.Simulate(.02f);
+                    walker.FixedUpdate();
+                }
+                var travel = car.transform.InverseTransformDirection(pelvis.position - start);
+                Assert.That(travel.z, Is.GreaterThan(3f));
+                Assert.That(travel.x, Is.EqualTo(0f).Within(.15f), "Driver should clear the hood straight ahead");
+                Assert.That(Physics.GetIgnoreCollision(shape, chassis), Is.False);
+                walker.ReturnToSafeGround();
+                Assert.That(walker.controller.enabled && !walker.ControlsLocked, Is.True);
+            }
+            finally
+            {
+                Physics.simulationMode = mode;
+                Object.DestroyImmediate(player);
+                Object.DestroyImmediate(car);
+            }
+        }
+
         [TestCase(8f, 0f, true)]
         [TestCase(8f, 2f, false)]
         [TestCase(.5f, 0f, false)]

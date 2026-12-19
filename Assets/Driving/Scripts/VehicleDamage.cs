@@ -566,6 +566,18 @@ namespace Driving
 
             GetDebris().ScatterScrap(transform, body.linearVelocity);
             GetComponent<VehicleController>().EquipmentDisabled = true;
+            // The plastic covers shatter, leaving the scorched metal frame on the roof.
+            if (TryGetComponent<VehiclePaint>(out var paint) && paint.Lightbar is { } bar)
+            {
+                bar.SetFlashing(false);
+                foreach (var lens in new[] { bar.blueLens, bar.redLens })
+                {
+                    if (!lens.gameObject.activeSelf) continue;
+                    hiddenBlastParts.Add(lens.gameObject);
+                    lens.gameObject.SetActive(false);
+                }
+                CharAssembly(bar.gameObject, true);
+            }
             if (TryGetComponent<VehicleEffects>(out var effects))
             {
                 effects.ClearExhaust();
@@ -637,8 +649,8 @@ namespace Driving
             // Char the wheel meshes before detachment creates the flame volume renderer.
             foreach (var mount in mounts)
             {
-                CharWheel(mount.visual.gameObject,true);
-                if (mount.loose) CharWheel(mount.loose,false);
+                CharAssembly(mount.visual.gameObject,true);
+                if (mount.loose) CharAssembly(mount.loose,false);
             }
             if (ReleaseBlastWheel(blastWheelChance))
                 ReleaseBlastWheel(secondBlastWheelChance);
@@ -692,15 +704,15 @@ namespace Driving
             return true;
         }
 
-        [System.Serializable] struct WheelFinish { public MeshRenderer renderer; public Material[] slots; }
-        List<WheelFinish> wheelFinishes = new();
-        void CharWheel(GameObject wheel, bool restore)
+        [System.Serializable] struct BlastFinish { public MeshRenderer renderer; public Material[] slots; }
+        List<BlastFinish> blastFinishes = new();
+        void CharAssembly(GameObject assembly, bool restore)
         {
-            foreach (var renderer in wheel.GetComponentsInChildren<MeshRenderer>(true))
+            foreach (var renderer in assembly.GetComponentsInChildren<MeshRenderer>(true))
             {
                 if (!renderer.enabled || renderer.GetComponentInParent<FireVolume>()) continue;
                 var slots = renderer.sharedMaterials;
-                if (restore) wheelFinishes.Add(new WheelFinish { renderer = renderer, slots = (Material[])slots.Clone() });
+                if (restore) blastFinishes.Add(new BlastFinish { renderer = renderer, slots = (Material[])slots.Clone() });
                 for (int i=0;i<slots.Length;i++) slots[i] = CharredMetal;
                 renderer.sharedMaterials = slots;
             }
@@ -950,7 +962,7 @@ namespace Driving
             mount.visual.gameObject.SetActive(false);
             if (HasExploded || BurningPercent > 0f)
             {
-                if (!HasExploded) CharWheel(loose, false);
+                if (!HasExploded) CharAssembly(loose, false);
                 EngineFire.IgniteWheel(rigid);
             }
             return rigid;
@@ -1038,6 +1050,15 @@ namespace Driving
             UpdatePanelNormals(panel);
             panel.mesh.RecalculateBounds();
             SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
+        }
+
+        internal void BreakWindshield(float speed)
+        {
+            Prepare();
+            if (windshield == null || windshield.broken || !windshield.pane) return;
+            var point = windshield.pane.bounds.center;
+            BreakPane(windshield, point, transform.forward, speed);
+            if (TryGetComponent<VehicleAudio>(out var audio)) audio.PlayWindowBreak(point, true);
         }
 
         void BreakPane(Glass pane, Vector3 point, Vector3 direction, float speed)
@@ -1459,9 +1480,9 @@ namespace Driving
             if (wasExploded && TryGetComponent<CarFirePreview>(out var wreckFire)) wreckFire.StopWreckFire();
             FireExplosionTime = float.PositiveInfinity;
             ClearLooseBumper();
-            foreach (var entry in wheelFinishes)
+            foreach (var entry in blastFinishes)
                 if (entry.renderer) entry.renderer.sharedMaterials = entry.slots;
-            wheelFinishes.Clear();
+            blastFinishes.Clear();
             if (TryGetComponent<VehicleController>(out var vehicle))
             {
                 vehicle.EquipmentDisabled = false;

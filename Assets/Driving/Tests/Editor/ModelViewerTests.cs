@@ -16,18 +16,18 @@ namespace Driving.Tests
             try
             {
                 var paint = car.GetComponent<VehiclePaint>();
-                Assert.That(paint.palette.Distinct().Count(), Is.EqualTo(model == "VAZ2109" ? 11 : 16));
+                Assert.That(paint.palette.Distinct().Count(), Is.EqualTo(model == "VAZ2109" ? 11 : 17));
                 if (model == "VAZ2109")
                 {
                     Assert.That(paint.palette.Take(10).Select(m => m.name.Replace("VAZ2106 Paint ", "").Substring(0, 3)),
                         Is.EquivalentTo(new[] { "105", "107", "170", "277", "280", "420", "421", "448", "449", "690" }));
-                    var livery = paint.palette.Last();
-                    Assert.That(livery.name, Is.EqualTo("Милиция"));
-                    Assert.That(livery.IsKeywordEnabled("_SIDE_LIVERY"), Is.True);
-                    Assert.That(livery.GetTexture("_SideMask"), Is.Not.Null);
-                    Assert.That(ShaderUtil.ShaderHasError(livery.shader), Is.False);
-                    Assert.That(paint.palette.Take(10).Any(m => m.IsKeywordEnabled("_SIDE_LIVERY")), Is.False);
                 }
+                var livery = paint.palette.Last();
+                Assert.That(livery.name, Is.EqualTo("Милиция"));
+                Assert.That(livery.IsKeywordEnabled("_SIDE_LIVERY"), Is.True);
+                Assert.That(livery.GetTexture("_SideMask"), Is.Not.Null);
+                Assert.That(ShaderUtil.ShaderHasError(livery.shader), Is.False);
+                Assert.That(paint.palette.Take(paint.palette.Length - 1).Any(m => m.IsKeywordEnabled("_SIDE_LIVERY")), Is.False);
                 Assert.That(paint.ColourName, Is.EqualTo(initialColour));
                 var initial = paint.palette[paint.colourIndex];
                 var panels = car.GetComponentsInChildren<MeshRenderer>(true).ToDictionary(r => r, r => r.sharedMaterials);

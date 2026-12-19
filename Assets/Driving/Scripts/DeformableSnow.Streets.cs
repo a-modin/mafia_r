@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Driving.Streets;
 using UnityEngine;
 
@@ -11,7 +10,7 @@ namespace Driving
         StreetGround streets;
         [SerializeField, HideInInspector] StreetWorkshop streetOwner;
         Material streetPowder;
-        readonly Dictionary<Vector2Int, Vector2> bankHeights = new();
+        readonly SnowSamples<Vector2> bankHeights = new(CutStep);
         const int BankRadius = (int)(StreetPlan.Limit / CutStep);
         internal bool IsStreetGround => streets != null;
         internal bool OnKerbApproach(WheelHit hit) => streets != null && streets.OnKerbApproach(hit);
@@ -67,7 +66,7 @@ namespace Driving
             if (!bankHeights.TryGetValue(key, out var height))
             {
                 height = streets.BankProfile((Vector2)key * CutStep);
-                bankHeights.Add(key, height);
+                bankHeights[key] = height;
             }
             return height;
         }

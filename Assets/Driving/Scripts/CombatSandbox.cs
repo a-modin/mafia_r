@@ -56,7 +56,6 @@ namespace Driving
         Transform world, player, gun;
         CharacterController controller;
         Camera view;
-        VhsDropout defeatEffect;
         AudioSource audioSource;
         AudioClip shotSound;
         LineRenderer aimLine;
@@ -151,8 +150,7 @@ namespace Driving
         public void ResetRound()
         {
             if(!controller) return;
-            if(defeatEffect) defeatEffect.enabled=false;
-            defeatEffect=null;
+            gun.gameObject.SetActive(true);
             player.rotation=Quaternion.identity;
             walker.SetWalking(true,Spawn);
             recoil=0;
@@ -193,7 +191,7 @@ namespace Driving
             AdvanceRounds(Time.deltaTime);
             if(down || Won)
             {
-                walker.MoveWithStick(Vector2.zero,Quaternion.identity,Time.deltaTime);
+                if (!down) walker.MoveWithStick(Vector2.zero,Quaternion.identity,Time.deltaTime);
                 aimLine.enabled=false;
                 return;
             }
@@ -271,6 +269,11 @@ namespace Driving
         void LateUpdate()
         {
             if(!walker || !gun || SceneModeSwitch.IsPaused) return;
+            if (down)
+            {
+                walker.CurrentRagdoll?.ApplyPose();
+                return;
+            }
             recoil=Mathf.MoveTowards(recoil,0,Time.deltaTime*9);
             gun.localPosition=Grip+new Vector3(0,.04f,-.06f)*recoil;
             gun.localRotation=Quaternion.Euler(-9*recoil,0,0);
@@ -341,14 +344,15 @@ namespace Driving
                 round.trail.SetPosition(1,round.position);
             }
         }
-        internal void TakeHit()
+        internal void TakeHit(Vector3 direction = default)
         {
             if(down) return;
             health=Mathf.Max(0,health-Current.damage);
             damageFlash=Time.time+.14f;
             if(health>0) return;
             down=true;
-            defeatEffect=FindFirstObjectByType<SceneModeSwitch>()?.PlayDropout();
+            gun.gameObject.SetActive(false);
+            walker.FallFromShot(direction == Vector3.zero ? -player.forward : direction.normalized);
         }
         void Impact(Round round,RaycastHit hit)
         {
@@ -366,7 +370,7 @@ namespace Driving
             }
             else if(hit.collider==controller)
             {
-                TakeHit();
+                TakeHit(round.velocity);
                 return;
             }
             for(int i=0;i<5;i++)
@@ -420,7 +424,8 @@ namespace Driving
             if(!SceneModeSwitch.InterfaceVisible) { DrawCrosshair(); return; }
             title ??=new GUIStyle(GUI.skin.label) { fontSize=18,fontStyle=FontStyle.Bold };
             text ??=new GUIStyle(GUI.skin.label) { fontSize=14,wordWrap=true };
-            if(down || Won) GUI.Box(new Rect(Screen.width*.5f-190,Screen.height*.5f-45,380,90),GamepadControls.Connected?(down?"Ты ранен. A / × — повторить":"Победа! A / × — повторить"):down?"Ты ранен. Enter — повторить\nПопробуй другой темп или укрытия.":"Все противники побеждены!\nEnter — повторить · 1/2/3 — сменить режим");
+            if (Won && !down) GUI.Box(new Rect(Screen.width*.5f-190,Screen.height*.5f-45,380,90),
+                GamepadControls.Connected ? "Победа! A / × — повторить" : "Все противники побеждены!\nEnter — повторить · 1/2/3 — сменить режим");
             if(!showPanel)
             {
                 if(GUI.Button(panel,"Показать настройки · Tab")) showPanel=true;

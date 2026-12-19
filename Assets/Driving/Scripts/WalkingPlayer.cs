@@ -14,7 +14,8 @@ namespace Driving
         [Tooltip("Optional world-space patrol points. Two or more points replace the offset patrol.")]
         public Vector3[] patrolWaypoints = System.Array.Empty<Vector3>();
         int patrolWaypoint;
-        bool HasPatrol => patrolOffset != Vector2.zero || patrolWaypoints is { Length: >= 2 };
+        internal PedestrianPopulation.Walker passer;
+        bool HasPatrol => passer != null || patrolOffset != Vector2.zero || patrolWaypoints is { Length: >= 2 };
         bool walkingOutbound;
         float blockedTime;
         WalkingRoute route;
@@ -31,8 +32,10 @@ namespace Driving
         [Min(.1f)] public float knockdownSpeed = 2.5f;
         [Tooltip("Minimum vehicle speed into the pedestrian (m/s).")]
         [Min(.1f)] public float vehicleKnockdownSpeed = 4.2f;
+        const float SevereVehicleStrikeSpeed = 30f / 3.6f;
         [Tooltip("Clean hits before a knockdown. Zero uses the default health pool.")]
         [Min(0)] public int boxingKnockdownHits;
+        public bool IsDead { get; private set; }
         public bool IsFallen => ragdoll != null;
         internal WalkerRagdoll CurrentRagdoll => ragdoll;
         WalkerRagdoll ragdoll;
@@ -116,11 +119,10 @@ namespace Driving
         internal int HitsTaken { get; private set; }
         internal int MaxHealth => boxingKnockdownHits > 0 ? boxingKnockdownHits : 10;
         internal float HealthFraction => IsFallen || getUp != null ? 0f : Mathf.Clamp01(1f - (float)HitsTaken / MaxHealth);
-        WalkingPlayer boxingRival;
-        bool recoverOnPlayground;
-        float settledTime, nextStandAttempt;
+        bool recoverOnPlayground, playerFall;
+        float settledTime;
         TopDownCamera fallCamera;
-        VhsDropout defeatEffect;
+        SceneModeSwitch defeatModes;
         Collider[] impactCandidates = new Collider[32];
         RaycastHit[] walkingObstacles = new RaycastHit[8];
         public bool IsWalking {get;private set;}
@@ -197,6 +199,12 @@ namespace Driving
             GroundVelocity = Vector3.zero;
             if (visual) visual.gameObject.SetActive(true);
             transform.SetParent(vehicle.transform, true);
+            if (vehicle.TryGetComponent<ArticulatedBus>(out _))
+            {
+                transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                if (visual) visual.gameObject.SetActive(false);
+                return;
+            }
             if (importedEntry)
             {
                 importedEntry.HoldDrivingPose();
@@ -240,13 +248,16 @@ namespace Driving
 
         void Start()
         {
+            var model = visual ? visual.gameObject : gameObject;
+            if (stationaryPedestrian || HasPatrol || TryGetComponent<BoxingOpponent>(out _))
+                CharacterMeshes.RegisterNpc(model);
+            else CharacterMeshes.OnSpawn(model);
             if (!IsWalking && !seated) SetWalking(stationaryPedestrian || HasPatrol, transform.position);
         }
         public void SetWalking(bool walking,Vector3 position)
         {
             punch = finishingPose = null;
             HitsTaken = 0;
-            boxingRival = null;
             if (!walking && bodyFire) bodyFire.Extinguish();
             if(!controller) controller=GetComponent<CharacterController>();
             if (getUp != null)
@@ -256,8 +267,13 @@ namespace Driving
             }
             if (IsFallen)
             {
-                if (defeatEffect) defeatEffect.enabled = false;
-                defeatEffect = null;
+                if (IsDead)
+                {
+                    IsDead = false;
+                    if (breath) breath.gameObject.SetActive(true);
+                }
+                if (defeatModes) defeatModes.CancelDefeat();
+                defeatModes = null;
                 if (fallCamera && fallCamera.target == ragdoll.Pelvis) fallCamera.target = transform;
                 ragdoll.Restore();
                 ragdoll = null;
@@ -286,6 +302,33 @@ namespace Driving
         }
         Vector3 blastVelocity;
 
+        internal void RunOver()
+        {
+            if (!IsFallen || IsDead || playerFall) return;
+            MarkDead();
+        }
+
+        void MarkDead()
+        {
+            IsDead = true;
+            if (breath)
+            {
+                breath.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                breath.gameObject.SetActive(false);
+            }
+        }
+
+        internal void EjectFrom(VehicleController car, Vector3 velocity)
+        {
+            // Keep the seated bone pose until physics takes over.
+            transform.SetParent(walkingParent, true);
+            seated = false;
+            IsWalking = true;
+            if (breath) breath.gameObject.SetActive(true);
+            Fall(Vector3.zero, transform.position, 0f, recover: true);
+            ragdoll.LaunchThroughWindshield(car, velocity);
+        }
+
         internal void ApplyBlast(Vector3 velocity)
         {
             if (!IsWalking) return;
@@ -309,25 +352,25 @@ namespace Driving
             var direction = Vector3.ProjectOnPlane(transform.position - attacker.transform.position, Vector3.up).normalized;
             if (HitsTaken < MaxHealth)
             {
+                // The AI pauses steering during hit recovery. Turn before sampling that pose.
+                if (direction != Vector3.zero && TryGetComponent<BoxingOpponent>(out _))
+                    transform.rotation = Quaternion.LookRotation(-direction);
                 punch ??= new HeroPunch(animator, opening: null);
                 punch.Interrupt(direction, point, jab);
                 return;
             }
-            bool opponent = TryGetComponent<BoxingOpponent>(out var npc);
-            Fall(direction * 2.1f, point, 0f, !opponent);
-            if (opponent)
-            {
-                npc.Defeated(attacker);
-                return;
-            }
-            boxingRival = attacker;
-            nextStandAttempt = 2.45f;
+            Fall(direction * 2.1f, point, 0f, recover: false);
+            if (TryGetComponent<BoxingOpponent>(out var npc)) npc.Defeated(attacker);
         }
 
-        void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover)
+        internal void FallFromShot(Vector3 direction)
+        {
+            Fall(direction * 2f, controller.bounds.center, 0f, recover: false, combatHero: true);
+        }
+
+        void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover, bool combatHero = false)
         {
             getUp = null;
-            boxingRival = null;
             HitsTaken = 0;
             recoverOnPlayground = recover;
             settledTime = 0f;
@@ -338,9 +381,14 @@ namespace Driving
             ragdoll = new WalkerRagdoll(this, velocity, contact, rollover);
             fallCamera = Object.FindFirstObjectByType<TopDownCamera>();
             if (fallCamera && fallCamera.target == transform) fallCamera.target = ragdoll.Pelvis;
-            // Boxers and playground pedestrians get back up on their own.
-            if (!recover && FindFirstObjectByType<VehicleInput>()?.walker == this)
-                defeatEffect = FindFirstObjectByType<SceneModeSwitch>()?.PlayDropout();
+            // Only a player defeat triggers the camera effect.
+            playerFall = combatHero || FindFirstObjectByType<VehicleInput>()?.walker == this;
+            if (!recover && playerFall)
+            {
+                MarkDead();
+                defeatModes = FindFirstObjectByType<SceneModeSwitch>();
+                defeatModes?.BeginDefeat(this);
+            }
         }
 
         internal static Vector2 KeyboardMovement => new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
@@ -375,16 +423,16 @@ namespace Driving
             bool keyboard = input.sqrMagnitude > 0f;
             if (keyboard)
             {
-                pad.Move = input;
                 pad.RunHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                // Walking with WASD must not replace the stick used to aim a gamepad attack.
+                if (pad.RunHeld) pad.Move = input;
             }
             bool gameplay = Arena ? Arena.ReadControls() : follow && follow.GameplayMouse;
             bool punchClick = gameplay && Input.GetMouseButtonDown(0);
             bool blockClick = gameplay && Input.GetMouseButtonDown(1);
-            pad.AttackPressed |= punchClick;
-            bool usePointer = gameplay && (Arena || (follow.OverheadView && (punchClick || blockClick)));
-            HandleBoxingInput(pad, blockClick, usePointer ? (Vector2?)Input.mousePosition : null);
-            if (Arena && gameplay) Arena.ApplyAim(pad.Move);
+            bool usePointer = (punchClick || blockClick) && (Arena || follow.OverheadView);
+            HandleBoxingInput(pad, blockClick, usePointer ? (Vector2?)Input.mousePosition : null, punchClick);
+            if (Arena && gameplay) Arena.ApplyAim(input);
             if (Staggered && punch.SteppingBack)
             {
                 dodgeTime = 0f;
@@ -421,7 +469,8 @@ namespace Driving
             MoveWithStick(input, cameraRotation, dt, run, strafe);
         }
 
-        internal void HandleBoxingInput(GamepadControls.Frame pad, bool mouseBlockPressed = false, Vector2? pointer = null)
+        internal void HandleBoxingInput(GamepadControls.Frame pad, bool mouseBlockPressed = false,
+            Vector2? pointer = null, bool mouseAttackPressed = false)
         {
             if (!IsWalking || ControlsLocked || !animator || !animator.isHuman || !animator.isActiveAndEnabled) return;
             bool pressed = mouseBlockPressed || (pad.BlockHeld && !triggerHeld);
@@ -444,11 +493,15 @@ namespace Driving
             }
             if (Blocking) return;
             if (pad.LeaveGuardPressed) punch?.LeaveGuard();
-            else if (pad.AttackPressed)
+            else if (pad.AttackPressed || mouseAttackPressed)
             {
                 var kind = UnityEngine.Random.Range(0, 100) < PlayerKickPercent ? StrikeKind.Kick : StrikeKind.Punch;
-                var target = Arena ? Arena.RivalForAction(false, pointer) : null;
-                if (!Arena && FacingOpponent && Opponent.Group is { } group && pointer.HasValue && Camera.main is { } view)
+                var facing = ActionFacing(pointer);
+                BoxingOpponent target = null;
+                if (!mouseAttackPressed && !pointer.HasValue)
+                    target = AimWithStick(pad.Move, out facing);
+                else if (Arena) target = Arena.RivalForAction(false, pointer);
+                else if (FacingOpponent && Opponent.Group is { } group && pointer.HasValue && Camera.main is { } view)
                 {
                     var aim = SparringArena.Aim(view, transform.position + Vector3.up, pointer.Value, transform.rotation);
                     target = group.PickTarget(view, pointer.Value, aim * Vector3.forward);
@@ -468,9 +521,23 @@ namespace Driving
                     Opponent = target;
                 }
                 if (FacingOpponent) FaceOpponent();
-                var facing = ActionFacing(pointer);
                 Strike(kind, facing: facing);
             }
+        }
+
+        BoxingOpponent AimWithStick(Vector2 stick, out Quaternion? facing)
+        {
+            facing = null;
+            if (stick.sqrMagnitude <= .0001f)
+            {
+                if (!FacingOpponent) facing = transform.rotation;
+                return null;
+            }
+            var camera = Camera.main;
+            var direction = CameraRelative(stick, camera ? camera.transform.rotation : Quaternion.identity);
+            var rival = BoxingOpponent.RivalInDirection(this, direction.normalized);
+            if (!rival) facing = Quaternion.LookRotation(direction);
+            return rival;
         }
 
         Quaternion? ActionFacing(Vector2? pointer)
@@ -578,6 +645,13 @@ namespace Driving
             var movement=transform.forward*Mathf.Clamp(input.y,-1,1);
             ApplyMovement(movement,deltaTime,runHeld, finishStep: input.x == 0f);
         }
+        static Vector3 CameraRelative(Vector2 input, Quaternion cameraRotation)
+        {
+            // Camera yaw defines screen directions. Pitch must not change movement speed.
+            var yaw = Quaternion.Euler(0, cameraRotation.eulerAngles.y, 0);
+            return yaw * new Vector3(input.x, 0, input.y);
+        }
+
         public void MoveWithStick(Vector2 input,Quaternion cameraRotation,float deltaTime)
         {
             MoveWithStick(input,cameraRotation,deltaTime,false);
@@ -588,10 +662,7 @@ namespace Driving
         {
             if(!IsWalking||ControlsLocked||!controller||!controller.enabled) return;
             if(transform.position.y < -8f) { ReturnToSafeGround(); return; }
-            // Camera yaw defines screen directions; pitch must not change movement speed.
-            var yaw=Quaternion.Euler(0,cameraRotation.eulerAngles.y,0);
-            var stick=Vector2.ClampMagnitude(input,1f);
-            var movement=yaw*new Vector3(stick.x,0,stick.y);
+            var movement = CameraRelative(Vector2.ClampMagnitude(input, 1f), cameraRotation);
             if (strafe || (!runHeld && (FacingOpponent || InGuard)) || movement.sqrMagnitude <= .0001f)
                 angularSpeed = 0f;
             else if (stationaryPedestrian || HasPatrol)
@@ -646,7 +717,7 @@ namespace Driving
             if (!freeStride) stopTime = 0f;
             bool braking = !moving && stopTime > 0f;
             float gait = braking ? strideRun : runProgress;
-            float speed = Mathf.Lerp(walkSpeed, runSpeed, gait);
+            float speed = Mathf.Lerp(passer?.Pace ?? walkSpeed, runSpeed, gait);
             if (!freeStride) walkStop?.Cancel();
             else if (moving) walkStop?.Resume();
             else if (braking && stopTime >= .14f && walkStop?.Active != true &&
@@ -686,7 +757,8 @@ namespace Driving
             if(animator)
             {
                 // Supply the resting pose underneath the procedural last step.
-                animator.SetFloat("Speed", walkStop?.Stopping == true ? 0f : MovementAmount);
+                float cadence = passer != null && !InGuard && !runHeld ? passer.Pace / 1.65f : 1f;
+                animator.SetFloat("Speed", walkStop?.Stopping == true ? 0f : MovementAmount * cadence);
                 // Keep the last stride pose while fading to idle. Resetting the blend here
                 // would swap a planted sprint foot for the jog pose on the release frame.
                 if (MovementAmount > .01f)
@@ -746,17 +818,9 @@ namespace Driving
             if (IsFallen)
             {
                 ragdoll.AdvanceBumperContact(Time.fixedDeltaTime);
-                if (boxingRival)
-                {
-                    // Count from impact. A twitching hand shouldn't keep a grounded boxer down.
-                    settledTime += Time.fixedDeltaTime;
-                    if (settledTime >= nextStandAttempt && (ragdoll.IsSettled() || settledTime >= 3f))
-                    {
-                        nextStandAttempt = settledTime + .25f;
-                        TryStartGetUp();
-                    }
-                }
-                else if (recoverOnPlayground)
+                if (!playerFall) ragdoll.UpdateProne(Time.fixedDeltaTime);
+                if (IsDead) return;
+                if (recoverOnPlayground)
                 {
                     settledTime = ragdoll.IsSettled() ? settledTime + Time.fixedDeltaTime : 0f;
                     if (settledTime >= 1.2f)
@@ -822,13 +886,16 @@ namespace Driving
                 if (impactSpeed < threshold || closingSpeed < threshold || distance > radius + reachAhead) continue;
                 if (!WalkerRagdoll.HasSkeleton(animator) && !(visual && visual.Find("Torso") && visual.Find("Head")
                     && legs != null && arms != null)) continue;
-                bool recover = animator && animator.isHuman &&
+                // A glancing hit only transfers the velocity along the contact normal.
+                float strikeSpeed = Mathf.Min(impactSpeed, closingSpeed);
+                bool severe = vehicle && strikeSpeed >= SevereVehicleStrikeSpeed;
+                bool recover = !severe && animator && animator.isHuman &&
                     (GetComponentInParent<PlaygroundPopulation>() || TryGetComponent<BoxingOpponent>(out _));
                 // A fast frontal bumper strike catches the legs below the centre of mass.
                 float frontal = vehicle ? Mathf.InverseLerp(.45f, .9f, Vector3.Dot(body.rotation * Vector3.forward, normal)) : 0f;
-                float strikeSpeed = Mathf.Min(impactSpeed, closingSpeed);
                 float rollover = frontal * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 12f, strikeSpeed));
                 Fall(velocity, contact, rollover, recover);
+                if (severe) RunOver();
                 var playground = vehicle ? GetComponentInParent<PlaygroundPopulation>() : null;
                 float brakingScale = playground ? playground.BrakingScale : 1f;
                 float traceMetres = playground ? playground.TraceMetres : .35f;
@@ -838,7 +905,7 @@ namespace Driving
                     // Return the opposing impulse for that transfer once, at the actual hit point.
                     float reducedMass = body.mass * ragdoll.Mass / (body.mass + ragdoll.Mass);
                     var push = Vector3.ProjectOnPlane(normal, Vector3.up).normalized;
-                    body.AddForceAtPosition(-push * (brakingScale * reducedMass * Mathf.Min(impactSpeed, closingSpeed)), contact, ForceMode.Impulse);
+                    body.AddForceAtPosition(-push * (brakingScale * reducedMass * strikeSpeed), contact, ForceMode.Impulse);
                 }
                 if (vehicle && traceMetres > 0f && body.linearVelocity.magnitude > 30f / 3.6f)
                 {
@@ -848,28 +915,19 @@ namespace Driving
                 }
                 return;
             }
-            if (getUp == null && HasPatrol) WalkPatrol(Time.fixedDeltaTime);
+            if (getUp != null) return;
+            if (passer != null) passer.Tick(Time.fixedDeltaTime);
+            else if (HasPatrol) WalkPatrol(Time.fixedDeltaTime);
         }
 
         void TryStartGetUp()
         {
             var pelvis = ragdoll.Pelvis.position;
-            if (!StandingRoom(pelvis, out var ground))
-            {
-                if (!boxingRival) return;
-                // A parked car or the other boxer can block the landing spot.
-                bool found = false;
-                for (int i = 0; i < 16 && !found; i++)
-                {
-                    var offset = Quaternion.AngleAxis(45f * (i % 8), Vector3.up) * transform.forward;
-                    found = StandingRoom(pelvis + offset * (i < 8 ? .35f : .7f), out ground);
-                }
-                if (!found) return;
-            }
+            if (!StandingRoom(pelvis, out var ground)) return;
 
             ragdoll.ApplyPose();
             if (fallCamera && fallCamera.target == ragdoll.Pelvis) fallCamera.target = transform;
-            getUp = new PedestrianGetUp(this, ragdoll, ground, boxingRival ? boxingRival.transform : null);
+            getUp = new PedestrianGetUp(this, ragdoll, ground);
             ragdoll = null;
             falling = 0f;
             blockedTime = 0f;
@@ -981,7 +1039,7 @@ namespace Driving
         internal void LateUpdate()
         {
             AdvancePose(Time.deltaTime);
-            if (breath && IsWalking)
+            if (breath && IsWalking && !IsDead)
             {
                 var main = breath.main;
                 main.emitterVelocity = GroundVelocity;
@@ -1031,13 +1089,10 @@ namespace Driving
                 !animator || !animator.isActiveAndEnabled || finishingPose.AdvanceFinish(dt, MovementAmount > .01f)))
                 finishingPose = null;
             ragdoll?.ApplyPose();
-            if (getUp == null || !getUp.Advance(boxingRival ? dt * 1.55f : dt)) return;
+            if (getUp == null || !getUp.Advance(dt)) return;
             getUp.Finish();
             getUp = null;
             SetControlsLocked(false);
-            if (boxingRival && boxingRival.IsWalking && (boxingRival.transform.position - transform.position).sqrMagnitude < 16f)
-                punch = new HeroPunch(animator, opening: null);
-            boxingRival = null;
         }
 
         public void ReturnToSafeGround() { if(IsWalking) SetWalking(true,safePosition); }

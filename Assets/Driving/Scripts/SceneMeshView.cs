@@ -87,7 +87,7 @@ namespace Driving
             return result;
         }
 
-        bool Visible(Renderer r) => r && r.enabled && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly && r.gameObject.activeInHierarchy &&
+        bool Visible(Renderer r) => r && r.enabled && !r.forceRenderingOff && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly && r.gameObject.activeInHierarchy &&
             (view.cullingMask & (1 << r.gameObject.layer)) != 0 && GeometryUtility.TestPlanesAABB(planes, r.bounds);
 
         void OnPreCull()
@@ -110,12 +110,21 @@ namespace Driving
             foreach (var skin in skins)
             {
                 if (!Visible(skin) || !skin.sharedMesh) continue;
+                var lod = skin.GetComponentInParent<CharacterLod>();
+                if (lod && !lod.DrawWire(skin, view)) continue;
                 if (!poses.TryGetValue(skin, out var pose)) poses.Add(skin, pose = new Mesh());
-                skin.BakeMesh(pose);
+                var matrix = BakeWirePose(skin, pose);
                 var mesh = Edges(pose);
                 mesh.vertices = pose.vertices;
-                lines.DrawMesh(mesh, skin.transform.localToWorldMatrix, ink, 0, 0);
+                lines.DrawMesh(mesh, matrix, ink, 0, 0);
             }
+        }
+
+        internal static Matrix4x4 BakeWirePose(SkinnedMeshRenderer skin, Mesh pose)
+        {
+            // Compensate for scale during baking. DrawMesh applies it once via the matrix.
+            skin.BakeMesh(pose, useScale: true);
+            return skin.transform.localToWorldMatrix;
         }
 
         void OnDisable() => SetMode(Mode.Normal);

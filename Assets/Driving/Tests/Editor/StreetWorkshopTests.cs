@@ -10,6 +10,61 @@ namespace Driving.Tests
 {
     public sealed class StreetWorkshopTests
     {
+        [Test]
+        public void DistantTracksReleaseTextureMeshAndSnowSamplesWhileVisibleOnesStay()
+        {
+            var root = new GameObject("Track cleanup");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 });
+                ground.Drive(true);
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var view = root.AddComponent<Camera>();
+                view.orthographic = true;
+                view.orthographicSize = 18;
+                view.transform.SetPositionAndRotation(new Vector3(-205, 30, 5), Quaternion.Euler(90, 0, 0));
+                var far = new Vector3(-205, .025f, 5);
+                var near = new Vector3(5, .025f, 5);
+                var tile = root.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Покрытие -210 / 0");
+                var original = tile.sharedMesh;
+                var properties = new MaterialPropertyBlock();
+                for (int i = 0; i < 3; i++)
+                {
+                    foreach (var point in new[] { near, far })
+                        snow.StampStreetTyre(point - Vector3.forward, point + Vector3.forward);
+                    snow.PushSnow(new Vector2(-203, 5.5f), Vector2.up, .8f, Vector2.one * .025f, 1.4f);
+                    ground.FlushTracks();
+                    ground.FlushRelief(snow);
+                    var relief = tile.sharedMesh;
+                    Assert.AreNotSame(original, relief);
+                    var renderer = tile.GetComponent<MeshRenderer>();
+                    renderer.GetPropertyBlock(properties);
+                    var marks = properties.GetTexture("_Tracks");
+                    Assert.IsTrue(marks);
+                    view.transform.position = far + Vector3.up * 30;
+                    snow.TrimTracks(near, GeometryUtility.CalculateFrustumPlanes(view));
+                    Assert.AreSame(relief, tile.sharedMesh);
+                    Assert.Less(snow.SnowSurfaceY(new Vector2(-205, 5)), .1f);
+                    view.transform.position = near + Vector3.up * 30;
+                    snow.TrimTracks(near, GeometryUtility.CalculateFrustumPlanes(view));
+                    Assert.IsFalse(marks);
+                    Assert.IsFalse(relief);
+                    Assert.AreSame(original, tile.sharedMesh);
+                    Assert.IsFalse(renderer.HasPropertyBlock());
+                    Assert.That(snow.SnowSurfaceY(new Vector2(-205, 5)), Is.EqualTo(.45f).Within(.001f));
+                    Assert.That(snow.SnowSurfaceY(new Vector2(-203, 5)), Is.EqualTo(.45f).Within(.001f));
+                    Assert.Less(snow.SnowSurfaceY(new Vector2(5, 5)), .1f);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
         static Street Road() => new(Feature.Road, new(0,-30), new(0,30));
         static StreetSurface Build(params Street[] entries) =>
             new(new StreetPlan { items = entries.ToList() });
@@ -1014,6 +1069,42 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void BootsAndTyresPressSnowAcrossTheEntireStreetMap()
+        {
+            var root = new GameObject("Distant powder");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 });
+                ground.Drive(true);
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                Physics.SyncTransforms();
+                var tiles = root.GetComponentsInChildren<MeshCollider>();
+                foreach (var p in new[] { new Vector2(5, 305), new Vector2(-405, 5), new Vector2(495, -495) })
+                {
+                    var foot = new Vector3(p.x, .025f, p.y);
+                    var tyre = foot + Vector3.right;
+                    snow.PressLegPath(foot - Vector3.forward, foot + Vector3.forward, 1f);
+                    snow.StampStreetTyre(tyre - Vector3.forward, tyre + Vector3.forward);
+                    ground.FlushRelief(snow);
+                    Assert.That(snow.SnowSurfaceY(p), Is.LessThan(.1f), $"Boot at {p}");
+                    Assert.That(snow.SnowSurfaceY(p + Vector2.right), Is.LessThan(.08f), $"Tyre at {p}");
+                    Assert.That(snow.SnowSurfaceY(p - Vector2.right), Is.EqualTo(.45f).Within(.001f), $"Undisturbed at {p}");
+                    var tile = tiles.Single(t => t.bounds.center.x == p.x && t.bounds.center.z == p.y);
+                    var vertices = tile.GetComponent<MeshFilter>().sharedMesh.vertices;
+                    Assert.Less(vertices.Where(v => Mathf.Abs(v.x - p.x) < .1f).Min(v => v.y), .12f);
+                    Assert.Less(vertices.Where(v => Mathf.Abs(v.x - tyre.x) < .1f).Min(v => v.y), .1f);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
         public void WalkingThroughPowderLeavesLocalGroovesWithoutMovingTheCollider()
         {
             var root = new GameObject("Powder");
@@ -1082,7 +1173,7 @@ namespace Driving.Tests
                 ground.StampTyre(new(3.75f,-1), new(3.75f,1), skid: 1);
                 ground.FlushTracks();
                 var block = new MaterialPropertyBlock();
-                int tiles = 0;
+                var tread = new System.Collections.Generic.List<Texture2D>();
                 foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
                 {
                     renderer.GetPropertyBlock(block);
@@ -1097,9 +1188,17 @@ namespace Driving.Tests
                         Assert.That(marks.GetPixel(marks.width * 3 / 8, i).r, Is.GreaterThan(.99f));
                     }
                     Assert.That(grooves, Is.InRange(6, 25));
-                    tiles++;
+                    tread.Add(marks);
                 }
-                Assert.AreEqual(2, tiles);
+                Assert.AreEqual(2, tread.Count);
+
+                // When the player leaves, both sides of the seam must lose the
+                // rolling pattern and the smooth streak from the locked wheel.
+                var view = root.AddComponent<Camera>();
+                view.transform.SetPositionAndRotation(new Vector3(200, 30, 0), Quaternion.Euler(90, 0, 0));
+                ground.TrimTracks(Vector3.right * 200, GeometryUtility.CalculateFrustumPlanes(view));
+                foreach (var texture in tread) Assert.IsFalse(texture);
+                Assert.IsFalse(root.GetComponentsInChildren<MeshRenderer>().Any(r => r.HasPropertyBlock()));
             }
             finally
             {

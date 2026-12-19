@@ -73,6 +73,9 @@ namespace Driving
         double stampingMilliseconds;
         public float VisualBaseHeight(float x,float z)
         {
+            // Street bank heights are absolute. The lowered ground outside the
+            // courtyard belongs only to the courtyard mesh.
+            if (streets != null) return 0f;
             float y=BaseHeight(x,z);
             foreach(var patch in surfacePatches)
                 if(x>=patch.bounds.xMin && x<=patch.bounds.xMax && z>=patch.bounds.yMin && z<=patch.bounds.yMax) y=Mathf.Max(y,patch.height);
@@ -80,15 +83,18 @@ namespace Driving
         }
         float Height(int x,int z) => VisualBaseHeight(x*Spacing,z*Spacing)-Depth(x,z);
         public static DeformableSnow Active { get; private set; }
-        readonly Dictionary<Vector2Int, float> depths = new Dictionary<Vector2Int, float>();
+        readonly SnowSamples<float> depths = new(Spacing);
         readonly Dictionary<Vector2Int, Tile> tiles = new Dictionary<Vector2Int, Tile>();
-        readonly Dictionary<Vector2Int,byte> skidMarks=new Dictionary<Vector2Int,byte>();
+        readonly SnowSamples<byte> skidMarks = new(Spacing);
         readonly HashSet<Tile> dirty = new HashSet<Tile>();
         Mesh flat;
         public int DeformedVertexCount => depths.Count;
         public int DetailedTileCount { get; private set; }
         public double LastUpdateMilliseconds { get; private set; }
         public long ContactSegments { get; private set; }
+        internal bool WithinSnowBounds(float x, float z) => streets != null
+            ? Mathf.Abs(x) <= Streets.StreetPlan.Limit && Mathf.Abs(z) <= Streets.StreetPlan.Limit
+            : WithinMap(x,z);
         internal static bool WithinMap(float x,float z) => Mathf.Abs(x)<=SnowRoadNetwork.HalfWidth && Mathf.Abs(z)<=SnowRoadNetwork.HalfHeight;
         public static float BaseHeight(float x,float z) => WithinMap(x,z) ? 0f : -.3f;
         public static bool Covers(Vector3 p) => WithinMap(p.x,p.z) && (Mathf.Abs(p.y-BaseHeight(p.x,p.z)) < 0.065f ||

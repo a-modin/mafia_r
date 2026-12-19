@@ -113,6 +113,19 @@ namespace Driving
             part.forceRenderingOff = true;
         }
 
+        internal void RefreshBodyDetail(CharacterMeshes catalog)
+        {
+            if (!eyeTarget || bodyMeshes.Count == 0) return;
+            var player = eyeTarget.GetComponentInChildren<WalkingPlayer>(true);
+            if (!player || !player.visual) return;
+            var previous = eyeTarget;
+            LeaveEyeView();
+            foreach (var skin in player.visual.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                catalog.Apply(skin);
+            eyeTarget = previous;
+            PrepareBody(player);
+        }
+
         void LeaveEyeView()
         {
             if (!eyeTarget && bodyMeshes.Count == 0 && hiddenHeads.Count == 0) return;

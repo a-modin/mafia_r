@@ -292,6 +292,7 @@ namespace Driving
         }
         internal static void SetPerspective(AudioSource source, VehicleAudio audio, bool occupied)
         {
+            if (source.TryGetComponent<VehicleLightbar>(out _)) return;
             if (audio && (source == audio.collisionSource || source == audio.carBodyImpactSource ||
                 source == audio.headlightBreakSource || source == audio.hoodSource || source == audio.windshieldSource)) return;
             if (audio && (source == audio.loadedEngine || source == audio.idleEngine || source == audio.engineStart)
@@ -314,6 +315,11 @@ namespace Driving
             source.loop=true; source.volume=0;
             if(!source.isPlaying) source.Play();
         }
+        float TrafficEngineGain(float speed)
+        {
+            bool traffic = vehicle.TryGetComponent<TrafficDriver>(out var driver) && driver.isActiveAndEnabled;
+            return traffic ? Mathf.Lerp(1f, .18f, Mathf.InverseLerp(3f, 35f, speed)) : 1f;
+        }
         void Update()
         {
             if(SceneModeSwitch.IsPaused) return;
@@ -321,7 +327,7 @@ namespace Driving
             float speed=vehicle.SpeedKph;
             float load=vehicle.EngineLoad*(1f-vehicle.BrakeAmount);
             float rpm = vehicle.EngineRpm;
-            float runningVolume = engineVolume * Mathf.Lerp(.22f, 1f, vehicle.Combustion);
+            float runningVolume = engineVolume * TrafficEngineGain(speed) * Mathf.Lerp(.22f, 1f, vehicle.Combustion);
             if (engineStart && engineStart.isPlaying && !vehicle.EngineRunning && !vehicle.EngineStarting) StopEngineStart();
             bool starting = engineStart && engineStart.isPlaying;
             if (starting)

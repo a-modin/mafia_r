@@ -85,6 +85,9 @@ namespace Driving
         void SampleBoot(ref Boot boot,bool isLeft,DeformableSnow snow)
         {
             var ankle=boot.ankle.position; var toe=boot.toe.position;
+            // An animator can resume at a new pose after culling or relocation.
+            // Never stamp a swept groove across the gap between unrelated poses.
+            if (boot.sampled && (ankle - boot.lastAnkle).sqrMagnitude > 4f) boot.sampled = false;
             var sole=Vector3.Lerp(ankle,toe,.38f);
             int count=Physics.RaycastNonAlloc(sole+Vector3.up*.18f,Vector3.down,groundHits,.9f,~0,QueryTriggerInteraction.Ignore);
             float nearest=float.PositiveInfinity; RaycastHit ground=default;
@@ -108,7 +111,10 @@ namespace Driving
             heel.y=ground.point.y+Mathf.Max(0,ankle.y-baseY-.13f);
             bool combatMovement=walker.InGuard && boot.sampled &&
                 Vector3.ProjectOnPlane(front-boot.lastFront,Vector3.up).sqrMagnitude>.000004f;
-            if((!StreetSnow || StreetSnow.HasStreetSnow) && (walker.MovementAmount>.01f || combatMovement))
+            // Distant off-camera pedestrians still leave prints at footfall. Skip
+            // the continuous shin and toe sweeps between those steps.
+            if(walker.passer?.detailedSnow != false && (!StreetSnow || StreetSnow.HasStreetSnow) &&
+                (walker.MovementAmount>.01f || combatMovement))
             {
                 float waist=walker.controller.bounds.size.y*.55f;
                 // Cut up to the rounded toe in the current animation pose, including during swing.

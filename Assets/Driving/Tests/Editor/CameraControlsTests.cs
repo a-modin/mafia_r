@@ -398,16 +398,16 @@ namespace Driving.Tests
             Assert.That(Height(), Is.InRange(20.1f,24.9f));
             Move(90, true);
             Assert.That(Height(), Is.EqualTo(25f).Within(.02f));
-            Move(15, false);
-            Assert.That(Height(), Is.InRange(22f,24f));
-            Move(100, false);
+            Move(45, false);
+            Assert.That(Height(), Is.InRange(21.8f,23f));
+            Move(270, false);
             Assert.That(Height(), Is.EqualTo(20f).Within(.02f));
             Move(120, true);
             hero.Move(Vector2.zero, .02f, false);
-            Step(15);
-            // After 300 ms at rest the previous 100 ms response is reached.
+            Step(45);
+            // After 900 ms at rest, one time constant has elapsed.
             Assert.That(Height(), Is.EqualTo(20f + 5f * Mathf.Exp(-1f)).Within(.02f));
-            Step(100);
+            Step(270);
             Assert.That(Height(), Is.EqualTo(20f).Within(.02f));
             follow.target = car.transform;
             follow.targetBody = car;

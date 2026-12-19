@@ -86,6 +86,7 @@ namespace Driving
                     // Capture the closed panel pose so dirt follows doors as they swing.
                     panel.GetPropertyBlock(block);
                     block.SetMatrix(PanelToCar, transform.worldToLocalMatrix * panel.localToWorldMatrix);
+                    block.SetFloat("_IsTrunk", panel.name == "Trunk" ? 1f : 0f);
                     panel.SetPropertyBlock(block);
                     break;
                 }

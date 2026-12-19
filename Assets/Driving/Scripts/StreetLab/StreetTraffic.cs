@@ -9,7 +9,7 @@ namespace Driving.Streets
     {
         // Distances along the centreline let us cut back the last few metres
         // even on a quadratic street whose parameter is not uniform in distance.
-        sealed class Road
+        internal sealed class Road
         {
             public readonly Street street;
             public readonly Vector2[] points;
@@ -172,20 +172,32 @@ namespace Driving.Streets
         }
 
         public static Texture2D Bake(StreetPlan plan, bool keepReadable = false)
+            => Bake(plan, out _, keepReadable);
+
+        public static Texture2D Bake(StreetPlan plan, out float coverage, bool keepReadable = false)
         {
-            // Clear the base level in place. Once baked, only the GPU needs
-            // the map and its mip chain.
-            const int size = 2048;
-            var map = new Texture2D(size, size, TextureFormat.R8, true, true)
-                { name = "Packed traffic", wrapMode = TextureWrapMode.Clamp };
-            float scale = size / (2f * StreetPlan.Limit);
-            var pixels = map.GetRawTextureData<byte>();
-            pixels.AsSpan().Slice(0, size * size).Clear();
+            // Keep the original 120 m courtyard sampling density as roads expand.
+            // Leave a blank margin for turns, wheel offsets and filtered samples.
             var roads = new List<Road>();
             var turns = new List<(Arm, Arm)>();
+            float radius = 60f;
             foreach (var street in plan.items)
-                if (!street.Area && street.kind == Feature.Road)
-                    roads.Add(new Road(street));
+            {
+                if (street.Area || street.kind != Feature.Road) continue;
+                var road = new Road(street);
+                roads.Add(road);
+                float margin = street.width * .5f + 6f;
+                foreach (var point in road.points)
+                    radius = Mathf.Max(radius, Mathf.Max(Mathf.Abs(point.x), Mathf.Abs(point.y)) + margin);
+            }
+            float span = Mathf.Min(2f * StreetPlan.Limit, 15f * Mathf.Ceil(2f * radius / 15f));
+            coverage = span;
+            int size = Mathf.Min(SystemInfo.maxTextureSize, Mathf.CeilToInt(span * 2048f / 120f));
+            var map = new Texture2D(size, size, TextureFormat.R8, true, true)
+                { name = "Packed traffic", wrapMode = TextureWrapMode.Clamp };
+            float scale = size / span;
+            var pixels = map.GetRawTextureData<byte>();
+            pixels.AsSpan().Slice(0, size * size).Clear();
             for (int i = 0; i < roads.Count; i++)
             for (int j = 0; j < i; j++)
                 Connect(roads[i], roads[j], turns);

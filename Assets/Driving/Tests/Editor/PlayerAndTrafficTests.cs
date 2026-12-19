@@ -19,6 +19,21 @@ namespace Driving.Tests
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single); Physics.simulationMode=mode;
         }
+        [Test] public void PassengerSideDoesNotBlockAnotherCarsDriverDoor()
+        {
+            var driver = new GameObject("Driver").AddComponent<VehicleInput>();
+            driver.walker = new GameObject("Walker").AddComponent<WalkingPlayer>();
+            var left = DrivingSceneBuilder.CreateVehicle(new Vector3(-1.3f,.65f,0));
+            var right = DrivingSceneBuilder.CreateVehicle(new Vector3(1.7f,.65f,0));
+            left.gameObject.AddComponent<VehicleInteractions>();
+            right.gameObject.AddComponent<VehicleInteractions>();
+            driver.vehicles = new[] { left, right };
+            Assert.That(driver.NearestVehicle(), Is.SameAs(right));
+            right.gameObject.SetActive(false);
+            Assert.That(driver.NearestVehicle(), Is.SameAs(left));
+            Assert.That(driver.BeginEnterNearestVehicle(), Is.False);
+            Assert.That(driver.Hint, Does.Contain("левой передней двери"));
+        }
         [Test] public void HoldingBrakeAndGasSpinsRearWheelsWhileFrontBrakesHoldCar()
         {
             var car = DrivingSceneBuilder.CreateVehicle(new Vector3(0, .65f, 0));

@@ -8,22 +8,25 @@ namespace Driving
         internal const int DefaultKickPercent = 20;
         const int DefaultStamina = 4, MaxStamina = 10;
         internal static int StaminaCapacity = DefaultStamina;
-        internal static float DrawTime = .5f;
+        const float DefaultDrawTime = .44f;
+        internal static float DrawTime = DefaultDrawTime;
         internal static float BlockWindow = .25f;
         internal static float PauseSpread = .65f;
         internal static float MissRecovery = .30f;
         internal static float BlockHesitation = .30f;
         internal static bool AutoCamera;
         internal static bool ShowHealth = true;
+        internal static bool ShowBlood = true;
         static bool dirty;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Load()
         {
             StaminaCapacity = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "Stamina", DefaultStamina), 1, MaxStamina);
+            ShowBlood = PlayerPrefs.GetInt(Prefix + "ShowBlood", 1) != 0;
             ShowHealth = PlayerPrefs.GetInt(Prefix + "ShowHealth", 1) != 0;
             AutoCamera = PlayerPrefs.GetInt(Prefix + "AutoCamera", 0) != 0;
-            DrawTime = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Draw", .5f), .2f, 1.5f);
+            DrawTime = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Draw", DefaultDrawTime), .2f, 1.5f);
             BlockWindow = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Block", .25f), .1f, .6f);
             PauseSpread = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Spread", .65f), 0f, 1.5f);
             MissRecovery = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "MissRecovery", .3f), 0f, 1.5f);
@@ -32,7 +35,7 @@ namespace Driving
         }
 
         const float CompactWidth = 450f;
-        internal static float PanelHeight(float width) => width < CompactWidth ? 280f : 199f;
+        internal static float PanelHeight(float width) => width < CompactWidth ? 308f : 227f;
 
         internal static void Draw(Rect area)
         {
@@ -50,8 +53,9 @@ namespace Driving
                 dirty = true;
             }
             float half = area.width * .5f;
-            Toggle(new Rect(10, area.height - 30, half - 10, 24), "Автокамера в бою", "AutoCamera", ref AutoCamera);
-            Toggle(new Rect(half, area.height - 30, half - 6, 24), "Полоски здоровья", "ShowHealth", ref ShowHealth);
+            Toggle(new Rect(10, area.height - 58, half - 10, 24), "Автокамера в бою", "AutoCamera", ref AutoCamera);
+            Toggle(new Rect(half, area.height - 58, half - 6, 24), "Полоски здоровья", "ShowHealth", ref ShowHealth);
+            Toggle(new Rect(10, area.height - 30, area.width - 20, 24), "Кровь", "ShowBlood", ref ShowBlood);
             GUI.EndGroup();
             if (GUIUtility.hotControl == 0) Save();
         }

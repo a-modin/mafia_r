@@ -40,6 +40,7 @@ namespace Driving
 
         internal void AddMark(WalkingPlayer pedestrian, Vector3 point, Vector3 outward, float maxLength)
         {
+            if (!FightSettings.ShowBlood) return;
             if (!material) material = new Material(Resources.Load<Shader>("VehicleBloodMark"));
             panels ??= GetComponentsInChildren<MeshFilter>(true);
             impactsInContact[pedestrian] = new Impact
@@ -78,6 +79,7 @@ namespace Driving
 
         void FixedUpdate()
         {
+            if (!FightSettings.ShowBlood) { Clear(); return; }
             foreach (var pair in impactsInContact)
             {
                 var impact = pair.Value;
@@ -158,6 +160,7 @@ namespace Driving
 
         void LateUpdate()
         {
+            if (!FightSettings.ShowBlood) { Clear(); return; }
             foreach (var batch in batches)
             {
                 if (!batch.panel || !batch.renderer || !batch.renderer.enabled || !batch.panel.gameObject.activeInHierarchy) continue;

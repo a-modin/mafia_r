@@ -50,7 +50,6 @@ namespace Driving
         float closeYaw,closePitch,chaseYawVelocity;
         public bool FreeMode {get;private set;}
         public static bool FreeCameraActive {get;private set;}
-        float freeYaw,freePitch;
         CourtyardObjectEditor objectEditor;
         public bool PerspectiveTopDown {get;private set;} = true;
         public float HeightScale=>heightScale;
@@ -316,8 +315,6 @@ namespace Driving
             {
                 LeaveEyeView();
                 RestoreShadowDistance();
-                freeYaw=transform.eulerAngles.y;
-                freePitch=Mathf.DeltaAngle(0,transform.eulerAngles.x);
                 view.orthographic=false; view.fieldOfView=60f; view.nearClipPlane=.1f;
             }
             else if (FirstPersonMode) FollowStep(0f);
@@ -328,28 +325,40 @@ namespace Driving
                 Place();
             }
         }
-        void UpdateFreeCamera(GamepadControls.Frame pad)
+        void UpdateFreeCamera(GamepadControls.Frame pad) =>
+            MoveFreeCamera(transform, pad, Time.unscaledDeltaTime, !PointerOverControls());
+
+        internal void MoveFreeCamera(Transform rig, GamepadControls.Frame pad, float delta, bool allowLook)
         {
-            if(Input.GetMouseButtonDown(1) && !PointerOverControls())
+            if(Input.GetMouseButtonDown(1) && allowLook)
             {
                 CaptureCursor();
                 dragging=true;
             }
             if(dragging && !Input.GetMouseButton(1)) ReleaseCursor();
-            Vector2 look=pad.Look*120f*Time.unscaledDeltaTime;
+            Vector2 look=pad.Look*120f*delta;
             if(dragging) look+=new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y"))*orbitSensitivity;
-            freeYaw+=look.x; freePitch=Mathf.Clamp(freePitch-look.y,-85f,85f);
-            transform.rotation=Quaternion.Euler(freePitch,freeYaw,0);
-            float x=(Input.GetKey(KeyCode.D)?1f:0f)-(Input.GetKey(KeyCode.A)?1f:0f)+pad.Move.x;
-            float z=(Input.GetKey(KeyCode.W)?1f:0f)-(Input.GetKey(KeyCode.S)?1f:0f)+pad.Move.y;
-            float y=(Input.GetKey(KeyCode.E)?1f:0f)-(Input.GetKey(KeyCode.Q)?1f:0f)+pad.Throttle;
-            Vector3 movement=transform.right*x+transform.forward*z+Vector3.up*y;
+            if (look != Vector2.zero)
+            {
+                var angles = rig.eulerAngles;
+                float pitch = Mathf.Clamp(Mathf.DeltaAngle(0, angles.x) - look.y, -85f, 85f);
+                rig.rotation = Quaternion.Euler(pitch, angles.y + look.x, 0);
+            }
+            var move = pad.Move;
+            float height = pad.Throttle;
+            if (!Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl) &&
+                !Input.GetKey(KeyCode.LeftCommand) && !Input.GetKey(KeyCode.RightCommand))
+            {
+                move += WalkingPlayer.KeyboardMovement;
+                height += (Input.GetKey(KeyCode.E)?1f:0f)-(Input.GetKey(KeyCode.Q)?1f:0f);
+            }
+            Vector3 movement=rig.right*move.x+rig.forward*move.y+Vector3.up*height;
             const float speed = 12f;
             bool boost = pad.RunHeld || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            var step = Vector3.ClampMagnitude(movement, 1f) * (speed * (boost ? 5f : 1f)) * Time.unscaledDeltaTime;
-            if (BuildingBetween(transform.position, step, out var wall))
+            var step = Vector3.ClampMagnitude(movement, 1f) * (speed * (boost ? 5f : 1f)) * delta;
+            if (BuildingBetween(rig.position, step, out var wall))
                 step = Vector3.ClampMagnitude(step, Mathf.Max(0f, wall.distance - .1f));
-            transform.position += step;
+            rig.position += step;
         }
         public void SetTopDownPerspective(bool enabled)
         {
@@ -531,7 +540,7 @@ namespace Driving
             if (walker && !FightView)
             {
                 float lift = Mathf.SmoothStep(1f, RunHeightMetres / WalkHeightMetres, walker.RunBlend);
-                float rate = lift < runLift ? ZoomRate / 3f : ZoomRate;
+                float rate = lift < runLift ? ZoomRate / 9f : ZoomRate;
                 runLift = Mathf.Lerp(runLift, lift, 1f - Mathf.Exp(-rate * deltaTime));
             }
             else if (runLift != 1f)
@@ -695,7 +704,7 @@ namespace Driving
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
-        void ReleaseCursor()
+        internal void ReleaseCursor()
         {
             if(!captured) return;
             captured = false;

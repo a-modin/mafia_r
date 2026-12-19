@@ -1,0 +1,1523 @@
+{
+  "items": [
+    {
+      "original": "",
+      "source": "catalog:vaz2107",
+      "copyId": "ad474dbe697c4bdfa7df57a6828bd293",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": true,
+      "snowCovered": true,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 5,
+      "position": {
+        "x": 11.165223121643066,
+        "y": 0.10499999672174454,
+        "z": -0.6201648116111755
+      },
+      "yaw": 0.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:w140",
+      "copyId": "b81c99fe1d2648ff8b6553202463e3ac",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": true,
+      "snowCovered": true,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 5,
+      "position": {
+        "x": -9.61304759979248,
+        "y": 0.21922513842582703,
+        "z": -7.201129913330078
+      },
+      "yaw": 0.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "",
+      "copyId": "748516bdeb5a463fab3f0d4d303c7eec",
+      "houseNumber": 30,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 447,
+        "entrances": 4,
+        "glazing": 0.25,
+        "grilles": 0.8999999761581421,
+        "wear": 0.5,
+        "litWindows": 0.3199999928474426,
+        "roofWear": 0.25,
+        "downpipeWear": 0.11999999731779099,
+        "icicleAmount": 1.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 7,
+      "position": {
+        "x": 4.134503364562988,
+        "y": 0.04500000178813934,
+        "z": 4.337095260620117
+      },
+      "yaw": 90.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:lamp",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 1,
+        "condition": 1
+      },
+      "model": 6,
+      "position": {
+        "x": -5.900250434875488,
+        "y": 0.04500000178813934,
+        "z": 8.525225639343262
+      },
+      "yaw": 180.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:lamp",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 1,
+        "condition": 3
+      },
+      "model": 6,
+      "position": {
+        "x": -5.544268608093262,
+        "y": 0.04500000178813934,
+        "z": -11.434407234191895
+      },
+      "yaw": 195.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:lamp",
+      "copyId": "d50f9b808f6248dfae731bddc7d532ec",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 1,
+        "condition": 1
+      },
+      "model": 6,
+      "position": {
+        "x": -6.008608818054199,
+        "y": 0.04500000178813934,
+        "z": 35.10149383544922
+      },
+      "yaw": 180.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:lamp",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 2,
+        "condition": 1
+      },
+      "model": 6,
+      "position": {
+        "x": 17.821617126464844,
+        "y": 0.04500000178813934,
+        "z": 48.97291564941406
+      },
+      "yaw": 90.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:lamp",
+      "copyId": "88a04584c7164f29a99b42ce63985875",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 2,
+        "condition": 5
+      },
+      "model": 6,
+      "position": {
+        "x": -6.984304904937744,
+        "y": 0.04500000178813934,
+        "z": 47.931236267089844
+      },
+      "yaw": 89.99999237060547,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:lamp",
+      "copyId": "604b5c5874bf4474852fb507c34009a9",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 2,
+        "condition": 1
+      },
+      "model": 6,
+      "position": {
+        "x": -28.5993595123291,
+        "y": 0.05473603308200836,
+        "z": 47.01255798339844
+      },
+      "yaw": 89.99999237060547,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:birch",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 4,
+      "position": {
+        "x": -4.783857822418213,
+        "y": 0.04500000178813934,
+        "z": 31.709861755371094
+      },
+      "yaw": 0.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "",
+      "copyId": "f86a220029784a8b8b79d652231aac77",
+      "houseNumber": 31,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 447,
+        "entrances": 4,
+        "glazing": 0.25,
+        "grilles": 0.8999999761581421,
+        "wear": 0.5,
+        "litWindows": 0.3199999928474426,
+        "roofWear": 0.25,
+        "downpipeWear": 0.11999999731779099,
+        "icicleAmount": 1.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 7,
+      "position": {
+        "x": -28.135896682739258,
+        "y": 0.04500000178813934,
+        "z": -46.620452880859375
+      },
+      "yaw": 184.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:vaz2107",
+      "copyId": "2bc6a21774b840f0bc357ba8ca4e93c3",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": true,
+      "snowCovered": true,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 5,
+      "position": {
+        "x": -15.498343467712402,
+        "y": 0.2800000011920929,
+        "z": -0.7886615991592407
+      },
+      "yaw": 0.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:vaz2106",
+      "copyId": "efd8ca0e85294a288bb9edaf0fccf97d",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": true,
+      "snowCovered": true,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 5,
+      "position": {
+        "x": -15.2457275390625,
+        "y": 0.2798234224319458,
+        "z": -13.336671829223633
+      },
+      "yaw": 0.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:vaz2107",
+      "copyId": "31d2fd75fa414030bc603c0fc9f09fdf",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": true,
+      "snowCovered": true,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 5,
+      "position": {
+        "x": -15.577348709106445,
+        "y": 0.2800000011920929,
+        "z": 7.772541046142578
+      },
+      "yaw": 0.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "catalog:vaz2109",
+      "copyId": "7fe73063b9a94cd6bbb64a26760bfad5",
+      "houseNumber": 0,
+      "paintIndex": 10,
+      "hasPaint": true,
+      "hasSnowCover": true,
+      "snowCovered": false,
+      "hasVehicleSetup": true,
+      "engineRunning": true,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 5,
+      "position": {
+        "x": -9.465465545654297,
+        "y": 0.24471165239810944,
+        "z": 11.047611236572266
+      },
+      "yaw": 354.0,
+      "damage": 0
+    },
+    {
+      "original": "",
+      "source": "copy:748516bdeb5a463fab3f0d4d303c7eec/bench:Скамейка у подъезда 4",
+      "copyId": "32e808c8f03f4e3bb2b495a093be2b62",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 4,
+        "broken": 1,
+        "wear": 0.0,
+        "chips": 0.15540540218353271,
+        "rust": 0.15202702581882477,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 0,
+      "position": {
+        "x": -2.9851770401000977,
+        "y": 0.06999999284744263,
+        "z": -2.4768481254577637
+      },
+      "yaw": 0.0,
+      "damage": 21
+    },
+    {
+      "original": "copy:748516bdeb5a463fab3f0d4d303c7eec/bench:Скамейка у подъезда 1",
+      "source": "",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 0,
+      "position": {
+        "x": -19.170207977294922,
+        "y": 0.0,
+        "z": -7.335090637207031
+      },
+      "yaw": 271.17901611328125,
+      "damage": 8
+    },
+    {
+      "original": "copy:748516bdeb5a463fab3f0d4d303c7eec/bench:Скамейка у подъезда 2",
+      "source": "",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 0,
+      "position": {
+        "x": -5.655362606048584,
+        "y": 0.0,
+        "z": -6.967408657073975
+      },
+      "yaw": 264.20367431640625,
+      "damage": 4
+    },
+    {
+      "original": "copy:748516bdeb5a463fab3f0d4d303c7eec/bench:Скамейка у подъезда 4",
+      "source": "",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 0,
+      "position": {
+        "x": 18.581707000732422,
+        "y": 0.07567325234413147,
+        "z": -10.581197738647461
+      },
+      "yaw": 275.0815124511719,
+      "damage": 21
+    },
+    {
+      "original": "copy:f86a220029784a8b8b79d652231aac77/bench:Скамейка у подъезда 2",
+      "source": "",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 0,
+      "position": {
+        "x": -5.820513725280762,
+        "y": 0.0,
+        "z": -7.379518985748291
+      },
+      "yaw": 273.5765686035156,
+      "damage": 17
+    },
+    {
+      "original": "copy:f86a220029784a8b8b79d652231aac77/bench:Скамейка у подъезда 3",
+      "source": "",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 0,
+      "position": {
+        "x": 8.859997749328613,
+        "y": 0.0,
+        "z": -7.327810287475586
+      },
+      "yaw": 269.53314208984375,
+      "damage": 12
+    },
+    {
+      "original": "copy:f86a220029784a8b8b79d652231aac77/bench:Скамейка у подъезда 4",
+      "source": "",
+      "copyId": "",
+      "houseNumber": 0,
+      "paintIndex": 0,
+      "hasPaint": false,
+      "hasSnowCover": false,
+      "snowCovered": false,
+      "hasVehicleSetup": false,
+      "engineRunning": false,
+      "hasHeadlightSetting": false,
+      "headlightsOn": false,
+      "openPanels": 0,
+      "house": {
+        "seed": 0,
+        "entrances": 0,
+        "glazing": 0.0,
+        "grilles": 0.0,
+        "wear": 0.0,
+        "litWindows": 0.0,
+        "roofWear": 0.0,
+        "downpipeWear": 0.0,
+        "icicleAmount": 0.0
+      },
+      "bench": {
+        "seed": 0,
+        "missing": 0,
+        "broken": 0,
+        "wear": 0.0,
+        "chips": 0.0,
+        "rust": 0.0,
+        "tint": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 0.0
+        }
+      },
+      "lamp": {
+        "colour": 0,
+        "condition": 0
+      },
+      "model": 0,
+      "position": {
+        "x": 22.375242233276367,
+        "y": 0.0,
+        "z": -7.331470489501953
+      },
+      "yaw": 275.09796142578125,
+      "damage": 21
+    }
+  ],
+  "deleted": [],
+  "terrain": [],
+  "streets": {
+    "version": 1,
+    "cover": 2,
+    "groundSnowCm": 28,
+    "snowReliefCm": 4,
+    "items": [
+      {
+        "kind": 0,
+        "a": {
+          "x": -12.062630653381348,
+          "y": 37.48960876464844
+        },
+        "control": {
+          "x": -12.111617088317871,
+          "y": -1.5953081846237183
+        },
+        "b": {
+          "x": -12.163992881774902,
+          "y": -32.65599822998047
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": true,
+        "symmetric": true,
+        "width": 5.599999904632568,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      },
+      {
+        "kind": 0,
+        "a": {
+          "x": -57.522247314453125,
+          "y": 42.462100982666016
+        },
+        "control": {
+          "x": 14.672861099243164,
+          "y": 12.762866973876953
+        },
+        "b": {
+          "x": 58.32284164428711,
+          "y": 41.179473876953125
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": false,
+        "symmetric": true,
+        "width": 8.600000381469727,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": false,
+          "grass": false,
+          "pavement": false,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": false,
+          "grass": false,
+          "pavement": false,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      },
+      {
+        "kind": 2,
+        "a": {
+          "x": -8.16650390625,
+          "y": -19.51552963256836
+        },
+        "control": {
+          "x": 0.0,
+          "y": 0.5
+        },
+        "b": {
+          "x": -7.994039535522461,
+          "y": -4.5042009353637695
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": false,
+        "symmetric": true,
+        "width": 1.5,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      },
+      {
+        "kind": 0,
+        "a": {
+          "x": 24.636062622070312,
+          "y": -35.26716995239258
+        },
+        "control": {
+          "x": 0.0,
+          "y": 0.5
+        },
+        "b": {
+          "x": -48.040016174316406,
+          "y": -30.110393524169922
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": false,
+        "symmetric": true,
+        "width": 8.0,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      },
+      {
+        "kind": 2,
+        "a": {
+          "x": -2.431180477142334,
+          "y": -15.016900062561035
+        },
+        "control": {
+          "x": 0.0,
+          "y": 0.5
+        },
+        "b": {
+          "x": -8.209632873535156,
+          "y": -15.118829727172852
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": false,
+        "symmetric": true,
+        "width": 4.300000190734863,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      },
+      {
+        "kind": 2,
+        "a": {
+          "x": -2.4311790466308594,
+          "y": -1.016899585723877
+        },
+        "control": {
+          "x": 0.0,
+          "y": 0.5
+        },
+        "b": {
+          "x": -8.154041290283203,
+          "y": -1.0990346670150757
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": false,
+        "symmetric": true,
+        "width": 4.199999809265137,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      },
+      {
+        "kind": 2,
+        "a": {
+          "x": -2.4311776161193848,
+          "y": 12.983101844787598
+        },
+        "control": {
+          "x": 0.0,
+          "y": 0.5
+        },
+        "b": {
+          "x": -8.110533714294434,
+          "y": 12.9634370803833
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": false,
+        "symmetric": true,
+        "width": 4.0,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      },
+      {
+        "kind": 2,
+        "a": {
+          "x": -2.4311766624450684,
+          "y": 26.983102798461914
+        },
+        "control": {
+          "x": 0.0,
+          "y": 0.5
+        },
+        "b": {
+          "x": -8.079046249389648,
+          "y": 26.906721115112305
+        },
+        "stroke": [],
+        "mode": 0,
+        "curved": false,
+        "symmetric": true,
+        "width": 4.199999809265137,
+        "wear": 0.6200000047683716,
+        "height": 0.15000000596046448,
+        "left": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        },
+        "right": {
+          "kerb": true,
+          "grass": false,
+          "pavement": true,
+          "edging": false,
+          "lowered": false,
+          "banks": true,
+          "height": 0.15000000596046448,
+          "strip": 1.5,
+          "walk": 2.0
+        }
+      }
+    ]
+  },
+  "version": 2,
+  "format": "NewCourtyard.Layout",
+  "houseEnvironment": {
+    "version": 1,
+    "count": 5,
+    "snowAmount": 0.7099999785423279
+  },
+  "hasStartPoint": true,
+  "startPoint": {
+    "x": -12.29709529876709,
+    "y": 0.07770319283008575,
+    "z": -2.4729068279266357
+  }
+}

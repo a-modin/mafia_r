@@ -344,6 +344,22 @@ namespace Driving.Tests
             }
         }
 
+        [TestCase(0f)]
+        [TestCase(90f)]
+        public void HitTurnsResidentToAttackerBeforeStaggerEnds(float yaw)
+        {
+            fighter.SetWalking(true, hero.transform.position + Vector3.forward * .82f);
+            fighter.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            Physics.SyncTransforms();
+            hero.Strike();
+            for (int i = 0; i < 30 && fighter.HitsTaken == 0; i++) Frame();
+            Assert.AreEqual(1, fighter.HitsTaken);
+            Assert.IsTrue(fighter.Staggered);
+            Assert.Greater(Vector3.Dot(fighter.transform.forward, Vector3.back), .999f);
+            Frame();
+            Assert.Greater(Vector3.Dot(fighter.transform.forward, Vector3.back), .999f);
+        }
+
         [Test]
         public void IdleAndMissDoNotProvokeResident()
         {
@@ -754,6 +770,84 @@ namespace Driving.Tests
             hero.Strike();
             for (int i = 0; i < 45 && !opponent.Retaliating; i++) Frame();
             Assert.IsTrue(hero.FacingOpponent);
+        }
+
+        [Test]
+        public void StickStrikesRememberCameraRelativeAimUntilEachSwingStarts()
+        {
+            var original = Camera.main;
+            if (original) original.enabled = false;
+            var view = new GameObject("Stick camera").AddComponent<Camera>();
+            try
+            {
+                view.tag = "MainCamera";
+                view.transform.rotation = Quaternion.Euler(60f, 90f, 0f);
+                hero.PlayerKickPercent = 0;
+                hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true, Move = Vector2.up });
+                hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true, Move = Vector2.down });
+                view.transform.rotation = Quaternion.identity;
+                for (int i = 0; i < 6; i++) Frame();
+                Assert.Greater(hero.transform.forward.x, .99f);
+                for (int i = 0; i < 18; i++) Frame();
+                Assert.Less(hero.transform.forward.x, -.99f);
+                Assert.IsFalse(opponent.Retaliating);
+            }
+            finally
+            {
+                Object.DestroyImmediate(view.gameObject);
+                if (original) original.enabled = true;
+            }
+        }
+
+        [TestCase(0, 1.55f)]
+        [TestCase(100, 1.55f)]
+        [TestCase(0, .9f)]
+        [TestCase(100, .9f)]
+        public void StickStrikeCorrectsNearMissAndLandsBeforeResidentRetaliates(int kickPercent, float distance)
+        {
+            var camera = Camera.main ? Camera.main.transform.rotation : Quaternion.identity;
+            var right = Quaternion.Euler(0, camera.eulerAngles.y, 0) * Vector3.right;
+            fighter.SetWalking(true, hero.transform.position + right * distance);
+            fighter.transform.rotation = Quaternion.LookRotation(-right);
+            hero.transform.rotation = Quaternion.LookRotation(-right);
+            hero.PlayerKickPercent = kickPercent;
+            Physics.SyncTransforms();
+            var stick = new Vector2(.85f, .5f);
+            hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true, Move = stick });
+            Assert.AreSame(opponent, hero.ApproachTarget);
+            Assert.IsFalse(hero.FacingOpponent);
+            for (int i = 0; i < 30 && !hero.ContactBone; i++)
+            {
+                hero.MoveWithStick(stick, camera, Dt);
+                Frame();
+            }
+            Assert.AreEqual(1, fighter.HitsTaken);
+            Assert.IsTrue(hero.FacingOpponent);
+        }
+
+        [Test]
+        public void StickStrikeSwitchesOnlyBetweenActiveRivalsEvenWhenAimingBetweenThem()
+        {
+            var side = BoxingOpponent.Spawn(driver);
+            try
+            {
+                var yaw = Camera.main ? Camera.main.transform.eulerAngles.y : 0f;
+                var basis = Quaternion.Euler(0, yaw, 0);
+                fighter.SetWalking(true, hero.transform.position + basis * Vector3.forward);
+                side.Fighter.SetWalking(true, hero.transform.position + basis * Vector3.right);
+                Physics.SyncTransforms();
+                opponent.Retaliating = true;
+                hero.Opponent = opponent;
+                hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true, Move = Vector2.right });
+                Assert.AreSame(opponent, hero.ApproachTarget);
+                side.Retaliating = true;
+                hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true, Move = new Vector2(.8f, -.6f) });
+                Assert.AreSame(side, hero.Opponent);
+                Assert.AreSame(side, hero.ApproachTarget);
+                hero.AdvancePunch(Dt);
+                Assert.Greater(Vector3.Dot(hero.transform.forward, basis * Vector3.right), .99f);
+            }
+            finally { Object.DestroyImmediate(side.gameObject); }
         }
 
         [TestCase(false)]

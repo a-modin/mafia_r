@@ -346,6 +346,7 @@ namespace Driving.Streets
             float wear = 0, pathWear = 0, tracks = 0;
             float freeApproach = 0, freeLine = 1000, freeWidth = 0, freeHeight = 0, freeWear = 0;
             Vector2 direction = default, nextDirection = default, outward = default;
+            bool straightRoad = false;
             float freeLoss = 0;
             float snowChange = 0;
             Verge side = default, nextSide = default;
@@ -409,15 +410,16 @@ namespace Driving.Streets
                     if (s.kind == Feature.Ramp) ramp = Mathf.Max(ramp, Fade((half + .7f - distance) / .7f));
                     if (s.kind == Feature.Kerb)
                     {
+                        bool straight = !s.curved && Vector2.Dot(p - s.a, axis) > 1f && Vector2.Dot(s.b - p, axis) > 1f;
                         float missing = distance < half + 1.5f
-                            ? StreetDamage.KerbLoss(p - new Vector2(axis.y, -axis.x) * lateral, s.wear) : 0;
+                            ? StreetDamage.KerbLoss(p - new Vector2(axis.y, -axis.x) * lateral, s.wear, straight) : 0;
                         freeApproach = Mathf.Max(freeApproach, s.height * (1 - missing) - KerbGrade * Mathf.Max(0, distance - half));
                         if (distance < Mathf.Abs(freeLine) && distance * distance - lateral * lateral < .0025f)
                         {
                             freeLine = lateral;
                             freeWidth = s.width;
                             freeHeight = s.height;
-                            freeWear = s.wear;
+                            freeWear = straight ? .72f * s.wear : s.wear;
                             freeLoss = missing;
                         }
                         if (missing > 0) mask = 0;
@@ -448,6 +450,7 @@ namespace Driving.Streets
                     nextSide = side;
                     edge = d;
                     side = verge;
+                    straightRoad = !s.curved && distance <= Mathf.Abs(lateral) + .0001f;
                     direction = axis;
                     outward = new Vector2(axis.y, -axis.x) * Mathf.Sign(lateral);
                     wear = s.wear;
@@ -485,10 +488,13 @@ namespace Driving.Streets
             float border = Mathf.Min(across, width - across);
             float lowered = side.kerb && side.lowered ? 1 : ramp;
             float innerLine = edge - lip * .5f, outerLine = edge - total + .1f;
+            // Keep the rounded intersection and end caps as weathered as before.
+            bool straightKerb = straightRoad && blend == 0;
+            float kerbWear = wear * (1 - lowered);
             float innerLoss = lip > 0 && Mathf.Abs(innerLine) < 1.6f
-                ? StreetDamage.KerbLoss(p - outward * innerLine, wear * (1 - lowered)) : 0;
+                ? StreetDamage.KerbLoss(p - outward * innerLine, kerbWear, straightKerb) : 0;
             float outerLoss = side.edging && Mathf.Abs(outerLine) < .8f
-                ? StreetDamage.KerbLoss(p - outward * outerLine, wear * (1 - lowered)) : 0;
+                ? StreetDamage.KerbLoss(p - outward * outerLine, kerbWear, straightKerb) : 0;
             if (side.edging) outerLoss = Mathf.Max(outerLoss, passage);
             if (roadArea < .3f)
             {
@@ -710,7 +716,7 @@ namespace Driving.Streets
                 fieldBlend = bank > 0 ? 0 : fieldBlend,
                 bed = bed - inner * Mathf.Min(.055f, level * .4f) * wear * (1 - innerLoss),
                 caps = caps,
-                kerbWear = wear * (1 - lowered),
+                kerbWear = straightKerb ? kerbWear * .72f : kerbWear,
                 freeWear = freeWear * (1 - ramp),
                 lines = new Vector3(innerLine, outerLine, freeLine),
                 widths = new Vector3(innerLoss > 0 ? 0 : lip, side.edging && outerLoss == 0 ? .2f : 0,

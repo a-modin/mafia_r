@@ -43,6 +43,8 @@ namespace Driving.Streets
         float Height => Screen.height / Scale;
         Vector2 Mouse => new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) / Scale;
         CourtyardObjectEditor courtyard;
+        TopDownCamera placementCamera;
+        Pose beforeDrive;
         string FilePath => Path.Combine(Application.persistentDataPath, courtyard ? "NewCourtyard.Streets.json" : "StreetWorkshop.json");
         static Vector3 World(Vector2 p, float y = 0) => new(p.x, y, p.y);
         static Vector2 Flat(Vector3 p) => new(p.x, p.z);
@@ -56,6 +58,7 @@ namespace Driving.Streets
         internal void Initialize(StreetPlan initial, CourtyardObjectEditor owner = null)
         {
             courtyard = owner;
+            placementCamera = owner ? owner.GetComponent<TopDownCamera>() : null;
             modes = FindFirstObjectByType<SceneModeSwitch>();
             plan = initial;
             CreateGround();
@@ -87,6 +90,16 @@ namespace Driving.Streets
             view.gameObject.SetActive(edit);
             if (edit)
             {
+                if (placementCamera)
+                {
+                    var source = placementCamera.GetComponent<Camera>();
+                    view.transform.SetPositionAndRotation(source.transform.position, source.transform.rotation);
+                    view.orthographic = false;
+                    view.fieldOfView = source.fieldOfView;
+                    view.rect = source.rect;
+                    view.nearClipPlane = source.nearClipPlane;
+                    view.farClipPlane = source.farClipPlane;
+                }
                 entrances.Clear();
                 foreach (var door in FindObjectsByType<EntranceDoor>(FindObjectsSortMode.None))
                     if (door.gameObject.scene == gameObject.scene && door.transform.parent)
@@ -94,6 +107,10 @@ namespace Driving.Streets
                 PositionView();
             }
         }
+
+        internal PedestrianMap WalkingMap() => ground.WalkingMap();
+
+        internal bool CanDetour(Vector2 p, float waist) => ground.CanDetour(p, waist);
 
         internal float HeightAt(Vector3 position) => ground.HeightAt(Flat(position));
 
@@ -123,6 +140,11 @@ namespace Driving.Streets
 #endif
             ground?.Dispose();
             ground = null;
+        }
+
+        void OnDisable()
+        {
+            if (placementCamera) placementCamera.ReleaseCursor();
         }
 
         void OnDestroy() => ReleaseGround();
@@ -216,6 +238,7 @@ namespace Driving.Streets
 
         void PositionView()
         {
+            if (courtyard) return;
             float offset = SceneModeSwitch.InterfaceVisible ? Panel / Width : 0;
             view.rect = new Rect(offset, 0, 1 - offset, 1);
             view.fieldOfView = 45;
@@ -229,8 +252,16 @@ namespace Driving.Streets
             return Flat(ray.GetPoint(-ray.origin.y / Mathf.Min(-.01f, ray.direction.y)));
         }
 
+        bool OverMap => Mouse.x >= Panel && Mouse.y >= Header && Mouse.y < Height - 71 && Mouse.x < Width &&
+            (!modes || !modes.PointerOverControls(Mouse * Scale));
+
         internal void MoveEditorCamera(GamepadControls.Frame controls, float delta)
         {
+            if (placementCamera)
+            {
+                placementCamera.MoveFreeCamera(view.transform, controls, delta, !SceneModeSwitch.InterfaceVisible || OverMap);
+                return;
+            }
             yaw += controls.Look.x * 120 * delta;
             pitch = Mathf.Clamp(pitch - controls.Look.y * 120 * delta, 24, 90);
             float speed = (controls.RunHeld ? 5 : 1) * delta;
@@ -283,9 +314,42 @@ namespace Driving.Streets
             Commit();
         }
 
+        void MovePlanCamera(bool over, bool command)
+        {
+            if (over && Input.GetMouseButton(1))
+            {
+                yaw += Input.GetAxis("Mouse X") * 3;
+                pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 3, 24, 90);
+            }
+            if (over && Input.GetMouseButtonDown(2)) { panning = true; panOrigin = UnderMouse(); }
+            if (!Input.GetMouseButton(2)) panning = false;
+            if (panning && over) focus += panOrigin - UnderMouse();
+            else if (!command && !StrokeActive)
+            {
+                // Legacy Horizontal/Vertical also include raw joystick axes.
+                var keys = WalkingPlayer.KeyboardMovement;
+                keys.x += (Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
+                keys.y += (Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.DownArrow) ? 1 : 0);
+                focus += Flat(Quaternion.Euler(0,yaw,0) * World(keys)) * (zoom * .58f * Time.unscaledDeltaTime);
+            }
+            if (over && !StrokeActive && Input.mouseScrollDelta.y != 0)
+            {
+                var anchor = UnderMouse();
+                zoom = Mathf.Clamp(zoom * Mathf.Exp(-Input.mouseScrollDelta.y * .11f), 1.3f, 170);
+                PositionView();
+                focus += anchor - UnderMouse();
+            }
+            focus = Vector2.Min(Vector2.Max(focus, Vector2.one * -59), Vector2.one * 59);
+            PositionView();
+        }
+
         void Update()
         {
-            if (SceneModeSwitch.IsPaused) return;
+            if (SceneModeSwitch.IsPaused)
+            {
+                if (placementCamera) placementCamera.ReleaseCursor();
+                return;
+            }
             if (car)
             {
                 var pad = GamepadControls.Current;
@@ -297,9 +361,13 @@ namespace Driving.Streets
             }
 
             var controls = GamepadControls.Current;
-            if (!panning && !StrokeActive) MoveEditorCamera(controls, Time.unscaledDeltaTime);
-            focus = Vector2.Min(Vector2.Max(focus, Vector2.one * -59), Vector2.one * 59);
-            PositionView();
+            if (!panning && (!StrokeActive || Input.GetMouseButtonDown(1)))
+                MoveEditorCamera(controls, Time.unscaledDeltaTime);
+            if (!courtyard)
+            {
+                focus = Vector2.Min(Vector2.Max(focus, Vector2.one * -59), Vector2.one * 59);
+                PositionView();
+            }
             if (!SceneModeSwitch.InterfaceVisible)
             {
                 if (Painting) brush.Clear();
@@ -326,35 +394,11 @@ namespace Driving.Streets
             if (command && Input.GetKeyDown(KeyCode.S)) Save();
             if (!editingIron && tool == 0 && selected != null && (Input.GetKeyDown(KeyCode.Delete) || Input.GetKeyDown(KeyCode.Backspace))) Remove();
 
-            bool over = Mouse.x >= Panel && Mouse.y >= Header && Mouse.y < Height - 71 && Mouse.x < Width &&
-                (!modes || !modes.PointerOverControls(Mouse * Scale));
+            bool over = OverMap;
             if (StrokeActive && (Input.GetMouseButton(1) || Input.GetMouseButtonDown(2) || !over))
                 FinishStroke();
-            if (over && Input.GetMouseButton(1))
-            {
-                yaw += Input.GetAxis("Mouse X") * 3;
-                pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 3, 24, 90);
-            }
-            if (over && Input.GetMouseButtonDown(2)) { panning = true; panOrigin = UnderMouse(); }
-            if (!Input.GetMouseButton(2)) panning = false;
-            if (panning && over) focus += panOrigin - UnderMouse();
-            else if (!command && !StrokeActive)
-            {
-                // Legacy Horizontal/Vertical also include raw joystick axes.
-                var keys = WalkingPlayer.KeyboardMovement;
-                keys.x += (Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
-                keys.y += (Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.DownArrow) ? 1 : 0);
-                focus += Flat(Quaternion.Euler(0,yaw,0) * World(keys)) * (zoom * .58f * Time.unscaledDeltaTime);
-            }
-            if (over && !StrokeActive && Input.mouseScrollDelta.y != 0)
-            {
-                var anchor = UnderMouse();
-                zoom = Mathf.Clamp(zoom * Mathf.Exp(-Input.mouseScrollDelta.y * .11f), 1.3f, 170);
-                PositionView();
-                focus += anchor - UnderMouse();
-            }
-            focus = Vector2.Min(Vector2.Max(focus, Vector2.one * -59), Vector2.one * 59);
-            PositionView();
+            if (!courtyard) MovePlanCamera(over, command);
+            else if (view.ScreenPointToRay(Input.mousePosition).direction.y >= -.001f) over = false;
             if (over)
             {
                 pointer = UnderMouse();
@@ -494,6 +538,11 @@ namespace Driving.Streets
 
         internal void StartDrive(Street street, bool samara = false)
         {
+            if (placementCamera)
+            {
+                placementCamera.ReleaseCursor();
+                beforeDrive = new Pose(view.transform.position, view.transform.rotation);
+            }
             drivePrefab = samara ? samaraPrefab : carPrefab;
             driveStreet = street;
             SetTool(0);
@@ -549,7 +598,8 @@ namespace Driving.Streets
             car.gameObject.SetActive(false);
             Destroy(car.gameObject);
             car = null;
-            if (!courtyard) ground.Drive(false);
+            if (courtyard) view.transform.SetPositionAndRotation(beforeDrive.position, beforeDrive.rotation);
+            else ground.Drive(false);
             PositionView();
         }
 

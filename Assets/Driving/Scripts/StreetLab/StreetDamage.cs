@@ -26,7 +26,7 @@ namespace Driving.Streets
         // damage zones. Keep each zone within its rotated cell so adjoining
         // tiles agree and a lookup needs only one hash. Fade the tyre support
         // over the last half metre at either end of a break.
-        internal static float KerbLoss(Vector2 centre, float wear)
+        internal static float KerbLoss(Vector2 centre, float wear, bool straight)
         {
             if (wear <= .22f) return 0;
             const float cell = 2.6f;
@@ -39,9 +39,9 @@ namespace Driving.Streets
             h ^= h >> 15;
             h *= 0x846ca68b;
             h ^= h >> 16;
-            // More missing runs even at the default wear. Keep some intact
-            // stretches at maximum wear and leave new kerbs untouched.
+            // Retain the same damage sites on bends, with occasional gaps on straight runs.
             float threshold = (wear - .22f) * (342 - 70 * wear);
+            if (straight) threshold *= .35f;
             if ((h & 255) >= threshold) return 0;
             float radius = .78f + ((h >> 8) & 255) * .0015f;
             float shift = cell * .5f - radius;

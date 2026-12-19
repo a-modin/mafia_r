@@ -8,6 +8,7 @@ Shader "Driving/Vehicle enamel"
         _Color ("Enamel colour", Color) = (.8,.8,.8,1)
         [Toggle(_SIDE_LIVERY)] _SideLivery ("Side livery", Float) = 0
         [NoScaleOffset] _SideMask ("Side mask (left below, right above)", 2D) = "black" {}
+        [ToggleUI] _WrapStripe ("Straight stripe around trunk", Float) = 0
         _StripeColor ("Stripe colour", Color) = (.24,.41,.68,1)
         _Pearl ("Metallic paint", Range(0,1)) = 0
         _Glossiness ("Clean smoothness", Range(0,1)) = .77
@@ -21,6 +22,7 @@ Shader "Driving/Vehicle enamel"
         #ifdef _SIDE_LIVERY
         sampler2D _SideMask;
         fixed4 _StripeColor;
+        half _WrapStripe, _IsTrunk;
         #endif
         fixed4 _Color;
         half _Glossiness, _Pearl;
@@ -59,8 +61,16 @@ Shader "Driving/Vehicle enamel"
             // Each half of the mask spans 4 m along the car and 0.5–1 m in height.
             float side = sign(IN.car.x);
             float2 uv = float2(.5 + side * IN.car.z * .25, clamp(IN.car.y - .5, 0, .5) + .5 * step(0, side));
+            // Extend the straight section of the shared lettering mask to both ends.
+            if (_WrapStripe > .5) {
+                // Keep the lettering above the door crease and clear of the handle.
+                uv.x = clamp(uv.x - side * .027, .31, .69);
+                uv.y = clamp((IN.car.y - .831) * 1.28 + .3, 0, .5) + .5 * step(0, side);
+            }
             half mask = tex2D(_SideMask, uv).r;
-            if (abs(IN.car.x) > .72 && IN.finishMask > -.5)
+            bool rear = _WrapStripe > .5 && (_IsTrunk > .5 || (IN.car.z < -1.84 && IN.car.y > .81));
+            if (rear) mask = 1;
+            if ((abs(IN.car.x) > .72 || rear) && IN.finishMask > -.5)
                 enamel = lerp(enamel, _StripeColor.rgb, mask);
             #endif
             o.Albedo=lerp(enamel*.94,float3(.29,.27,.24),salt*.19);

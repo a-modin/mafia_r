@@ -57,6 +57,7 @@ namespace Driving
             Transform Bone(string name) => bones.First(t => t.name == name);
             var visual = walker.visual;
             visual.localScale *= 1.2f;
+            CharacterMeshes.RegisterNpc(visual.gameObject);
             // The imported pose starts mid-stride. Plant the raised heel.
             Aim(Bone("Right_UpperLeg"), Bone("Right_LowerLeg"), new Vector3(.04f,-1,.12f));
             Aim(Bone("Right_LowerLeg"), Bone("Right_Foot"), new Vector3(0,-1,-.12f));

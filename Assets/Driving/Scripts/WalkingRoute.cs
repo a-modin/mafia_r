@@ -18,6 +18,27 @@ namespace Driving
         Transform target;
         float radius, height, retry;
 
+        readonly Streets.StreetWorkshop streets;
+        readonly Streets.PedestrianMap pavement;
+
+        BoxCollider chassis;
+
+        internal void AvoidVehicle(VehicleController vehicle)
+        {
+            Reset();
+            chassis = null;
+            foreach (var box in vehicle.GetComponents<BoxCollider>())
+                if (box.enabled && !box.isTrigger && (!chassis || box.size.z > chassis.size.z)) chassis = box;
+        }
+
+        internal WalkingRoute() { }
+
+        internal WalkingRoute(Streets.StreetWorkshop streets, Streets.PedestrianMap pavement)
+        {
+            this.streets = streets;
+            this.pavement = pavement;
+        }
+
         struct Node
         {
             public Vector2Int parent;
@@ -69,9 +90,10 @@ namespace Driving
             }
             // Spread expensive searches over ticks. Hold the goal fixed during
             // expansion so a running player cannot continually restart A*.
-            for (int i = 0; i < PerTick; i++)
+            int budget = streets ? 6 : PerTick;
+            for (int i = 0; i < budget; i++)
             {
-                if (open.Count == 0 || nodes.Count >= MaxVisited)
+                if (open.Count == 0 || nodes.Count >= (streets ? 240 : MaxVisited))
                 {
                     Reset();
                     retry = .5f;
@@ -133,6 +155,7 @@ namespace Driving
                 var next = cell + new Vector2Int(x, z);
                 var end = Position(next);
                 float total = cost + (end - point).magnitude;
+                if (pavement != null && !pavement.Contains(new Vector2(end.x, end.z))) total += .3f;
                 bool known = nodes.TryGetValue(next, out var node);
                 if (known && (node.closed || node.cost <= total + .0001f)) continue;
                 if (!Clear(point, end - point)) continue;
@@ -145,19 +168,53 @@ namespace Driving
         {
             float length = step.magnitude;
             if (length < .001f) return true;
-            var snow = DeformableSnow.Active;
-            if (snow && snow.LimitWalkingStep(feet, step, radius, height * .55f) != step) return false;
             float width = radius + body.skinWidth + Physics.defaultContactOffset;
+            // The body and mirrors can be at different heights on a kerb.
+            // Reserve horizontal clearance even when the capsule skims a corner.
+            if (chassis && chassis.gameObject.activeInHierarchy)
+            {
+                var a = chassis.transform.InverseTransformPoint(feet) - chassis.center;
+                var travel = chassis.transform.InverseTransformVector(step);
+                a.y = travel.y = 0;
+                var box = new Bounds(Vector3.zero, chassis.size + Vector3.one * (2f * (width + .16f)));
+                if (box.Contains(a))
+                {
+                    // Already at the bumper: permit an outward or sideways escape.
+                    if (box.Contains(a + travel) || Vector3.Dot(a, travel) < -.001f) return false;
+                }
+                else if (box.IntersectRay(new Ray(a, travel), out float entry) && entry <= travel.magnitude)
+                    return false;
+            }
             var bottom = feet + Vector3.up * (width + .16f);
             var top = feet + Vector3.up * (height - width);
-            int count = Physics.CapsuleCastNonAlloc(bottom, top, width, step / length, hits,
-                length, ~0, QueryTriggerInteraction.Ignore);
+            var direction = step / length;
+            // A capsule cast ignores shapes already overlapping its origin.
+            float back = streets ? .1f : 0;
+            int count = Physics.CapsuleCastNonAlloc(bottom - direction * back, top - direction * back,
+                width, direction, hits, length + back, ~0, QueryTriggerInteraction.Ignore);
+            if (count == hits.Length) return false;
             for (int i = 0; i < count; i++)
             {
                 var hit = hits[i].collider.transform;
-                if (!hit.IsChildOf(body.transform) && (!target || !hit.IsChildOf(target))) return false;
+                if (hit.IsChildOf(body.transform) || (target && hit.IsChildOf(target))) continue;
+                if (streets && hits[i].distance < back && Vector3.Dot(hits[i].normal, direction) >= 0) continue;
+                return false;
             }
-            return count < hits.Length;
+            if (!streets)
+            {
+                var snow = DeformableSnow.Active;
+                return !snow || snow.LimitWalkingStep(feet, step, radius, height * .55f) == step;
+            }
+
+            // Preview the corridor at walking scale. ApplyMovement still checks every
+            // actual stride at full snow resolution, including dynamically pushed banks.
+            int samples = Mathf.CeilToInt(length / .25f);
+            for (int i = 1; i <= samples; i++)
+            {
+                var p = feet + step * (i / (float)samples);
+                if (!streets.CanDetour(new Vector2(p.x, p.z), height * .55f)) return false;
+            }
+            return true;
         }
     }
 }

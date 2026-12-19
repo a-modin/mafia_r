@@ -187,7 +187,7 @@ namespace Driving
             }
             var item = JsonUtility.FromJson<Item>(JsonUtility.ToJson(clipboard));
             item.copyId = Guid.NewGuid().ToString("N");
-            item.position = streets ? OnGround(position, (Model)item.model == Model.Car ? .08f : .02f) : position;
+            item.position = streets ? OnGround(position, PlacementHeight(item)) : position;
             selected = Spawn(item);
             return true;
         }

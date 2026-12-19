@@ -10,7 +10,43 @@ namespace Driving
         public float cruisingSpeed=60f;
         public int CompletedLaps {get;private set;}
         internal bool FollowRingLane { get; set; }
+        internal bool StreetRoute { get; private set; }
+        internal bool Arrived { get; private set; }
         int waypoint;
+
+        internal void FollowStreet(Vector3[] route, float speed)
+        {
+            waypoints = route;
+            cruisingSpeed = speed;
+            StreetRoute = true;
+            Arrived = false;
+            waypoint = 1;
+        }
+
+        // City routes are open. Never steer from a dead end back to the spawn.
+        Vector3 StreetGoal(out float distance, out float remaining)
+        {
+            var p = transform.position;
+            p.y = 0;
+            int last = waypoints.Length - 1;
+            while (waypoint < last && Vector3.Dot(p - waypoints[waypoint],
+                       waypoints[waypoint] - waypoints[waypoint - 1]) >= 0) waypoint++;
+            var axis = (waypoints[waypoint] - waypoints[waypoint - 1]).normalized;
+            distance = Mathf.Max(0, Vector3.Dot(waypoints[waypoint] - p, axis));
+            remaining = distance;
+            var goal = waypoints[waypoint] - axis * distance;
+            float look = Mathf.Lerp(3.5f, 6f, vehicle.SpeedKph / 35f);
+            for (int i = waypoint; i <= last && remaining < 40f; i++)
+            {
+                if (i > waypoint) remaining += Vector3.Distance(waypoints[i-1], waypoints[i]);
+                if (look <= 0) continue;
+                float length = Vector3.Distance(goal, waypoints[i]);
+                goal = Vector3.MoveTowards(goal, waypoints[i], look);
+                look -= length;
+            }
+            if (remaining < 3f) Arrived = true;
+            return goal;
+        }
         bool initialized;
         VehicleInput player;
         TrafficStopLine committedAmber;
@@ -27,7 +63,10 @@ namespace Driving
             Vector3 goal;
             float lateralError = 0f;
             float routeDistance;
-            if (FollowRingLane)
+            float remaining = float.PositiveInfinity;
+            if (StreetRoute)
+                goal = StreetGoal(out routeDistance, out remaining);
+            else if (FollowRingLane)
             {
                 goal = RingGoal(out lateralError, out routeDistance);
             }
@@ -63,6 +102,7 @@ namespace Driving
             float steering=Mathf.Clamp(angle/steerLimit,-1,1);
             if(local.z<0) steering=local.x<0?-1f:1f;
             float target=local.z<0?8f:CornerSpeed(routeDistance);
+            if (StreetRoute) target = Mathf.Min(target, Mathf.Sqrt(6f * Mathf.Max(0, remaining - 2.7f)) * 3.6f);
             if(lateralError>2f) target=Mathf.Min(target,Mathf.Lerp(28f,12f,Mathf.InverseLerp(2f,7f,lateralError)));
             float speed=vehicle.SpeedKph/3.6f;
             if(committedAmber)
@@ -141,6 +181,7 @@ namespace Driving
             for(int step=0;step<waypoints.Length&&distance<130f;step++)
             {
                 int index=(waypoint+step)%waypoints.Length;
+                if (StreetRoute && index == waypoints.Length - 1) break;
                 var a=waypoints[index]-waypoints[(index+waypoints.Length-1)%waypoints.Length];
                 var b=waypoints[(index+1)%waypoints.Length]-waypoints[index]; a.y=b.y=0;
                 float denominator=a.magnitude*b.magnitude*(a+b).magnitude;

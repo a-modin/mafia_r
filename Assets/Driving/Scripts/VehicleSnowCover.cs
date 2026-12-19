@@ -195,7 +195,11 @@ namespace Driving
                     _ => 1f
                 };
                 cap.GetPropertyBlock(finish);
-                if (patchThreshold[i] < 1f && glassPatterns != null)
+                // Shift the erosion field once per car, keeping adjacent panels
+                // continuous and leaving the calibrated glass patterns untouched.
+                if (layers[i] == Layer.Body)
+                    finish.SetVector("_BodySnowOffset", new Vector4(rearSnowSeed, rearSnowSeed * .43f, rearSnowSeed * .79f, 0));
+                else if (patchThreshold[i] < 1f && glassPatterns != null)
                 {
                     foreach (var set in glassPatterns)
                     {

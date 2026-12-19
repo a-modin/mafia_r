@@ -99,6 +99,7 @@ namespace Driving
                     renderer.sharedMaterial = heroMaterial;
                 modelRenderers.Add(renderer); originalMaterials.Add(renderer.sharedMaterials);
             }
+            CharacterMeshes.OnSpawn(current);
             if (entry.supportsPropSnow)
                 propSnow = current.GetComponent<CourtyardPropSnow>() ?? current.AddComponent<CourtyardPropSnow>();
             ApplyDisplayMode();
@@ -183,6 +184,8 @@ namespace Driving
                     for (int j=0;j<mats.Length;j++) mats[j]=solidMaterial;
                 }
                 renderer.sharedMaterials=mats;
+                if (renderer is SkinnedMeshRenderer && mats.Length > 0)
+                    renderer.sharedMaterial = CharacterMeshes.ForDetail(mats[0]);
             }
             SceneMeshView.For(viewCamera).SetMode(displayMode==DisplayMode.Wire ? SceneMeshView.Mode.Wire :
                 displayMode==DisplayMode.ClayWire ? SceneMeshView.Mode.ClayWire : SceneMeshView.Mode.Normal);

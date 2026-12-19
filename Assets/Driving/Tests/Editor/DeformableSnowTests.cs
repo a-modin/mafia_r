@@ -6,6 +6,32 @@ namespace Driving.Tests
 {
     public class DeformableSnowTests
     {
+        [Test]
+        public void DistantWheelMarksRestoreSharedSnowWithoutErasingNearbyTyres()
+        {
+            var root = new GameObject("Distant tracks");
+            try
+            {
+                var snow = root.AddComponent<DeformableSnow>();
+                var near = new Vector3(2, 0, 2);
+                var far = new Vector3(-102, 0, -102);
+                foreach (var p in new[] { near, far })
+                    snow.Stamp(p, p, Vector3.right, Vector3.right, skid: 1f, tyre: true);
+                snow.Flush();
+                Assert.Greater(snow.SampleDepth(far), 0);
+                var view = root.AddComponent<Camera>();
+                view.transform.SetPositionAndRotation(Vector3.up * 30, Quaternion.Euler(90, 0, 0));
+                snow.TrimTracks(near, GeometryUtility.CalculateFrustumPlanes(view));
+                Assert.AreEqual(0, snow.SampleDepth(far));
+                Assert.Greater(snow.SampleDepth(near), 0);
+                Assert.AreEqual(1, snow.DetailedTileCount);
+                snow.Stamp(far, far, Vector3.right, Vector3.right, skid: 1f, tyre: true);
+                snow.Flush();
+                Assert.Greater(snow.SampleDepth(far), 0);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
 
         [Test] public void SettlingControlsOnlyGroundClods()
         {

@@ -7,6 +7,31 @@ namespace Driving.Tests
 {
     public class DamageAndMarksTests
     {
+        [Test]
+        public void AsphaltMarksExpireByLocationEvenWhenTheCarIsInactive()
+        {
+            var car = new GameObject("Braking car");
+            var marks = car.AddComponent<TireMarks>();
+            marks.capacity = 4;
+            var view = car.AddComponent<Camera>();
+            view.transform.SetPositionAndRotation(Vector3.up * 30, Quaternion.Euler(90, 0, 0));
+            var planes = GeometryUtility.CalculateFrustumPlanes(view);
+            var side = Vector3.right * .1f;
+            var far = Vector3.right * 200;
+            marks.AddSegment(far, far + Vector3.forward, side, side, 0, 1);
+            marks.AddSegment(Vector3.zero, Vector3.forward, side, side, 0, 1);
+            var mesh = GameObject.Find("Braking car · tire tracks").GetComponent<MeshFilter>().sharedMesh;
+            car.SetActive(false);
+            TireMarks.TrimTracks(car.scene, Vector3.zero, planes);
+            Assert.AreEqual(0f, mesh.colors[0].a);
+            Assert.Greater(mesh.colors[4].a, 0f);
+            view.transform.position += far;
+            TireMarks.TrimTracks(car.scene, far, GeometryUtility.CalculateFrustumPlanes(view));
+            Assert.IsFalse(mesh);
+            marks.AddSegment(far, far + Vector3.forward, side, side, 0, 1);
+            Assert.IsTrue(GameObject.Find("Braking car · tire tracks"));
+        }
+
         [TearDown] public void Cleanup() => EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
         [TestCase(0f,1f,1f,false)]
         [TestCase(35f,0.02f,0f,false)]

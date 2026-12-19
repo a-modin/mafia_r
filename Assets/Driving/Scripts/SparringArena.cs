@@ -10,6 +10,9 @@ namespace Driving
         public RuntimeAnimatorController heroController;
         WalkingPlayer hero;
         VehicleInput driver;
+        TopDownCamera drivingCamera;
+        DrivingHUD drivingHud;
+        int drivingTab;
         VehicleController FocusCar => driver.vehicle ? driver.vehicle : driver.TransitionVehicle;
         [SerializeField] BoxingOpponent gopnikPrefab;
         readonly BoxingOpponent[] rivals = new BoxingOpponent[3];
@@ -20,19 +23,14 @@ namespace Driving
         readonly FightCamera fightCamera = new();
         const float DefaultDistance = 10.3f;
         float cameraDistance = DefaultDistance, targetDistance = DefaultDistance;
+        bool gamepadCloseView;
+        internal float CameraDistance => targetDistance;
         Renderer floorRenderer;
         bool whiteFloor;
         SceneModeSwitch modes;
         Texture2D dot;
         readonly List<Material> materials = new();
         internal enum Scheme { Fixed, Drag, Auto, Movement }
-        static readonly string[] Labels = { "1   Фикс.", "2   Колесо", "3   Авто", "4   Шаг" };
-        static readonly string[] Tips = {
-            "Камера фиксирована. Удар по курсору.",
-            "Колесо — обзор. Удар и блок по курсору.",
-            "Первый удар по взгляду, затем по точке.",
-            "Мышь — обзор. WASD или стрелки — удар."
-        };
         Scheme scheme = Scheme.Drag;
         bool menu, dragging, aiming, captured, showFightSettings;
         Vector2 aimPixel;
@@ -82,22 +80,36 @@ namespace Driving
         internal bool ReadControls()
         {
             if (Input.GetKeyDown(KeyCode.Escape)) ToggleMenu();
-            for (int i = 0; i < Labels.Length; i++)
-                if (Input.GetKeyDown(KeyCode.Alpha1 + i)) Select((Scheme)i);
             if (Suspended)
             {
                 dragging = false;
                 Capture(false);
                 return false;
             }
-            if (scheme == Scheme.Drag && Input.GetMouseButtonDown(2) && !OverUI) dragging = true;
-            if (!Input.GetMouseButton(2)) dragging = false;
-            bool wasCaptured = captured && Cursor.lockState == CursorLockMode.Locked;
-            Capture(Relative || dragging);
-            if (!captured) return view.pixelRect.Contains(Input.mousePosition) && !OverUI;
-            if (wasCaptured)
-                Look(new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")));
-            return !dragging;
+            if (captured) Capture(false);
+            ApplyGamepadCamera(GamepadControls.Current, Time.deltaTime);
+            bool world = view.pixelRect.Contains(Input.mousePosition) && !OverUI;
+            if (world) StreetLook(Input.GetAxisRaw("Mouse X"));
+            return world;
+        }
+
+        internal void ApplyGamepadCamera(GamepadControls.Frame pad, float dt)
+        {
+            if (pad.OrbitPressed)
+            {
+                gamepadCloseView = !gamepadCloseView;
+                targetDistance = gamepadCloseView ? 6.5f : DefaultDistance;
+            }
+            if (Mathf.Abs(pad.Look.x) > .01f) StreetLook(pad.Look.x * 40f * dt);
+            if (Mathf.Abs(pad.Look.y) > .01f)
+                targetDistance = Mathf.Clamp(targetDistance * Mathf.Exp(-pad.Look.y * dt), 5.5f, 19f);
+        }
+
+        internal void StreetLook(float horizontal)
+        {
+            if (Mathf.Abs(horizontal) < .001f) return;
+            view.transform.Rotate(Vector3.up, horizontal * 3f, Space.World);
+            Follow();
         }
 
         internal void Look(Vector2 delta)
@@ -161,8 +173,7 @@ namespace Driving
             if (Input.GetKeyDown(KeyCode.F3)) ToggleFloor();
             if (FocusCar)
             {
-                if (!driver.IsTransitioning) ReadControls();
-                else Capture(false);
+                if (captured) Capture(false);
                 return;
             }
             if (Input.GetKeyDown(KeyCode.F4)) ToggleOpponent();
@@ -289,6 +300,8 @@ namespace Driving
             view.backgroundColor = trim.color;
             floorReflection = view.gameObject.AddComponent<ArenaFloorReflection>();
             floorReflection.floorRenderer = floorRenderer;
+            drivingCamera = view.gameObject.AddComponent<TopDownCamera>();
+            drivingCamera.enabled = false;
 
             hero = Child("Игрок").AddComponent<WalkingPlayer>();
             hero.Arena = this;
@@ -300,6 +313,7 @@ namespace Driving
             hero.controller.center = Vector3.up * .9f;
             hero.controller.minMoveDistance = 0;
             hero.visual = Instantiate(heroPrefab, hero.transform, false).transform;
+            CharacterMeshes.OnSpawn(hero.visual.gameObject);
             hero.visual.localScale = Vector3.one * 1.8f;
             hero.animator = hero.visual.GetComponent<Animator>();
             hero.animator.runtimeAnimatorController = heroController;
@@ -311,10 +325,21 @@ namespace Driving
             foreach (var root in gameObject.scene.GetRootGameObjects())
                 foreach (var parked in root.GetComponentsInChildren<ParkedVehicle>())
                     cars.Add(parked.GetComponent<VehicleController>());
+            foreach (var car in cars)
+            {
+                if (!car.GetComponentInChildren<VehicleLightbar>(true)) continue;
+                var paint = car.GetComponent<VehiclePaint>();
+                if (!paint) continue;
+                paint.ApplyLightbarPaint();
+                if (paint.Lightbar) paint.Lightbar.SetFlashing(false);
+            }
             driver = gameObject.AddComponent<VehicleInput>();
             driver.walker = hero;
             driver.startOnFoot = true;
             driver.vehicles = cars.ToArray();
+            drivingHud = gameObject.AddComponent<DrivingHUD>();
+            drivingHud.driver = driver;
+            drivingHud.enabled = false;
             Follow();
             dot = new Texture2D(32,32,TextureFormat.RGBA32,false);
             for (int y = 0; y < 32; y++)
@@ -402,6 +427,16 @@ namespace Driving
 
         void LateUpdate()
         {
+            if (FocusCar)
+            {
+                if (!drivingCamera.enabled) drivingCamera.enabled = true;
+                if (drivingHud) drivingHud.enabled = true;
+                floorReflection.first = FocusCar.transform;
+                floorReflection.second = null;
+                return;
+            }
+            if (drivingCamera.enabled) drivingCamera.enabled = false;
+            if (drivingHud) drivingHud.enabled = false;
             bool canZoom = !Suspended && (captured || (view.pixelRect.Contains(Input.mousePosition) && !OverUI));
             Zoom(canZoom ? Input.mouseScrollDelta.y : 0f, Time.deltaTime);
             floorReflection.first = FocusCar ? FocusCar.transform : hero.transform;
@@ -416,13 +451,15 @@ namespace Driving
             if (FocusCar)
             {
                 if (!SceneModeSwitch.InterfaceVisible) return;
-                var bar = Panel;
-                bar.y += 34;
-                bar.height = 50;
-                var car = FocusCar;
-                string exit = car.SpeedKph > 5f ? "Остановись, чтобы выйти" : "E — выйти";
-                GUI.Box(bar, driver.IsTransitioning ? driver.Hint :
-                    $"{car.SpeedKph:0} км/ч  ·  WASD — ехать  ·  Пробел — ручник\n{exit}  ·  R — вернуть машину");
+                float scale = WorldAtmosphere.SettingsScale;
+                var previous = GUI.matrix;
+                GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
+                GUI.BeginGroup(WorldAtmosphere.SettingsRect(scale), GUI.skin.box);
+                drivingTab = GUI.Toolbar(new Rect(10, 10, 320, 30), drivingTab, new[] { "Камера", "Авто" });
+                if (drivingTab == 0) drivingCamera.DrawCameraSettings();
+                else drivingHud.DrawVehicleControls(310);
+                GUI.EndGroup();
+                GUI.matrix = previous;
                 return;
             }
             if (SceneModeSwitch.InterfaceVisible)
@@ -434,7 +471,9 @@ namespace Driving
                 bool enabled = GUI.enabled;
                 GUI.enabled = enabled && !captured;
                 float buttonWidth = Mathf.Min(178, panel.width * .32f);
-                int next = GUI.Toolbar(new Rect(panel.x + 6, panel.y + 5, panel.width - buttonWidth - 18, 26), (int)scheme, Labels);
+                GUI.Label(new Rect(panel.x + 14, panel.y + 5, panel.width - buttonWidth - 24, 26),
+                    GamepadControls.Connected ? "Правый стик — обзор/масштаб · R3 — ближе" :
+                    "Мышь — камера · WASD — движение относительно камеры");
                 float half = (buttonWidth - 4) * .5f;
                 if (GUI.Button(new Rect(panel.xMax - buttonWidth - 6, panel.y + 5, half, 26),
                     rivals[0] && Group == null ? "Убрать · F4" : "1 на 1 · F4"))
@@ -450,10 +489,9 @@ namespace Driving
                     showFightSettings ? "Бой   ▾" : "Бой   ▴")) showFightSettings = !showFightSettings;
                 if (showFightSettings) FightSettings.Draw(FightPanel);
                 GUI.enabled = enabled;
-                if (next != (int)scheme) Select((Scheme)next);
                 GUI.Label(new Rect(panel.x + 14 + settingsWidth, panel.y + 34, panel.width - buttonWidth - settingsWidth - 24, 23),
                     menu ? "Esc — вернуться к управлению" : Group != null ? "ЛКМ — цель по курсору · ПКМ — блок" :
-                    hero.FacingOpponent ? "Shift + WASD — убежать" : Tips[(int)scheme]);
+                    hero.FacingOpponent ? "Shift + WASD — убежать" : "ЛКМ — удар по курсору · ПКМ — блок");
                 var nearby = driver.NearestVehicle();
                 string hint = $"ЛКМ — удар · ПКМ — блок {FightSettings.BlockWindow:0.00} с · Пробел — рывок · Alt — меню";
                 if (nearby)

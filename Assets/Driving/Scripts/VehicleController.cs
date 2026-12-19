@@ -88,6 +88,18 @@ namespace Driving
             shiftTime = 0f;
         }
 
+        internal float TopGearRatio { get; set; } = 1f;
+        float CurrentRatio => Gear < 0 ? ReverseRatio :
+            Gear == ForwardRatios.Length ? TopGearRatio : ForwardRatios[Gear - 1];
+
+        // A rolling spawn already has road speed before the wheel colliders report RPM.
+        internal void MatchRollingGear(float speed)
+        {
+            float shaftRpm = speed * 60f * FinalDrive / (2f * Mathf.PI * wheels[frontWheelDrive ? 0 : 2].radius);
+            while (Gear < ForwardRatios.Length && shaftRpm * CurrentRatio > 4600f) Gear++;
+            shiftTime = Time.fixedDeltaTime * 2f; // Ignore the first zero-RPM wheel sample.
+        }
+
         float TransmissionTorque(float drive, float dt)
         {
             int axle = frontWheelDrive ? 0 : 2;
@@ -104,7 +116,7 @@ namespace Driving
             else if (drive > 0f && Gear < 1) Gear = 1;
 
             shiftTime = Mathf.Max(0f, shiftTime - dt);
-            float ratio = Gear < 0 ? ReverseRatio : ForwardRatios[Gear - 1];
+            float ratio = CurrentRatio;
             float shaftRpm = wheelRpm * FinalDrive;
             if (Gear > 0 && shiftTime == 0f && !handbrake)
             {
@@ -114,7 +126,7 @@ namespace Driving
                 if (next != Gear)
                 {
                     Gear = next;
-                    ratio = ForwardRatios[Gear - 1];
+                    ratio = CurrentRatio;
                     shiftTime = ShiftDuration;
                 }
             }
@@ -245,6 +257,13 @@ namespace Driving
             }
         }
 
+        internal static bool ShouldEjectDriver(Vector3 localVelocity, float frontContactZ,
+            float frontalAlignment, float closingSpeed, float forwardSpeedLoss)
+        {
+            return localVelocity.z >= 15f && Mathf.Abs(localVelocity.x) < localVelocity.z * .6f &&
+                frontContactZ > .65f && frontalAlignment >= .8f && closingSpeed >= 15f && forwardSpeedLoss >= 11f;
+        }
+
         // Remove solver restitution along the obstacle normal after a chassis impact.
         // For two dynamic bodies the equal and opposite correction conserves momentum.
         void OnCollisionEnter(Collision impact)
@@ -269,6 +288,16 @@ namespace Driving
             }
             PreventSecondaryRebound();
             if (normal == Vector3.zero) return;
+            // Use this contact's impulse so a light object or a fast passing car cannot eject the driver.
+            if (velocitySampleTime == Time.fixedTime && ShouldEjectDriver(
+                transform.InverseTransformDirection(velocityBeforePhysics), transform.InverseTransformPoint(contactPoint).z,
+                -Vector3.Dot(transform.forward, normal), strongest,
+                Mathf.Abs(Vector3.Dot(impact.impulse, transform.forward)) / body.mass))
+            {
+                foreach (var driver in FindObjectsByType<VehicleInput>(FindObjectsSortMode.None))
+                    if (driver.vehicle == this && driver.isActiveAndEnabled)
+                        driver.EjectDriver(velocityBeforePhysics);
+            }
             if (!impact.rigidbody && strongest >= 2f)
             {
                 // A bent hood, loose parts and suspension can push back on the next solver steps.
@@ -366,14 +395,22 @@ namespace Driving
         SnowWheelTracks snowTracks;
         void Awake() { snowTracks = GetComponent<SnowWheelTracks>(); Initialize(); InstallPlates(); }
         void Start() { Initialize(); CaptureSpawnPose(); VehicleAntenna.Install(this); }
+        ArticulatedBus articulatedBus;
         void Initialize()
         {
             if (!body) body = GetComponent<Rigidbody>();
+            articulatedBus = GetComponent<ArticulatedBus>();
+            if (articulatedBus) { initialized = true; return; }
+            body.excludeLayers |= WalkerRagdoll.ProneMask;
             body.centerOfMass = centerOfMass;
             body.maxAngularVelocity = 7f;
             if (wheels != null && wheels.Length == 4 && wheels[0])
                 wheels[0].ConfigureVehicleSubsteps(5f,12,15);
-            for(int i=0;i<4;i++) if(wheels!=null && i<wheels.Length && wheels[i]) forwardGrip[i]=wheels[i].forwardFriction.stiffness;
+            for(int i=0;i<4;i++) if(wheels!=null && i<wheels.Length && wheels[i])
+            {
+                wheels[i].excludeLayers |= WalkerRagdoll.ProneMask;
+                forwardGrip[i]=wheels[i].forwardFriction.stiffness;
+            }
             initialized = true;
         }
         public void CaptureSpawnPose()
@@ -409,13 +446,54 @@ namespace Driving
         public static void ResolvePedals(float demand,float forwardSpeed,out float drive,out float brake)
             => VehiclePedals.Resolve(demand,forwardSpeed,out drive,out brake);
 
+        static Collider[] proneContacts = new Collider[16];
+
+        void PassOverPedestrians()
+        {
+            var travel = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up);
+            if (travel.sqrMagnitude < .01f || transform.up.y < .65f) return;
+            // Span the space between the tyres too. Keep the top below the bonnet.
+            var front = wheels[0].transform.position;
+            var rear = wheels[3].transform.position;
+            var span = front - rear;
+            var half = new Vector3(Mathf.Abs(Vector3.Dot(span, transform.right)) * .5f + .11f,
+                .25f, Mathf.Abs(Vector3.Dot(span, transform.forward)) * .5f + wheels[0].radius);
+            var centre = (front + rear) * .5f - transform.up * (wheels[0].radius - .08f);
+            int count;
+            while ((count = Physics.OverlapBoxNonAlloc(centre, half, proneContacts, transform.rotation,
+                WalkerRagdoll.ProneMask, QueryTriggerInteraction.Ignore)) == proneContacts.Length)
+                System.Array.Resize(ref proneContacts, count * 2);
+
+            bool bump = false;
+            for (int i = 0; i < count; i++)
+            {
+                var npc = proneContacts[i].GetComponentInParent<WalkingPlayer>();
+                if (!npc || npc.CurrentRagdoll == null) continue;
+                npc.RunOver();
+                bump |= npc.CurrentRagdoll.BeginPass(travel);
+            }
+            // One small suspension kick per crossing, independent of limb count.
+            if (bump && !body.isKinematic)
+                body.AddForce(Vector3.up * Mathf.Min(.36f, travel.magnitude * .12f), ForceMode.VelocityChange);
+        }
+
         void FixedUpdate()
         {
             AdvanceIgnition(Time.fixedDeltaTime);
             AdvanceMisfire(Time.fixedDeltaTime);
             if (!initialized) Initialize();
+            if (articulatedBus)
+            {
+                articulatedBus.Drive(EngineRunning ? throttleDemand : 0, steeringDemand,
+                    handbrake, serviceBrakeDemand, Time.fixedDeltaTime);
+                Gear = throttleDemand < 0 ? -1 : Mathf.Clamp(1 + (int)(SpeedKph / 13), 1, 5);
+                EngineRpm = EngineRunning ? Mathf.Lerp(700, 2100, Mathf.Repeat(SpeedKph, 13) / 13) : 0;
+                BrakeAmount = Mathf.Max(serviceBrakeDemand, handbrake ? 1 : 0);
+                return;
+            }
             if (wheels == null || wheels.Length != 4 || !body) return;
             for(int i=0;i<4;i++) if(!wheels[i]) return;
+            PassOverPedestrians();
             velocityBeforePhysics = body.linearVelocity;
             velocitySampleTime = Time.fixedTime;
             float dt=Time.fixedDeltaTime;
@@ -488,6 +566,10 @@ namespace Driving
                 wheel.brakeTorque=coastingAfterBlast ? 0f :
                     ((BrakeBurnout && rear ? 0f : brake)*brakeTorque+coast+(rear && parkBrakeEngaged ? handbrakeTorque : 0f))*collisionGrip;
                 bool inContact = wheel.GetGroundHit(out var contact);
+                // A wheel can roll over a fallen pedestrian long after a gentle bumper hit.
+                if (inContact && contact.collider.attachedRigidbody is Rigidbody hitBody &&
+                    hitBody.GetComponentInParent<WalkingPlayer>() is WalkingPlayer pedestrian)
+                    pedestrian.RunOver();
                 if (inContact && climbing)
                 {
                     // Cancel only the uphill reaction from the artificial kerb
@@ -556,6 +638,7 @@ namespace Driving
             blastBrakeRelease = 0f;
             frontalContact = null;
             velocitySampleTime = float.NegativeInfinity;
+            if (articulatedBus) articulatedBus.SetPose(spawnPosition, spawnRotation);
             body.position=spawnPosition; body.rotation=spawnRotation;
             body.linearVelocity=Vector3.zero; body.angularVelocity=Vector3.zero;
             serviceBrakeDemand=0f;

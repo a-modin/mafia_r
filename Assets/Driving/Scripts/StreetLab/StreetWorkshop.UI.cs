@@ -387,7 +387,11 @@ namespace Driving.Streets
             GUILayout.BeginHorizontal();
             if (Button("Пустой план")) Replace(new StreetPlan());
             if (Button("Пример")) Replace(StreetPlan.Example());
-            if (Button("Обзор")) { focus = default; pitch = 90; yaw = 0; zoom = 155; }
+            if (Button("Обзор"))
+            {
+                if (courtyard) view.transform.SetPositionAndRotation(Vector3.up * 155, Quaternion.Euler(90, 0, 0));
+                else { focus = default; pitch = 90; yaw = 0; zoom = 155; }
+            }
             GUILayout.EndHorizontal();
             if (Button("Очистить следы")) Banks.ResetStreetBanks();
             for (int i = 0; i < plan.items.Count; i++)
@@ -399,6 +403,13 @@ namespace Driving.Streets
                 if (!Button($"{i+1}   {Tools[(int)item.kind+1]}   ·   {measurement}", item == selected)) continue;
                 selected = item;
                 focus = item.At(.5f);
+                if (courtyard)
+                {
+                    var camera = view.transform;
+                    float distance = camera.position.y / Mathf.Max(.1f, -camera.forward.y);
+                    if (camera.forward.y > -.1f) camera.rotation = Quaternion.Euler(55, camera.eulerAngles.y, 0);
+                    camera.position = World(focus) - camera.forward * Mathf.Clamp(distance, 5, 155);
+                }
                 SetTool(0);
             }
             GUILayout.EndScrollView();
@@ -459,6 +470,7 @@ namespace Driving.Streets
                 GUI.Label(new Rect(Panel+18,Height-41,available-36,27),
                     GamepadControls.Connected
                         ? "Левый стик — сдвиг  ·  Правый — поворот  ·  R2 / L2 — высота  ·  × — быстрее"
+                        : courtyard ? "WASD — полёт  ·  Q/E — высота  ·  ПКМ — обзор  ·  Shift — быстрее"
                         : "WASD / СКМ — сдвиг    ·    ПКМ — поворот    ·    Колесо — масштаб", hint);
             }
             GUI.matrix = old;

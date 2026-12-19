@@ -214,7 +214,7 @@ namespace Driving.Streets
     [Serializable]
     internal sealed class StreetPlan
     {
-        public const int Limit = 60;
+        public const int Limit = 500;
         public const int MinSnowCm = 10, MaxSnowCm = 60, MaxReliefCm = 8;
         const int DefaultSnowCm = 45, DefaultReliefCm = 4;
         public int version = 1;

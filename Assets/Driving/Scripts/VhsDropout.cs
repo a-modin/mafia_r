@@ -13,9 +13,9 @@ namespace Driving
         RenderTexture still;
         Style style;
         float elapsed, seed;
-        bool preview;
+        bool preview, defeat;
 
-        internal void Play(float variation, bool preview = false, Style style = Style.Rewind)
+        internal void Play(float variation, bool preview = false, Style style = Style.Rewind, bool defeat = false)
         {
             if (!material)
             {
@@ -30,19 +30,23 @@ namespace Driving
             ReleaseStill();
             this.style = style;
             this.preview = preview;
+            this.defeat = defeat;
             seed = variation;
             elapsed = 0;
             enabled = true;
         }
 
-        // Only an explicit preview on a paused frame runs on the real-time clock.
-        void Update() => Advance(preview ? Time.unscaledDeltaTime : Time.deltaTime);
+        void Update()
+        {
+            // SceneModeSwitch drives the defeat effect on its reload timer.
+            if (!defeat) Advance(preview ? Time.unscaledDeltaTime : Time.deltaTime);
+        }
 
         internal void Advance(float seconds)
         {
             elapsed += seconds;
             // Leave the camera's normal render path untouched between dropouts.
-            if (elapsed >= Duration) enabled = false;
+            if (!defeat && elapsed >= Duration) enabled = false;
         }
 
         internal void OnRenderImage(RenderTexture source, RenderTexture destination)
@@ -52,18 +56,19 @@ namespace Driving
                 Graphics.Blit(source, destination);
                 return;
             }
-            // Let the impact play out before holding a single frame. The live frame
-            // stays available to dissolve back to gameplay without pausing physics.
+            // Only the manual preview captures a still. Death filters each live frame.
             if (style == Style.Freeze)
             {
-                if (elapsed >= .65f && !still)
+                if (!defeat && elapsed >= .65f && !still)
                 {
                     still = RenderTexture.GetTemporary(source.width, source.height, 0, source.format);
                     Graphics.Blit(source, still);
                 }
                 material.SetTexture(Still, still ? still : source);
             }
-            material.SetVector(Tape, new Vector4(elapsed / Duration, seed, Mathf.Floor(elapsed * 50f), (int)style));
+            // A preview dissolves back to live video at 84%. Keep the VHS filter active throughout the fall.
+            float progress = defeat ? Mathf.Min(.84f, elapsed / Duration) : elapsed / Duration;
+            material.SetVector(Tape, new Vector4(progress, seed, Mathf.Floor(elapsed * 50f), (int)style));
             Graphics.Blit(source, destination, material);
         }
 

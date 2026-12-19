@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Profiling;
 using UnityEngine.SceneManagement;
 
 namespace Driving
@@ -21,12 +22,13 @@ namespace Driving
 
         public const string RagdollPath = "Assets/Driving/Scenes/RagdollPlayground.unity";
         public const string DamagePath = "Assets/Driving/Scenes/DamagePlayground.unity";
+        public const string BusPath = "Assets/Driving/Scenes/BusPlayground.unity";
 
         public static bool InterfaceVisible { get; private set; } = true;
         public static bool IsPaused { get; private set; }
         internal static event System.Action Resumed;
-        static readonly string[] Paths = { GamePath, CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, StreetWorkshopPath };
-        static readonly string[] Labels = { "Игра", "Новый двор", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг", "Улицы" };
+        static readonly string[] Paths = { GamePath, CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath };
+        static readonly string[] Labels = { "Игра", "Новый двор", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -35,12 +37,22 @@ namespace Driving
         int frameCount;
         internal float DisplayFPS { get; private set; }
         bool showFPS = true;
+        bool detailRequested;
+        static readonly string[] DetailLabels = { "NPC · Авто  F9", "NPC · Макс.  F9", "NPC · Низк.  F9" };
+        ProfilerRecorder triangles;
+        string triangleLabel = "Треуг.  …";
+        GUIStyle triangleStyle;
         const string TapeKey = "Driving.VhsStyle";
         static readonly string[] TapeLabels = { "Стоп-кадр  ›  F8", "Нет сигнала  ›  F8", "Кинескоп  ›  F8", "Перемотка  ›  F8" };
         readonly System.Random tapeRandom = new();
         VhsDropout.Style tapeStyle;
         bool ownsPause, previousAudioPause;
         float previousTimeScale;
+        VhsDropout defeatTape;
+        const float AfterFallSeconds = 2f, MaxFallSeconds = 6f;
+        WalkingPlayer fallenHero;
+        float defeatElapsed, settledElapsed, speedBeforeDefeat;
+        bool defeated;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
@@ -54,6 +66,7 @@ namespace Driving
         void OnEnable()
         {
             SceneManager.sceneLoaded += OnSceneLoaded;
+            triangles = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
             tapeStyle = (VhsDropout.Style)Mathf.Clamp(PlayerPrefs.GetInt(TapeKey, 0), 0, TapeLabels.Length - 1);
         }
 
@@ -64,19 +77,49 @@ namespace Driving
             PlayDropout();
         }
 
-        internal VhsDropout PlayDropout()
+        internal void BeginDefeat(WalkingPlayer hero)
+        {
+            if (defeated || loadingPath != null) return;
+            defeated = true;
+            fallenHero = hero;
+            defeatElapsed = settledElapsed = 0f;
+            speedBeforeDefeat = IsPaused ? previousTimeScale : Time.timeScale;
+            if (IsPaused) previousTimeScale *= .5f;
+            else Time.timeScale *= .5f;
+            defeatTape = StartTape(VhsDropout.Style.Freeze, true);
+        }
+
+        internal void CancelDefeat()
+        {
+            if (!defeated) return;
+            defeated = false;
+            fallenHero = null;
+            if (IsPaused) previousTimeScale = speedBeforeDefeat;
+            else Time.timeScale = speedBeforeDefeat;
+            if (defeatTape) defeatTape.enabled = false;
+            defeatTape = null;
+        }
+
+        internal void PlayDropout()
+        {
+            if (!defeated) StartTape(tapeStyle, false);
+        }
+
+        VhsDropout StartTape(VhsDropout.Style style, bool defeat)
         {
             var camera = Camera.main;
             if (!camera || loadingPath != null) return null;
             if (!camera.TryGetComponent<VhsDropout>(out var tape))
                 tape = camera.gameObject.AddComponent<VhsDropout>();
-            tape.Play(tapeRandom.Next(1024), preview: IsPaused, style: tapeStyle);
+            tape.Play(tapeRandom.Next(1024), preview: IsPaused, style: style, defeat: defeat);
             return tape;
         }
 
         void OnDisable()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            triangles.Dispose();
+            CancelDefeat();
             SetPaused(false);
         }
 
@@ -108,7 +151,7 @@ namespace Driving
             }
         }
 
-        static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-54), 138,42);
+        static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-138), 138,126);
         static Rect ShowFpsRect => ToolbarArea.x >= 96 ? new Rect(12,12,80,28) : new Rect(12,48,80,22);
         internal static float ControlsBottom => ToggleRect.yMax;
         internal bool ShowFPS => showFPS;
@@ -138,7 +181,15 @@ namespace Driving
                 fpsStyle ??=new GUIStyle(GUI.skin.label) { fontSize=28,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter };
                 var fpsRect=FpsRect;
                 GUI.Box(fpsRect,GUIContent.none);
-                if (GUI.Button(fpsRect, DisplayFPS > 0 ? $"{DisplayFPS:0} FPS" : "FPS …", fpsStyle)) showFPS = false;
+                triangleStyle ??= new GUIStyle(GUI.skin.label) { fontSize=14, alignment=TextAnchor.MiddleCenter };
+                if (GUI.Button(new Rect(fpsRect.x, fpsRect.y, 138, 39),
+                    DisplayFPS > 0 ? $"{DisplayFPS:0} FPS" : "FPS …", fpsStyle)) showFPS = false;
+                GUI.Label(new Rect(fpsRect.x, fpsRect.y + 37, 138, 22), triangleLabel, triangleStyle);
+                if (GUI.Button(new Rect(fpsRect.x + 4, fpsRect.y + 62, 130, 28),
+                    DetailLabels[(int)CharacterMeshes.Mode])) detailRequested = true;
+                if (GUI.Button(new Rect(fpsRect.x + 4, fpsRect.y + 94, 130, 28),
+                    WorldAtmosphere.LimitHeadlightShadows ? "Тени фар · Эко F10" : "Тени фар · Стд F10"))
+                    ToggleHeadlightShadows();
             }
             if (!InterfaceVisible) return;
             if (!showFPS && GUI.Button(ShowFpsRect,"FPS")) showFPS = true;
@@ -185,12 +236,41 @@ namespace Driving
 
         internal static readonly string[] MeshModes={"Обычный","Сетка","Серый + сетка"};
 
+        void ToggleDetail()
+        {
+            CharacterMeshes.SetMode((CharacterMeshes.Detail)(((int)CharacterMeshes.Mode + 1) % DetailLabels.Length));
+            ResetMeasurement();
+        }
+
+        void ToggleHeadlightShadows()
+        {
+            WorldAtmosphere.SetHeadlightLimit(!WorldAtmosphere.LimitHeadlightShadows);
+            ResetMeasurement();
+        }
+
+        void ResetMeasurement()
+        {
+            frameSeconds = 0;
+            frameCount = 0;
+            DisplayFPS = 0;
+            triangleLabel = "Треуг.  …";
+        }
+
         void Update()
         {
+            // Switch before skinning, even when the request came from OnGUI.
+            if (detailRequested || Input.GetKeyDown(KeyCode.F9))
+            {
+                detailRequested = false;
+                ToggleDetail();
+            }
+            if (Input.GetKeyDown(KeyCode.F10)) ToggleHeadlightShadows();
             frameSeconds+=Time.unscaledDeltaTime; frameCount++;
             if(frameSeconds>=.5f)
             {
                 DisplayFPS=frameCount/frameSeconds;
+                triangleLabel = triangles.Valid && triangles.Count > 0
+                    ? $"Треуг.  {triangles.LastValue:#,0}".Replace(',', ' ') : "Треуг.  —";
                 frameSeconds=0; frameCount=0;
             }
             if(Input.GetKeyDown(KeyCode.H)) InterfaceVisible=!InterfaceVisible;
@@ -210,21 +290,41 @@ namespace Driving
             }
 
             if (destination != null) SwitchTo(destination);
+            if (!defeated || IsPaused) return;
+
+            float dt = Time.unscaledDeltaTime;
+            defeatElapsed += dt;
+            if (defeatTape) defeatTape.Advance(dt);
+
+            // A body caught against moving traffic may never completely settle.
+            var body = fallenHero ? fallenHero.CurrentRagdoll : null;
+            if (defeatElapsed < MaxFallSeconds && body != null && !body.IsSettled())
+                settledElapsed = 0f;
+            else
+                settledElapsed += dt;
+            if (settledElapsed >= AfterFallSeconds) ReloadActiveScene();
         }
 
         static bool RestartInPlace(string path) =>
-            path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath;
+            path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath || path == BusPath;
+
+        void ReloadActiveScene()
+        {
+            // Keep the live VHS effect until the replacement scene is ready.
+            loadingPath = SceneManager.GetActiveScene().path;
+            SceneManager.LoadSceneAsync(loadingPath, LoadSceneMode.Additive);
+        }
 
         internal void RestartGame()
         {
+            CancelDefeat();
             SetPaused(false);
             requestedPath = null;
             var active = SceneManager.GetActiveScene().path;
             if (RestartInPlace(active))
             {
                 // Reload only this tab while the other modes retain their suspended scenes.
-                loadingPath = active;
-                SceneManager.LoadSceneAsync(active, LoadSceneMode.Additive);
+                ReloadActiveScene();
                 return;
             }
             parkedRoots.Clear();
@@ -236,6 +336,7 @@ namespace Driving
         internal void SwitchTo(string destination)
         {
             if (loadingPath != null || destination == SceneManager.GetActiveScene().path) return;
+            CancelDefeat();
             var next = SceneManager.GetSceneByPath(destination);
             if (next.isLoaded)
             {
@@ -256,10 +357,12 @@ namespace Driving
 
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
+            if (CharacterMeshes.Low)
+                foreach (var root in scene.GetRootGameObjects()) CharacterMeshes.OnSpawn(root);
             if (scene.path != loadingPath) return;
+            CancelDefeat();
             var previous = SceneManager.GetActiveScene();
-            if (mode == LoadSceneMode.Additive && previous.path == scene.path &&
-                RestartInPlace(scene.path))
+            if (mode == LoadSceneMode.Additive && previous.path == scene.path)
             {
                 Suspend(previous);
                 SceneManager.SetActiveScene(scene);

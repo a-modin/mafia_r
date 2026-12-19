@@ -6,6 +6,87 @@ namespace Driving.Tests
 {
     public class NearbyActorsTests
     {
+        static readonly string[] Maps = { SceneModeSwitch.CourtyardPath, SceneModeSwitch.GamePath };
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator DeadPedestrianIsRemovedDuringPlay([ValueSource(nameof(Maps))] string scene)
+        {
+            EditorSceneManager.OpenScene(scene);
+            EditorSceneManager.playModeStartScene = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(scene);
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            yield return null;
+            var player = Object.FindFirstObjectByType<VehicleInput>();
+            var manager = Object.FindFirstObjectByType<NearbyActors>();
+            Assert.IsTrue(manager);
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Gopnik/Gopnik.prefab");
+            var point = player.walker.transform.position + Vector3.right * 200;
+            var npc = Object.Instantiate(prefab, point, Quaternion.identity).GetComponent<WalkingPlayer>();
+            npc.GetComponent<GopnikResident>().enabled = false;
+            npc.animator.Rebind();
+            npc.animator.Update(0);
+            npc.SetWalking(true, point);
+            npc.ApplyBlast(Vector3.zero);
+            npc.RunOver();
+            Assert.IsTrue(npc.IsDead);
+            var deadline = Time.unscaledTime + 3f;
+            while (npc && Time.unscaledTime < deadline) yield return null;
+            Assert.IsFalse(npc);
+            Assert.IsTrue(player.walker);
+            yield return new UnityEngine.TestTools.ExitPlayMode();
+        }
+
+        [Test]
+        public void DeadResidentOnlyDisappearsOnceTheBodyLeavesBothPlayerAndCamera()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene);
+            var root = new GameObject("Cleanup");
+            try
+            {
+                var manager = root.AddComponent<NearbyActors>();
+                var view = root.AddComponent<Camera>();
+                view.orthographic = true;
+                view.orthographicSize = 15;
+                view.transform.SetPositionAndRotation(Vector3.up * 30, Quaternion.Euler(90, 0, 0));
+                var driver = root.AddComponent<VehicleInput>();
+                driver.walker = new GameObject("Hero").AddComponent<WalkingPlayer>();
+                driver.walker.transform.SetParent(root.transform, true);
+                var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Gopnik/Gopnik.prefab");
+                var npc = Object.Instantiate(prefab, root.transform).GetComponent<WalkingPlayer>();
+                npc.animator.Rebind();
+                npc.animator.Update(0);
+                npc.SetWalking(true, Vector3.zero);
+                npc.ApplyBlast(Vector3.zero);
+                Assert.IsTrue(npc.IsFallen);
+                var pelvis = npc.CurrentRagdoll.Pelvis;
+                var neighbour = Object.Instantiate(prefab, root.transform).GetComponent<WalkingPlayer>();
+                neighbour.transform.position = Vector3.zero;
+                npc.RunOver();
+                Assert.IsTrue(npc.IsDead);
+                driver.opponent = npc.GetComponent<BoxingOpponent>();
+                manager.ScanNow();
+                manager.Refresh(view, driver);
+                Assert.IsTrue(npc);
+                driver.walker.transform.position = Vector3.right * 200;
+                manager.Refresh(view, driver);
+                Assert.IsTrue(npc, "Still visible");
+                view.transform.position += Vector3.right * 200;
+                pelvis.position = driver.walker.transform.position;
+                manager.Refresh(view, driver);
+                Assert.IsTrue(npc, "Body moved away from its original transform");
+                pelvis.position = Vector3.zero;
+                manager.Refresh(view, driver);
+                Assert.IsFalse(npc);
+                Assert.IsFalse(pelvis);
+                Assert.IsTrue(driver.walker);
+                Assert.IsTrue(neighbour);
+                driver.walker.transform.position = Vector3.zero;
+                view.transform.position = Vector3.up * 30;
+                manager.Refresh(view, driver);
+                Assert.IsTrue(neighbour.gameObject.activeSelf);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
         [Test] public void MovingCarKeepsSimulatingOutsideTheView()
         {
             var root = new GameObject("Distance suspension test");

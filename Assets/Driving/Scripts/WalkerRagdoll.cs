@@ -62,8 +62,55 @@ namespace Driving
             public Vector3 localPosition;
         }
 
+        // Only a grounded, prone NPC bypasses the normal chassis and tyre solver.
+        const int ProneLayer = 29;
+        internal const int ProneMask = 1 << ProneLayer;
+        internal bool Prone { get; private set; }
+        float fallTime;
+        float lastPass = float.NegativeInfinity;
+        static readonly RaycastHit[] supportHits = new RaycastHit[16];
+
+        internal void UpdateProne(float dt)
+        {
+            fallTime += dt;
+            if (fallTime < .55f) return;
+            var hips = parts[0].body;
+            var head = headBody;
+            bool low = Mathf.Abs(head.worldCenterOfMass.y - hips.worldCenterOfMass.y) < .42f &&
+                Mathf.Abs(hips.linearVelocity.y) < 1.5f;
+            if (low && Prone && hips.IsSleeping()) return;
+            bool grounded = false;
+            if (low)
+            {
+                int n = Physics.RaycastNonAlloc(hips.worldCenterOfMass, Vector3.down, supportHits,
+                    .42f, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++)
+                {
+                    var hit = supportHits[i];
+                    if (hit.rigidbody || hit.normal.y < .5f) continue;
+                    grounded = true;
+                    break;
+                }
+            }
+            if (Prone == grounded) return;
+            Prone = grounded;
+            foreach (var part in parts) part.body.gameObject.layer = Prone ? ProneLayer : 0;
+        }
+
+        internal bool BeginPass(Vector3 travel)
+        {
+            bool entering = Time.fixedTime - lastPass > .15f;
+            lastPass = Time.fixedTime;
+            if (!entering) return false;
+            var nudge = Vector3.ClampMagnitude(travel * .18f, .65f);
+            foreach (var part in parts) part.body.AddForce(nudge, ForceMode.VelocityChange);
+            return true;
+        }
+
         public float Mass { get; private set; }
         public Transform Pelvis => parts[0].body.transform;
+
+        Rigidbody headBody;
 
         public WalkerRagdoll(WalkingPlayer walker, Vector3 velocity, Vector3 contact, float rollover = 0f)
         {
@@ -79,7 +126,7 @@ namespace Driving
                 var head = Bone(Head);
                 var pelvis = Add(hips, spine.position, null, .14f, 13);
                 var torso = Add(spine, head.position, pelvis, .14f, 18);
-                Add(head, head.position + (head.position - hips.position) * .25f, torso, .095f, 5);
+                headBody = Add(head, head.position + (head.position - hips.position) * .25f, torso, .095f, 5);
                 Limb(LeftUpperLeg, LeftLowerLeg, LeftFoot, pelvis, .08f, 8);
                 Limb(RightUpperLeg, RightLowerLeg, RightFoot, pelvis, .08f, 8);
                 Limb(LeftUpperArm, LeftLowerArm, LeftHand, torso, .055f, 3);
@@ -122,7 +169,7 @@ namespace Driving
                 var torsoBone = walker.visual.Find("Torso");
                 var torso = Add(torsoBone, torsoBone.position + walker.transform.up * .28f, null, .16f, 24);
                 var head = walker.visual.Find("Head");
-                Add(head, head.position + walker.transform.up * .12f, torso, .14f, 5);
+                headBody = Add(head, head.position + walker.transform.up * .12f, torso, .14f, 5);
                 foreach (var leg in walker.legs) Add(leg, leg.position - leg.up * .72f, torso, .09f, 10);
                 foreach (var arm in walker.arms) Add(arm, arm.position - arm.up * .51f, torso, .07f, 4);
             }
@@ -216,8 +263,40 @@ namespace Driving
             return body;
         }
 
+        Collider[] cabin;
+        float cabinClearanceTime;
+
+        internal void LaunchThroughWindshield(VehicleController car, Vector3 velocity)
+        {
+            // Keep the launch in the car's forward vertical plane, even during a skid or body roll.
+            var forward = car.transform.forward;
+            var pivot = Pelvis.position;
+            var spin = Vector3.Cross(Vector3.up, forward).normalized * 2.5f;
+            var launch = forward * (Vector3.Dot(velocity, forward) * .9f) + Vector3.up * 4.5f;
+            cabin = car.GetComponentsInChildren<Collider>();
+            cabinClearanceTime = .16f;
+            IgnoreCabin(true);
+            foreach (var part in parts)
+            {
+                part.body.linearVelocity = launch + Vector3.Cross(spin, part.body.worldCenterOfMass - pivot);
+                part.body.angularVelocity = spin;
+            }
+        }
+
+        void IgnoreCabin(bool ignore)
+        {
+            foreach (var shape in cabin)
+                if (shape && shape.enabled && !shape.isTrigger)
+                    foreach (var part in parts) Physics.IgnoreCollision(part.collider, shape, ignore);
+        }
+
         public void AdvanceBumperContact(float dt)
         {
+            if (cabin != null && (cabinClearanceTime -= dt) <= 0f)
+            {
+                IgnoreCabin(false);
+                cabin = null;
+            }
             PressSnow();
             if (initialContactTime > 0f)
             {

@@ -35,6 +35,9 @@ namespace Driving
             return p;
         }
 
+        static float PlacementHeight(Item item) =>
+            (Model)item.model == Model.Car ? .08f + (item.source == BusSource ? ArticulatedBus.GroundOffset : 0) : .02f;
+
         void InitializeYard(Layout saved)
         {
             streets.Initialize(saved?.streets ?? new StreetPlan { cover = Cover.Packed }, this);
@@ -48,7 +51,7 @@ namespace Driving
                 {
                     if (!string.IsNullOrEmpty(item.original)) continue;
                     bool car = (Model)item.model == Model.Car;
-                    var floor = OnGround(item.position, car ? .08f : .02f);
+                    var floor = OnGround(item.position, PlacementHeight(item));
                     if (car || item.position.y < floor.y) item.position = floor;
                 }
             }
@@ -72,10 +75,12 @@ namespace Driving
         internal void EnterRoads()
         {
             if (driver.IsTransitioning || SceneModeSwitch.IsPaused) return;
+            // Capture the free view before leaving placement restores the follow camera.
+            cameraMode.SetFreeMode(true);
+            streets.EditRoads(true);
             SetPlacement(false);
             if (driver.vehicle) driver.vehicle.ParkWithCurrentSteering();
             driver.gameObject.SetActive(false);
-            streets.EditRoads(true);
         }
 
         internal void ExitRoads(bool placement)
@@ -89,11 +94,14 @@ namespace Driving
                 if (p.y < floor.y) walker.transform.position = floor;
             }
             driver.gameObject.SetActive(true);
+            if (placement)
+                transform.SetPositionAndRotation(streets.view.transform.position, streets.view.transform.rotation);
             SetPlacement(placement);
         }
 
         internal void OnStreetsChanged()
         {
+            ClearTraffic();
             if ((lastCover == Cover.Dry) != (streets.plan.cover == Cover.Dry))
                 weather.SetHouseSnowAmount(streets.plan.cover == Cover.Dry ? 0f : 1f);
             lastCover = streets.plan.cover;
@@ -102,7 +110,7 @@ namespace Driving
                 // Benches attached to a building use local coordinates. Live cars move with physics.
                 if (!placed.root || placed.space) continue;
                 bool car = (Model)placed.item.model == Model.Car;
-                placed.item.position = OnGround(placed.item.position, car ? .08f : .02f);
+                placed.item.position = OnGround(placed.item.position, PlacementHeight(placed.item));
                 if (!car) placed.root.transform.position = placed.item.position;
                 else if (placed.root.TryGetComponent<TireMarks>(out var marks)) marks.enabled = streets.plan.cover == Cover.Dry;
             }

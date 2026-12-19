@@ -1,0 +1,36 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a98c90370334147d8a79945d52f5d425, type: 3}
+  m_Name: CharacterMeshes
+  m_EditorClassIdentifier: Driving.Runtime::Driving.CharacterMeshes
+  models:
+  - full: {fileID: -1409298462101065097, guid: 847b75f38aeaa48cb95ac491c6dc7e8a, type: 3}
+    low: {fileID: 4300000, guid: b2e1892851e004df7ab2fe5f2d3614d9, type: 2}
+    body: {fileID: 2100000, guid: d442471071115423d9c336402cdf1555, type: 2}
+    imported: {fileID: 2100000, guid: d442471071115423d9c336402cdf1555, type: 2}
+    simple: {fileID: 2100000, guid: 48dca58241c294751a31c87d34f8ed33, type: 2}
+    clothing: {fileID: 2100000, guid: a03a2ca4753f4ff1bac0d668b3634edf, type: 2}
+    simpleClothing: {fileID: 2100000, guid: cd63a0ccec03847769d708c9a0abc536, type: 2}
+  - full: {fileID: 7888779221596079297, guid: 9b0e3721e47264608a46813955846010, type: 3}
+    low: {fileID: 4300000, guid: 45da28162d74347e0a349dbef6093e3c, type: 2}
+    body: {fileID: 2100000, guid: 2189e8e20e5cb4785aaaf7b828c4a102, type: 2}
+    imported: {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
+    simple: {fileID: 2100000, guid: 08c2167ac5c6844218413f111600429a, type: 2}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: -6105806407513303117, guid: 6607ed7018bc14ec1be30e3852b3a45b, type: 3}
+    low: {fileID: 4300000, guid: e75780cd687ec4deb940eb8168cd1a69, type: 2}
+    body: {fileID: 2100000, guid: bf6ef84309f864722a2fba53ca71b3d3, type: 2}
+    imported: {fileID: 1819517952782274999, guid: 6607ed7018bc14ec1be30e3852b3a45b, type: 3}
+    simple: {fileID: 2100000, guid: 8a7013e2a53c24145939c64bbf5a78f4, type: 2}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}

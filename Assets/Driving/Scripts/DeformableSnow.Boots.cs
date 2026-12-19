@@ -65,8 +65,8 @@ namespace Driving
             }
             dirtyBoots.Add(tile);
         }
-        readonly Dictionary<Vector2Int,float> walkingGrooves=new();
-        readonly Dictionary<Vector2Int,float> soles=new();
+        readonly SnowSamples<float> walkingGrooves = new(GrooveStep);
+        readonly SnowSamples<float> soles = new(BootStep);
         readonly HashSet<Tile> dirtyBoots=new();
         readonly HashSet<Tile> bootTiles=new();
 
@@ -184,7 +184,7 @@ namespace Driving
                 var point=new Vector2(x*GrooveStep,z*GrooveStep);
                 float t=length2>.000001f?Mathf.Clamp01(Vector2.Dot(point-a,delta)/length2):1f;
                 float distance=Vector2.Distance(point,a+t*delta);
-                if(distance>=reach || !WithinMap(point.x,point.y)) continue;
+                if(distance>=reach || !WithinSnowBounds(point.x,point.y)) continue;
                 // Several fine samples share the same four terrain heights.
                 var grid=point/CutStep;
                 int cx=Mathf.FloorToInt(grid.x),cz=Mathf.FloorToInt(grid.y);

@@ -14,7 +14,7 @@ Shader "Driving/Playground Clothing"
     {
         Tags { "RenderType"="Opaque" }
         CGPROGRAM
-        #pragma surface surf Standard fullforwardshadows
+        #pragma surface surf Standard fullforwardshadows addshadow dithercrossfade
         #pragma target 3.0
         sampler2D _MainTex, _BumpMap, _MetallicGlossMap, _ClothMask;
         half4 _Jacket, _Trousers;

@@ -43,16 +43,29 @@ namespace Driving.Streets
         }
         internal float HeightAt(Vector2 point) => surface.Sample(point).drive;
 
-        internal bool OnKerbApproach(WheelHit hit)
+        Tile TileAt(Vector2 p)
         {
             int Cell(float v) => Mathf.Clamp(Mathf.FloorToInt((v + StreetPlan.Limit) / Size), 0, TileCount - 1);
+            return tiles[Cell(p.y) * TileCount + Cell(p.x)];
+        }
+
+        internal bool CanDetour(Vector2 p, float waist)
+        {
+            if (!StreetPlan.Inside(p)) return false;
+            var sample = TileAt(p).part.Sample(p);
+            return sample.asphalt < .1f && sample.bed - sample.drive <= waist;
+        }
+
+        internal bool OnKerbApproach(WheelHit hit)
+        {
             var p = hit.point;
-            var tile = tiles[Cell(p.z) * TileCount + Cell(p.x)];
+            var tile = TileAt(new Vector2(p.x, p.z));
             return tile.collider == hit.collider && tile.part.Sample(new Vector2(p.x, p.z)).kerbApproach;
         }
 
         sealed class Tile
         {
+            public List<Vector2Int> walks;
             public Vector2 origin;
             public readonly StreetMesh.Border border = new();
             public StreetSurface part;
@@ -176,9 +189,19 @@ namespace Driving.Streets
                     Release(buffer.tile.contact);
                     buffer.tile.contact = null;
                 }
+                buffer.tile.walks?.Clear();
+                if (buffer.tile.detailed) buffer.mesh.CollectWalks(buffer.tile.walks ??= new());
                 buffer.tile.tufts.Clear();
                 buffer.tile.tufts.AddRange(buffer.mesh.tufts);
             }
+        }
+
+        internal PedestrianMap WalkingMap()
+        {
+            var map = new PedestrianMap();
+            foreach (var tile in tiles)
+                if (tile.walks != null) map.Add(tile.walks);
+            return map;
         }
 
         public void Build(StreetPlan plan)
@@ -223,7 +246,9 @@ namespace Driving.Streets
             if (oldTraffic != surface.TrafficKey)
             {
                 if (traffic) Release(traffic);
-                traffic = surface.TrafficKey != null ? StreetTraffic.Bake(plan) : null;
+                float span = StreetPlan.Limit * 2f;
+                traffic = surface.TrafficKey != null ? StreetTraffic.Bake(plan, out span) : null;
+                material.SetFloat("_Span", span);
                 material.SetTexture("_Traffic", traffic ? traffic : Texture2D.blackTexture);
             }
             if (surface.PathPixels != null)
@@ -255,16 +280,39 @@ namespace Driving.Streets
 
         public void ClearTracks()
         {
-            ClearRelief();
+            foreach (var tile in tiles) ClearTracks(tile);
+            changedTracks.Clear();
+            pendingRelief.Clear();
+        }
+
+        internal void TrimTracks(Vector3 focus, Plane[] planes)
+        {
             foreach (var tile in tiles)
             {
-                if (!tile.marks) continue;
+                if (tile.marks == null && tile.relief == null && !tile.pending) continue;
+                if (!DeformableSnow.KeepRegion(tile.origin, focus, planes)) ClearTracks(tile);
+            }
+            changedTracks.RemoveAll(tile => !tile.dirty);
+            pendingRelief.RemoveAll(tile => !tile.pending);
+        }
+
+        static void ClearTracks(Tile tile)
+        {
+            tile.pending = tile.dirty = false;
+            tile.patches = null;
+            tile.refinement = null;
+            if (tile.relief)
+            {
+                tile.filter.sharedMesh = tile.mesh;
+                Release(tile.relief);
+                tile.relief = null;
+            }
+            if (tile.marks)
+            {
                 tile.renderer.SetPropertyBlock(null);
                 Release(tile.marks);
                 tile.marks = null;
-                tile.dirty = false;
             }
-            changedTracks.Clear();
         }
 
         internal void FlushTracks()

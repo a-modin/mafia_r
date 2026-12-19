@@ -1587,7 +1587,7 @@ namespace Driving.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void KnockdownRestoresOnlyPlayerControl(bool hitHero)
+        public void KnockoutKillsOnlyTheHeroAndNeitherFighterGetsUp(bool hitHero)
         {
             BindHero();
             var receiver = hitHero ? hero : fighter;
@@ -1616,20 +1616,10 @@ namespace Driving.Tests
                     if (elapsed < 2f) Assert.IsTrue(receiver.IsFallen);
                     Assert.IsNull(receiver.ContactBone, "Getting up must not trigger a free strike");
                 }
-                if (!hitHero)
-                {
-                    Assert.IsTrue(receiver.IsFallen && receiver.ControlsLocked);
-                    Assert.AreEqual(0f, receiver.HealthFraction);
-                    Assert.IsFalse(opponent.CanSpar);
-                    return;
-                }
-                Assert.AreEqual(1f, receiver.HealthFraction);
-                Assert.IsFalse(receiver.IsFallen || receiver.ControlsLocked);
-                Assert.IsTrue(receiver.controller.enabled && receiver.animator.enabled && receiver.InGuard);
-                receiver.Strike();
-                receiver.animator.Update(.26f);
-                receiver.AdvancePose(.26f);
-                Assert.IsNotNull(receiver.ContactBone);
+                Assert.IsTrue(receiver.IsFallen && receiver.ControlsLocked);
+                Assert.AreEqual(0f, receiver.HealthFraction);
+                Assert.AreEqual(hitHero, receiver.IsDead);
+                if (!hitHero) Assert.IsFalse(opponent.CanSpar);
             }
             finally { Physics.simulationMode = previous; }
         }

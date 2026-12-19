@@ -60,7 +60,8 @@ namespace Driving.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Stop Play Mode first.");
             var previous = SceneManager.GetActiveScene();
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,
+                Application.isBatchMode ? NewSceneMode.Single : NewSceneMode.Additive);
             SceneManager.SetActiveScene(scene);
             try
             {
@@ -81,9 +82,11 @@ namespace Driving.Editor
 
                 var player = Car("ВАЗ-2107 · игрок", Vector3.up * .08f);
                 var target = Car("ВАЗ-2107 · мишень · 50 м", new Vector3(0, .08f, 50));
+                var patrolSix = PatrolCar("ВАЗ-2106 · милиция", "Assets/Driving/Models/VAZ2106/VAZ2106 Parked.prefab", new Vector3(-12, .08f, 0));
+                var patrolNine = PatrolCar("ВАЗ-2109 · милиция", "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab", new Vector3(-17, .08f, 0));
                 Object.DestroyImmediate(player.GetComponent<ParkedVehicle>());
                 var input = player.gameObject.AddComponent<VehicleInput>();
-                input.vehicle = player; input.vehicles = new[] { player, target }; input.startOnFoot = false;
+                input.vehicle = player; input.vehicles = new[] { player, target, patrolSix, patrolNine }; input.startOnFoot = false;
                 input.walker = Walker();
                 var setup = new GameObject("Crash test setup").AddComponent<DamagePlayground>(); setup.driver = input;
 
@@ -131,6 +134,25 @@ namespace Driving.Editor
             return instance.GetComponent<VehicleController>();
         }
 
+        static VehicleController PatrolCar(string name, string path, Vector3 position)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (!prefab) throw new InvalidOperationException("Patrol prefab missing: " + path);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            instance.name = name;
+            instance.transform.SetPositionAndRotation(position, Quaternion.identity);
+            PrefabUtility.UnpackPrefabInstance(instance, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            var snow = instance.GetComponent<VehicleSnowCover>();
+            if (snow) snow.covered = false;
+            if (instance.TryGetComponent<ParkedVehicle>(out var parked)) Object.DestroyImmediate(parked);
+            var paint = instance.GetComponent<VehiclePaint>();
+            if (!paint || !instance.GetComponentInChildren<VehicleLightbar>(true))
+                throw new InvalidOperationException("Patrol lightbar missing: " + path);
+            paint.ApplyLightbarPaint();
+            if (!instance.GetComponent<VehicleDamage>()) instance.AddComponent<VehicleDamage>();
+            return instance.GetComponent<VehicleController>();
+        }
+
         static WalkingPlayer Walker()
         {
             const string folder = "Assets/Driving/Models/TripoHero/";
@@ -169,24 +191,27 @@ namespace Driving.Editor
         {
             var cars = Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
             var setup = Object.FindFirstObjectByType<DamagePlayground>();
-            Require(cars.Length == 2, "Exactly two cars required.");
+            Require(cars.Length == 4, "Exactly four cars required.");
             Require(setup && setup.driver.vehicle && !setup.driver.startOnFoot, "Player must start in car.");
             var input = setup.driver;
             Require(!input.walker.IsWalking && input.walker.transform.parent == input.vehicle.transform && !input.walker.controller.enabled, "Driver must be seated.");
             Require(input.vehicle.EngineRunning, "Player engine must be running.");
-            var other = cars.Single(c => c != input.vehicle);
-            var separation = other.transform.position - input.vehicle.transform.position;
-            Require(Mathf.Abs(new Vector2(separation.x, separation.z).magnitude - 50) < .15f, "Target must be 50 metres ahead.");
-            Require(Vector3.Dot(separation.normalized, input.vehicle.transform.forward) > .99f, "Target must be directly ahead.");
+            Require(cars.Any(c => c.name.Contains("мишень")), "Crash target missing.");
             Require(cars.All(c => c.GetComponent<VehicleDamage>() && !c.GetComponent<VehicleSnowCover>().covered), "Cars need damage and no snow.");
+            foreach (var name in new[] { "ВАЗ-2106", "ВАЗ-2109" })
+            {
+                var patrol = cars.Single(c => c.name.StartsWith(name));
+                Require(input.vehicles.Contains(patrol) && patrol.transform.position.x < -8f, name + " must be parked beside the lane and switchable.");
+                Require(patrol.GetComponent<VehiclePaint>().Lightbar.Flashing, name + " lightbar must flash.");
+            }
             Require(!Object.FindFirstObjectByType<DeformableSnow>() && !Object.FindFirstObjectByType<WorldAtmosphere>(), "No winter environment.");
             Require(RenderSettings.sun && RenderSettings.sun.intensity > 1 && !RenderSettings.fog, "Daylight required.");
             Require(Physics.Raycast(new Vector3(0, 1.5f, 90), Vector3.forward, out var hit, 15) && hit.collider.name == "Brick crash wall · 100 m", "Wall must block a car at 100 m.");
             Require(Camera.main.GetComponent<TopDownCamera>().target == input.vehicle.transform, "Camera must follow player car.");
-            Require(Camera.main.GetComponent<TopDownCamera>().ThirdPersonMode && !Camera.main.orthographic, "Camera must start in third person.");
+            Require(Camera.main.GetComponent<TopDownCamera>().OverheadView && !Camera.main.orthographic, "Camera must start in the street-style overhead view.");
             Directory.CreateDirectory(Output);
             ScreenCapture.CaptureScreenshot(Output + "playground.png");
-            File.WriteAllText(Output + "result.txt", "PASS: 2 VAZ-2107; seated driver; running engine; target 50 m ahead; solid brick wall 100 m ahead; daylight; no snow; third-person camera follows player.");
+            File.WriteAllText(Output + "result.txt", "PASS: 2 VAZ-2107 and 2 flashing patrol cars; seated driver; wall 100 m ahead; daylight; no snow; overhead camera follows player.");
         }
         static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
     }

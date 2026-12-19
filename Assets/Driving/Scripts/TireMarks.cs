@@ -19,11 +19,14 @@ namespace Driving
         readonly bool[] connected=new bool[4];
         readonly float[] distance=new float[4];
         int cursor;
+        static readonly System.Collections.Generic.List<TireMarks> activeTracks = new();
         public static bool ShouldMark(float speed,float slip,float brake)
             => speed>7f && (slip>0.22f||brake>0.65f);
-        void Start()
+        void Start() => vehicle = GetComponent<VehicleController>();
+
+        void CreateMesh()
         {
-            vehicle=GetComponent<VehicleController>();
+            activeTracks.Add(this);
             marks=new GameObject(name+" · tire tracks");
             mesh=new Mesh{name="Bounded tire track mesh"}; mesh.MarkDynamic();
             marks.AddComponent<MeshFilter>().sharedMesh=mesh;
@@ -40,7 +43,7 @@ namespace Driving
         }
         void LateUpdate()
         {
-            if(!vehicle||!mesh) return;
+            if(!vehicle) return;
             bool changed=false;
             for(int i=0;i<4;i++)
             {
@@ -58,13 +61,8 @@ namespace Driving
                     if(step<2.5f)
                     {
                         float intensity=Mathf.Max(Mathf.InverseLerp(0.16f,0.75f,slip),vehicle.BrakeAmount*0.55f);
-                        int v=cursor*4; cursor=(cursor+1)%capacity;
-                        vertices[v]=previous[i]-previousSide[i]; vertices[v+1]=previous[i]+previousSide[i];
-                        vertices[v+2]=point-side; vertices[v+3]=point+side;
-                        float start=distance[i]; distance[i]+=step/0.28f;
-                        uv[v]=new Vector2(0,start); uv[v+1]=new Vector2(1,start);
-                        uv[v+2]=new Vector2(0,distance[i]); uv[v+3]=new Vector2(1,distance[i]);
-                        for(int j=0;j<4;j++) colors[v+j]=new Color(0.045f,0.04f,0.035f,Mathf.Lerp(0.25f,0.85f,intensity));
+                        AddSegment(previous[i], point, previousSide[i], side, distance[i], intensity);
+                        distance[i] += step / .28f;
                         changed=true;
                     }
                 }
@@ -72,15 +70,73 @@ namespace Driving
             }
             if(changed) { mesh.vertices=vertices; mesh.colors=colors; mesh.uv=uv; mesh.RecalculateBounds(); }
         }
+        internal void AddSegment(Vector3 from, Vector3 to, Vector3 fromSide, Vector3 side, float start, float intensity)
+        {
+            if (!mesh) CreateMesh();
+            int v = cursor * 4;
+            cursor = (cursor + 1) % capacity;
+            vertices[v] = from - fromSide;
+            vertices[v+1] = from + fromSide;
+            vertices[v+2] = to - side;
+            vertices[v+3] = to + side;
+            float end = start + Vector3.Distance(from, to) / .28f;
+            uv[v] = new Vector2(0, start);
+            uv[v+1] = new Vector2(1, start);
+            uv[v+2] = new Vector2(0, end);
+            uv[v+3] = new Vector2(1, end);
+            for (int j = 0; j < 4; j++)
+                colors[v+j] = new Color(.045f, .04f, .035f, Mathf.Lerp(.25f, .85f, intensity));
+        }
+
+        // A parked or recalled vehicle can still own marks elsewhere on the road.
+        internal static void TrimTracks(UnityEngine.SceneManagement.Scene scene, Vector3 focus, Plane[] planes)
+        {
+            for (int i = activeTracks.Count - 1; i >= 0; i--)
+            {
+                var track = activeTracks[i];
+                if (!track || track.gameObject.scene != scene) continue;
+                bool kept = false, changed = false;
+                for (int v = 0; v < track.vertices.Length; v += 4)
+                {
+                    if (track.colors[v].a == 0) continue;
+                    var centre = (track.vertices[v] + track.vertices[v+3]) * .5f;
+                    if (NearbyActors.Keep(new Bounds(centre, Vector3.one * 5f), focus, planes))
+                    {
+                        kept = true;
+                        continue;
+                    }
+                    System.Array.Clear(track.vertices, v, 4);
+                    System.Array.Clear(track.colors, v, 4);
+                    changed = true;
+                }
+                if (!kept) track.ReleaseMesh();
+                else if (changed)
+                {
+                    track.mesh.vertices = track.vertices;
+                    track.mesh.colors = track.colors;
+                    track.mesh.RecalculateBounds();
+                }
+            }
+        }
+
         public void BreakTrails()
         {
             for(int i=0;i<4;i++) connected[i]=false;
             var snow=GetComponent<SnowWheelTracks>(); if(snow) snow.BreakTrails();
         }
-        void OnDestroy()
+        void OnDestroy() => ReleaseMesh();
+
+        void ReleaseMesh()
         {
+            activeTracks.Remove(this);
+            vertices = null;
+            colors = null;
+            uv = null;
+            cursor = 0;
             if(marks) { if(Application.isPlaying) Destroy(marks); else DestroyImmediate(marks); }
             if(mesh) { if(Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh); }
+            marks = null;
+            mesh = null;
         }
     }
 }

@@ -70,6 +70,17 @@ namespace Driving.Tests
                 Render(Texture2D.blackTexture);
                 Assert.That(image.GetPixel(64, 64).g, Is.LessThan(.2f));
 
+                tape.Play(13, style: VhsDropout.Style.Freeze, defeat: true);
+                tape.Advance(.7f);
+                Render(Texture2D.whiteTexture);
+                tape.Advance(1f);
+                Render(Texture2D.blackTexture);
+                Assert.That(image.GetPixel(64, 64).g, Is.LessThan(.2f), "Death must show the live camera");
+                tape.Advance(2f);
+                Render(Texture2D.whiteTexture);
+                Assert.That(tape.enabled, Is.True);
+                Assert.That(image.GetPixel(64, 64).g, Is.GreaterThan(.4f));
+
                 tape.Play(13, style: VhsDropout.Style.SignalLoss);
                 tape.Advance(1.65f);
                 Render(Texture2D.blackTexture);
@@ -102,6 +113,44 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator HeroKnockoutShowsTheFallBeforeReloadingTheArena()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires graphics");
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var scene = arena.gameObject.scene;
+            var hero = arena.GetComponentInChildren<WalkingPlayer>();
+            arena.ToggleOpponent();
+            var attacker = hero.Opponent.Fighter;
+            hero.boxingKnockdownHits = 2;
+            var point = hero.animator.GetBoneTransform(HumanBodyBones.Head).position;
+            hero.TakePunch(attacker, point);
+            Assert.IsFalse(hero.IsDead);
+            Assert.AreEqual(1f, Time.timeScale);
+            hero.TakePunch(attacker, point);
+            Assert.IsTrue(hero.IsFallen && hero.IsDead);
+            Assert.IsTrue(Camera.main.GetComponent<VhsDropout>().enabled);
+            Assert.AreEqual(.5f, Time.timeScale);
+            var pelvis = hero.CurrentRagdoll.Pelvis;
+            float initialHeight = pelvis.position.y;
+            float start = Time.realtimeSinceStartup;
+            var deadline = start + 15;
+            while (scene.isLoaded && pelvis.position.y > initialHeight - .4f && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.IsTrue(scene.isLoaded && pelvis.position.y <= initialHeight - .4f);
+            yield return new WaitForSecondsRealtime(1.5f);
+            Assert.IsTrue(scene.isLoaded);
+            Assert.AreEqual(.5f, Time.timeScale);
+            while (scene.isLoaded && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsFalse(scene.isLoaded);
+            var fresh = Object.FindFirstObjectByType<SparringArena>().GetComponentInChildren<WalkingPlayer>();
+            Assert.IsFalse(fresh.IsDead || fresh.IsFallen);
+            Assert.AreEqual(1f, Time.timeScale);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator OnlyDefeatStartsVhsAndResetStopsIt()
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires graphics");
@@ -127,7 +176,9 @@ namespace Driving.Tests
             Assert.That(hero.IsFallen);
             var tape = camera.GetComponent<VhsDropout>();
             Assert.That(tape && tape.enabled, Is.True);
+            Assert.That(Time.timeScale, Is.EqualTo(.5f));
             hero.ReturnToSafeGround();
+            Assert.That(Time.timeScale, Is.EqualTo(1f));
             Assert.That(tape.enabled, Is.False);
 
             Object.FindFirstObjectByType<SceneModeSwitch>().SwitchTo(SceneModeSwitch.CombatPath);
@@ -144,8 +195,28 @@ namespace Driving.Tests
             Assert.That(combat.PlayerHealth, Is.Zero);
             tape = Camera.main.GetComponent<VhsDropout>();
             Assert.That(tape && tape.enabled, Is.True);
+            Assert.That(Time.timeScale, Is.EqualTo(.5f));
             combat.ResetRound();
             Assert.That(tape.enabled, Is.False);
+            Assert.That(Time.timeScale, Is.EqualTo(1f));
+
+            var oldScene = combat.gameObject.scene;
+            combat.TakeHit();
+            combat.TakeHit();
+            combat.TakeHit();
+            Assert.That(Time.timeScale, Is.EqualTo(.5f));
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            modes.SetPaused(true);
+            yield return new WaitForSecondsRealtime(VhsDropout.Duration + .1f);
+            Assert.That(combat && tape.enabled, Is.True);
+            modes.SetPaused(false);
+            Assert.That(Time.timeScale, Is.EqualTo(.5f));
+            deadline = Time.realtimeSinceStartup + 15;
+            while (oldScene.isLoaded && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(oldScene.isLoaded, Is.False);
+            Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.CombatPath));
+            Assert.That(Object.FindFirstObjectByType<CombatSandbox>().PlayerHealth, Is.Positive);
+            Assert.That(Time.timeScale, Is.EqualTo(1f));
             yield return new ExitPlayMode();
         }
 

@@ -46,6 +46,7 @@ namespace Driving
 
         internal void Emit(Vector3 point, Vector3 direction, bool headKick = false)
         {
+            if (!FightSettings.ShowBlood) return;
             if (!mesh)
             {
                 mesh = new Mesh { name = "Boxing splashes" };
@@ -72,6 +73,16 @@ namespace Driving
 
         void Update()
         {
+            if (!FightSettings.ShowBlood)
+            {
+                drops.Clear();
+                vertices.Clear();
+                uv.Clear();
+                triangles.Clear();
+                Stains = nextStain = 0;
+                if (mesh) mesh.Clear();
+                return;
+            }
             if (!SceneModeSwitch.IsPaused) Advance(Time.deltaTime);
         }
 

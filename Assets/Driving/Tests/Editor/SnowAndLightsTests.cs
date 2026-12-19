@@ -9,11 +9,12 @@ namespace Driving.Tests
     public class SnowAndLightsTests
     {
         [TearDown] public void Cleanup()=>EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
-        [Test]
-        public void SamaraLightbarFollowsMilitiaPaintAndFlashesPerCar()
+        [TestCase("VAZ2106")]
+        [TestCase("VAZ2109")]
+        public void LightbarFollowsMilitiaPaintAndFlashesPerCar(string model)
         {
             var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
+                $"Assets/Driving/Models/{model}/{model} Parked.prefab");
             var paint = Object.Instantiate(prefab).GetComponent<VehiclePaint>();
             var other = Object.Instantiate(prefab).GetComponent<VehiclePaint>();
             Assert.IsNull(paint.Lightbar);
@@ -32,14 +33,18 @@ namespace Driving.Tests
             }
             Assert.IsFalse(bar.Flashing || bar.blueLight.enabled || bar.redLight.enabled);
             bar.SetFlashing(true);
-            Assert.IsTrue(bar.blueLight.enabled && !bar.redLight.enabled);
+            Assert.IsTrue(bar.blueLight.enabled && bar.redLight.enabled);
             Assert.AreEqual(1f, Pulse(bar.blueLens));
             Assert.AreEqual(0f, Pulse(other.Lightbar.blueLens));
             Assert.IsFalse(other.Lightbar.blueLight.enabled);
-            bar.Advance(.5f);
-            Assert.IsTrue(bar.redLight.enabled && !bar.blueLight.enabled);
+            var firstBeam = bar.blueLight.cookie;
+            bar.Advance(.3125f);
+            Assert.IsTrue(bar.redLight.enabled && bar.blueLight.enabled);
+            Assert.AreNotSame(firstBeam, bar.blueLight.cookie);
             Assert.AreEqual(1f, Pulse(bar.redLens));
-            Assert.AreEqual(0f, Pulse(bar.blueLens));
+            Assert.AreEqual(1f, Pulse(bar.blueLens));
+            bar.Advance(.3125f);
+            Assert.AreSame(firstBeam, bar.blueLight.cookie);
             bar.SetFlashing(false);
             Assert.IsTrue(bar.gameObject.activeSelf);
             Assert.IsFalse(bar.blueLight.enabled || bar.redLight.enabled);
@@ -53,6 +58,101 @@ namespace Driving.Tests
             paint.GetComponent<VehicleController>().EquipmentDisabled = true;
             bar.SetFlashing(true);
             Assert.IsFalse(bar.Flashing);
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator PatrolSirensPlayIndependently()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            if (!Object.FindFirstObjectByType<AudioListener>())
+                new GameObject("Listener").AddComponent<AudioListener>();
+            VehicleLightbar Spawn(string model, float x)
+            {
+                var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                    $"Assets/Driving/Models/{model}/{model} Parked.prefab");
+                var paint = Object.Instantiate(prefab, Vector3.right * x, Quaternion.identity).GetComponent<VehiclePaint>();
+                paint.ApplyLightbarPaint();
+                return paint.Lightbar;
+            }
+            var left = Spawn("VAZ2106", -8);
+            var right = Spawn("VAZ2109", 8);
+            left.SetFlashing(true);
+            right.SetFlashing(true);
+            yield return null;
+            var a = left.GetComponent<AudioSource>();
+            var b = right.GetComponent<AudioSource>();
+            Assert.IsTrue(a.isPlaying && b.isPlaying && a.loop && b.loop);
+            Assert.AreSame(Resources.Load<AudioClip>("MilitiaSiren"), a.clip);
+            Assert.AreSame(a.clip, b.clip);
+            Assert.AreNotEqual(a.timeSamples, b.timeSamples);
+            VehicleAudio.SetPerspective(a, left.GetComponentInParent<VehicleAudio>(), true);
+            Assert.AreEqual(1f, a.spatialBlend);
+            foreach (var source in new[] { a, b })
+            {
+                Assert.That(source.volume, Is.EqualTo(.09f).Within(.001f));
+                Assert.That(source.dopplerLevel, Is.EqualTo(1f));
+                Assert.That(source.rolloffMode, Is.EqualTo(AudioRolloffMode.Custom));
+                var gain = source.GetCustomCurve(AudioSourceCurveType.CustomRolloff);
+                var cutoff = source.GetComponent<AudioLowPassFilter>().customCutoffCurve;
+                Assert.That(gain.Evaluate(0), Is.EqualTo(1f).Within(.001f));
+                Assert.That(gain.Evaluate(30f / source.maxDistance), Is.EqualTo(.45f).Within(.001f));
+                Assert.That(gain.Evaluate(1), Is.Zero.Within(.001f));
+                Assert.That(cutoff.Evaluate(60f / source.maxDistance) * 21990f + 10f, Is.EqualTo(1800f).Within(2f));
+                for (int i = 1; i <= 100; i++)
+                {
+                    float d = i / 100f;
+                    Assert.That(gain.Evaluate(d), Is.LessThanOrEqualTo(gain.Evaluate(d - .01f) + .00001f));
+                    Assert.That(cutoff.Evaluate(d), Is.LessThan(cutoff.Evaluate(d - .01f)));
+                }
+            }
+            left.SetFlashing(false);
+            Assert.IsFalse(a.isPlaying);
+            Assert.IsTrue(b.isPlaying);
+            left.SetFlashing(true);
+            Assert.IsTrue(a.isPlaying);
+            Assert.AreEqual(1, left.GetComponents<AudioSource>().Length);
+            Assert.AreEqual(1, left.GetComponents<AudioLowPassFilter>().Length);
+            right.gameObject.SetActive(false);
+            Assert.IsFalse(b.isPlaying);
+            Assert.IsTrue(a.isPlaying);
+            yield return new UnityEngine.TestTools.ExitPlayMode();
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator LightbarBreaksOnExplosionAndReturnsAfterRepair()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            foreach (var model in new[] { "VAZ2106", "VAZ2109" })
+            {
+                var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                    $"Assets/Driving/Models/{model}/{model} Parked.prefab");
+                var car = Object.Instantiate(prefab);
+                var paint = car.GetComponent<VehiclePaint>();
+                paint.ApplyLightbarPaint();
+                var bar = paint.Lightbar;
+                var housing = bar.transform.Find("Centre housing").GetComponent<Renderer>();
+                var original = housing.sharedMaterial;
+                var damage = car.GetComponent<VehicleDamage>();
+                bar.SetFlashing(true);
+                damage.Explode(0);
+                Assert.IsFalse(bar.GetComponent<AudioSource>().isPlaying);
+                Assert.IsFalse(bar.Flashing || bar.blueLight.enabled || bar.redLight.enabled);
+                Assert.IsFalse(bar.blueLens.gameObject.activeInHierarchy || bar.redLens.gameObject.activeInHierarchy);
+                Assert.That(housing.sharedMaterial.color.maxColorComponent, Is.LessThan(.1f));
+                Assert.That(bar.GetComponentsInChildren<Renderer>().Any(r => r.enabled && r.name == "Beacon glare"), Is.False);
+
+                damage.Restore();
+                Assert.AreSame(original, housing.sharedMaterial);
+                Assert.IsTrue(bar.blueLens.gameObject.activeInHierarchy && bar.redLens.gameObject.activeInHierarchy);
+                bar.SetFlashing(true);
+                Assert.IsTrue(bar.GetComponent<AudioSource>().isPlaying);
+                Assert.IsTrue(bar.blueLight.enabled && bar.redLight.enabled);
+                Object.Destroy(car);
+                yield return null;
+            }
+            yield return new UnityEngine.TestTools.ExitPlayMode();
         }
 
         [Test]
@@ -112,7 +212,8 @@ namespace Driving.Tests
                     Assert.That(Spill(lamp, new Vector3(side * 1.7f,1.22f,0)), Is.GreaterThan(.1f));
                     Assert.That(Spill(lamp, new Vector3(side * 3f,0,0)), Is.GreaterThan(.2f));
                     Assert.That(Spill(lamp, new Vector3(side * 5f,1f,0)), Is.GreaterThan(.1f));
-                    bar.Advance(.5f);
+                    bar.Advance(.3125f);
+                    Assert.That(Spill(lamp, new Vector3(side * 5f,1f,0)), Is.LessThan(.1f));
                 }
             }
             finally
@@ -700,6 +801,44 @@ namespace Driving.Tests
             }
             finally { camera.targetTexture=null; RenderTexture.active=previous; Object.DestroyImmediate(image); Object.DestroyImmediate(rt); }
         }
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator HeadlightBudgetKeepsBothBeamsAndFollowsTheDriver()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            var world = new GameObject("World").AddComponent<WorldAtmosphere>();
+            world.follow = new GameObject("Camera").AddComponent<TopDownCamera>();
+            world.follow.target = new GameObject("Player").transform;
+            world.follow.transform.SetPositionAndRotation(Vector3.up * 20, Quaternion.Euler(90, 0, 0));
+            var lamps = world.headlights = new Light[4];
+            for (int i = 0; i < 2; i++)
+            {
+                var car = new GameObject("Car").AddComponent<Rigidbody>();
+                car.isKinematic = true;
+                car.position = Vector3.forward * (3 + 2*i);
+                for (int j = 0; j < 2; j++)
+                {
+                    var beam = lamps[2*i+j] = new GameObject("Beam").AddComponent<Light>();
+                    beam.transform.SetParent(car.transform, false);
+                    beam.type = LightType.Spot;
+                }
+            }
+            world.hour = 0;
+            WorldAtmosphere.SetHeadlightLimit(false);
+            Assert.That(lamps.All(l => l.shadows == LightShadows.Soft && l.intensity > 0), Is.True);
+            var brightness = lamps.Select(l => l.intensity).ToArray();
+            WorldAtmosphere.SetHeadlightLimit(true);
+            Assert.That(lamps.Select(l => l.shadows != LightShadows.None), Is.EqualTo(new[]{true,true,false,false}));
+            Assert.That(lamps.Select(l => l.intensity), Is.EqualTo(brightness));
+            world.follow.targetBody = lamps[2].GetComponentInParent<Rigidbody>();
+            world.ApplyLighting();
+            Assert.That(lamps.Select(l => l.shadows != LightShadows.None), Is.EqualTo(new[]{false,false,true,true}));
+            WorldAtmosphere.SetHeadlightLimit(false);
+            Assert.That(lamps.All(l => l.shadows == LightShadows.Soft), Is.True);
+            WorldAtmosphere.SetHeadlightLimit(true);
+            yield return new UnityEngine.TestTools.ExitPlayMode();
+        }
+
         [UnityEngine.TestTools.UnityTest]
         public System.Collections.IEnumerator ApproachingTrafficHasBeamsBeforeItIsTheNearestCar()
         {

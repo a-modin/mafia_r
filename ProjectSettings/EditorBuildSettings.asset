@@ -9,14 +9,14 @@ EditorBuildSettings:
     path: Assets/Driving/Scenes/NewCourtyard.unity
     guid: 1a45fdc91e62143d9a7f3b67d7d49f7e
   - enabled: 1
+    path: Assets/Driving/Scenes/DamagePlayground.unity
+    guid: 580e112b2a11047dbb437314d684798b
+  - enabled: 1
     path: Assets/Driving/Scenes/SparringArena.unity
     guid: 52258dd7b38a4a4093914df188448eef
   - enabled: 1
     path: Assets/Driving/Scenes/DrivingPlayground.unity
     guid: ced8b93c56b394312a4dd526a7fa382a
-  - enabled: 1
-    path: Assets/Driving/Scenes/DamagePlayground.unity
-    guid: 580e112b2a11047dbb437314d684798b
   - enabled: 1
     path: Assets/Driving/Scenes/RagdollPlayground.unity
     guid: 581ef8438f6ca48c8970162c0e333557
@@ -35,5 +35,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Driving/Scenes/StreetWorkshop.unity
     guid: 25a6e6c4ac62411b80fead8843a97970
+  - enabled: 1
+    path: Assets/Driving/Scenes/BusPlayground.unity
+    guid: e457c3369b57642909f638bd0b2a4334
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0

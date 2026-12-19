@@ -116,7 +116,7 @@ namespace Driving
                         var backward = -hit.forwardDir.normalized * direction;
                         var outward = i % 2 == 0 ? -side : side;
                         var origin = hit.point + backward * (wheel.radius * .7f);
-                        if (DeformableSnow.WithinMap(origin.x, origin.z))
+                        if (snow.WithinSnowBounds(origin.x, origin.z))
                             origin.y = Mathf.Max(origin.y, snow.SnowSurfaceY(GroundPoint(origin)));
                         snow.ThrowSpinSpray(origin, backward, outward, spin, dirt, count);
                     }

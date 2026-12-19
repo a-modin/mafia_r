@@ -242,7 +242,26 @@ namespace Driving
         float ApproachRange => Group != null ? SparringGroup.SwitchRange : AssistRange;
         const float StrikeDistance = .84f, AssistAlignment = .82f;
 
-        // Pick once per strike. The nearest resident may not be the one under the cursor.
+        // Even a stick aimed into empty space must pick a rival during a fight.
+        internal static BoxingOpponent RivalInDirection(WalkingPlayer hero, Vector3 direction)
+        {
+            BoxingOpponent target = null;
+            float best = float.NegativeInfinity, nearest = float.PositiveInfinity;
+            foreach (var npc in opponents)
+            {
+                if (!npc || !npc.Fighting(hero)) continue;
+                var offset = npc.transform.position - hero.transform.position;
+                offset.y = 0f;
+                float alignment = Vector3.Dot(direction, offset.normalized);
+                if (alignment < best || (alignment == best && offset.sqrMagnitude >= nearest)) continue;
+                best = alignment;
+                nearest = offset.sqrMagnitude;
+                target = npc;
+            }
+            return target;
+        }
+
+        // Pick once per strike. The nearest resident may not be the one in the aimed direction.
         internal static BoxingOpponent StrikeTarget(WalkingPlayer hero, out float stride)
         {
             var target = hero.FacingOpponent ? hero.Opponent : FindInStrikeDirection(hero);
@@ -296,7 +315,7 @@ namespace Driving
         internal void Advance(float dt)
         {
             var player = Player;
-            if (!player) return;
+            if (!player || (fighter && fighter.passer != null && !Retaliating)) return;
             if (dt <= 0f) return;
             var hero = player.transform;
             if (driver && driver.vehicle && Retaliating) wasDriving = true;

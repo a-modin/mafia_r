@@ -54,6 +54,32 @@ namespace Driving.Tests
             Assert.That(Quaternion.Angle(controls.panels[0].localRotation, Quaternion.identity), Is.LessThan(.01f));
         }
         [Test]
+        public void ClearDayTurnsOffLitCarsAndAllowsManualHeadlightsUntilDusk()
+        {
+            AddInteractions();
+            var controls = (VehicleInteractions)interactions;
+            var world = new GameObject("Weather").AddComponent<WorldAtmosphere>();
+            world.hour = 12;
+            controls.SetParkedHeadlights(true);
+            Assert.IsTrue(controls.ResolveHeadlights(world.VehicleLightsOn));
+            world.SetClearWeather(true);
+            Assert.IsFalse(controls.ResolveHeadlights(world.VehicleLightsOn));
+            controls.StartEngineWithHeadlights();
+            Assert.IsFalse(controls.ResolveHeadlights(world.VehicleLightsOn));
+            controls.CycleHeadlights();
+            world.ApplyLighting();
+            Assert.IsTrue(controls.ResolveHeadlights(world.VehicleLightsOn));
+            world.hour = 0;
+            world.ApplyLighting();
+            Assert.IsTrue(controls.ResolveHeadlights(world.VehicleLightsOn));
+            world.hour = 12;
+            world.ApplyLighting();
+            Assert.IsFalse(controls.ResolveHeadlights(world.VehicleLightsOn));
+            world.SetClearWeather(false);
+            Assert.IsTrue(controls.ResolveHeadlights(world.VehicleLightsOn));
+        }
+
+        [Test]
         public void ParkedHeadlightsCanRunWithoutIgnitionUntilDriverTakesOver()
         {
             AddInteractions();

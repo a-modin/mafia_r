@@ -102,7 +102,22 @@ namespace Driving
         }
 
         public enum HeadlightMode { Auto, On, Off }
-        public HeadlightMode Headlights {get;private set;}
+        HeadlightMode selectedHeadlights;
+        bool clearDay, manualLights;
+        // Keep the original switch position for dusk, unless the driver changes it.
+        public HeadlightMode Headlights
+        {
+            get => clearDay && !manualLights && selectedHeadlights == HeadlightMode.On
+                ? HeadlightMode.Auto : selectedHeadlights;
+            private set => selectedHeadlights = value;
+        }
+
+        internal void SetClearDay(bool value)
+        {
+            if (clearDay == value) return;
+            clearDay = value;
+            manualLights = false;
+        }
         bool parkedLights;
         public bool WindowsOpen {get;private set;}
         public bool VentsOpen {get;private set;}
@@ -595,6 +610,7 @@ namespace Driving
         // controls take over on the next light switch or ignition sequence.
         internal void SetParkedHeadlights(bool on)
         {
+            manualLights = false;
             parkedLights = on;
             Headlights = on ? HeadlightMode.On : HeadlightMode.Off;
         }
@@ -604,6 +620,7 @@ namespace Driving
             if (Car.EquipmentDisabled) return;
             parkedLights = false;
             Headlights = (HeadlightMode)(((int)Headlights + 1) % 3);
+            manualLights = true;
         }
         public bool ResolveHeadlights(bool automatic)=>!Car.EquipmentDisabled &&
             (!useZhiguliDrivingPose || Car.EngineRunning || parkedLights) &&
@@ -614,6 +631,7 @@ namespace Driving
             if (Car.EquipmentDisabled) return;
             parkedLights = false;
             Car.BeginIgnition();
+            manualLights = false;
             Headlights = HeadlightMode.On;
         }
         public void ToggleEngine()

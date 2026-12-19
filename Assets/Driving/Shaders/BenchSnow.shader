@@ -18,6 +18,7 @@ Shader "Driving/Bench Snow"
         #include "BenchFinish.cginc"
         half _SnowBrightness, _PanelSpace, _SnowLost, _SideSnowRemaining;
         float3 _GlassMaskOffset;
+        float3 _BodySnowOffset;
         float _RearSnowSeed;
         sampler2D _WiperContactMap;
         float4 _WiperU, _WiperV;
@@ -56,7 +57,18 @@ Shader "Driving/Bench Snow"
             float lumps = benchNoise(p * 24);
             if (_SnowLost > 0)
             {
-                float crust = .65 * benchNoise(maskPos * 3.7) + .25 * benchNoise(maskPos * 10) + .10 * benchNoise(maskPos * 24);
+                float crust;
+                if (_BodySnowOffset.x > 0)
+                {
+                    // Fixed in car space. Smaller broken patches thin across the whole panel.
+                    float3 q = p + _BodySnowOffset;
+                    float field = .50 * benchNoise(q * 7.3) + .32 * benchNoise(q * 17)
+                                + .18 * benchNoise(q * 39);
+                    // The noise clusters near 0.5. Spread it over the full wear interval.
+                    crust = .98 * smoothstep(.24, .76, field) + .02 * field;
+                }
+                else
+                    crust = .65 * benchNoise(maskPos * 3.7) + .25 * benchNoise(maskPos * 10) + .10 * benchNoise(maskPos * 24);
                 clip(crust - _SnowLost);
             }
             #if defined(_WINDOW_SNOW)

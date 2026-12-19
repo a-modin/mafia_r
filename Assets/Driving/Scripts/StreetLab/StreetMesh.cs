@@ -198,6 +198,19 @@ namespace Driving.Streets
             Cap(Ring(lid,.322f,y+.034f));
         }
 
+        // Reuse the detailed surface samples before the mesh buffer goes to another tile.
+        internal void CollectWalks(List<Vector2Int> cells)
+        {
+            int stride = Mathf.RoundToInt(PedestrianMap.Step * Steps / Size);
+            for (int z = 0; z < Steps; z += stride)
+            for (int x = 0; x < Steps; x += stride)
+            {
+                ref var s = ref samples[z * Row + x];
+                if (s.asphalt < .1f && s.kerb < .35f && (s.pavement > .65f || s.trail > .25f))
+                    cells.Add(PedestrianMap.Cell(Position(x, z)));
+            }
+        }
+
         Vector2 Position(float x, float z) => origin + new Vector2(x, z) * (Size / (float)Steps);
 
         static bool Similar(in SurfacePoint a, in SurfacePoint b)

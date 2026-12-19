@@ -9,6 +9,7 @@ namespace Driving
         internal BoxingOpponent opponent;
         internal CarFirePreview firePreview;
         public bool startOnFoot;
+        public bool ejectOnFrontalImpact = false;
         [Tooltip("Keep the walking player's saved scene position instead of starting beside the fire-preview car.")]
         public bool useSceneWalkingSpawn;
         [Tooltip("Try the supplied Mixamo car entry; disable to compare with the previous motion.")]
@@ -196,6 +197,24 @@ namespace Driving
             CompleteExit(position);
             return true;
         }
+        internal void EjectDriver(Vector3 velocity)
+        {
+            if (!ejectOnFrontalImpact) return;
+            if (!vehicle || IsTransitioning || !walker || walker.transform.parent != vehicle.transform ||
+                !walker.animator || !walker.animator.isHuman || !WalkerRagdoll.HasSkeleton(walker.animator)) return;
+
+            var car = vehicle;
+            car.ParkWithCurrentSteering();
+            vehicle = null;
+            Throttle = Steering = serviceBrake = 0f;
+            Handbrake = false;
+            if (car.TryGetComponent<VehicleDamage>(out var damage)) damage.BreakWindshield(velocity.magnitude);
+            walker.EjectFrom(car, velocity);
+            SetView(walker.CurrentRagdoll.Pelvis, null);
+            Hint = "";
+            UpdateAudio();
+        }
+
         void CompleteExit(Vector3 position)
         {
             var previous=vehicle; previous.ParkWithCurrentSteering(); vehicle=null;
@@ -238,14 +257,34 @@ namespace Driving
         internal VehicleController NearestVehicle()
         {
             if(!walker||walker.IsFallen||walker.ControlsLocked||vehicles==null) return null;
-            VehicleController nearest=null; float distance=3.2f;
-            foreach(var car in vehicles)
+            const float range = 3.2f;
+            var point = walker.transform.position;
+            VehicleController nearest = null, wrongSide = null;
+            float best = float.PositiveInfinity, fallback = range;
+            foreach (var car in vehicles)
             {
-                if(!car||!car.gameObject.activeInHierarchy||car.SpeedKph>5f||UnsafeToBoard(car)) continue;
-                float d=Vector3.Distance(car.transform.position,walker.transform.position);
-                if(d<distance) { nearest=car; distance=d; }
+                if (!car || !car.gameObject.activeInHierarchy || car.SpeedKph > 5f || UnsafeToBoard(car)) continue;
+                bool isBus = car.TryGetComponent<ArticulatedBus>(out var bus);
+                float distance = isBus ? bus.BoardingDistance(point) : Vector3.Distance(car.transform.position, point);
+                if (distance >= range) continue;
+                if (!isBus && car.TryGetComponent<VehicleInteractions>(out var panels))
+                {
+                    // A passenger-side car must not mask a reachable driver's door.
+                    if (panels.AccessDoor(point) != 0)
+                    {
+                        if (distance < fallback) { wrongSide = car; fallback = distance; }
+                        continue;
+                    }
+                    // Compare the door with the bus surface, not the car's centre.
+                    if (panels.panels.Length > 0 && panels.panels[0])
+                    {
+                        var offset = panels.panels[0].position - point;
+                        distance = new Vector2(offset.x, offset.z).magnitude;
+                    }
+                }
+                if (distance < best) { nearest = car; best = distance; }
             }
-            return nearest;
+            return nearest ? nearest : wrongSide;
         }
         public bool BeginExitVehicle()
         {
@@ -264,6 +303,7 @@ namespace Driving
             if(IsTransitioning || vehicle || !walker) return false;
             var nearest=NearestVehicle();
             if(!nearest) { Hint="Подойди к остановившейся машине и нажми E"; return false; }
+            if (nearest.TryGetComponent<ArticulatedBus>(out _)) { Enter(nearest); return true; }
             var panels=nearest.GetComponent<VehicleInteractions>();
             if(!panels) { PressDriverSeat(nearest); Enter(nearest); return true; }
             if(panels.AccessDoor(walker.transform.position)!=0) { Hint="Подойди к левой передней двери"; return false; }
