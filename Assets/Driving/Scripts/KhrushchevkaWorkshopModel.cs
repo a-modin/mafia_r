@@ -16,7 +16,46 @@ namespace Driving
         const float BayWidth = 3.5f;
         const float FloorHeight = 2.75f;
         const float Depth = 11f;
-        const float LampDepth = 6.03f;
+        const string VentFrames = "Рамки форточек";
+        readonly List<WindowVents.Leaf> vents = new();
+        readonly bool[] canopies;
+        readonly CornerBreak[] breaks;
+
+        internal readonly struct CornerBreak
+        {
+            internal readonly int hand;
+            internal readonly float width, depth;
+            readonly int seed;
+
+            internal CornerBreak(int houseSeed, int index)
+            {
+                seed = houseSeed ^ unchecked(0x5C21AD + index * 0x45D9F3B);
+                var random = new System.Random(seed);
+                hand = random.Next(100) < 15 ? (random.Next(2) == 0 ? -1 : 1) : 0;
+                width = hand == 0 ? 0 : .37f + .23f * (float)random.NextDouble();
+                depth = hand == 0 ? 0 : .28f + .21f * (float)random.NextDouble();
+            }
+
+            // Follow the same jagged edge for the concrete, sheet metal and snow.
+            internal const int Steps = 9;
+            internal float Cut(int i)
+            {
+                if (i == 0) return depth;
+                if (i == Steps) return 0;
+                float variation = Mathf.PerlinNoise((seed & 4095) + .37f, i * 1.73f) - .5f;
+                return depth * (1f - (float)i / Steps) + .15f * variation;
+            }
+        }
+
+        float LampDepth(int index) => canopies[index] ? 6.03f : 5.61f;
+
+        internal static bool[] Canopies(int seed, int count)
+        {
+            var random = new System.Random(seed ^ 0x43414E);
+            var result = new bool[count];
+            for (int i = 0; i < count; i++) result[i] = random.Next(20) != 0;
+            return result;
+        }
         const float Base = .91f;
         const float Eaves = Base + Floors * FloorHeight;
 
@@ -32,6 +71,10 @@ namespace Driving
         {
             this.lighting = lighting;
             this.settings = settings;
+            canopies = Canopies(settings.seed, settings.Sections);
+            breaks = new CornerBreak[canopies.Length];
+            for (int i = 0; i < breaks.Length; i++)
+                if (canopies[i]) breaks[i] = new CornerBreak(settings.seed, i);
             this.materials = materials;
             var weather = new System.Random(settings.seed ^ 0x4AB12);
             var offset = new Vector4((float)weather.NextDouble() * 256f, (float)weather.NextDouble() * 256f, 0, 0);
@@ -41,7 +84,7 @@ namespace Driving
             materials.downpipe.SetVector("_WeatherOffset", offset);
             materials.roof.SetVector("_WeatherOffset", offset);
             materials.roofPatch.SetVector("_WeatherOffset", offset);
-            materials.brick.SetVector("_WeatherOffset", offset);
+            materials.SetFacadeOffset(offset);
             materials.snow.SetVector("_WeatherOffset", offset);
             interiors = new System.Random(settings.seed ^ 0x4C8AB);
             details = new System.Random(settings.seed ^ 0x2C593A1);
@@ -138,7 +181,7 @@ namespace Driving
             Roof();
             Icicles();
 
-            var root = new GameObject("Кирпичная хрущёвка");
+            var root = new GameObject(settings.panelFacade ? "Панельная хрущёвка" : "Кирпичная хрущёвка");
             foreach (var pair in parts)
             {
                 var child = new GameObject(pair.Key.group ?? pair.Key.material.name);
@@ -158,6 +201,9 @@ namespace Driving
                     renderer.receiveShadows = false;
                 }
             }
+            root.AddComponent<WindowVents>().Configure(vents.ToArray(),
+                root.transform.Find(VentFrames).GetComponent<MeshFilter>(),
+                root.transform.Find(materials.windowGlass.name).GetComponent<MeshFilter>());
             var ajar = Pick(settings.Sections, .2f, settings.seed ^ 0x613AB);
             int benchSeed = settings.seed ^ (settings.houseNumber * 0x4C8AB);
             bool placeBenches = settings.placedInWorld && settings.courtyardBenchPrefab;
@@ -182,7 +228,7 @@ namespace Driving
                 hinge.gameObject.AddComponent<EntranceDoor>().SetInitialAngle(ajar[index] ? 9f : 0f);
                 var fixture = new GameObject("Свет у подъезда");
                 fixture.transform.SetParent(root.transform, false);
-                fixture.transform.localPosition = new Vector3(BayX(bay), 2.944f, -LampDepth);
+                fixture.transform.localPosition = new Vector3(BayX(bay), 2.944f, -LampDepth(index));
                 var light = fixture.AddComponent<Light>();
                 fixture.transform.localRotation = Quaternion.Euler(70f, 0f, 0f);
                 light.type = LightType.Spot;
@@ -269,22 +315,31 @@ namespace Driving
         {
             float bottom = Base + floor * FloorHeight, z = side * 5.32f;
             bool landing = stair && side < 0 && !entrance;
-            const float boundaryShift = .4f;
-            if (landing) bottom -= boundaryShift;
-            float wallHeight = entrance ? FloorHeight - boundaryShift :
-                landing && floor == Floors - 1 ? FloorHeight + boundaryShift : FloorHeight;
-            float width = entrance ? DoorOpening : landing ? 1.26f : stair ? .94f : balcony ? 1.92f : 1.62f;
-            float low = entrance || balcony ? .025f : landing ? .10f : stair ? .91f : .63f;
-            float high = entrance ? 2.31f : landing ? 1.46f : stair ? 2.27f : 2.19f;
+            bool triple = landing && settings.tripleLandingWindows;
+            const float narrow = .65f, divider = .22f;
+            float width = entrance ? DoorOpening : triple ? 3 * narrow + 2 * divider :
+                landing ? 1.26f : stair ? .94f : balcony ? 1.92f : 1.62f;
+            float low = entrance || balcony ? .025f : triple ? .42f : landing ? .24f : stair ? .91f : .63f;
+            float high = entrance ? 2.31f : triple ? 1.54f : landing ? 1.95f : stair ? 2.27f : 2.19f;
             float height = high - low, y = bottom + (low + high) / 2;
             float pier = (bayWidth - width) / 2;
-            if (!entrance) Box(materials.brick, x, bottom + low / 2, z, bayWidth, low, .36f);
-            Box(materials.brick, x, bottom + (high + wallHeight) / 2, z, bayWidth, wallHeight - high, .36f);
+            var wallMaterial = settings.panelFacade ? materials.panel : materials.brick;
+            if (settings.panelFacade)
+            {
+                var joint = Part(materials.joint, null);
+                float left = x - bayWidth / 2;
+                joint.Seal(left + .045f, bottom, FloorHeight, side, true, settings.seed);
+                if (floor > 0) joint.Seal(left, bottom, bayWidth, side, false, settings.seed);
+            }
+            // Store opening bounds in house space before the end walls are rotated.
+            Part(wallMaterial, null).opening = new Vector4(x, bottom + low, width / 2, height);
+            if (!entrance) Box(wallMaterial, x, bottom + low / 2, z, bayWidth, low, .36f);
+            Box(wallMaterial, x, bottom + (high + FloorHeight) / 2, z, bayWidth, FloorHeight - high, .36f);
             for (int s = -1; s <= 1; s += 2)
-                Box(materials.brick, x + s * (width + pier) / 2, y, z, pier, height, .36f);
+                Box(wallMaterial, x + s * (width + pier) / 2, y, z, pier, height, .36f);
             if (entrance)
                 Box(materials.concrete, x, bottom + high + .056f, side * 5.477f, width + .20f, .112f, .14f);
-            else
+            else if (!settings.panelFacade)
                 Box(materials.lintel, x, bottom + high + .048f, side * 5.46f, width + .18f, .096f, .09f);
 
             if (entrance)
@@ -294,7 +349,14 @@ namespace Driving
             }
             if (landing)
             {
-                LandingWindow(x, y, width, height, openLanding);
+                if (triple)
+                {
+                    for (int hand = -1; hand <= 1; hand += 2)
+                        Box(wallMaterial, x + hand * (narrow + divider) / 2, y, z, divider, height, .36f);
+                    for (int i = -1; i <= 1; i++)
+                        LandingWindow(x + i * (narrow + divider), y, narrow, height, openLanding && i == 0, 1);
+                }
+                else LandingWindow(x, y, width, height, openLanding, 2);
                 return;
             }
             Material frame = materials.WhiteFrame(details.Next(5));
@@ -314,7 +376,7 @@ namespace Driving
             else
             {
                 int sashes = !stair && (apartment % 4 == 0 || grille && apartment % 3 == 0) ? 3 : 2;
-                Frame(x, y, side * 5.22f, width, height, frame, pane, side, sashes);
+                Frame(x, y, side * 5.22f, width, height, frame, pane, side, sashes, barred: grille);
                 WindowSill(x, bottom + low, width, side);
                 if (apartment % 3 == 0)
                 {
@@ -339,14 +401,18 @@ namespace Driving
             // Folded zinc sheet falls away from the frame and ends in a drip edge.
             const float depth = .35f, angle = 6f, center = 5.475f;
             float w = width + .08f, slope = -side * Mathf.Tan(angle * Mathf.Deg2Rad);
-            Box(materials.sill, x, y - .012f, side * center, w, .009f, depth, angle: side * angle);
-            Box(materials.sill, x, y - .043f, side * 5.648f, w, .030f, .010f);
-            const float snowCenter = 5.527f;
-            SnowCap(x, y - .007f + slope * side * (snowCenter - center), side * snowCenter,
-                w - .014f, .232f, .073f, canopy: true, slope: slope);
+            // Seat the underside on the outer edge of the wall, clear of the masonry.
+            const float sheet = .009f;
+            float halfHeight = .5f * sheet / Mathf.Cos(angle * Mathf.Deg2Rad);
+            float sheetY = y + halfHeight - slope * side * (Depth / 2 - center);
+            Box(materials.sill, x, sheetY, side * center, w, sheet, depth, angle: side * angle);
+            Box(materials.sill, x, sheetY - .031f, side * 5.648f, w, .030f, .010f);
+            const float snowCenter = 5.522f;
+            SnowCap(x, sheetY + halfHeight + slope * side * (snowCenter - center), side * snowCenter,
+                w - .014f, .242f, .073f, canopy: true, slope: slope);
         }
 
-        void LandingWindow(float x, float y, float width, float height, bool open)
+        void LandingWindow(float x, float y, float width, float height, bool open, int sashes)
         {
             var paint = materials.WhiteFrame(1);
             const float edge = .058f, front = -5.45f;
@@ -357,12 +423,12 @@ namespace Driving
                 Box(paint, x + side * (width - edge) / 2, y, front, edge, height, .09f);
                 Box(paint, x, y + side * (height - edge) / 2, front, width, edge, .09f);
             }
-            Box(paint, x, y, front, edge, height - 2 * edge, .09f);
-            for (int sash = 0; sash < 2; sash++)
+            if (sashes == 2) Box(paint, x, y, front, edge, height - 2 * edge, .09f);
+            float w = (width - (sashes + 1) * edge) / sashes, h = height - 2 * edge;
+            for (int sash = 0; sash < sashes; sash++)
             {
-                float w = (width - 3 * edge) / 2, h = height - 2 * edge;
-                var hinge = new Vector3(x + (sash == 0 ? -width / 2 + edge : edge / 2), y, front);
-                var rotation = Quaternion.Euler(0, open && sash == 1 ? -28f : 0f, 0);
+                var hinge = new Vector3(x - width / 2 + edge + sash * (w + edge), y, front);
+                var rotation = Quaternion.Euler(0, open && sash == sashes - 1 ? -28f : 0f, 0);
                 Vector3 At(float u, float v) => hinge + rotation * new Vector3(u, v, 0);
                 const float rail = .036f;
                 var wood = Part(paint, null);
@@ -371,8 +437,8 @@ namespace Driving
                     wood.Box(At(w / 2 + hand * (w - rail) / 2, 0), new Vector3(rail, h, .05f), rotation);
                     wood.Box(At(w / 2, hand * (h - rail) / 2), new Vector3(w - 2 * rail, rail, .05f), rotation);
                 }
-                Part(materials.windowGlass, null).Face(At(rail, -h / 2 + rail), At(rail, h / 2 - rail),
-                    At(w - rail, h / 2 - rail), At(w - rail, -h / 2 + rail));
+                Part(materials.windowGlass, null).Decal(At(rail, -h / 2 + rail), At(w - rail, -h / 2 + rail),
+                    At(w - rail, h / 2 - rail), At(rail, h / 2 - rail), -1);
             }
         }
 
@@ -430,7 +496,7 @@ namespace Driving
             }
         }
 
-        void Frame(float x, float y, float z, float width, float height, Material frame, Material backing, int side, int sashes, bool solidLowerPanel = false)
+        void Frame(float x, float y, float z, float width, float height, Material frame, Material backing, int side, int sashes, bool solidLowerPanel = false, bool barred = false)
         {
             const float outer = .084f, divider = .073f;
             float front = z + side * .116f;
@@ -450,15 +516,15 @@ namespace Driving
                 if (sash == 0)
                 {
                     float transom = Mathf.Lerp(bottom, top, sashes == 1 ? .40f : .66f);
-                    Box(frame, (left + paneRight) / 2, transom, front, paneRight - left, .062f, .107f);
                     if (solidLowerPanel)
                     {
+                        Box(frame, (left + paneRight) / 2, transom, front, paneRight - left, .062f, .107f);
                         float panelTop = transom - .031f;
                         Box(frame, (left + paneRight) * .5f, (bottom + panelTop) * .5f, front,
                             paneRight - left, panelTop - bottom, .060f);
+                        Sash(left, paneRight, transom + .031f, top, z, side, backing);
                     }
-                    else Sash(left, paneRight, bottom, transom - .031f, z, side, backing);
-                    Sash(left, paneRight, transom + .031f, top, z, side, backing);
+                    else OpeningSash(left, paneRight, bottom, transom, top, z, side, backing, barred);
                 }
                 else Sash(left, paneRight, bottom, top, z, side, backing);
 
@@ -466,6 +532,50 @@ namespace Driving
                     Box(frame, edge, y, front, divider, height - 2 * outer, .128f);
                 left = edge + divider / 2;
             }
+        }
+
+        void OpeningSash(float left, float right, float sill, float transom, float top, float z, int side, Material backing, bool barred)
+        {
+            const float rail = .031f;
+            float bottom = transom + rail;
+            float w = right - left, h = top - bottom, x = (left + right) / 2, y = (bottom + top) / 2;
+            float depth = z + side * .14f;
+            Box(backing, x, (sill + top) / 2, z, w, top - sill, .025f, roomGroup);
+            var trim = Part(materials.WhiteFrame(2), VentFrames);
+            int start = trim.VertexCount;
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                trim.Box(new Vector3(x + sign * (w - rail) / 2, y, depth), new Vector3(rail, h, .046f), Quaternion.identity);
+                trim.Box(new Vector3(x, y + sign * (h - rail) / 2, depth), new Vector3(w - 2*rail, rail, .046f), Quaternion.identity);
+            }
+            float handleDepth = depth - side * .033f;
+            trim.Box(new Vector3(right - .022f, y, handleDepth), new Vector3(.045f, .013f, .023f), Quaternion.identity);
+            // The crossbar belongs to the main sash. Keep its vertices contiguous with the vent.
+            int lowerStart = trim.VertexCount;
+            float lowerTop = transom - rail;
+            float lowerY = (sill + lowerTop) / 2;
+            trim.Box(new Vector3(x, transom, depth), new Vector3(w, rail * 2, .046f), Quaternion.identity);
+            trim.Box(new Vector3(x, sill + rail / 2, depth), new Vector3(w, rail, .046f), Quaternion.identity);
+            for (int sign = -1; sign <= 1; sign += 2)
+                trim.Box(new Vector3(x + sign * (w - rail) / 2, lowerY + rail / 2, depth),
+                    new Vector3(rail, lowerTop - sill - rail, .046f), Quaternion.identity);
+            trim.Box(new Vector3(right - rail / 2, lowerY, handleDepth), new Vector3(.026f, .105f, .023f), Quaternion.identity);
+            Vector3 hinge = new(left, y, depth + side * .023f);
+            Vector3 across = Vector3.right * w;
+            if (endOffset != 0)
+            {
+                hinge = new Vector3(hinge.z + endOffset, y, -left);
+                across = Vector3.back * w;
+            }
+            vents.Add(new WindowVents.Leaf {
+                hinge = hinge, across = across, height = h,
+                swing = -side * (barred ? Mathf.Asin(.13f / w) * Mathf.Rad2Deg : 68f),
+                frameStart = start, frameCount = lowerStart - start,
+                lowerHeight = bottom - sill, lowerFrameCount = trim.VertexCount - lowerStart,
+                glassStart = Part(materials.windowGlass, null).VertexCount
+            });
+            GlassQuad(materials.windowGlass, null, left + rail, right - rail, bottom + rail, top - rail, depth, side);
+            GlassQuad(materials.windowGlass, null, left + rail, right - rail, sill + rail, lowerTop, depth, side);
         }
 
         void Sash(float left, float right, float bottom, float top, float z, int side, Material backing)
@@ -557,19 +667,70 @@ namespace Driving
             foreach (int hand in new[] { -1, 1 })
                 Box(materials.window, x + hand * .34f, 2.58f, doorZ, .635f, .70f, .036f);
 
-            Box(materials.canopyConcrete ? materials.canopyConcrete : materials.concrete, x, CanopyCenterY, side * CanopyCenterDepth, 2.62f, CanopyThickness, CanopyDepth);
-            shadow?.Box(new Vector3(x, CanopyCenterY, side * CanopyCenterDepth),
-                new Vector3(2.62f, CanopyThickness, CanopyDepth), Quaternion.identity);
-            Box(materials.roof, x, 3.24f, side * 6.19f, 2.66f, .022f, 1.79f);
-            Box(materials.roof, x, 3.205f, side * 7.08f, 2.66f, .085f, .02f);
+            float lampDepth = LampDepth(index);
+            if (canopies[index]) Canopy(x, side, breaks[index]);
+            else Box(materials.iron, x, 3.035f, side * 5.516f, .22f, .13f, .082f);
+            Box(materials.iron, x, 3.035f, side * lampDepth, .25f, .052f, .21f);
+            Box(materials.entranceLamp, x, 2.982f, side * lampDepth, .19f, .068f, .153f, BulbName(x));
+        }
+
+        void Canopy(float x, int side, CornerBreak chip)
+        {
+            var slab = Part(materials.canopyConcrete ? materials.canopyConcrete : materials.concrete, null);
+            var metal = Part(materials.roof, null);
+            void Layer(Geometry mesh, float y, float halfWidth, float halfDepth, float thickness, bool concrete)
+            {
+                if (mesh == null) return;
+                Vector3 center = new(x, y, side * CanopyCenterDepth);
+                if (chip.hand == 0)
+                {
+                    mesh.Box(center, new Vector3(2 * halfWidth, thickness, 2 * halfDepth), Quaternion.identity);
+                    return;
+                }
+                Vector3 Point(float u, float v) => center + new Vector3(chip.hand * u, 0, side * v);
+                var rim = new List<Vector3> { Point(-halfWidth,-halfDepth), Point(halfWidth,-halfDepth) };
+                for (int i = 0; i <= CornerBreak.Steps; i++)
+                    rim.Add(Point(halfWidth - chip.width * i / CornerBreak.Steps, halfDepth - chip.Cut(i)));
+                rim.Add(Point(-halfWidth,halfDepth));
+                Vector3 up = Vector3.up * (thickness / 2);
+                for (int i = 0; i < rim.Count; i++)
+                {
+                    int j = (i + 1) % rim.Count;
+                    int first = chip.hand == side ? j : i, last = chip.hand == side ? i : j;
+                    Vector3 a = rim[first], b = rim[last];
+                    mesh.Face(center + up, a + up, b + up);
+                    mesh.Face(center - up, b - up, a - up);
+                    if (concrete && i >= 2 && i < 2 + CornerBreak.Steps)
+                    {
+                        // Recess the fractured core between the two chipped faces.
+                        Vector3 Core(int k)
+                        {
+                            if (k == 2 || k == 2 + CornerBreak.Steps) return rim[k];
+                            float pit = .018f + .035f * Mathf.Abs(Mathf.Sin(k * 13.7f + x));
+                            return rim[k] + new Vector3(-chip.hand * pit, .031f * Mathf.Sin(k * 7.9f), -side * pit);
+                        }
+                        var ca = Core(first);
+                        var cb = Core(last);
+                        mesh.Face(a + up, ca, cb);
+                        mesh.Face(a + up, cb, b + up);
+                        mesh.Face(ca, a - up, b - up);
+                        mesh.Face(ca, b - up, cb);
+                    }
+                    else mesh.Face(a + up, a - up, b - up, b + up);
+                }
+            }
+            Layer(slab, CanopyCenterY, 1.31f, CanopyDepth / 2, CanopyThickness, true);
+            Layer(shadow, CanopyCenterY, 1.31f, CanopyDepth / 2, CanopyThickness, true);
+            Layer(metal, 3.24f, 1.33f, .895f, .022f, false);
+            Box(materials.roof, x - chip.hand * chip.width / 2, 3.205f, side * 7.08f, 2.66f - chip.width, .085f, .02f);
             foreach (int hand in new[] { -1, 1 })
-                Box(materials.roof, x + hand * 1.32f, 3.205f, side * 6.19f, .02f, .085f, 1.79f);
+            {
+                float loss = hand == chip.hand ? chip.depth : 0;
+                Box(materials.roof, x + hand * 1.32f, 3.205f, side * (6.19f - loss / 2), .02f, .085f, 1.79f - loss);
+            }
             for (int seam = -1; seam <= 1; seam++)
                 Box(materials.roof, x + seam * .65f, 3.257f, side * 6.19f, .024f, .026f, 1.78f);
-            SnowCap(x, 3.251f, side * 6.19f, 2.66f, 1.79f, .26f, canopy: true);
-            Box(materials.iron, x, 3.035f, side * LampDepth, .25f, .052f, .21f);
-            Box(materials.entranceLamp, x, 2.982f, side * LampDepth, .19f, .068f, .153f, BulbName(x));
-
+            SnowCap(x, 3.251f, side * 6.19f, 2.66f, 1.79f, .26f, canopy: true, chip: chip);
         }
 
         // Exposed cantilever, measured from the brick face to the nose of the slab.
@@ -664,6 +825,7 @@ namespace Driving
 
         Vector3 RoofPoint(float x, float z)
         {
+            if (settings.flatRoof) return new Vector3(x, Eaves + .11f, z);
             float run = Mathf.Min(RoofHalfLength - Mathf.Abs(x), RoofHalfDepth - Mathf.Abs(z));
             return new Vector3(x, Eaves + .11f + run * RoofPitch, z);
         }
@@ -690,9 +852,10 @@ namespace Driving
             }
         }
 
-        void SnowCap(float x, float y, float z, float width, float depth, float thickness, bool pitched = false, bool canopy = false, bool round = false, float slope = 0)
+        void SnowCap(float x, float y, float z, float width, float depth, float thickness, bool pitched = false, bool canopy = false, bool round = false, float slope = 0, CornerBreak chip = default)
         {
             var cap = Part(materials.snow, "Снег");
+            bool sill = slope != 0f;
             float spacing = canopy ? .065f : pitched ? .25f : .13f;
             int columns = Mathf.Max(4, Mathf.CeilToInt(width / spacing));
             int rows = Mathf.Max(4, Mathf.CeilToInt(depth / spacing));
@@ -715,7 +878,7 @@ namespace Driving
                     dz = depth * .5f * v * Mathf.Sqrt(1f - .5f * u * u);
                     localDepth *= Mathf.Sqrt(Mathf.Max(0, (1f - u * u) * (1f - v * v)));
                 }
-                else if (canopy)
+                else if (canopy && !sill)
                 {
                     dx = width * ((float)col / columns - .5f);
                     dz = depth * ((float)row / rows - .5f);
@@ -729,9 +892,21 @@ namespace Driving
                     dx -= nx * edgeScale * (.055f * patch + .08f * Mathf.Pow(Mathf.Abs(nz), 8));
                     dz -= nz * edgeScale * (.065f * (1 - patch) + .08f * Mathf.Pow(Mathf.Abs(nx), 8));
                 }
+                if (chip.hand != 0)
+                {
+                    float t = (width * .5f - chip.hand * dx) / chip.width;
+                    if (t < 1)
+                    {
+                        float sample = Mathf.Max(0, t * CornerBreak.Steps);
+                        int segment = Mathf.Min(CornerBreak.Steps - 1, (int)sample);
+                        float cut = Mathf.Lerp(chip.Cut(segment), chip.Cut(segment + 1), sample - segment);
+                        // Compress the front rows onto the broken edge, retaining the zero-depth rim.
+                        dz += Mathf.Max(0, cut) * (.5f - dz / depth);
+                    }
+                }
                 var point = pitched ? RoofPoint(x + dx, z + dz) : new Vector3(x + dx, y + slope * dz, z + dz);
                 bool rim = col == 0 || row == 0 || col == columns || row == rows;
-                cap.SnowVertex(point, rim ? 0 : localDepth, thickness, pitched, canopy);
+                cap.SnowVertex(point, rim ? 0 : localDepth, thickness, pitched, canopy, sill);
                 if (col > 0 && row > 0)
                 {
                     int i = first + row * (columns + 1) + col;
@@ -740,7 +915,33 @@ namespace Driving
             }
         }
 
-        void Roof()
+        void FlatRoof()
+        {
+            float top = Eaves + .11f;
+            float w = RoofHalfLength * 2, d = RoofHalfDepth * 2;
+            Box(materials.concrete, 0, (SoffitBottom + top - .04f) / 2, 0, w, top - .04f - SoffitBottom, d);
+            Box(materials.felt, 0, top - .02f, 0, w, .04f, d);
+            for (int strip = -5; strip <= 5; strip++)
+                Box(materials.felt, 0, top, strip, w - .6f, .014f, .065f);
+            if (shadow != null)
+                shadow.Box(new Vector3(0, Eaves, 0), new Vector3(w, .2f, d), Quaternion.identity);
+
+            // Leave room outside the parapet for the existing gutters and ladder.
+            void Parapet(float x, float z, float width, float depth)
+            {
+                Box(materials.concrete, x, top + .21f, z, width, .42f, depth, "Парапет");
+                Box(materials.zinc, x, top + .435f, z, width + .04f, .03f, depth + .04f);
+                SnowCap(x, top + .45f, z, width + .04f, depth + .04f, .11f);
+            }
+            foreach (int side in new[] { -1, 1 })
+            {
+                Parapet(0, side * 5.48f, Length + .20f, .20f);
+                Parapet(side * Length / 2, 0, .20f, 10.72f);
+            }
+            SnowCap(0, top, 0, Length - .18f, 10.78f, .28f, pitched: true);
+        }
+
+        void PitchedRoof()
         {
             float ridgeEnd = RoofHalfLength - RoofHalfDepth;
             var frontLeft = RoofPoint(-RoofHalfLength, -RoofHalfDepth);
@@ -774,6 +975,13 @@ namespace Driving
             metal.Face(backLeft, backLeft + drop, backRight + drop, backRight);
             metal.Face(frontLeft, frontLeft + drop, backLeft + drop, backLeft);
             metal.Face(backRight, backRight + drop, frontRight + drop, frontRight);
+
+        }
+
+        void Roof()
+        {
+            if (settings.flatRoof) FlatRoof();
+            else PitchedRoof();
 
             float start = -(Length - 42f) / 2;
             VentedBox(start - 17.7f, 2.98f);
@@ -887,11 +1095,13 @@ namespace Driving
             }
             for (int bay = 1; bay < Bays; bay += 4)
             {
-                float along = -1.25f + Roll() * .08f;
+                if (!canopies[bay / 4]) continue;
+                var chip = breaks[bay / 4];
+                float along = -1.25f + Roll() * .08f + (chip.hand < 0 ? chip.width : 0);
                 const float underside = CanopyCenterY - CanopyThickness / 2;
                 const float lip = CanopyCenterDepth + CanopyDepth / 2 - .022f;
                 bool first = true;
-                while (along < 1.27f)
+                while (along < 1.27f - (chip.hand > 0 ? chip.width : 0))
                 {
                     float length = .19f + .46f * Mathf.Pow(Roll(), 1.35f);
                     ice.Icicle(new Vector3(BayX(bay) + along, underside + .002f, -lip), length * .5f,
@@ -1005,6 +1215,42 @@ namespace Driving
         sealed class Geometry
         {
             internal float endOffset;
+            internal Vector4 opening;
+            bool seal;
+            List<Vector4> windowCoords;
+
+            // Hand-applied mastic. The two edges wander independently around a raised ridge.
+            internal void Seal(float x, float y, float length, int side, bool vertical, int seed)
+            {
+                seal = true;
+                int count = Mathf.CeilToInt(length / .14f);
+                float phase = (seed & 1023) + (vertical ? x : y) * 7.3f + side * 19;
+                for (int i = 0; i <= count; i++)
+                {
+                    float t = length * i / count;
+                    float along = (vertical ? y : x) + t;
+                    float Rough(float shift) => Mathf.PerlinNoise(phase + shift + 1250, along * 6 + 150) - .5f;
+                    float drift = Rough(0) * .028f;
+                    int start = vertices.Count;
+                    for (int k = -1; k <= 1; k++)
+                    {
+                        float across = drift + k * (.047f + .043f * Rough(k * 13));
+                        float depth = k == 0 ? .016f + .013f * Rough(37) : .002f;
+                        if (!vertical) depth += .003f;
+                        var point = new Vector3(x + (vertical ? across : t), y + (vertical ? t : across),
+                            side * (5.5f + depth));
+                        Vertex(point, new Vector3(0, 0, side));
+                    }
+                    if (i == 0) continue;
+                    for (int j = start; j < start + 2; j++)
+                    {
+                        int a = j - 3, b = j - 2, c = j, d = j + 1;
+                        if (vertical == (side > 0)) (b, c) = (c, b);
+                        triangles.Add(a); triangles.Add(c); triangles.Add(b);
+                        triangles.Add(b); triangles.Add(c); triangles.Add(d);
+                    }
+                }
+            }
             readonly List<Vector3> vertices = new();
             readonly List<Vector3> normals = new();
             readonly List<Vector2> uv = new();
@@ -1013,10 +1259,10 @@ namespace Driving
             readonly List<Vector4> snowDepth = new();
             internal int VertexCount => vertices.Count;
 
-            internal void SnowVertex(Vector3 point, float localDepth, float maxDepth, bool pitched, bool canopy)
+            internal void SnowVertex(Vector3 point, float localDepth, float maxDepth, bool pitched, bool canopy, bool sill)
             {
                 Vertex(point + Vector3.up * (.002f + (canopy ? localDepth : 0f)), Vector3.up);
-                snowDepth.Add(new Vector4(localDepth, maxDepth, pitched ? 1f : 0f, canopy ? 1f : 0f));
+                snowDepth.Add(new Vector4(localDepth, maxDepth, pitched ? 1f : 0f, sill ? 2f : canopy ? 1f : 0f));
             }
 
             readonly List<Vector2> iceGrowth = new();
@@ -1179,7 +1425,7 @@ namespace Driving
             internal void Decal(Vector3 a, Vector3 b, Vector3 c, Vector3 d, int side)
             {
                 int i = vertices.Count;
-                var normal = new Vector3(0, 0, side);
+                var normal = Vector3.Cross(b - a, d - a).normalized * side;
                 Vertex(a, normal); Vertex(b, normal); Vertex(c, normal); Vertex(d, normal);
                 uv[i] = Vector2.zero;
                 uv[i + 1] = Vector2.right;
@@ -1202,6 +1448,11 @@ namespace Driving
 
             void Vertex(Vector3 point, Vector3 normal)
             {
+                if (opening.z > 0)
+                {
+                    windowCoords ??= new List<Vector4>();
+                    windowCoords.Add(new Vector4(point.x - opening.x, point.y - opening.y, opening.z, opening.w));
+                }
                 if (endOffset != 0)
                 {
                     point = new Vector3(point.z + endOffset, point.y, -point.x);
@@ -1225,6 +1476,7 @@ namespace Driving
                 mesh.SetNormals(normals);
                 mesh.SetUVs(0, uv);
                 mesh.SetTriangles(triangles, 0);
+                if (windowCoords != null) mesh.SetUVs(2, windowCoords);
                 if (iceGrowth.Count > 0) mesh.SetUVs(1, iceGrowth);
                 if (snowDepth.Count > 0)
                 {
@@ -1234,6 +1486,7 @@ namespace Driving
                     displacedBounds.Expand(new Vector3(0, .6f, 0));
                     mesh.bounds = displacedBounds;
                 }
+                if (seal) mesh.RecalculateNormals();
                 mesh.RecalculateTangents();
                 return mesh;
             }

@@ -7,6 +7,53 @@ namespace Driving.Tests
 {
     public class PlayerAndTrafficTests
     {
+        [TestCase(34, false)]
+        [TestCase(24, true)]
+        [TestCase(34, true)]
+        public void OpposingStreetCarsPassAtSharpCourtyardBend(int speed, bool useVaz)
+        {
+            var plan = new Streets.StreetPlan();
+            plan.items.Add(new Streets.Street(Streets.Feature.Road, new(-57.5f,42.5f), new(58.3f,41.2f)) { width = 8.6f });
+            plan.items.Add(new Streets.Street(Streets.Feature.Road, new(21.9f,-35.1f), new(58.3f,41.2f)) { width = 8f });
+            var roads = new Streets.StreetLanes(plan);
+            var drivers = new TrafficDriver[2];
+            for (int i = 0; i < drivers.Length; i++)
+            {
+                var lane = roads.lanes[i * 2];
+                var route = roads.Route(lane, lane.Length - 32);
+                Assert.IsEmpty(roads.Route(lane, lane.Length - 6), "Skip spawns inside the turn");
+                VehicleController car;
+                if (useVaz)
+                {
+                    var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+                    var root = Object.Instantiate(prefab, route[0] + Vector3.up * .1f, Quaternion.identity);
+                    root.GetComponent<ParkedVehicle>().enabled = false;
+                    car = root.GetComponent<VehicleController>();
+                    car.SetEngineRunning(true);
+                }
+                else car = DrivingSceneBuilder.CreateHatchback(route[0] + Vector3.up * .8f);
+                car.transform.rotation = Quaternion.LookRotation(route[1] - route[0]);
+                var ai = drivers[i] = car.gameObject.AddComponent<TrafficDriver>();
+                ai.vehicle = car;
+                ai.FollowStreet(route, speed);
+            }
+            Physics.SyncTransforms();
+            float closest = float.MaxValue;
+            for (int i = 0; i < 800; i++)
+            {
+                foreach (var ai in drivers)
+                {
+                    if (i >= 100) ai.DriveStep();
+                    Tick.Invoke(ai.vehicle, null);
+                }
+                Physics.Simulate(.02f);
+                closest = Mathf.Min(closest, Vector3.Distance(drivers[0].transform.position, drivers[1].transform.position));
+            }
+            TestContext.WriteLine($"Positions {drivers[0].transform.position} {drivers[1].transform.position}, clearance between centres {closest}");
+            Assert.Greater(closest, 2.5f);
+            Assert.Less(drivers[0].transform.position.z, 20f);
+            Assert.Less(drivers[1].transform.position.x, 35f);
+        }
         static readonly MethodInfo Tick=typeof(VehicleController).GetMethod("FixedUpdate",BindingFlags.NonPublic|BindingFlags.Instance);
         SimulationMode mode;
         [SetUp] public void Setup()
@@ -170,21 +217,21 @@ namespace Driving.Tests
             Assert.Fail("The player did not complete the turn.");
         }
 
-        [Test] public void StickMovesInCameraDirectionRegardlessOfPlayerHeading()
+        [TestCase(60f), TestCase(90f)] public void StickMovesInCameraDirectionRegardlessOfPlayerHeading(float pitch)
         {
             var walker=new GameObject("Hero").AddComponent<WalkingPlayer>();
             walker.GetComponent<CharacterController>().center=Vector3.up;
             walker.SetWalking(true,new Vector3(0,.04f,0));
             walker.transform.rotation=Quaternion.Euler(0,180,0);
             Physics.SyncTransforms();
-            walker.MoveWithStick(Vector2.up,Quaternion.Euler(60,90,0),.2f);
+            walker.MoveWithStick(Vector2.up,Quaternion.Euler(pitch,90,0),.2f);
             Assert.That(walker.transform.position.x,Is.GreaterThan(.5f));
             Assert.That(Mathf.Abs(walker.transform.position.z),Is.LessThan(.02f));
             Assert.That(Vector3.Angle(walker.transform.forward, Vector3.right), Is.InRange(20f, 30f));
-            walker.MoveWithStick(Vector2.up, Quaternion.Euler(60,90,0), .2f);
+            walker.MoveWithStick(Vector2.up, Quaternion.Euler(pitch,90,0), .2f);
             Assert.That(Vector3.Dot(walker.transform.forward,Vector3.right),Is.GreaterThan(.99f));
             var before=walker.transform.position;
-            walker.MoveWithStick(Vector2.right*.5f,Quaternion.Euler(60,90,0),.2f);
+            walker.MoveWithStick(Vector2.right*.5f,Quaternion.Euler(pitch,90,0),.2f);
             Assert.That(before.z-walker.transform.position.z,Is.InRange(.30f,.35f));
             before=walker.transform.position;
             var rotation=walker.transform.rotation;

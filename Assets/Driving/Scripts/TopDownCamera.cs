@@ -18,7 +18,12 @@ namespace Driving
         [Header("Camera controls")]
         [SerializeField, Min(.1f)] float startingHeightMetres=26f;
         public const float StartingOnFootYaw = 46f;
-        const float TopDownPitch=60f;
+        const float DefaultPitch = 60f;
+        const int LowestPitch = 10, HighestPitch = 90, DefaultMinPitch = 55;
+        const string PitchPrefs = "Driving.Camera.TopDown.";
+        int minPitch = DefaultMinPitch, maxPitch = HighestPitch;
+        bool pitchLimitsDirty;
+        float topDownPitch = DefaultPitch;
         float vehicleHeightScale=1f,walkingHeightScale=1f;
         const float WalkHeightMetres = 20f, RunHeightMetres = 25f;
         const float HighSpeedHeightMetres = 35f;
@@ -143,12 +148,13 @@ namespace Driving
         }
         void Start()
         {
+            if (Application.isPlaying) LoadPitchLimits();
             navigation = Object.FindFirstObjectByType<SceneModeSwitch>();
             population = Object.FindFirstObjectByType<PlaygroundPopulation>();
             view=GetComponent<Camera>();
             originalNearClip=view.nearClipPlane; originalFieldOfView=view.fieldOfView;
             orbitMode=false; view.orthographic=!PerspectiveTopDown;
-            float baseHeight=Mathf.Max(.01f,heightDistance)*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
+            float baseHeight=Mathf.Max(.01f,heightDistance)*Mathf.Sin(DefaultPitch*Mathf.Deg2Rad);
             vehicleHeightScale=Mathf.Clamp(startingHeightMetres/baseHeight,.2f,1.4f);
             walkingHeightScale=Mathf.Clamp(WalkHeightMetres/baseHeight,.2f,1.4f);
             highSpeedLift = Mathf.Max(1f, HighSpeedHeightMetres / (baseHeight * vehicleHeightScale));
@@ -166,6 +172,7 @@ namespace Driving
         }
         void Update()
         {
+            if (pitchLimitsDirty && !Input.GetMouseButton(0)) SavePitchLimits();
             if(renderScaleActive) UpdateRenderScale();
             var pad=GamepadControls.Current;
             usingCameraRelativeMovement=pad.Move.sqrMagnitude>.0001f || WalkingPlayer.KeyboardMovement.sqrMagnitude>0f;
@@ -213,7 +220,7 @@ namespace Driving
 
         internal void ApplyMouseLook(Vector2 delta, float scroll, bool wheelDrag = false)
         {
-            if (OverheadView) delta = wheelDrag ? new Vector2(delta.x, 0f) : Vector2.zero;
+            if (OverheadView && !wheelDrag) delta = Vector2.zero;
             idleInput |= delta.sqrMagnitude > .0001f;
             RotateOrbit(delta);
             if (OverheadView && scroll != 0f)
@@ -270,6 +277,9 @@ namespace Driving
             if(swayWeight<=0f) return;
             swayPhase=Mathf.Repeat(swayPhase+dt*(2f*Mathf.PI/6f),4f*Mathf.PI);
             float weight=Mathf.SmoothStep(0f,1f,swayWeight)*(.08f*idleSwayPercent);
+            // Fade out near the limits so idle sway cannot tilt past vertical.
+            if (OverheadView)
+                weight *= Mathf.Clamp01(Mathf.Min(topDownPitch - minPitch, (maxPitch - topDownPitch) * clearFraction));
             // FollowStep reconstructs the base pose each frame, so the rocking never accumulates.
             transform.rotation*=Quaternion.Euler(.08f*Mathf.Sin(swayPhase)*weight,
                 .10f*Mathf.Sin(.5f*swayPhase)*weight,.06f*Mathf.Sin(swayPhase+.8f)*weight);
@@ -440,6 +450,7 @@ namespace Driving
             }
             if(!OrbitMode)
             {
+                topDownPitch = Mathf.Clamp(topDownPitch - mouseDelta.y * orbitSensitivity, minPitch, maxPitch);
                 topDownYawOffset=Mathf.Repeat(topDownYawOffset+mouseDelta.x*orbitSensitivity,360);
                 // Manual look is immediate in both modes; FollowStep still eases vehicle follow/recentering.
                 yaw=Mathf.Repeat(yaw+mouseDelta.x*orbitSensitivity,360);
@@ -521,7 +532,7 @@ namespace Driving
             float speedBlend = Mathf.SmoothStep(0f, 1f, motion.magnitude * 3.6f / Mathf.Max(1f, fullZoomSpeedKph));
             WalkingPlayer walker = null;
             if (OverheadView && !targetBody && !Boarding) target.TryGetComponent(out walker);
-            fightCamera.Step(walker, TopDownPitch, 0f, heightDistance * walkingHeightScale,
+            fightCamera.Step(walker, topDownPitch, 0f, heightDistance * walkingHeightScale,
                 dragging, deltaTime, ref yaw);
             var desired = target.position + (walker ? fightCamera.Offset : Vector3.zero);
             if(Vector3.Distance(focus,desired)>35f) { focus=desired; velocity=Vector3.zero; }
@@ -601,7 +612,7 @@ namespace Driving
             if (!target) return;
             bool close = CloseView || OrbitMode;
             var angle = close ? (CloseView ? Quaternion.Euler(closePitch, closeYaw, 0) : Quaternion.Euler(orbitPitch, orbitYaw, 0))
-                              : Quaternion.Euler(TopDownPitch, yaw, 0f);
+                              : Quaternion.Euler(topDownPitch, yaw, 0f);
             float lift = close ? (CloseView ? 1.1f : .85f) : 0f;
             var pivot = focus + Vector3.up * lift + (DrivingTopDown ? drivingLead : Vector3.zero);
             float distance = close ? (CloseView ? ThirdPersonDistance : orbitDistance * (.5f + .5f * heightScale)) : TopDownDistance;
@@ -653,8 +664,10 @@ namespace Driving
                     offset.y = Mathf.Max(offset.y, Mathf.Sqrt(minimum * minimum - horizontal * horizontal));
                 desired = anchor + offset;
                 var forward = Vector3.Lerp(anchor, pivot, clearFraction) - desired;
-                if (!close || Vector3.ProjectOnPlane(forward, Vector3.up).sqrMagnitude < .001f)
-                    angle = Quaternion.Euler(Mathf.Lerp(89.9f, TopDownPitch, clearFraction), angle.eulerAngles.y, 0f);
+                if (!close)
+                    angle = Quaternion.Euler(Mathf.Lerp(maxPitch, topDownPitch, clearFraction), yaw, 0f);
+                else if (Vector3.ProjectOnPlane(forward, Vector3.up).sqrMagnitude < .001f)
+                    angle = Quaternion.Euler(Mathf.Lerp(89.9f, DefaultPitch, clearFraction), angle.eulerAngles.y, 0f);
                 else angle = Quaternion.LookRotation(forward);
             }
             transform.SetPositionAndRotation(desired, angle);
@@ -719,6 +732,7 @@ namespace Driving
         }
         void OnDisable()
         {
+            if (pitchLimitsDirty) SavePitchLimits();
             SceneModeSwitch.Resumed -= ResumeControls;
             ReleaseCursor();
             if (FreeMode) FreeMode = FreeCameraActive = false;
@@ -731,22 +745,55 @@ namespace Driving
             renderScaleActive=false;
         }
         void OnApplicationFocus(bool focused) { if(!focused) ReleaseCursor(); }
+        internal void LoadPitchLimits(string prefix = PitchPrefs)
+        {
+            ApplyPitchLimits(PlayerPrefs.GetInt(prefix + "MinPitch", DefaultMinPitch),
+                PlayerPrefs.GetInt(prefix + "MaxPitch", HighestPitch));
+        }
+
+        internal void ApplyPitchLimits(int minimum, int maximum)
+        {
+            minPitch = Mathf.Clamp(minimum, LowestPitch, HighestPitch);
+            maxPitch = Mathf.Clamp(maximum, minPitch, HighestPitch);
+            topDownPitch = Mathf.Clamp(topDownPitch, minPitch, maxPitch);
+        }
+
+        internal void SavePitchLimits(string prefix = PitchPrefs)
+        {
+            PlayerPrefs.SetInt(prefix + "MinPitch", minPitch);
+            PlayerPrefs.SetInt(prefix + "MaxPitch", maxPitch);
+            PlayerPrefs.Save();
+            pitchLimitsDirty = false;
+        }
+
         internal void DrawCameraSettings()
         {
             var panel=new Rect(0,44,340,146);
-            float height=OrbitMode?orbitDistance*(.5f+.5f*heightScale)*Mathf.Sin(orbitPitch*Mathf.Deg2Rad):TopDownDistance*Mathf.Sin(TopDownPitch*Mathf.Deg2Rad);
-            GUI.Label(new Rect(panel.x+15,panel.y+10,310,24),FirstPersonMode?"Камера на уровне глаз":CloseView?"Дистанция камеры: "+ThirdPersonDistance.ToString("0.0")+" м":"Высота камеры: "+height.ToString("0.0")+" м");
+            float height=OrbitMode?orbitDistance*(.5f+.5f*heightScale)*Mathf.Sin(orbitPitch*Mathf.Deg2Rad):TopDownDistance*Mathf.Sin(topDownPitch*Mathf.Deg2Rad);
+            GUI.Label(new Rect(15,46,175,24),FirstPersonMode?"Камера на уровне глаз":CloseView?"Дистанция камеры: "+ThirdPersonDistance.ToString("0.0")+" м":"Высота камеры: "+height.ToString("0.0")+" м");
             bool cameraControlsEnabled=GUI.enabled; GUI.enabled=cameraControlsEnabled && !FreeMode && !CloseView && !FirstPersonMode;
-            float scale = GUI.HorizontalSlider(new Rect(panel.x+15,panel.y+40,310,20),heightScale,.2f,1.4f);
+            float scale = GUI.HorizontalSlider(new Rect(190,52,135,18),heightScale,.2f,1.4f);
             if (GUI.enabled) SetHeightScale(scale);
+            GUI.enabled = cameraControlsEnabled && OverheadView;
+            GUI.Label(new Rect(15,73,150,22), $"Наклон от {minPitch}°");
+            GUI.Label(new Rect(175,73,150,22), $"Наклон до {maxPitch}°");
+            int minimum = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,98,150,18), minPitch, LowestPitch, HighestPitch));
+            int maximum = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(175,98,150,18), maxPitch, LowestPitch, HighestPitch));
+            minimum = Mathf.Min(minimum, maxPitch);
+            maximum = Mathf.Max(maximum, minPitch);
+            if (GUI.enabled && (minimum != minPitch || maximum != maxPitch))
+            {
+                ApplyPitchLimits(minimum, maximum);
+                pitchLimitsDirty = true;
+            }
             GUI.enabled=cameraControlsEnabled && !FreeMode;
-            if(GUI.Button(new Rect(panel.x+15,panel.y+66,150,30),OrbitMode?"Вокруг: ВКЛ":"Вокруг: ВЫКЛ"))
+            if(GUI.Button(new Rect(panel.x+15,panel.y+77,150,30),OrbitMode?"Вокруг: ВКЛ":"Вокруг: ВЫКЛ"))
                 SetOrbitMode(!OrbitMode);
             bool oldEnabled=GUI.enabled; GUI.enabled=oldEnabled && !OrbitMode && !CloseView && !FirstPersonMode;
-            if(GUI.Button(new Rect(panel.x+175,panel.y+66,150,30),PerspectiveTopDown?"Перспектива":"Ортография"))
+            if(GUI.Button(new Rect(panel.x+175,panel.y+77,150,30),PerspectiveTopDown?"Перспектива":"Ортография"))
                 SetTopDownPerspective(!PerspectiveTopDown);
             GUI.enabled=oldEnabled;
-            GUI.Label(new Rect(panel.x+15,panel.y+107,310,24),GamepadControls.Connected ? "Правый стик — обзор · R3 — режим" : OverheadView ? OverheadHint : "Мышь — обзор · Alt — курсор");
+            GUI.Label(new Rect(panel.x+15,panel.y+113,310,24),GamepadControls.Connected ? "Правый стик — обзор · R3 — режим" : OverheadView ? OverheadHint : "Мышь — обзор · Alt — курсор");
             GUI.enabled=cameraControlsEnabled;
             var freePanel=new Rect(5,185,320,FreeMode?98:44);
             GUI.enabled=cameraControlsEnabled && !FreeMode;

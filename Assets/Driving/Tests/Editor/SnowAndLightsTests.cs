@@ -375,11 +375,21 @@ namespace Driving.Tests
             }
             var backDrift = glass.Single(r => r.name.EndsWith("· Glass_Rear"));
             late.Invoke(cover, null);
-            Assert.IsTrue(drift.enabled && backDrift.enabled && !front.enabled && !rear.enabled);
+            Assert.IsTrue(drift.enabled && backDrift.enabled && !front.enabled);
+            bool mercedes = model.StartsWith("MercedesW140/");
+            Assert.AreEqual(mercedes, rear.enabled);
+            if (mercedes)
+                foreach (var layer in new[] { backDrift, rear })
+                {
+                    layer.GetPropertyBlock(block);
+                    Assert.AreEqual(0f, block.GetFloat("_RearSnowSeed"));
+                    Assert.AreEqual(0f, Loss(layer));
+                }
             var start = new[] { drift, backDrift }.ToDictionary(cap => cap,
                 cap => cap.GetComponent<MeshFilter>().sharedMesh.vertices);
             cover.WipeWindshield(0, .6f);
             Drive(1.6f);
+            Assert.AreEqual(mercedes, rear.enabled);
             foreach (var cap in new[] { drift, backDrift })
             {
                 Assert.IsTrue(cap.enabled);
@@ -392,6 +402,7 @@ namespace Driving.Tests
                     Assert.That(Vector3.Distance(half[i], Vector3.Lerp(start[cap][i], surface[i], .5f)), Is.LessThan(.0001f));
             }
             Drive(1.7f);
+            Assert.AreEqual(0f, Loss(rear));
             Assert.IsFalse(drift.enabled || backDrift.enabled, "No floating caps once the roof has settled");
             Assert.IsTrue(front.enabled && rear.enabled);
             front.GetPropertyBlock(block);

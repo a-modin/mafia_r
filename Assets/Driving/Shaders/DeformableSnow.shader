@@ -111,7 +111,7 @@ Shader "Driving/Deformable Snow"
             // Canopy meshes include the full trapezoidal profile for bevel lighting.
             if (v.texcoord1.w > .5)
             {
-                float fill = lerp(.12 * drift(data.snowUV.xy), 1, _Amount);
+                float fill = v.texcoord1.w > 1.5 ? _Amount : lerp(.12 * drift(data.snowUV.xy), 1, _Amount);
                 float wave = .055 * windWave(data.snowUV.xy);
                 h = v.texcoord1.x * fill * (1 + wave);
                 v.vertex.y -= v.texcoord1.x;
@@ -133,7 +133,9 @@ Shader "Driving/Deformable Snow"
             #ifdef BUILDING_SNOW
             float grain = weatherNoise(IN.snowUV.xy * 57);
             float roofMelt = IN.snowUV.z * (1 - smoothstep(0, .30, _Amount));
-            clip(drift(IN.snowUV.xy) - (.45 - .54 * _Amount) + .05 * (grain - .5) - .60 * roofMelt);
+            // Sills (2) keep their footprint even under a thin dusting.
+            float coverage = drift(IN.snowUV.xy) - (.45 - .54 * _Amount) + .05 * (grain - .5) - .60 * roofMelt;
+            clip(IN.snowUV.z > 1.5 ? _Amount - .00001 : coverage);
             float mask=0;
             float compact = 0;
             #else

@@ -10,9 +10,15 @@ namespace Driving
         readonly CommandBuffer commands = new() { name = "Opponent windup" };
         readonly Material ink = new(Resources.Load<Shader>("WindupOutline")) { hideFlags = HideFlags.HideAndDontSave };
         readonly SkinnedMeshRenderer[] skins;
+        readonly SkinnedMeshRenderer[] selected;
+        int count;
         Camera view;
 
-        internal WindupOutline(Animator rig) => skins = rig.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+        internal WindupOutline(Animator rig)
+        {
+            skins = rig.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            selected = new SkinnedMeshRenderer[skins.Length];
+        }
 
         internal void Show(Camera camera)
         {
@@ -20,7 +26,25 @@ namespace Driving
             Hide();
             if (!camera) return;
             view = camera;
+            view.AddCommandBuffer(Stage, commands);
+            Camera.onPreCull += Prepare;
+        }
+
+        // Draw the same skinned renderer as the camera. A culled LOD can still hold an older pose.
+        void Prepare(Camera camera)
+        {
+            if (camera != view || !view) return;
             commands.Clear();
+            count = 0;
+            foreach (var skin in skins)
+            {
+                if (!skin || !skin.enabled || !skin.gameObject.activeInHierarchy || !skin.sharedMesh ||
+                    skin.forceRenderingOff || skin.shadowCastingMode == ShadowCastingMode.ShadowsOnly ||
+                    (view.cullingMask & (1 << skin.gameObject.layer)) == 0) continue;
+                var lod = skin.GetComponentInParent<CharacterLod>();
+                if (lod && !lod.SelectedForCamera(skin, view)) continue;
+                selected[count++] = skin;
+            }
             // Mask the whole figure first so clothing and overlapping limbs have no interior seams.
             Draw(0);
             for (int i = 0; i < 8; i++)
@@ -29,22 +53,24 @@ namespace Driving
                 commands.SetGlobalVector(Offset, new Vector4(Mathf.Cos(angle), Mathf.Sin(angle), 0, 0));
                 Draw(1);
             }
-            view.AddCommandBuffer(Stage, commands);
         }
 
         void Draw(int pass)
         {
-            foreach (var skin in skins)
+            for (int i = 0; i < count; i++)
             {
-                if (!skin || !skin.enabled || !skin.gameObject.activeInHierarchy || !skin.sharedMesh) continue;
-                for (int i = 0; i < skin.sharedMesh.subMeshCount; i++)
-                    commands.DrawRenderer(skin, ink, i, pass);
+                var skin = selected[i];
+                for (int sub = 0; sub < skin.sharedMesh.subMeshCount; sub++)
+                    commands.DrawRenderer(skin, ink, sub, pass);
             }
         }
 
         internal void Hide()
         {
+            if (ReferenceEquals(view, null)) return;
+            Camera.onPreCull -= Prepare;
             if (view) view.RemoveCommandBuffer(Stage, commands);
+            commands.Clear();
             view = null;
         }
 

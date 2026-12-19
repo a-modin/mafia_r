@@ -9,6 +9,82 @@ namespace Driving.Tests
     public class CharacterMeshesTests
     {
         [UnityTest]
+        public IEnumerator WindupBorderTracksArmAndLodInRenderedFrames()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Needs a graphics device to read the camera image.");
+            var actor = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Gopnik/Gopnik.fbx"));
+            var camera = new GameObject("Outline test").AddComponent<Camera>();
+            var target = new RenderTexture(384, 384, 24);
+            var pixels = new Texture2D(384, 384);
+            var previous = RenderTexture.active;
+            var red = new Material(Shader.Find("Unlit/Color")) { color = Color.red };
+            try
+            {
+                actor.transform.position = Vector3.right * 200f;
+                CharacterMeshes.RegisterNpc(actor);
+                var rig = actor.GetComponentInChildren<Animator>();
+                var group = actor.GetComponentInChildren<LODGroup>();
+                Assert.That(group, Is.Not.Null);
+                group.fadeMode = LODFadeMode.None;
+                foreach (var skin in actor.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    var materials = skin.sharedMaterials;
+                    for (int i = 0; i < materials.Length; i++) materials[i] = red;
+                    skin.sharedMaterials = materials;
+                }
+                camera.enabled = false;
+                camera.targetTexture = target;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.black;
+                camera.orthographic = true;
+                camera.orthographicSize = 1.4f;
+                camera.transform.position = group.transform.TransformPoint(group.localReferencePoint) - Vector3.forward * 4f;
+                var arm = rig.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                using var outline = new WindupOutline(rig);
+                outline.Show(camera);
+                foreach (var mode in new[] { CharacterMeshes.Detail.Full, CharacterMeshes.Detail.Low, CharacterMeshes.Detail.Full })
+                {
+                    CharacterMeshes.SetMode(mode);
+                    arm.Rotate(Vector3.forward, 45f, Space.World);
+                    yield return null;
+                    camera.Render();
+                    RenderTexture.active = target;
+                    pixels.ReadPixels(new Rect(0, 0, 384, 384), 0, 0);
+                    RenderTexture.active = previous;
+                    var frame = pixels.GetPixels32();
+                    int white = 0, detached = 0;
+                    for (int y = 2; y < 382; y++)
+                    for (int x = 2; x < 382; x++)
+                    {
+                        if (frame[y * 384 + x].g < 220) continue;
+                        white++;
+                        bool adjacent = false;
+                        for (int j = -2; j <= 2 && !adjacent; j++)
+                        for (int i = -2; i <= 2; i++)
+                        {
+                            var pixel = frame[(y+j)*384+x+i];
+                            if (pixel.r > 200 && pixel.g < 30) { adjacent = true; break; }
+                        }
+                        if (!adjacent) detached++;
+                    }
+                    Assert.That(white, Is.GreaterThan(100), mode.ToString());
+                    Assert.That(detached, Is.LessThan(white * .02f), mode.ToString());
+                }
+            }
+            finally
+            {
+                CharacterMeshes.SetMode(CharacterMeshes.Detail.Auto);
+                RenderTexture.active = previous;
+                Object.DestroyImmediate(camera.gameObject);
+                Object.DestroyImmediate(target);
+                Object.DestroyImmediate(pixels);
+                Object.DestroyImmediate(red);
+                Object.DestroyImmediate(actor);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator NpcUsesOneRigAndFadesWithDistanceAndZoom()
         {
             yield return new EnterPlayMode();
@@ -38,19 +114,19 @@ namespace Driving.Tests
                 var centre = group.transform.TransformPoint(group.localReferencePoint);
                 camera.orthographic = false;
                 camera.transform.position = centre - Vector3.forward * 3f;
-                Assert.That(lod.DrawWire(near, camera), Is.True);
+                Assert.That(lod.SelectedForCamera(near, camera), Is.True);
                 camera.transform.position = centre - Vector3.forward * 60f;
-                Assert.That(lod.DrawWire(far, camera), Is.True);
+                Assert.That(lod.SelectedForCamera(far, camera), Is.True);
                 camera.orthographic = true;
                 camera.orthographicSize = 1f;
-                Assert.That(lod.DrawWire(near, camera), Is.True);
+                Assert.That(lod.SelectedForCamera(near, camera), Is.True);
                 camera.orthographicSize = 40f;
-                Assert.That(lod.DrawWire(far, camera), Is.True);
+                Assert.That(lod.SelectedForCamera(far, camera), Is.True);
                 CharacterMeshes.SetMode(CharacterMeshes.Detail.Full);
-                Assert.That(lod.DrawWire(near, camera), Is.True);
+                Assert.That(lod.SelectedForCamera(near, camera), Is.True);
                 CharacterMeshes.SetMode(CharacterMeshes.Detail.Low);
                 camera.orthographicSize = 1f;
-                Assert.That(lod.DrawWire(far, camera), Is.True);
+                Assert.That(lod.SelectedForCamera(far, camera), Is.True);
                 CharacterMeshes.SetMode(CharacterMeshes.Detail.Auto);
                 Object.Destroy(actor);
             }

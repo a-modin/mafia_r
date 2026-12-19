@@ -822,6 +822,8 @@ namespace Driving
                 if (!placed.root || !placed.root.TryGetComponent<KhrushchevkaWorkshop>(out var house)) continue;
                 var saved = placed.item.house;
                 if (saved != null && saved.seed == house.seed && saved.entrances == house.Sections &&
+                    saved.panelFacade == house.panelFacade && saved.flatRoof == house.flatRoof &&
+                    saved.tripleLandingWindows == house.tripleLandingWindows &&
                     saved.glazing == house.glazing && saved.grilles == house.grilles && saved.wear == house.wear &&
                     saved.litWindows == house.litWindows && saved.roofWear == house.roofWear &&
                     saved.downpipeWear == house.downpipeWear && saved.icicleAmount == house.icicleAmount) continue;
@@ -878,6 +880,7 @@ namespace Driving
         }
 
         PedestrianPopulation pedestrians;
+        bool trafficViewPending = true;
 
         void OnDisable()
         {
@@ -889,6 +892,12 @@ namespace Driving
 
         void Update()
         {
+            // Both the saved layout and the follow camera are initialized in Start, in either order.
+            if (streets && trafficViewPending)
+            {
+                trafficViewPending = false;
+                StartTrafficView();
+            }
             if (streets && (open || streets.enabled || !driver || !driver.isActiveAndEnabled))
                 ClearTraffic();
             else if (streets && !SceneModeSwitch.IsPaused)
@@ -1297,6 +1306,7 @@ namespace Driving
                 if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house) && house.DrawModelSettings(false))
                 {
                     RememberSettings(selected);
+                    selected.localPickBounds = null;
                     selected.item.house = house.CaptureSettings();
                     savePending = true;
                 }

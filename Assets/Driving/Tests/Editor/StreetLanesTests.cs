@@ -7,6 +7,43 @@ namespace Driving.Tests
     public sealed class StreetLanesTests
     {
         [Test]
+        public void TrafficViewLooksAcrossTheLongestRoadAtHalfItsLength()
+        {
+            var plan = new StreetPlan();
+            plan.items.Add(new Street(Feature.Path, new(-80, 0), new(80, 0)));
+            Assert.IsFalse(new StreetLanes(plan).TryLongestRoadView(out _, out _));
+            plan.items.Add(new Street(Feature.Road, new(0, 0), new(0, 35)));
+            plan.items.Add(new Street(Feature.Road, new(0, 5), new(40, 5))
+                { curved = true, control = new(4, 5), width = 8f });
+            Assert.IsTrue(new StreetLanes(plan).TryLongestRoadView(out var point, out var axis));
+            Assert.That(Vector2.Distance(point, new(20, -1)), Is.LessThan(.01f));
+            Assert.AreEqual(Vector2.up, axis);
+        }
+
+        [Test]
+        public void TrafficBrakesBeforeNarrowingAndSpeedsUpAfterWidening()
+        {
+            var plan = new StreetPlan();
+            plan.items.Add(new Street(Feature.Road, new(-70, 0), new(0, 0)) { width = 8.6f });
+            plan.items.Add(new Street(Feature.Road, new(0, 0), new(50, 0)) { width = 5.6f });
+            var roads = new StreetLanes(plan);
+            var widths = new System.Collections.Generic.List<float>();
+            var route = roads.Route(roads.lanes[0], 0, widths);
+            Assert.AreEqual(route.Length, widths.Count);
+            var speeds = TrafficDriver.StreetSpeeds(route, widths, 1f);
+            Assert.AreEqual(52f, speeds[0]);
+            Assert.AreEqual(34f, speeds[^1]);
+            int change = widths.FindIndex(w => w < 6f);
+            Assert.That(speeds[change - 3], Is.InRange(35f, 48f));
+            route = roads.Route(roads.lanes[3], 0, widths);
+            speeds = TrafficDriver.StreetSpeeds(route, widths, 0f);
+            Assert.AreEqual(28f, speeds[0]);
+            Assert.AreEqual(46f, speeds[^1]);
+            widths[0] = 4f;
+            Assert.AreEqual(18f, TrafficDriver.StreetSpeeds(route, widths, 1f)[0]);
+        }
+
+        [Test]
         public void RightHandRoutesContinueAcrossReversedStreetSegments()
         {
             var plan = new StreetPlan();

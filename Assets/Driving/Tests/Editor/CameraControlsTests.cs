@@ -61,7 +61,7 @@ namespace Driving.Tests
 
         [TestCase(true)]
         [TestCase(false)]
-        public void OverheadMouseRotatesOnlyDuringWheelDragAndKeepsPitch(bool onFoot)
+        public void OverheadMouseRotatesAndTiltsOnlyDuringWheelDrag(bool onFoot)
         {
             if (onFoot) follow.targetBody = null;
             Step();
@@ -70,12 +70,50 @@ namespace Driving.Tests
             follow.ApplyMouseLook(motion, 0f);
             Step();
             Assert.That(Mathf.DeltaAngle(start.y, view.transform.eulerAngles.y), Is.EqualTo(0f).Within(.01f));
+            Assert.That(view.transform.eulerAngles.x, Is.EqualTo(60f).Within(.01f));
             follow.ApplyMouseLook(motion, 0f, wheelDrag: true);
             Step();
             follow.ApplyMouseLook(-motion, 0f);
             Step();
             Assert.That(Mathf.DeltaAngle(start.y, view.transform.eulerAngles.y), Is.EqualTo(10 * follow.orbitSensitivity).Within(.01f));
-            Assert.That(view.transform.eulerAngles.x, Is.EqualTo(start.x).Within(.01f));
+            Assert.That(view.transform.eulerAngles.x, Is.EqualTo(55f).Within(.01f));
+            var right = view.transform.right;
+            follow.ApplyMouseLook(Vector2.down * 100, 0f, wheelDrag: true);
+            Step();
+            Assert.That(Vector3.Distance(view.transform.forward, Vector3.down), Is.LessThan(.0001f));
+            Assert.That(Vector3.Distance(view.transform.right, right), Is.LessThan(.0001f));
+            follow.RotateOrbit(Vector2.up * 5);
+            Step();
+            Assert.That(view.transform.eulerAngles.x, Is.EqualTo(75f).Within(.01f));
+        }
+
+        [Test] public void OverheadPitchLimitsClampImmediatelyAndReloadForNewCamera()
+        {
+            const string prefix = "Driving.Tests.Camera.";
+            try
+            {
+                follow.ApplyPitchLimits(65, 80);
+                Step(1);
+                Assert.That(view.transform.eulerAngles.x, Is.EqualTo(65f).Within(.01f));
+                follow.SavePitchLimits(prefix);
+                var other = new GameObject("New camera").AddComponent<TopDownCamera>();
+                other.target = car.transform;
+                other.LoadPitchLimits(prefix);
+                typeof(TopDownCamera).GetMethod("Start",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(other,null);
+                Assert.That(other.transform.eulerAngles.x, Is.EqualTo(65f).Within(.01f));
+                other.RotateOrbit(Vector2.down * 100);
+                other.FollowStep(.02f);
+                Assert.That(other.transform.eulerAngles.x, Is.EqualTo(80f).Within(.01f));
+                other.ApplyPitchLimits(55, 70);
+                other.FollowStep(.02f);
+                Assert.That(other.transform.eulerAngles.x, Is.EqualTo(70f).Within(.01f));
+            }
+            finally
+            {
+                PlayerPrefs.DeleteKey(prefix + "MinPitch");
+                PlayerPrefs.DeleteKey(prefix + "MaxPitch");
+                PlayerPrefs.Save();
+            }
         }
 
         [TestCase(true, 0f)]
@@ -508,10 +546,11 @@ namespace Driving.Tests
         {
             Assert.That(view.orthographic,Is.False);
             follow.RotateOrbit(new Vector2(10,100)); Step();
-            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(60).Within(.01f));
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(55).Within(.01f));
             follow.SetTopDownPerspective(false);
             Assert.That(view.orthographic,Is.True);
-            follow.SetOrbitMode(true); follow.SetOrbitMode(false);
+            follow.SetOrbitMode(true); follow.SetOrbitMode(false); Step();
+            Assert.That(view.transform.eulerAngles.x,Is.EqualTo(55).Within(.01f));
             Assert.That(view.orthographic,Is.True);
             follow.SetTopDownPerspective(true);
             Assert.That(view.orthographic,Is.False);

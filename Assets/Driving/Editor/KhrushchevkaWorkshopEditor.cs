@@ -17,6 +17,11 @@ namespace Driving.Editor
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("panelFacade"), new GUIContent("Панельная хрущёвка", "Выключено — кирпичная"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("flatRoof"), new GUIContent("Плоская крыша из рубероида", "Выключено — скатная металлическая"));
+            var windowsAboveEntrance = serializedObject.FindProperty("tripleLandingWindows");
+            windowsAboveEntrance.boolValue = EditorGUILayout.Popup("Окна над подъездами",
+                windowsAboveEntrance.boolValue ? 1 : 0, KhrushchevkaWorkshop.LandingWindowLabels) == 1;
             EditorGUILayout.PropertyField(serializedObject.FindProperty("seed"), new GUIContent("Seed"));
             EditorGUILayout.IntSlider(serializedObject.FindProperty("entrances"), 3, 8, new GUIContent("Подъезды"));
             EditorGUILayout.Slider(serializedObject.FindProperty("glazing"), 0, 1, new GUIContent("Остекление балконов"));
@@ -166,7 +171,7 @@ namespace Driving.Editor
 
         internal static void Export(KhrushchevkaWorkshop settings)
         {
-            var path = EditorUtility.SaveFilePanelInProject("Сохранить вариант", $"Brick Khrushchevka {settings.seed}",
+            var path = EditorUtility.SaveFilePanelInProject("Сохранить вариант", $"{(settings.panelFacade ? "Panel" : "Brick")} Khrushchevka {settings.seed}",
                 "prefab", "Выбери место для нового prefab.");
             if (!string.IsNullOrEmpty(path)) SavePrefab(settings, AssetDatabase.GenerateUniqueAssetPath(path));
         }

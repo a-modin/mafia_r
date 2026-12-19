@@ -15,7 +15,7 @@ namespace Driving
         internal static float MissRecovery = .30f;
         internal static float BlockHesitation = .30f;
         internal static bool AutoCamera;
-        internal static bool ShowHealth = true;
+        internal static bool ShowHealth;
         internal static bool ShowBlood = true;
         static bool dirty;
 
@@ -24,7 +24,7 @@ namespace Driving
         {
             StaminaCapacity = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "Stamina", DefaultStamina), 1, MaxStamina);
             ShowBlood = PlayerPrefs.GetInt(Prefix + "ShowBlood", 1) != 0;
-            ShowHealth = PlayerPrefs.GetInt(Prefix + "ShowHealth", 1) != 0;
+            ShowHealth = PlayerPrefs.GetInt(Prefix + "ShowHealth", 0) != 0;
             AutoCamera = PlayerPrefs.GetInt(Prefix + "AutoCamera", 0) != 0;
             DrawTime = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Draw", DefaultDrawTime), .2f, 1.5f);
             BlockWindow = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Block", .25f), .1f, .6f);

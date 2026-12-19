@@ -354,19 +354,48 @@ namespace Driving.Tests
             }
         }
 
-        [Test] public void WalkingAwayAfterPushingDoorToStopDoesNotPullItShut()
+        Transform OpenSwingingDoor(int index, float progress, float roll = 0f)
         {
             AddInteractions();
+            root.transform.rotation = Quaternion.Euler(0, 0, roll);
             var controls = (VehicleInteractions)interactions;
-            var door = controls.panels[0];
+            var door = controls.panels[index];
             var leaf = GameObject.CreatePrimitive(PrimitiveType.Cube);
             UnityEngine.Object.DestroyImmediate(leaf.GetComponent<Collider>());
             leaf.transform.SetParent(door, false);
             leaf.transform.localScale = new Vector3(.08f,.8f,.9f);
             leaf.transform.localPosition = Vector3.back * .45f;
-            controls.SetPanelProgress(0, 1f);
-            controls.ReleasePanel(0);
-            controls.StartSwing(0);
+            controls.SetPanelProgress(index, progress);
+            controls.ReleasePanel(index);
+            controls.StartSwing(index);
+            return door;
+        }
+
+        [TestCase(0, 1f)]
+        [TestCase(1, 1f)]
+        [TestCase(2, .5f)]
+        [TestCase(3, .5f)]
+        public void ParkedDoorHoldsWithRightWheelsOnCurb(int index, float progress)
+        {
+            var door = OpenSwingingDoor(index, progress, 7f);
+            var before = door.localRotation;
+            Physics.SyncTransforms();
+            for (int i = 0; i < 250; i++) ((VehicleInteractions)interactions).StepDoorPhysics(.02f);
+            Assert.That(Quaternion.Angle(before, door.localRotation), Is.LessThan(.05f));
+        }
+
+        [Test] public void UphillDoorStillSwingsShutOnSteepSlope()
+        {
+            var door = OpenSwingingDoor(1, 1f, 20f);
+            Physics.SyncTransforms();
+            for (int i = 0; i < 150; i++) ((VehicleInteractions)interactions).StepDoorPhysics(.02f);
+            Assert.That(Quaternion.Angle(Quaternion.identity, door.localRotation), Is.LessThan(.05f));
+        }
+
+        [Test] public void WalkingAwayAfterPushingDoorToStopDoesNotPullItShut()
+        {
+            var door = OpenSwingingDoor(0, 1f);
+            var controls = (VehicleInteractions)interactions;
             var shape = door.GetComponent<BoxCollider>();
             var walker = new GameObject("Walker").AddComponent<WalkingPlayer>();
             for (int i=0; i<80; i++)

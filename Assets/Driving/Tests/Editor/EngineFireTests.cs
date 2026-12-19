@@ -34,6 +34,16 @@ namespace Driving.Tests
             damage.StartFire();
             var smoke = car.transform.Find("Smoke from damaged hood").GetComponent<ParticleSystem>();
             Assert.That(smoke.emission.rateOverTime.constant, Is.InRange(1f, 6f));
+
+            // Simulate a script reload with the native emitter still running.
+            var buffer = typeof(VehicleDamage).GetField("hoodParticles",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            buffer.SetValue(damage, null);
+            yield return null;
+            var restored = (ParticleSystem.Particle[])buffer.GetValue(damage);
+            Assert.That(restored, Has.Length.EqualTo(smoke.main.maxParticles));
+            yield return null;
+            Assert.That(buffer.GetValue(damage), Is.SameAs(restored));
             Assert.That(damage.CanStartFire, Is.False);
             damage.StartFire();
             for (float until = Time.time + 3.5f; Time.time < until;) yield return null;

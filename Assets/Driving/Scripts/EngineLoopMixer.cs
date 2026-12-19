@@ -12,6 +12,15 @@ namespace Driving
         readonly float[][] samples;
         readonly int[] cycleCounts;
         volatile float targetRpm, targetLoad;
+        volatile float targetPitch = 1f;
+        float pitch = 1f;
+
+        // Only the phase advance changes. Choose recordings by actual RPM and load.
+        internal void SetRadialSpeed(float approaching)
+        {
+            const float soundSpeed = 343f;
+            targetPitch = Math.Abs(approaching) <= 100f ? soundSpeed / (soundSpeed - approaching) : 1f;
+        }
         internal volatile int outputRate = SampleRate;
         float rpm, load;
         double cycles;
@@ -78,7 +87,8 @@ namespace Driving
                 float nextLoad = load + (targetLoad - load) * (count / (rate * .045f + count));
                 int row = Lower(rpms, rpm), column = Lower(loads, load);
                 int index = row * loads.Length + column;
-                double step = (rpm + nextRpm) / (240.0 * rate);
+                pitch += (targetPitch - pitch) * (count / (rate * .05f + count));
+                double step = (rpm + nextRpm) * (double)pitch / (240.0 * rate);
                 var a = At(index, step);
                 var b = At(index + 1, step);
                 var c = At(index + loads.Length, step);

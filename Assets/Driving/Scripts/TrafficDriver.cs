@@ -13,13 +13,50 @@ namespace Driving
         internal bool StreetRoute { get; private set; }
         internal bool Arrived { get; private set; }
         int waypoint;
+        internal float RemainingMetres { get; private set; } = float.PositiveInfinity;
 
-        internal void FollowStreet(Vector3[] route, float speed)
+        internal static float TrafficGain(float age, float remaining)
+        {
+            float fadeIn = Mathf.SmoothStep(0f, 1f, (age - .35f) / 2f);
+            float fadeOut = Mathf.SmoothStep(0f, 1f, (remaining - 4f) / 9f);
+            return fadeIn * fadeOut;
+        }
+
+
+        float[] streetSpeeds;
+
+        internal static float[] StreetSpeeds(Vector3[] route, System.Collections.Generic.List<float> widths, float pace)
+        {
+            var speeds = new float[route.Length];
+            // Keep each driver's pace consistent across streets. Work backwards so
+            // the car can reach a narrower street at its lower speed (3 m/s²).
+            for (int i = route.Length - 1; i >= 0; i--)
+            {
+                float width = widths[i];
+                float limit = width < 5.6f ? 18f :
+                    Mathf.Lerp(28f, 46f, Mathf.InverseLerp(5.6f, 8f, width)) + 6f * pace;
+                if (i + 1 < route.Length && limit > speeds[i + 1])
+                {
+                    float next = speeds[i + 1] / 3.6f;
+                    float distance = Vector3.Distance(route[i], route[i + 1]);
+                    limit = Mathf.Min(limit, Mathf.Sqrt(next * next + 6f * distance) * 3.6f);
+                }
+                speeds[i] = limit;
+            }
+            return speeds;
+        }
+
+        internal float SpawnSpeedMps() =>
+            Mathf.Min(7.5f, CornerSpeed(Vector3.Distance(waypoints[0], waypoints[1])) / 3.6f);
+
+        internal void FollowStreet(Vector3[] route, float speed, float[] speeds = null)
         {
             waypoints = route;
+            streetSpeeds = speeds;
             cruisingSpeed = speed;
             StreetRoute = true;
             Arrived = false;
+            RemainingMetres = float.PositiveInfinity;
             waypoint = 1;
         }
 
@@ -44,6 +81,7 @@ namespace Driving
                 goal = Vector3.MoveTowards(goal, waypoints[i], look);
                 look -= length;
             }
+            RemainingMetres = remaining;
             if (remaining < 3f) Arrived = true;
             return goal;
         }
@@ -176,7 +214,8 @@ namespace Driving
 
         float CornerSpeed(float distance)
         {
-            float limit=cruisingSpeed;
+            float limit = streetSpeeds == null ? cruisingSpeed :
+                Mathf.Min(streetSpeeds[waypoint - 1], streetSpeeds[waypoint]);
             // Preview braking distance along the route, including corners beyond the next target.
             for(int step=0;step<waypoints.Length&&distance<130f;step++)
             {

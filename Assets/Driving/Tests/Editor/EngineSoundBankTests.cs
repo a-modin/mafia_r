@@ -9,6 +9,41 @@ namespace Driving.Tests
 {
     public class EngineSoundBankTests
     {
+        [Test]
+        public void TrafficPitchTracksApproachAndDepartureAtConstantRpm()
+        {
+            var wave = new float[4800];
+            for (int i = 0; i < wave.Length; i++)
+                wave[i] = (float)Math.Sin(2 * Math.PI * 20 * i / wave.Length);
+            var mixer = new EngineLoopMixer(new[] { 1200f, 2400f }, new[] { 0f, 1f },
+                new[] { wave, wave, wave, wave });
+            var buffer = new float[EngineLoopMixer.SampleRate];
+            int Frequency(float speed)
+            {
+                mixer.SetRadialSpeed(speed);
+                mixer.Render(buffer);
+                mixer.Render(buffer);
+                int rises = 0;
+                for (int i = 1; i < buffer.Length; i++)
+                    if (buffer[i-1] <= 0 && buffer[i] > 0) rises++;
+                return rises;
+            }
+            Assert.That(Frequency(10), Is.EqualTo(206).Within(1));
+            Assert.That(Frequency(-10), Is.EqualTo(194).Within(1));
+            Assert.That(Frequency(0), Is.EqualTo(200).Within(1));
+        }
+
+        [Test]
+        public void TrafficFadesAtBothEndsOfTheRoute()
+        {
+            Assert.That(TrafficDriver.TrafficGain(10f, 3f), Is.Zero);
+            Assert.That(TrafficDriver.TrafficGain(10f, 8.5f), Is.EqualTo(.5f).Within(.001f));
+            Assert.That(TrafficDriver.TrafficGain(0f, 50f), Is.Zero);
+            Assert.That(TrafficDriver.TrafficGain(.35f, 50f), Is.Zero);
+            Assert.That(TrafficDriver.TrafficGain(1.35f, 50f), Is.EqualTo(.5f).Within(.001f));
+            Assert.That(TrafficDriver.TrafficGain(2.35f, 50f), Is.EqualTo(1f).Within(.001f));
+        }
+
         [UnityTest]
         public IEnumerator ZhiguliHeadlightsAndDriveWaitForIgnition()
         {

@@ -237,6 +237,8 @@ namespace Driving
         }
         void OnEnable()
         {
+            previousDistance = -1f;
+            trafficDoppler = false;
             GameAudio.Route(idleEngine, SoundGroup.Engine);
             GameAudio.Route(loadedEngine, SoundGroup.Engine);
             GameAudio.Route(tireSlip, SoundGroup.Tires);
@@ -315,10 +317,48 @@ namespace Driving
             source.loop=true; source.volume=0;
             if(!source.isPlaying) source.Play();
         }
-        float TrafficEngineGain(float speed)
+        float spawnTime = float.NegativeInfinity;
+        float previousDistance = -1f;
+
+        internal void FadeInTraffic()
         {
-            bool traffic = vehicle.TryGetComponent<TrafficDriver>(out var driver) && driver.isActiveAndEnabled;
-            return traffic ? Mathf.Lerp(1f, .18f, Mathf.InverseLerp(3f, 35f, speed)) : 1f;
+            StopEngineStart();
+            spawnTime = Time.time;
+            previousDistance = -1f;
+            if (idleEngine) idleEngine.volume = 0f;
+            if (loadedEngine) loadedEngine.volume = 0f;
+            if (tireSlip) tireSlip.volume = 0f;
+            if (brakeFriction) brakeFriction.volume = 0f;
+        }
+
+        bool trafficDoppler;
+        void UpdateTrafficDoppler(bool traffic)
+        {
+            if (traffic != trafficDoppler)
+            {
+                trafficDoppler = traffic;
+                SetClipDoppler(traffic ? 1f : 0f);
+                previousDistance = -1f;
+                mixer?.SetRadialSpeed(0f);
+            }
+            if (!traffic || mixer == null) return;
+
+            var camera = Camera.main;
+            float distance = camera ? Vector3.Distance(camera.transform.position, loadedEngine.transform.position) : -1f;
+            float dt = Time.unscaledDeltaTime;
+            mixer.SetRadialSpeed(distance >= 0f && previousDistance >= 0f && dt > 0f
+                ? (previousDistance - distance) / dt : 0f);
+            previousDistance = distance;
+        }
+
+        void SetClipDoppler(float level)
+        {
+            // EngineAudioOutput synthesizes the engine AFTER Unity plays a constant carrier.
+            // Use the mixer for that signal and Unity's Doppler for ordinary clips.
+            if (loadedEngine) loadedEngine.dopplerLevel = mixer == null ? level : 0f;
+            if (idleEngine) idleEngine.dopplerLevel = level;
+            if (tireSlip) tireSlip.dopplerLevel = level;
+            if (brakeFriction) brakeFriction.dopplerLevel = level;
         }
         void Update()
         {
@@ -327,7 +367,11 @@ namespace Driving
             float speed=vehicle.SpeedKph;
             float load=vehicle.EngineLoad*(1f-vehicle.BrakeAmount);
             float rpm = vehicle.EngineRpm;
-            float runningVolume = engineVolume * TrafficEngineGain(speed) * Mathf.Lerp(.22f, 1f, vehicle.Combustion);
+            bool traffic = vehicle.TryGetComponent<TrafficDriver>(out var driver) && driver.isActiveAndEnabled;
+            UpdateTrafficDoppler(traffic);
+            float fade = traffic ? TrafficDriver.TrafficGain(Time.time - spawnTime, driver.RemainingMetres) : 1f;
+            float trafficGain = traffic ? Mathf.Lerp(1f, .18f, Mathf.InverseLerp(3f, 35f, speed)) : 1f;
+            float runningVolume = engineVolume * fade * trafficGain * Mathf.Lerp(.22f, 1f, vehicle.Combustion);
             if (engineStart && engineStart.isPlaying && !vehicle.EngineRunning && !vehicle.EngineStarting) StopEngineStart();
             bool starting = engineStart && engineStart.isPlaying;
             if (starting)
@@ -364,9 +408,9 @@ namespace Driving
             // Older prefabs muted these recordings at the source. Only opt in via the audio menu.
             float tires = GameAudio.TiresEnabled ? (tireVolume > 0 ? tireVolume : .3f) : 0f;
             float brakes = GameAudio.TiresEnabled ? (brakeVolume > 0 ? brakeVolume : .18f) : 0f;
-            SetSound(tireSlip,tires*sliding,Mathf.Lerp(0.85f,1.15f,Mathf.Clamp01(speed/90f)));
+            SetSound(tireSlip,fade*tires*sliding,Mathf.Lerp(0.85f,1.15f,Mathf.Clamp01(speed/90f)));
             float braking=vehicle.BrakeAmount*Mathf.InverseLerp(2,30,speed);
-            SetSound(brakeFriction,brakes*braking*(1f-0.6f*sliding),Mathf.Lerp(0.8f,1.2f,speed/120f));
+            SetSound(brakeFriction,fade*brakes*braking*(1f-0.6f*sliding),Mathf.Lerp(0.8f,1.2f,speed/120f));
         }
         static void SetSound(AudioSource source,float volume,float pitch)
         {

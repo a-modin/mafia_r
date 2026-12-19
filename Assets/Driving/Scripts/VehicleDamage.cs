@@ -45,7 +45,7 @@ namespace Driving
         public bool IsLampBroken(Renderer lens) { foreach(var lamp in lamps) if(lamp.lens==lens) return lamp.broken; return false; }
         internal enum PanelPart { None, Hood, Fender, Grille, Body, Trunk, RearLamp }
         [System.Serializable]
-        class Panel { public bool preserveCreases; public PanelPart part; public MeshFilter filter; public Mesh mesh,original; public Vector3[] rest,vertices,restNormals; }
+        class Panel { public bool preserveCreases, deformed; public PanelPart part; public MeshFilter filter; public Mesh mesh,original; public Vector3[] rest,vertices,restNormals; }
         [System.Serializable]
         class Part { public Transform view, parent; [SerializeReference] public Panel support; public int mountVertex; public bool small; public Vector3 position,scale; public Quaternion rotation; public bool detached; }
         // Preserve shared panel identities and nullable lid bindings across an Editor hot reload.
@@ -171,6 +171,18 @@ namespace Driving
         public int BrokenGlassCount { get { int count=0; foreach(var pane in glass) if(pane.broken) count++; return count; } }
         public bool IsGlassBroken(Renderer pane) { foreach(var g in glass) if(g.pane==pane) return g.broken; return false; }
         Rigidbody body;
+        internal Mesh PanelSource(MeshFilter filter, out bool deformed)
+        {
+            foreach (var panel in panelState.panels)
+                if (panel.filter == filter)
+                {
+                    deformed = panel.deformed;
+                    return panel.original;
+                }
+            deformed = false;
+            return filter.sharedMesh;
+        }
+
         void Start() => Prepare();
         void Prepare()
         {
@@ -802,6 +814,7 @@ namespace Driving
                 }
                 if (!bumperSlots.Contains(slot)) bumperSlots.Add(slot);
                 panel.mesh.SetTriangles(keep,slot);
+                SetDeformed(panel, true);
             }
             MakeLooseBumper(front, detached, hanging, points, faces);
         }
@@ -897,6 +910,7 @@ namespace Driving
             panel.mesh.vertices = panel.vertices;
             panel.mesh.RecalculateBounds();
             UpdatePanelNormals(panel);
+            SetDeformed(panel, true);
             SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
             return weakened;
         }
@@ -948,7 +962,8 @@ namespace Driving
             tread.transform.SetParent(loose.transform, true);
             var hull = tread.AddComponent<MeshCollider>();
             hull.convex = true;
-            hull.sharedMesh = tread.GetComponent<MeshFilter>().sharedMesh;
+            var wheelFilter = tread.GetComponent<MeshFilter>();
+            hull.sharedMesh = TryGetComponent<VehicleLod>(out var lod) ? lod.FullMesh(wheelFilter) : wheelFilter.sharedMesh;
             var rigid = loose.AddComponent<Rigidbody>();
             rigid.mass = wheel.mass;
             rigid.maxAngularVelocity = 180f;
@@ -1044,11 +1059,20 @@ namespace Driving
             else VehicleMeshNormals.Recalculate(panel.mesh);
         }
 
+        // A dent or a detached bumper changes geometry independently of the shared LOD.
+        static void SetDeformed(Panel panel, bool deformed)
+        {
+            if (panel.deformed == deformed) return;
+            panel.deformed = deformed;
+            panel.filter.GetComponentInParent<VehicleLod>(true)?.SetDamaged(panel.filter, deformed);
+        }
+
         static void RefreshPanel(Panel panel)
         {
             panel.mesh.vertices = panel.vertices;
             UpdatePanelNormals(panel);
             panel.mesh.RecalculateBounds();
+            SetDeformed(panel, true);
             SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
         }
 
@@ -1340,7 +1364,6 @@ namespace Driving
             if (!hoodSmoke)
             {
                 hoodSmoke = HoodSmoke.Create(transform, hoodVentPosition, out smokeMaterial);
-                hoodParticles ??= new ParticleSystem.Particle[hoodSmoke.main.maxParticles];
                 PositionEngineEmitter();
             }
             HoodSmoke.SetSeverity(hoodSmoke, stage == EngineStage.BlackSmoke || stage == EngineStage.IgnitionPending,
@@ -1384,7 +1407,11 @@ namespace Driving
         void LateUpdate()
         {
             if (hoodSmoke && !HasExploded)
+            {
+                // Script reload preserves the emitter but can discard its managed scratch buffer.
+                hoodParticles ??= new ParticleSystem.Particle[hoodSmoke.main.maxParticles];
                 HoodSmoke.GuideOverCabin(hoodSmoke, hoodParticles);
+            }
 
             if (!HasExploded && chainReaction.IsDue(Time.time))
             {
@@ -1535,6 +1562,7 @@ namespace Driving
                     if(panel.restNormals.Length==panel.vertices.Length) panel.mesh.normals=panel.restNormals;
                     else UpdatePanelNormals(panel);
                     panel.mesh.RecalculateBounds();
+                    SetDeformed(panel, false);
                     SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
                 }
             foreach (var lamp in lamps)

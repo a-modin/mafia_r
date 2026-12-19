@@ -56,7 +56,13 @@ namespace Driving
             ignitionRemaining = delay;
             if (delay <= 0f) SetEngineRunning(true);
         }
-        public void SetEngineRunning(bool running)
+        public void SetEngineRunning(bool running) => SetEngineState(running, playIgnition: true);
+        internal void SpawnWithRunningEngine()
+        {
+            SetEngineState(true, playIgnition: false);
+            if (TryGetComponent<VehicleAudio>(out var audio)) audio.FadeInTraffic();
+        }
+        void SetEngineState(bool running, bool playIgnition)
         {
             if (EquipmentDisabled || (engineRunning == running && !EngineStarting)) return;
             bool wasStarting = EngineStarting;
@@ -66,7 +72,7 @@ namespace Driving
             ResetTransmission();
             if (TryGetComponent<VehicleAudio>(out var audio))
             {
-                if (running && !wasStarting) audio.PlayEngineStart();
+                if (running && !wasStarting && playIgnition) audio.PlayEngineStart();
                 if (!running) audio.StopEngineStart();
             }
         }
@@ -394,7 +400,13 @@ namespace Driving
 
         SnowWheelTracks snowTracks;
         void Awake() { snowTracks = GetComponent<SnowWheelTracks>(); Initialize(); InstallPlates(); }
-        void Start() { Initialize(); CaptureSpawnPose(); VehicleAntenna.Install(this); }
+        void Start()
+        {
+            Initialize();
+            CaptureSpawnPose();
+            VehicleAntenna.Install(this);
+            if (!GetComponent<VehicleLod>()) gameObject.AddComponent<VehicleLod>();
+        }
         ArticulatedBus articulatedBus;
         void Initialize()
         {

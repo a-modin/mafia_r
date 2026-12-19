@@ -13,14 +13,19 @@ Shader "Driving/Weathered silicate brick"
     {
         Tags { "RenderType"="Opaque" }
         CGPROGRAM
-        #pragma surface surf Standard fullforwardshadows
+        #pragma surface surf Standard fullforwardshadows vertex:vert
         #pragma target 3.0
         #include "WorkshopWeather.cginc"
         sampler2D _MainTex, _BumpMap;
         float4 _WeatherOffset;
         half _Wear, _Glossiness;
         half4 _Color;
-        struct Input { float2 uv_MainTex; };
+        struct Input { float2 uv_MainTex; float4 opening; };
+        void vert(inout appdata_full v, out Input o)
+        {
+            UNITY_INITIALIZE_OUTPUT(Input,o);
+            o.opening = v.texcoord2;
+        }
 
         void surf(Input IN, inout SurfaceOutputStandard o)
         {
@@ -44,13 +49,15 @@ Shader "Driving/Weathered silicate brick"
             float splash = 1 - smoothstep(.9, 3.5, metres.y);
             float eaves = smoothstep(12.4,14.7,metres.y);
             float exposure = .42*damp + .34*streak + .16*grit + .14*splash + .10*eaves;
-            float stain = smoothstep(.96 - .81*_Wear, 1.2 - .81*_Wear, exposure) * _Wear;
+            float runoff = sillRunoff(IN.opening,p,streak);
+            float stain = smoothstep(.80 - .40*_Wear, 1.16 - .40*_Wear, exposure + .17*runoff) * _Wear;
+            brick *= 1 - _Wear * (.18 * runoff + .07 * grit);
             float crust = smoothstep(.17,.72,exposure);
             half3 soot = lerp(half3(.28,.265,.215), half3(.061,.064,.056), crust);
             #ifndef UNITY_COLORSPACE_GAMMA
             soot = GammaToLinearSpace(soot);
             #endif
-            o.Albedo = lerp(brick, brick * soot, stain * .97) * _Color.rgb;
+            o.Albedo = lerp(brick, brick * soot, stain * .51) * _Color.rgb;
             half3 relief = UnpackNormal(tex2D(_BumpMap, uv));
             o.Normal = normalize(half3(relief.xy * lerp(0,1.65,_Wear), max(.2h, relief.z)));
             o.Smoothness = lerp(_Glossiness,.055,_Wear);

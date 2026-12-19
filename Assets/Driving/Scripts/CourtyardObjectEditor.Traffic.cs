@@ -10,8 +10,19 @@ namespace Driving
         [SerializeField, HideInInspector] List<TrafficDriver> streetCars = new();
         StreetLanes streetLanes;
         readonly List<(StreetLanes.Lane lane, float at)> carStarts = new();
+        readonly List<float> routeWidths = new();
         Vector2 startCentre;
         float nextCar;
+
+        void StartTrafficView()
+        {
+            streetLanes = new StreetLanes(streets.plan);
+            if (!streetLanes.TryLongestRoadView(out var point, out var axis)) return;
+
+            var eye = OnGround(new Vector3(point.x, 0, point.y), 1.65f);
+            cameraMode.SetFreeMode(true);
+            transform.SetPositionAndRotation(eye, Quaternion.LookRotation(new Vector3(axis.x, -.08f, axis.y)));
+        }
 
         void ClearTraffic()
         {
@@ -29,7 +40,8 @@ namespace Driving
         {
             if (Time.time < nextCar || !vazPrefab) return;
             nextCar = Time.time + .6f;
-            var focus = driver.vehicle ? driver.vehicle.transform.position : driver.walker.transform.position;
+            var focus = cameraMode.FreeMode ? transform.position :
+                driver.vehicle ? driver.vehicle.transform.position : driver.walker.transform.position;
             var centre = new Vector2(focus.x, focus.z);
             if (streetLanes == null || (centre - startCentre).sqrMagnitude > 100)
             {
@@ -56,18 +68,21 @@ namespace Driving
             }
             if (carStarts.Count == 0 || count >= Mathf.Clamp(carStarts.Count / 5, 1, MaxStreetCars)) return;
             int first = Random.Range(0, carStarts.Count);
-            for (int i = 0; i < Mathf.Min(12, carStarts.Count); i++)
+            // Prefer a long approach, but keep short streets usable on small maps.
+            int attempts = Mathf.Min(12, carStarts.Count);
+            for (int i = 0; i < attempts; i++)
             {
                 var (lane, at) = carStarts[(first + i) % carStarts.Count];
                 var point = lane.Point(at);
                 var axis = lane.Direction(at);
-                if ((point - centre).sqrMagnitude < 18 * 18 || axis.sqrMagnitude < .5f) continue;
+                float minDistance = i < attempts * 3 / 4 ? 40f : 18f;
+                if ((point - centre).sqrMagnitude < minDistance * minDistance || axis.sqrMagnitude < .5f) continue;
                 var spawn = new Vector3(point.x, 0, point.y);
                 var rotation = Quaternion.LookRotation(new Vector3(axis.x, 0, axis.y));
                 spawn.y = streets.HeightAt(spawn) + .1f;
                 if (Physics.CheckBox(spawn + Vector3.up * .86f, new Vector3(1.15f, .65f, 6f),
                     rotation, ~0, QueryTriggerInteraction.Ignore)) continue;
-                var route = streetLanes.Route(lane, at);
+                var route = streetLanes.Route(lane, at, routeWidths);
                 if (route.Length < 6) continue;
                 if (!free)
                 {
@@ -96,14 +111,16 @@ namespace Driving
                     free.vehicle.ResetVehicle();
                 }
                 var car = free.vehicle;
-                free.FollowStreet(route, lane.road.TwoLanes ? Random.Range(24f, 34f) : 18f);
+                var speeds = TrafficDriver.StreetSpeeds(route, routeWidths, Random.value);
+                free.FollowStreet(route, speeds[0], speeds);
                 // Parked prefabs can start with lights explicitly off. Restore the
                 // normal driving mode on both first spawn and pool reuse.
-                car.SetEngineRunning(true);
+                car.SpawnWithRunningEngine();
                 if (car.TryGetComponent<VehicleInteractions>(out var controls)) controls.StartEngineWithHeadlights();
                 car.SetInput(0, 0, false);
-                car.body.linearVelocity = free.transform.forward * 3f;
-                car.MatchRollingGear(3f);
+                float speed = free.SpawnSpeedMps();
+                car.body.linearVelocity = free.transform.forward * speed;
+                car.MatchRollingGear(speed);
                 return;
             }
         }

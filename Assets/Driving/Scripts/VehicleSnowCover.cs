@@ -10,7 +10,8 @@ namespace Driving
         [SerializeField, HideInInspector] MeshRenderer[] caps;
         [SerializeField] Material powderMaterial;
         [SerializeField] Texture2D wiperContactMap;
-        MeshRenderer windshieldDrift, windshieldFilm;
+        MeshRenderer windshieldDrift, windshieldFilm, rearUnderlay;
+        internal MeshRenderer RearUnderlay => rearUnderlay;
         Vector4 wipeProgress;
         const int ContactBins = 254; // One timestamp for each painted blade-contact code, 0..253.
         Texture2D glassWipeTimes;
@@ -35,20 +36,32 @@ namespace Driving
         float lastSettle = -1f;
 
         // Each car owns only the meshes that actually start settling.
-        sealed class SettlingMesh
+        internal SettlingMesh FindSettling(Mesh mesh)
+        {
+            if (settling != null)
+                foreach (var cap in settling)
+                    if (cap != null && cap.Instance == mesh) return cap;
+            return null;
+        }
+
+        internal sealed class SettlingMesh
         {
             readonly MeshFilter filter;
             readonly Mesh original, instance;
             readonly Vector3[] start, startNormals, current, normals;
             readonly List<Vector3> surface = new(), surfaceNormals = new();
             public Vector3[] Points => current;
+            public Vector3[] Normals => normals;
+            public Mesh Original => original;
+            public Mesh Instance => instance;
             Vector3[] dents;
             float thicknessLoss;
 
             public SettlingMesh(MeshFilter filter)
             {
                 this.filter = filter;
-                original = filter.sharedMesh;
+                var lod = filter.GetComponentInParent<VehicleLod>();
+                original = lod ? lod.FullMesh(filter) : filter.sharedMesh;
                 start = original.vertices;
                 startNormals = original.normals;
                 original.GetUVs(2, surface);
@@ -71,9 +84,14 @@ namespace Driving
                     if (dents != null) current[i] += dents[i];
                 }
                 instance.vertices = current;
-                if (dents != null) VehicleMeshNormals.Recalculate(instance);
+                if (dents != null)
+                {
+                    VehicleMeshNormals.Recalculate(instance);
+                    instance.normals.CopyTo(normals, 0);
+                }
                 else instance.normals = normals;
                 instance.RecalculateBounds();
+                filter.GetComponentInParent<VehicleLod>()?.SnowChanged(filter, instance, current, normals);
                 SceneMeshView.RefreshVertices(instance, current);
             }
 
@@ -120,6 +138,7 @@ namespace Driving
         float[] patchThreshold;
         // At this noise threshold the continuous coat has become isolated patches.
         // Calibrated from the area of each pane under the procedural snow mask.
+        [SerializeField] bool continuousRearSnow;
         [SerializeField] Vector3 glassThresholds = new(.555f, .557f, .51f); // windscreen, rear, side
         const float GlassClearSeconds = 12f;
         const float GlassFilmWearStart = .25f;
@@ -219,7 +238,12 @@ namespace Driving
                 if (layers[i] == Layer.GlassFilm && panelName == "Glass_Rear")
                     patchThreshold[i] = Mathf.Max(0f, patchThreshold[i] - .04f);
                 if (layers[i] == Layer.SideGlass) finish.SetFloat(SideSnowRemaining, 1f - sideSnowLost[i]);
-                if (panelName == "Glass_Rear") finish.SetFloat("_RearSnowSeed", rearSnowSeed);
+                if (panelName == "Glass_Rear")
+                {
+                    finish.SetFloat("_RearSnowSeed", continuousRearSnow ? 0f : rearSnowSeed);
+                    // Keep the film against the curved pane as the thicker cap sinks through it.
+                    if (continuousRearSnow && layers[i] == Layer.GlassFilm) rearUnderlay = cap;
+                }
                 finish.SetFloat("_PanelSpace", 1f);
                 finish.SetFloat(SnowLost, LossFor(i));
                 if (panelName == "Glass_Windshield" && wiperContactMap)
@@ -704,7 +728,8 @@ namespace Driving
                 {
                     Layer.SideGlass => sideSnowLost[i] < 1f && LossFor(i) < 1f,
                     Layer.GlassDrift => lost < ThinLayerAt,
-                    Layer.GlassFilm => (lost >= ThinLayerAt || (caps[i] == windshieldFilm && wipeProgress.x > 0f)) && LossFor(i) < 1f,
+                    Layer.GlassFilm => (lost >= ThinLayerAt || caps[i] == rearUnderlay ||
+                        (caps[i] == windshieldFilm && wipeProgress.x > 0f)) && LossFor(i) < 1f,
                     _ => LossFor(i) < 1f
                 };
                 bool visible = covered && !traffic && MeltFor(i) < 1f && layerVisible && panels[i] && panels[i].enabled;

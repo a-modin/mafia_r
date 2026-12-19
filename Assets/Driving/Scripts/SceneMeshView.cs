@@ -111,7 +111,7 @@ namespace Driving
             {
                 if (!Visible(skin) || !skin.sharedMesh) continue;
                 var lod = skin.GetComponentInParent<CharacterLod>();
-                if (lod && !lod.DrawWire(skin, view)) continue;
+                if (lod && !lod.SelectedForCamera(skin, view)) continue;
                 if (!poses.TryGetValue(skin, out var pose)) poses.Add(skin, pose = new Mesh());
                 var matrix = BakeWirePose(skin, pose);
                 var mesh = Edges(pose);

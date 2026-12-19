@@ -37,7 +37,7 @@ namespace Driving
             readonly bool[] owned;
             readonly double[] peak;
             readonly float[] frames = new float[1024];
-            double start, previous;
+            double start, previous, playerMs;
             float longest;
             int count, ticks, collections;
             bool first = true, failed;
@@ -65,7 +65,7 @@ namespace Driving
                     UnityEditor.EditorApplication.isCompiling)
                 {
                     start = now + 1;
-                    previous = count = 0;
+                    previous = playerMs = count = 0;
                     longest = 0;
                     return;
                 }
@@ -74,6 +74,7 @@ namespace Driving
                 float ms = (float)((now - previous) * 1000);
                 previous = now;
                 frames[count++] = ms;
+                if (markers[0].isValid) playerMs += markers[0].elapsedNanoseconds * 1e-6;
                 if (ms > longest)
                 {
                     longest = ms;
@@ -93,6 +94,10 @@ namespace Driving
                         $"tris={UnityEditor.UnityStats.triangles} unityMB={Profiler.GetTotalAllocatedMemoryLong() >> 20} " +
                         $"fps={count / (now - start):F1} median={frames[count / 2]:F1} p95={frames[count * 95 / 100]:F1} " +
                         $"GCs={GC.CollectionCount(0) - collections} worst_ms={longest:F1} ticks={ticks}");
+                    if (markers[0].isValid) line.Append($" avgPlayer_ms={playerMs / count:F2}");
+                    line.Append($" target={Application.targetFrameRate} vsync={QualitySettings.vSyncCount} " +
+                        $"interval={UnityEngine.Rendering.OnDemandRendering.renderFrameInterval} " +
+                        $"window={UnityEditor.EditorWindow.focusedWindow?.GetType().Name}");
                     for (int i = 0; i < names.Length; i++)
                         if (peak[i] >= 0) line.Append($" {names[i]}={peak[i]:F2}");
                     try
@@ -106,6 +111,7 @@ namespace Driving
                 }
                 start = now;
                 collections = GC.CollectionCount(0);
+                playerMs = 0;
                 count = 0;
                 longest = 0;
             }

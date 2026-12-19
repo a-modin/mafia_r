@@ -1314,6 +1314,7 @@ MonoBehaviour:
     - 0.543299
     - 0.559806
     - 0.572765
+  continuousRearSnow: 1
   glassThresholds: {x: 0.558, y: 0.575, z: 0.23}
 --- !u!1 &2216822789509945361
 GameObject:

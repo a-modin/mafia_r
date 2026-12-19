@@ -68,6 +68,7 @@ namespace Driving
             current.transform.position = Vector3.zero;
             current.transform.rotation = Quaternion.identity;
             foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover || behaviour is VehicleLightbar;
+            if (current.GetComponent<VehicleController>()) current.AddComponent<VehicleLod>();
             foreach (var body in current.GetComponentsInChildren<Rigidbody>(true)) { body.isKinematic = true; body.detectCollisions = false; }
             foreach (var collider in current.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
             foreach (var particle in current.GetComponentsInChildren<ParticleSystem>(true)) particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);

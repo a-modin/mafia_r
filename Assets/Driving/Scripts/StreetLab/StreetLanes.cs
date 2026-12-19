@@ -36,6 +36,21 @@ namespace Driving.Streets
             }
         }
 
+        internal bool TryLongestRoadView(out Vector2 point, out Vector2 direction)
+        {
+            point = direction = default;
+            Road longest = null;
+            foreach (var lane in lanes)
+                if (lane.road.Length > (longest?.Length ?? 0f)) longest = lane.road;
+            if (longest == null) return false;
+
+            float t = longest.Parameter(longest.Length * .5f);
+            direction = Vector2.Perpendicular(longest.street.Direction(t));
+            const float setback = 2f;
+            point = longest.street.At(t) - direction * (longest.street.width * .5f + setback);
+            return direction != Vector2.zero;
+        }
+
         bool Continue(Lane current, out Lane next, out float start)
         {
             var end = current.sign > 0 ? current.road.street.b : current.road.street.a;
@@ -63,20 +78,34 @@ namespace Driving.Streets
             return next.road != null;
         }
 
-        internal Vector3[] Route(Lane lane, float start)
+        internal Vector3[] Route(Lane lane, float start, List<float> widths = null)
         {
+            widths?.Clear();
             var points = new List<Vector3>();
             void Add(Vector2 p)
             {
                 var point = new Vector3(p.x, 0, p.y);
-                if (points.Count == 0 || (points[^1] - point).sqrMagnitude > .16f) points.Add(point);
+                if (points.Count > 0 && (points[^1] - point).sqrMagnitude <= .16f) return;
+                points.Add(point);
+                widths?.Add(lane.road.street.width);
             }
             for (int hop = 0; hop < 48 && points.Count < 180; hop++)
             {
                 bool joined = Continue(lane, out var next, out float entry);
                 float trim = 0;
-                if (joined && Vector2.Dot(lane.Direction(lane.Length), next.Direction(entry)) < .95f)
-                    trim = Mathf.Min(5f, Mathf.Min(lane.Length - start, next.Length - entry) * .45f);
+                float angle = joined ? Vector2.Angle(lane.Direction(lane.Length), next.Direction(entry)) * Mathf.Deg2Rad : 0f;
+                if (angle > .32f)
+                {
+                    // Both directions use the same centreline arc. Leave room for
+                    // the inner lane's offset and the car's minimum steering radius.
+                    float offset = Mathf.Max(lane.road.TwoLanes ? lane.road.street.width * .25f : 0f,
+                                             next.road.TwoLanes ? next.road.street.width * .25f : 0f);
+                    float tangent = (4.6f + offset) * Mathf.Tan(angle * .5f);
+                    trim = Mathf.Min(tangent, Mathf.Min(lane.Length, next.Length - entry) * .45f);
+                    // A late spawn must not compress the bend into a hairpin.
+                    if (hop == 0 && lane.Length - start < trim + 2f) return System.Array.Empty<Vector3>();
+                    trim = Mathf.Min(trim, lane.Length - start);
+                }
                 float end = lane.Length - trim;
                 int steps = Mathf.CeilToInt((end - start) / 3f);
                 for (int i = 0; i < steps; i++) Add(lane.Point(Mathf.Lerp(start, end, i / (float)steps)));
@@ -86,11 +115,15 @@ namespace Driving.Streets
                 {
                     var a = lane.Point(end);
                     var b = next.Point(entry + trim);
-                    var c = a + lane.Direction(end) * trim * .55f;
-                    var d = b - next.Direction(entry + trim) * trim * .55f;
-                    for (int i = 1; i < 5; i++)
+                    // Cubic circular-arc approximation from each lane's own chord.
+                    float cos = Mathf.Cos(angle * .25f);
+                    float handle = Vector2.Distance(a, b) / (3f * cos * cos);
+                    var c = a + lane.Direction(end) * handle;
+                    var d = b - next.Direction(entry + trim) * handle;
+                    int samples = Mathf.Max(5, Mathf.CeilToInt(angle / .21f));
+                    for (int i = 1; i < samples; i++)
                     {
-                        float t = i * .2f, u = 1 - t;
+                        float t = (float)i / samples, u = 1 - t;
                         Add(u*u*u*a + 3*u*u*t*c + 3*u*t*t*d + t*t*t*b);
                     }
                 }

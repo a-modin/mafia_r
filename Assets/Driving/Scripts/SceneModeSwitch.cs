@@ -38,6 +38,7 @@ namespace Driving
         internal float DisplayFPS { get; private set; }
         bool showFPS = true;
         bool detailRequested;
+        static readonly string[] CarLabels = { "Машины · Авто F11", "Машины · Макс F11", "Машины · Низк F11" };
         static readonly string[] DetailLabels = { "NPC · Авто  F9", "NPC · Макс.  F9", "NPC · Низк.  F9" };
         ProfilerRecorder triangles;
         string triangleLabel = "Треуг.  …";
@@ -151,7 +152,7 @@ namespace Driving
             }
         }
 
-        static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-138), 138,126);
+        static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-170), 138,158);
         static Rect ShowFpsRect => ToolbarArea.x >= 96 ? new Rect(12,12,80,28) : new Rect(12,48,80,22);
         internal static float ControlsBottom => ToggleRect.yMax;
         internal bool ShowFPS => showFPS;
@@ -190,6 +191,8 @@ namespace Driving
                 if (GUI.Button(new Rect(fpsRect.x + 4, fpsRect.y + 94, 130, 28),
                     WorldAtmosphere.LimitHeadlightShadows ? "Тени фар · Эко F10" : "Тени фар · Стд F10"))
                     ToggleHeadlightShadows();
+                if (GUI.Button(new Rect(fpsRect.x + 4, fpsRect.y + 126, 130, 28),
+                    CarLabels[(int)VehicleLod.Mode])) ToggleCars();
             }
             if (!InterfaceVisible) return;
             if (!showFPS && GUI.Button(ShowFpsRect,"FPS")) showFPS = true;
@@ -248,6 +251,12 @@ namespace Driving
             ResetMeasurement();
         }
 
+        void ToggleCars()
+        {
+            VehicleLod.Mode = (VehicleLod.Detail)(((int)VehicleLod.Mode + 1) % CarLabels.Length);
+            ResetMeasurement();
+        }
+
         void ResetMeasurement()
         {
             frameSeconds = 0;
@@ -264,6 +273,7 @@ namespace Driving
                 detailRequested = false;
                 ToggleDetail();
             }
+            if (Input.GetKeyDown(KeyCode.F11)) ToggleCars();
             if (Input.GetKeyDown(KeyCode.F10)) ToggleHeadlightShadows();
             frameSeconds+=Time.unscaledDeltaTime; frameCount++;
             if(frameSeconds>=.5f)

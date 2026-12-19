@@ -101,8 +101,8 @@ namespace Driving
             });
         }
 
-        // The wire overlay issues its own DrawMesh calls outside LODGroup culling.
-        internal bool DrawWire(SkinnedMeshRenderer skin, Camera camera)
+        // Wire and windup overlays draw outside LODGroup culling.
+        internal bool SelectedForCamera(SkinnedMeshRenderer skin, Camera camera)
         {
             bool low = CharacterMeshes.Low;
             if (CharacterMeshes.Mode == CharacterMeshes.Detail.Auto)

@@ -9,6 +9,12 @@ namespace Driving
     [DisallowMultipleComponent]
     public sealed class KhrushchevkaWorkshop : MonoBehaviour
     {
+        public bool panelFacade, flatRoof, tripleLandingWindows;
+        bool displayedPanelFacade, displayedFlatRoof, displayedTripleLandingWindows;
+        internal static readonly string[] LandingWindowLabels = { "Двустворчатое", "Три узких" };
+        static readonly string[] Facades = { "Кирпичная", "Панельная" };
+        static readonly string[] CompactRoofs = { "Скатная", "Плоская" };
+        static readonly string[] Roofs = { "Скатная · металл", "Плоская · рубероид" };
         [Range(3, 8)] public int entrances = 4;
         internal int Sections => Mathf.Clamp(entrances, 3, 8);
         internal int BalconyCount => Sections * 8;
@@ -56,12 +62,20 @@ namespace Driving
         internal bool RemovedFromLayout { get; set; }
         float displayedBenchSnow = -1f;
         readonly OrbitCamera orbit = new();
-        bool orbitDrag;
+        bool orbitDrag, freeCamera, editingSeed;
+        TopDownCamera flight;
+        float orbitFov, orbitNearClip;
         float? savedShadowDistance;
-        const float PanelScale = 2f;
         Vector2 panelScroll;
-        internal static Rect ControlsArea => new(16, 65, Mathf.Clamp(Screen.width - 32f, 1f, 244f * PanelScale),
-            Mathf.Clamp(Screen.height - 73f, 1f, 398f * PanelScale));
+        internal static Rect ControlsArea => PanelBounds(Screen.width, Screen.height);
+
+        internal static Rect PanelBounds(float width, float height)
+        {
+            // Keep the same margins and native GUI scale as the courtyard editor.
+            const float top = 144f;
+            return new Rect(16f, top, Mathf.Clamp(width - 32f, 1f, 340f),
+                Mathf.Clamp(height - top - 10f, 1f, 600f));
+        }
 
         void OnEnable()
         {
@@ -78,6 +92,7 @@ namespace Driving
         void OnDisable()
         {
             SceneManager.activeSceneChanged -= OnActiveSceneChanged;
+            SetFreeCamera(false);
             orbitDrag = false;
             if (savedShadowDistance.HasValue)
             {
@@ -96,6 +111,7 @@ namespace Driving
         void OnActiveSceneChanged(Scene previous, Scene next)
         {
             if (next == gameObject.scene) SetLighting(next, night);
+            else SetFreeCamera(false);
         }
 
         void LateUpdate()
@@ -118,6 +134,42 @@ namespace Driving
             }
         }
 
+        void OnApplicationFocus(bool focused)
+        {
+            if (!focused && flight) flight.ReleaseCursor();
+        }
+
+        internal void SetFreeCamera(bool enabled)
+        {
+            if (enabled == freeCamera || placedInWorld) return;
+            if (enabled)
+            {
+                if (!orbitCamera) return;
+                // Drive the same controller manually, without its game follow/update loop.
+                if (!flight)
+                {
+                    flight = orbitCamera.gameObject.AddComponent<TopDownCamera>();
+                    flight.enabled = false;
+                }
+                orbitFov = orbitCamera.fieldOfView;
+                orbitNearClip = orbitCamera.nearClipPlane;
+                orbitCamera.fieldOfView = 60f;
+                orbitCamera.nearClipPlane = .1f;
+            }
+            else
+            {
+                if (flight) flight.ReleaseCursor();
+                if (orbitCamera)
+                {
+                    orbitCamera.fieldOfView = orbitFov;
+                    orbitCamera.nearClipPlane = orbitNearClip;
+                    orbit.Move(orbitCamera, Vector2.zero, Vector2.zero, 0f, 0f, transform.position.y + .25f);
+                }
+            }
+            orbitDrag = false;
+            freeCamera = enabled;
+        }
+
         void UpdateCamera()
         {
             if (!orbitCamera)
@@ -135,9 +187,19 @@ namespace Driving
             Vector3 mouse = Input.mousePosition;
             var pointer = new Vector2(mouse.x, Screen.height - mouse.y);
             bool overView = !SceneModeSwitch.InterfaceVisible || (!ControlsArea.Contains(pointer) && !SceneModeSwitch.ToolbarArea.Contains(pointer));
-            if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1)) orbitDrag = false;
-            if (overView && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))) orbitDrag = true;
-            orbit.ReadInput(orbitCamera, orbitDrag, overView, transform.position.y + .25f);
+            bool typing = editingSeed && SceneModeSwitch.InterfaceVisible;
+            if (!typing && Input.GetKeyDown(KeyCode.F)) SetFreeCamera(!freeCamera);
+            if (freeCamera)
+            {
+                if (typing || !Application.isFocused) flight.ReleaseCursor();
+                else flight.MoveFreeCamera(orbitCamera.transform, GamepadControls.Current, Time.unscaledDeltaTime, overView);
+            }
+            else
+            {
+                if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1)) orbitDrag = false;
+                if (overView && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))) orbitDrag = true;
+                orbit.ReadInput(orbitCamera, orbitDrag, overView, transform.position.y + .25f);
+            }
             savedShadowDistance ??= QualitySettings.shadowDistance;
             float distanceToHouse = Vector3.Distance(orbitCamera.transform.position, transform.TransformPoint(0, 7.3f, 0));
             QualitySettings.shadowDistance = Mathf.Max(savedShadowDistance.Value, distanceToHouse + HouseLength / 2 + 8f);
@@ -154,10 +216,14 @@ namespace Driving
             int balconyCount = Count(BalconyCount, glazing);
             int grilleCount = Count(EligibleWindowCount, grilles);
             if (!preview || apartmentLights == null || Sections != displayedSections || seed != displayedSeed || balconyCount != displayedGlazing ||
-                grilleCount != displayedGrilles)
+                grilleCount != displayedGrilles || panelFacade != displayedPanelFacade || flatRoof != displayedFlatRoof ||
+                tripleLandingWindows != displayedTripleLandingWindows)
             {
                 if (!placedInWorld) ResizeWalkway();
                 displayedSections = Sections;
+                displayedPanelFacade = panelFacade;
+                displayedFlatRoof = flatRoof;
+                displayedTripleLandingWindows = tripleLandingWindows;
                 ClearModel();
                 apartmentLights = new ApartmentLights(seed);
                 preview = new KhrushchevkaWorkshopModel(this, previewMaterials, apartmentLights).Build();
@@ -207,32 +273,48 @@ namespace Driving
 
         void OnGUI()
         {
-            if(!SceneModeSwitch.InterfaceVisible) return;
+            if (!SceneModeSwitch.InterfaceVisible) return;
             if (placedInWorld || SceneManager.GetActiveScene() != gameObject.scene) return;
-            var previousMatrix = GUI.matrix;
-            var area = ControlsArea;
-            GUI.matrix = previousMatrix * Matrix4x4.TRS(area.position, Quaternion.identity, new Vector3(PanelScale, PanelScale, 1));
-            GUILayout.BeginArea(new Rect(0, 0, area.width / PanelScale, area.height / PanelScale), GUI.skin.box);
+            if (Event.current.type == EventType.MouseDown && !ControlsArea.Contains(Event.current.mousePosition))
+                GUI.FocusControl(null);
+            GUILayout.BeginArea(ControlsArea, GUI.skin.box);
             panelScroll = GUILayout.BeginScrollView(panelScroll, false, false);
             GUILayout.Label("Мастерская хрущёвок", GUI.skin.label);
+            if (GUILayout.Button(freeCamera ? "Вернуть орбиту · F" : "Свободная камера · F"))
+            {
+                GUI.FocusControl(null);
+                SetFreeCamera(!freeCamera);
+            }
+            if (freeCamera)
+            {
+                GUILayout.Label("WASD · движение    ПКМ · обзор");
+                GUILayout.Label("Q / E · вниз / вверх    Shift · быстрее");
+            }
             DrawModelSettings(true);
+            editingSeed = GUI.GetNameOfFocusedControl() == "House seed";
+            GUILayout.Label("Клик по форточке · открыть / закрыть");
+            GUILayout.Label("Клик под форточкой · вся створка");
             GUILayout.Label("Клик по двери · открыть / закрыть");
-            GUILayout.Label("Мышь / стик · вращение");
-            GUILayout.Label("Колёсико · приближение");
+            if (!freeCamera)
+            {
+                GUILayout.Label("Мышь / стик · вращение");
+                GUILayout.Label("Колёсико · приближение");
+            }
             GUILayout.EndScrollView();
             GUILayout.EndArea();
-            GUI.matrix = previousMatrix;
         }
 
         [Serializable]
         internal sealed class ModelSettings
         {
             public int seed, entrances;
+            public bool panelFacade, flatRoof, tripleLandingWindows;
             public float glazing, grilles, wear, litWindows, roofWear, downpipeWear, icicleAmount;
         }
 
         internal ModelSettings CaptureSettings() => new()
         {
+            panelFacade = panelFacade, flatRoof = flatRoof, tripleLandingWindows = tripleLandingWindows,
             seed = seed, entrances = Sections, glazing = glazing, grilles = grilles, wear = wear,
             litWindows = litWindows, roofWear = roofWear, downpipeWear = downpipeWear, icicleAmount = icicleAmount
         };
@@ -240,6 +322,9 @@ namespace Driving
         internal void ApplyModelSettings(ModelSettings settings)
         {
             if (settings == null) return;
+            panelFacade = settings.panelFacade;
+            flatRoof = settings.flatRoof;
+            tripleLandingWindows = settings.tripleLandingWindows;
             seed = settings.seed;
             entrances = Mathf.Clamp(settings.entrances, 3, 8);
             glazing = Mathf.Clamp01(settings.glazing);
@@ -255,6 +340,14 @@ namespace Driving
         internal bool DrawModelSettings(bool workshop)
         {
             var before = CaptureSettings();
+            panelFacade = GUILayout.Toolbar(panelFacade ? 1 : 0, Facades) == 1;
+            var roofLabels = workshop && ControlsArea.width < 330f ? CompactRoofs : Roofs;
+            flatRoof = GUILayout.Toolbar(flatRoof ? 1 : 0, roofLabels) == 1;
+            GUILayout.Label("Окна над подъездами");
+            tripleLandingWindows = GUILayout.Toolbar(tripleLandingWindows ? 1 : 0, LandingWindowLabels) == 1;
+            bool styleChanged = panelFacade != before.panelFacade || flatRoof != before.flatRoof ||
+                tripleLandingWindows != before.tripleLandingWindows;
+            if (styleChanged) refreshRequested = true;
             seed = ChangeSeed(seed);
             entrances = Mathf.RoundToInt(Slider($"Подъезды · {Sections}", Sections, 3f, 8f));
             glazing = Slider($"Остекление балконов · {Count(BalconyCount, glazing)}/{BalconyCount}", glazing);
@@ -272,7 +365,7 @@ namespace Driving
                 seedText = null;
                 refreshRequested = true;
             }
-            return seed != before.seed || Sections != before.entrances || glazing != before.glazing ||
+            return styleChanged || seed != before.seed || Sections != before.entrances || glazing != before.glazing ||
                 grilles != before.grilles || wear != before.wear || litWindows != before.litWindows ||
                 roofWear != before.roofWear || downpipeWear != before.downpipeWear || icicleAmount != before.icicleAmount;
         }

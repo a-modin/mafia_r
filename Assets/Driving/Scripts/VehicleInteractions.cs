@@ -303,9 +303,12 @@ namespace Driving
                 float airSpeed = Vector3.Dot(velocity,tangent.normalized);
                 var force = Physics.gravity - acceleration - tangent.normalized*(.035f*airSpeed*Mathf.Abs(airSpeed));
                 float torque = Vector3.Dot(tangent,force) / Mathf.Max(.08f,4f/3f*arm.sqrMagnitude);
-                // Hinge friction holds a parked door against small suspension and slope forces.
-                if (Mathf.Abs(swing.speed) < .1f && Mathf.Abs(torque) < .8f) { swing.speed = 0; continue; }
-                swing.speed = Mathf.Clamp((swing.speed + torque*Mathf.Rad2Deg*dt)*Mathf.Exp(-2f*dt),-320f,320f);
+                // Dry friction at the hinge (angular acceleration in rad/s²).
+                // A curb should not start a swing, and a slight nudge should settle again.
+                const float staticFriction = 2.4f, slidingFriction = 1.65f;
+                if (Mathf.Abs(swing.speed) < .1f && Mathf.Abs(torque) <= staticFriction) { swing.speed = 0; continue; }
+                float speed = Mathf.MoveTowards(swing.speed + torque*Mathf.Rad2Deg*dt, 0f, slidingFriction*Mathf.Rad2Deg*dt);
+                swing.speed = Mathf.Clamp(speed*Mathf.Exp(-2f*dt),-320f,320f);
                 swing.angle += swing.speed*dt;
                 if (swing.angle <= 1.5f && swing.speed < 0)
                 {

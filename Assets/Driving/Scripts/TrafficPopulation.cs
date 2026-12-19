@@ -123,7 +123,7 @@ namespace Driving
             var car = ai.vehicle;
             car.ResetVehicle();
             if (!driver || car != driver.vehicle) car.AssignTrafficWear(Random.value);
-            car.SetEngineRunning(true);
+            car.SpawnWithRunningEngine();
             var position = point + Vector3.up * SpawnHeight(car);
             car.transform.SetPositionAndRotation(position, rotation);
             car.body.position = position;

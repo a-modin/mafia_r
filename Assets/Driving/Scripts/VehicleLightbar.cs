@@ -49,6 +49,7 @@ namespace Driving
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             renderer.sharedMaterial = glareMaterial;
+            go.AddComponent<BeaconFlare>();
             return renderer;
         }
 

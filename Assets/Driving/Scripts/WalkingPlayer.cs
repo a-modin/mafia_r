@@ -455,8 +455,7 @@ namespace Driving
             else if (dodge && dodgeCooldown <= 0f && !Attacking)
             {
                 if (input == Vector2.zero) input = Vector2.down;
-                var basis = Quaternion.Euler(0, cameraRotation.eulerAngles.y, 0);
-                dodgeDirection = basis * new Vector3(input.x, 0, input.y).normalized;
+                dodgeDirection = CameraRelative(input.normalized, cameraRotation);
                 dodgeTime = DodgeDuration;
                 dodgeCooldown = .65f;
             }
@@ -647,9 +646,9 @@ namespace Driving
         }
         static Vector3 CameraRelative(Vector2 input, Quaternion cameraRotation)
         {
-            // Camera yaw defines screen directions. Pitch must not change movement speed.
-            var yaw = Quaternion.Euler(0, cameraRotation.eulerAngles.y, 0);
-            return yaw * new Vector3(input.x, 0, input.y);
+            // Screen right stays horizontal even when looking straight down and Euler yaw is ambiguous.
+            var right = Vector3.ProjectOnPlane(cameraRotation * Vector3.right, Vector3.up).normalized;
+            return right * input.x + Vector3.Cross(right, Vector3.up) * input.y;
         }
 
         public void MoveWithStick(Vector2 input,Quaternion cameraRotation,float deltaTime)

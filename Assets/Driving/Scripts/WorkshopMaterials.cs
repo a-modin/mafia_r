@@ -25,6 +25,13 @@ namespace Driving
 
         internal Material[] balconyFrames;
         Material warmFrame, neutralFrame, coolFrame;
+        internal Material panel, joint, felt;
+        Material[] facadeMaterials;
+
+        internal void SetFacadeOffset(Vector4 offset)
+        {
+            foreach (var material in facadeMaterials) material.SetVector("_WeatherOffset", offset);
+        }
         internal Material sill, lintel, ice, snow, weatheredBalconyPanels, roofPatch, downpipe, entranceLamp, address;
 
         internal Material WhiteFrame(int tone) => tone == 0 ? warmFrame : tone == 1 ? coolFrame : neutralFrame;
@@ -39,6 +46,13 @@ namespace Driving
             palette.snow.SetFloat("_Amount", snowAmount);
             palette.roof = Copy(roof);
             palette.brick = Copy(brick);
+            palette.panel = FacadeSurface(concrete, 0);
+            palette.panel.name = "Бетонные панели";
+            palette.joint = FacadeSurface(concrete, 1);
+            palette.joint.name = "Межпанельные швы";
+            palette.felt = Copy(Resources.Load<Material>("WorkshopFelt"));
+            palette.felt.name = "Рубероид";
+            palette.felt.mainTextureScale = new Vector2(.25f, .5f);
             palette.roomLights = new Material[LightTones.Length * 2];
             palette.unlitFabric = new Material[FabricTints.Length];
             palette.backlitFabric = new Material[FabricTints.Length * 2];
@@ -106,6 +120,11 @@ namespace Driving
             palette.address.color = Color.white;
             palette.address.EnableKeyword("_EMISSION");
             palette.address.SetTexture("_EmissionMap", lettering);
+            palette.facadeMaterials = new[] {
+                palette.brick, palette.panel, palette.joint, palette.windowGlass, palette.balconyGlass,
+                palette.warmFrame, palette.neutralFrame, palette.coolFrame,
+                palette.balconyFrames[0], palette.balconyFrames[1], palette.balconyFrames[2]
+            };
             palette.Apply(wear, night, roofWear);
             return palette;
         }
@@ -115,7 +134,9 @@ namespace Driving
             roof.SetFloat("_Wear", roofWear);
             roofPatch.SetFloat("_Wear", roofWear);
             weatheredBalconyPanels.SetFloat("_Wear", wear);
-            brick.SetFloat("_Wear", wear);
+            foreach (var material in facadeMaterials) material.SetFloat("_Wear", wear);
+            felt.color = Color.Lerp(Color.white * .64f, new Color(1.34f, 1.30f, 1.24f), roofWear);
+            felt.SetFloat("_BumpScale", .35f + roofWear);
             // Reapply room emission to existing material instances when the clock changes.
             for (int i = 0; i < roomLights.Length; i++)
                 roomLights[i].SetColor("_EmissionColor", LightTones[i % LightTones.Length] *
@@ -137,6 +158,9 @@ namespace Driving
             yield return lintel;
             yield return snow;
             yield return brick;
+            yield return panel;
+            yield return joint;
+            yield return felt;
             foreach (var room in roomLights) yield return room;
             foreach (var cloth in unlitFabric) yield return cloth;
             foreach (var cloth in backlitFabric) yield return cloth;
@@ -155,9 +179,18 @@ namespace Driving
             yield return entranceLamp;
         }
 
+        static Material FacadeSurface(Material source, int surface)
+        {
+            var material = Copy(source);
+            material.shader = Resources.Load<Shader>("WorkshopFacade");
+            material.SetFloat("_Surface", surface);
+            material.color = Color.white;
+            return material;
+        }
+
         Material FrameTint(string name, Color tint)
         {
-            var frame = Copy(ivory);
+            var frame = FacadeSurface(ivory, 2);
             frame.name = name;
             frame.color = tint * new Color(.95f, .94f, .92f);
             frame.mainTextureScale = new Vector2(3.1f, 2.5f);
