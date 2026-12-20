@@ -90,13 +90,13 @@ namespace Driving
                 HideTerrainPreview();
                 return;
             }
-            if (brushing && !Input.GetMouseButton(0))
+            if (brushing && !DesktopInput.LeftHeld)
             {
                 ApplyTerrainStroke(snow);
                 brushing = false;
             }
 
-            if (overUi || Cursor.lockState == CursorLockMode.Locked || Input.GetMouseButton(1) ||
+            if (overUi || Cursor.lockState == CursorLockMode.Locked || DesktopInput.RightHeld ||
                 !TryTerrainPoint(out var point))
             {
                 HideTerrainPreview();
@@ -112,7 +112,7 @@ namespace Driving
             DrawTerrainPreview(snow, point);
             if (groundTool == GroundTool.Road)
             {
-                if (!Input.GetMouseButtonDown(0)) return;
+                if (!DesktopInput.LeftPressed) return;
                 if (hasRoadStart)
                 {
                     if (Vector2.Distance(roadStart, point) < .75f)
@@ -142,7 +142,7 @@ namespace Driving
                 return;
             }
 
-            if (Input.GetMouseButtonDown(0))
+            if (DesktopInput.LeftPressed)
             {
                 pendingStroke.Clear();
                 AddStroke(point, point, ActiveBrushRadius);
@@ -161,7 +161,7 @@ namespace Driving
 
         bool TryTerrainPoint(out Vector2 point)
         {
-            var ray = view.ScreenPointToRay(Input.mousePosition);
+            var ray = view.ScreenPointToRay(DesktopInput.Position);
             if (TryGround(ray, out var ground))
             {
                 point = new Vector2(ground.x, ground.z);

@@ -30,9 +30,9 @@ namespace Driving
         readonly List<Board> boards = new();
         int applied = -1;
 
-        public void Initialize(int percent)
+        public void Initialize(int percent, int seed = 0)
         {
-            var random = new System.Random(1986);
+            var random = new System.Random(seed == 0 ? 1986 : seed);
             var originals = GetComponentsInChildren<MeshFilter>();
             // Shuffle once so adjacent courses and corner posts give way at different times.
             for (int i = originals.Length - 1; i > 0; i--)

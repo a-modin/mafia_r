@@ -632,6 +632,9 @@ namespace Driving
                 renderer.gameObject.SetActive(false);
             }
 
+            foreach (var grille in panelState.panels)
+                if (grille.part == PanelPart.Grille) CreaseGrille(grille, side);
+
             if (controls)
             {
                 for (int i = 0; i < Mathf.Min(6,controls.panels.Length); i++)
@@ -695,8 +698,9 @@ namespace Driving
             {
                 if (!charredMetal)
                 {
-                    charredMetal = new Material(Shader.Find("Standard")) { name = "Обугленный металл", color = new Color(.055f,.05f,.045f) };
-                    charredMetal.SetFloat("_Glossiness",.1f);
+                    charredMetal = new Material(Shader.Find("Standard")) { name = "Обугленный металл", color = VehicleGrime.CharColor };
+                    charredMetal.SetFloat("_Glossiness", VehicleGrime.CharGloss);
+                    charredMetal.SetFloat("_Metallic", VehicleGrime.CharMetallic);
                 }
                 return charredMetal;
             }
@@ -882,6 +886,25 @@ namespace Driving
             foreach (var slot in bumperSlots) panelState.frontSupport.mesh.SetTriangles(panelState.frontSupport.original.GetTriangles(slot),slot);
             bumperSlots.Clear();
 
+        }
+
+        void CreaseGrille(Panel panel, float side)
+        {
+            var toCar = transform.worldToLocalMatrix * panel.filter.transform.localToWorldMatrix;
+            var fromCar = toCar.inverse;
+            var bounds = new Bounds(toCar.MultiplyPoint3x4(panel.rest[0]), Vector3.zero);
+            foreach (var v in panel.rest) bounds.Encapsulate(toCar.MultiplyPoint3x4(v));
+            // Fold the bars along an off-centre diagonal while keeping the outer mounts in place.
+            for (int i = 0; i < panel.rest.Length; i++)
+            {
+                var p = toCar.MultiplyPoint3x4(panel.rest[i]);
+                float x = Mathf.InverseLerp(bounds.min.x, bounds.max.x, p.x) * 2f - 1f;
+                float y = Mathf.InverseLerp(bounds.min.y, bounds.max.y, p.y);
+                float fold = Mathf.Clamp01(1f - Mathf.Abs(x - side * (.05f + .3f * y)) * 1.6f);
+                float sag = (1f - x * x) * (.025f + .045f * fold);
+                panel.vertices[i] += fromCar.MultiplyVector(new Vector3(side * .025f * fold, -sag, -.105f * fold));
+            }
+            RefreshPanel(panel);
         }
 
         bool CreaseBlastPanel(Panel panel, int index, bool nearest)

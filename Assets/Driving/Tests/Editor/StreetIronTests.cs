@@ -11,7 +11,7 @@ namespace Driving.Tests
         static Street Road() => new(Feature.Road, new(0,-20), new(0,20));
 
         [Test]
-        public void SteamFollowsTheGrateAndSkipsRoundCovers()
+        public void SteamFollowsTheGrateAndSkipsClosedCovers()
         {
             var root = new GameObject("Drain test");
             var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
@@ -31,6 +31,19 @@ namespace Driving.Tests
                 var centre = ground.Iron.Single(p => p.anchor.grate).centre;
                 var pos = steam.transform.localPosition;
                 Assert.That(new Vector2(pos.x,pos.z), Is.EqualTo(centre));
+                road.iron[1].open = true;
+                ground.Build(plan);
+                var gapSteam = root.GetComponentsInChildren<ParticleSystem>().Single(s => s != steam);
+                var lid = ground.Iron.Single(p => !p.anchor.grate);
+                var gap = gapSteam.transform.localPosition;
+                var point = new Vector2(gap.x, gap.z);
+                Assert.Less(Vector2.Distance(point, lid.centre), .302f);
+                Assert.Greater(Vector2.Distance(point, lid.Lid), .322f);
+                gapSteam.Simulate(1f);
+                Assert.That(gapSteam.particleCount, Is.Positive);
+                road.iron[1].open = false;
+                ground.Build(plan);
+                Assert.AreSame(steam, root.GetComponentsInChildren<ParticleSystem>().Single());
                 road.iron = new[] { road.iron[1] };
                 ground.Build(plan);
                 Assert.IsEmpty(root.GetComponentsInChildren<ParticleSystem>());

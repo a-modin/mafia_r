@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 
 namespace Driving.Streets
 {
@@ -41,7 +42,7 @@ namespace Driving.Streets
         float Scale => Mathf.Clamp(Mathf.Min(Screen.width / 1080f, Screen.height / 740f), .68f, 2);
         float Width => Screen.width / Scale;
         float Height => Screen.height / Scale;
-        Vector2 Mouse => new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) / Scale;
+        Vector2 Mouse => new Vector2(DesktopInput.Position.x, Screen.height - DesktopInput.Position.y) / Scale;
         CourtyardObjectEditor courtyard;
         TopDownCamera placementCamera;
         Pose beforeDrive;
@@ -248,7 +249,7 @@ namespace Driving.Streets
 
         Vector2 UnderMouse()
         {
-            var ray = view.ScreenPointToRay(Input.mousePosition);
+            var ray = view.ScreenPointToRay(DesktopInput.Position);
             return Flat(ray.GetPoint(-ray.origin.y / Mathf.Min(-.01f, ray.direction.y)));
         }
 
@@ -316,26 +317,26 @@ namespace Driving.Streets
 
         void MovePlanCamera(bool over, bool command)
         {
-            if (over && Input.GetMouseButton(1))
+            if (over && DesktopInput.RightHeld)
             {
-                yaw += Input.GetAxis("Mouse X") * 3;
-                pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 3, 24, 90);
+                yaw += DesktopInput.LookDelta.x * 3;
+                pitch = Mathf.Clamp(pitch - DesktopInput.LookDelta.y * 3, 24, 90);
             }
-            if (over && Input.GetMouseButtonDown(2)) { panning = true; panOrigin = UnderMouse(); }
-            if (!Input.GetMouseButton(2)) panning = false;
+            if (over && DesktopInput.MiddlePressed) { panning = true; panOrigin = UnderMouse(); }
+            if (!DesktopInput.MiddleHeld) panning = false;
             if (panning && over) focus += panOrigin - UnderMouse();
             else if (!command && !StrokeActive)
             {
                 // Legacy Horizontal/Vertical also include raw joystick axes.
                 var keys = WalkingPlayer.KeyboardMovement;
-                keys.x += (Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
-                keys.y += (Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.DownArrow) ? 1 : 0);
+                keys.x += (DesktopInput.Held(Key.RightArrow) ? 1 : 0) - (DesktopInput.Held(Key.LeftArrow) ? 1 : 0);
+                keys.y += (DesktopInput.Held(Key.UpArrow) ? 1 : 0) - (DesktopInput.Held(Key.DownArrow) ? 1 : 0);
                 focus += Flat(Quaternion.Euler(0,yaw,0) * World(keys)) * (zoom * .58f * Time.unscaledDeltaTime);
             }
-            if (over && !StrokeActive && Input.mouseScrollDelta.y != 0)
+            if (over && !StrokeActive && DesktopInput.Scroll != 0)
             {
                 var anchor = UnderMouse();
-                zoom = Mathf.Clamp(zoom * Mathf.Exp(-Input.mouseScrollDelta.y * .11f), 1.3f, 170);
+                zoom = Mathf.Clamp(zoom * Mathf.Exp(-DesktopInput.Scroll * .11f), 1.3f, 170);
                 PositionView();
                 focus += anchor - UnderMouse();
             }
@@ -353,15 +354,15 @@ namespace Driving.Streets
             if (car)
             {
                 var pad = GamepadControls.Current;
-                if (Input.GetKeyDown(KeyCode.Escape) || pad.EnterPressed) { StopDrive(); return; }
-                if (Input.GetKeyDown(KeyCode.R) || pad.ResetPressed || !StreetPlan.Inside(Flat(car.transform.position))) Spawn();
+                if (DesktopInput.Pressed(Key.Escape) || pad.EnterPressed) { StopDrive(); return; }
+                if (DesktopInput.Pressed(Key.R) || pad.ResetPressed || !StreetPlan.Inside(Flat(car.transform.position))) Spawn();
                 var drive = VehicleInput.DrivingControls(pad);
                 car.SetInput(drive.throttle, drive.steering, drive.handbrake, drive.digital, drive.brake);
                 return;
             }
 
             var controls = GamepadControls.Current;
-            if (!panning && (!StrokeActive || Input.GetMouseButtonDown(1)))
+            if (!panning && (!StrokeActive || DesktopInput.RightPressed))
                 MoveEditorCamera(controls, Time.unscaledDeltaTime);
             if (!courtyard)
             {
@@ -374,36 +375,36 @@ namespace Driving.Streets
                 validPointer = panning = draggingIron = false;
                 return;
             }
-            if (dirty && !Input.GetMouseButton(0)) Commit();
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (dirty && !DesktopInput.LeftHeld) Commit();
+            if (DesktopInput.Pressed(Key.Escape))
             {
                 if (brush.Count > 0) brush.Clear();
                 else if (handle >= 0) Replace(StreetPlan.Read(snapshot), false);
                 else if (clicks > 0) clicks = 0;
                 else SetTool(0);
             }
-            bool command = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.LeftCommand) ||
-                Input.GetKey(KeyCode.RightControl) || Input.GetKey(KeyCode.RightCommand);
-            if (command && Input.GetKeyDown(KeyCode.Z))
+            bool command = DesktopInput.Held(Key.LeftCtrl) || DesktopInput.Held(Key.LeftCommand) ||
+                DesktopInput.Held(Key.RightCtrl) || DesktopInput.Held(Key.RightCommand);
+            if (command && DesktopInput.Pressed(Key.Z))
             {
                 if (Outlining && brush.Count > 0) brush.RemoveAt(brush.Count - 1);
                 else if (brush.Count > 0) brush.Clear();
-                else if (Input.GetKey(KeyCode.LeftShift)) RedoStroke();
+                else if (DesktopInput.Held(Key.LeftShift)) RedoStroke();
                 else UndoStroke();
             }
-            if (command && Input.GetKeyDown(KeyCode.S)) Save();
-            if (!editingIron && tool == 0 && selected != null && (Input.GetKeyDown(KeyCode.Delete) || Input.GetKeyDown(KeyCode.Backspace))) Remove();
+            if (command && DesktopInput.Pressed(Key.S)) Save();
+            if (!editingIron && tool == 0 && selected != null && (DesktopInput.Pressed(Key.Delete) || DesktopInput.Pressed(Key.Backspace))) Remove();
 
             bool over = OverMap;
-            if (StrokeActive && (Input.GetMouseButton(1) || Input.GetMouseButtonDown(2) || !over))
+            if (StrokeActive && (DesktopInput.RightHeld || DesktopInput.MiddlePressed || !over))
                 FinishStroke();
             if (!courtyard) MovePlanCamera(over, command);
-            else if (view.ScreenPointToRay(Input.mousePosition).direction.y >= -.001f) over = false;
+            else if (view.ScreenPointToRay(DesktopInput.Position).direction.y >= -.001f) over = false;
             if (over)
             {
                 pointer = UnderMouse();
                 if (!editingIron && !Painting && grid) pointer = new Vector2(Mathf.Round(pointer.x * 2), Mathf.Round(pointer.y * 2)) * .5f;
-                if (!Painting && !Outlining && snapping && (tool != 0 || (handle >= 0 && !draft.Area)) && !Input.GetKey(KeyCode.LeftShift))
+                if (!Painting && !Outlining && snapping && (tool != 0 || (handle >= 0 && !draft.Area)) && !DesktopInput.Held(Key.LeftShift))
                 {
                     var ignore = handle >= 0 ? selected : null;
                     pointer = ConnectingWalk && !(tool != 0 && curved && clicks == 1)
@@ -415,25 +416,25 @@ namespace Driving.Streets
             if (Painting)
             {
                 if (draft.kind == Feature.Snow && plan.cover == Cover.Dry) return;
-                if (validPointer && (Input.GetMouseButtonDown(0) || brush.Count > 0)) Paint(pointer);
-                if (!validPointer || !Input.GetMouseButton(0)) FinishStroke();
+                if (validPointer && (DesktopInput.LeftPressed || brush.Count > 0)) Paint(pointer);
+                if (!validPointer || !DesktopInput.LeftHeld) FinishStroke();
                 return;
             }
             if (Outlining)
             {
-                if (Input.GetKeyDown(KeyCode.Backspace) && brush.Count > 0) brush.RemoveAt(brush.Count - 1);
-                if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) FinishStroke();
-                else if (validPointer && Input.GetMouseButtonDown(0))
+                if (DesktopInput.Pressed(Key.Backspace) && brush.Count > 0) brush.RemoveAt(brush.Count - 1);
+                if (DesktopInput.Pressed(Key.Enter) || DesktopInput.Pressed(Key.NumpadEnter)) FinishStroke();
+                else if (validPointer && DesktopInput.LeftPressed)
                 {
                     if (brush.Count >= 3 && Hit(brush[0])) FinishStroke();
                     else Paint(pointer);
                 }
                 return;
             }
-            if (validPointer && Input.GetMouseButtonDown(0)) Click();
+            if (validPointer && DesktopInput.LeftPressed) Click();
             if (handle >= 0)
             {
-                if (validPointer && Input.GetMouseButton(0) && (Mouse - handleStart).sqrMagnitude > 4)
+                if (validPointer && DesktopInput.LeftHeld && (Mouse - handleStart).sqrMagnitude > 4)
                 {
                     if (draft.Outline)
                     {
@@ -445,7 +446,7 @@ namespace Driving.Streets
                     else if (handle == 1) draft.b = pointer;
                     else draft.BendThrough(pointer);
                 }
-                if (!Input.GetMouseButton(0))
+                if (!DesktopInput.LeftHeld)
                 {
                     if (draft.Valid())
                     {

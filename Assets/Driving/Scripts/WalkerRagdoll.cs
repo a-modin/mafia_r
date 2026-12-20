@@ -66,6 +66,8 @@ namespace Driving
         const int ProneLayer = 29;
         internal const int ProneMask = 1 << ProneLayer;
         internal bool Prone { get; private set; }
+        const float MaxImpactLift = 4.15f;
+        readonly bool severeNpcStrike;
         float fallTime;
         float lastPass = float.NegativeInfinity;
         static readonly RaycastHit[] supportHits = new RaycastHit[16];
@@ -73,6 +75,13 @@ namespace Driving
         internal void UpdateProne(float dt)
         {
             fallTime += dt;
+            // Reduce shared momentum without damping the relative motion of the limbs.
+            if (severeNpcStrike && !Prone && fallTime < 1.5f)
+            {
+                var velocity = parts[0].body.linearVelocity;
+                var change = new Vector3(-velocity.x * dt, -Mathf.Max(0, velocity.y - MaxImpactLift), -velocity.z * dt);
+                foreach (var part in parts) part.body.linearVelocity += change;
+            }
             if (fallTime < .55f) return;
             var hips = parts[0].body;
             var head = headBody;
@@ -94,7 +103,14 @@ namespace Driving
             }
             if (Prone == grounded) return;
             Prone = grounded;
-            foreach (var part in parts) part.body.gameObject.layer = Prone ? ProneLayer : 0;
+            foreach (var part in parts)
+            {
+                part.body.gameObject.layer = Prone ? ProneLayer : 0;
+                if (!severeNpcStrike) continue;
+                part.body.linearDamping = Prone ? 9f : 0f;
+                // Stop sliding on the hood material as soon as the ground supports the body.
+                if (Prone) part.collider.sharedMaterial = bodyMaterial;
+            }
         }
 
         internal bool BeginPass(Vector3 travel)
@@ -112,8 +128,9 @@ namespace Driving
 
         Rigidbody headBody;
 
-        public WalkerRagdoll(WalkingPlayer walker, Vector3 velocity, Vector3 contact, float rollover = 0f)
+        public WalkerRagdoll(WalkingPlayer walker, Vector3 velocity, Vector3 contact, float rollover = 0f, bool severeNpcStrike = false)
         {
+            this.severeNpcStrike = severeNpcStrike;
             footprints = walker.GetComponent<SnowFootprints>();
             root = new GameObject("Fallen player");
             root.transform.SetParent(walker.transform, false);
@@ -181,7 +198,9 @@ namespace Driving
             var playground = walker.GetComponentInParent<PlaygroundPopulation>();
             var contactMaterial = playground ? playground.BodyMaterial : null;
             bodyMaterial = contactMaterial;
-            translation.y += Mathf.Min(5.7f, velocity.magnitude * .42f) * rollover;
+            float lift = severeNpcStrike ? Mathf.Min(MaxImpactLift, velocity.magnitude * .34f)
+                : Mathf.Min(5.7f, velocity.magnitude * .42f);
+            translation.y += lift * rollover;
             if (playground && rollover > 0)
             {
                 // During the initial leg sweep the vertical bumper face must let the body rise.

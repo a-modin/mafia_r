@@ -11,6 +11,101 @@ namespace Driving.Tests
     public sealed class StreetWorkshopTests
     {
         [Test]
+        public void VehicleSootLeavesSnowAndTracksIntactAfterFireAndExplosion()
+        {
+            var root = new GameObject("Street soot");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var plan = new StreetPlan { cover = Cover.Packed, snowReliefCm = 0 };
+                plan.items.Add(new Street(Feature.Road, new(0,-15), new(0,15)) { manualIron = true });
+                ground.Build(plan);
+                var snow = DeformableSnow.CreateStreetBanks(root.AddComponent<StreetWorkshop>(), ground, null, null);
+                var car = new GameObject("Burning car");
+                car.transform.SetParent(root.transform);
+                car.transform.position = new Vector3(4.7f, .2f, 0);
+                car.transform.rotation = Quaternion.Euler(90 * Vector3.up);
+                car.AddComponent<BoxCollider>().size = new Vector3(1.8f, 1, 4.2f);
+                car.AddComponent<VehicleDamage>();
+                car.AddComponent<SnowWheelTracks>().streetBanks = snow;
+                var ash = car.AddComponent<GroundAsh>();
+                ash.strength = .5f;
+                var walk = new Vector3(4.7f, 0, -.2f);
+                var road = new Vector3(2.5f, 0, .2f);
+                var bank = new Vector3(6.7f, 0, .2f);
+                float film = ground.SnowDepth(walk), deep = ground.SnowDepth(bank);
+                Assert.That(film, Is.InRange(.01f, .06f));
+                Assert.Greater(deep, .1f);
+                float roadFilm = ground.SnowDepth(road);
+                Assert.Positive(roadFilm);
+                ground.StampBoot(walk, Vector3.forward, true);
+                ash.ScorchPaving(false);
+                Assert.AreEqual(film, ground.SnowDepth(walk));
+                ash.ScorchPaving(true);
+                ground.StampTyre(new(4, .1f), new(5, .1f));
+                ground.FlushTracks();
+                Assert.AreEqual(film, ground.SnowDepth(walk));
+                Assert.AreEqual(film, ground.SnowDepth(walk + Vector3.forward * 1.5f), .001f);
+                Assert.AreEqual(roadFilm, ground.SnowDepth(road));
+                Assert.AreEqual(deep, ground.SnowDepth(bank));
+                Assert.AreEqual(film, ground.SnowDepth(walk + Vector3.forward * 5), .001f);
+                var block = new MaterialPropertyBlock();
+                foreach (string tile in new[] { "Покрытие 0 / -10", "Покрытие 0 / 0" })
+                {
+                    root.GetComponentsInChildren<MeshRenderer>().Single(r => r.name == tile).GetPropertyBlock(block);
+                    Assert.IsTrue(block.GetTexture("_Tracks"));
+                    Assert.IsTrue(block.GetTexture("_VehicleSoot"));
+                }
+                snow.ResetStreetBanks();
+                Assert.AreEqual(film, ground.SnowDepth(walk));
+                ground.Build(new StreetPlan { cover = Cover.Dry });
+                ash.ScorchPaving(true);
+                Assert.IsFalse(root.GetComponentsInChildren<MeshRenderer>().Any(r => r.HasPropertyBlock()));
+            }
+            finally { Object.DestroyImmediate(root); ground.Dispose(); }
+        }
+
+        [Test]
+        public void CratePrintsShareTheSnowMaskAndLimitWorkPerFrame()
+        {
+            var root = new GameObject("Crate snow");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Fresh, snowReliefCm = 0 });
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var half = new Vector2(.30f, .20f);
+                for (int i = 0; i < 30; i++)
+                    snow.QueueCratePrint(new Vector3(1 + i % 6, 0, 1 + i / 6), Vector2.up, half);
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 15; i++)
+                {
+                    Assert.AreEqual(2, snow.FlushCratePrints());
+                    ground.FlushTracks();
+                }
+                timer.Stop();
+                Debug.Log($"30 crate prints including mask uploads: {timer.Elapsed.TotalMilliseconds:F2} ms over 15 batches");
+                Assert.Zero(snow.FlushCratePrints());
+                var block = new MaterialPropertyBlock();
+                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
+                {
+                    renderer.GetPropertyBlock(block);
+                    if (block.GetTexture("_Tracks") is not Texture2D marks) continue;
+                    Assert.That(marks.GetPixelBilinear(.1f, .125f).g, Is.GreaterThan(.4f));
+                    Assert.Zero(marks.GetPixelBilinear(.125f, .1f).g);
+                    Assert.Zero(marks.GetPixelBilinear(.1f, .1f).r);
+                    break;
+                }
+                Assert.IsNotNull(block.GetTexture("_Tracks"));
+                ground.Build(new StreetPlan { cover = Cover.Dry });
+                snow.QueueCratePrint(Vector3.zero, Vector2.right, half);
+                Assert.Zero(snow.FlushCratePrints());
+            }
+            finally { Object.DestroyImmediate(root); ground.Dispose(); }
+        }
+
+        [Test]
         public void DistantTracksReleaseTextureMeshAndSnowSamplesWhileVisibleOnesStay()
         {
             var root = new GameObject("Track cleanup");

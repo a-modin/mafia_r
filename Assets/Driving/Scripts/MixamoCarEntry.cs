@@ -39,8 +39,9 @@ namespace Driving
         Vector3 reachStart, gripHip, standingHip, standingHipLocal;
         float closerStance, reachDuration, reachWeight;
         Quaternion startFacing, reachFacing;
-        bool walkingToDoor, enteringOpenDoor;
-        float StartFrame => enteringOpenDoor ? 54f : GripFrame;
+        bool walkingToDoor, enteringOpenDoor, missingDoor;
+        const float BeforePull = 90f, DoorlessEnd = 110f;
+        float StartFrame => enteringOpenDoor ? 60f : GripFrame;
         readonly Transform[] blendBones = new Transform[(int)HumanBodyBones.LastBone];
         readonly Quaternion[] standingRotations = new Quaternion[(int)HumanBodyBones.LastBone];
         static readonly Quaternion Facing = Quaternion.Euler(0, 90, 0);
@@ -58,7 +59,8 @@ namespace Driving
 
         public bool Begin(Transform vehicle, Transform door, WalkingPlayer player, Vector3 seatOffset, bool useBlender = false, bool doorAlreadyOpen = false, bool doorMissing = false)
         {
-            enteringOpenDoor = doorAlreadyOpen;
+            missingDoor = doorMissing;
+            enteringOpenDoor = doorAlreadyOpen || doorMissing;
             animator = player.animator;
             if (!animator || !animator.isHuman || !animator.HasState(0, Animator.StringToHash(State))) return false;
             AnimationClip doorClip = null;
@@ -161,7 +163,7 @@ namespace Driving
             var grip = origin + Facing * gripHip;
             float handleX = car.InverseTransformPoint(door.TransformPoint(handleInDoor)).x;
             float roomToPull = Mathf.Max(0f, handleX - grip.x - .72f);
-            closerStance = Mathf.Clamp(start.x - grip.x, 0f, Mathf.Min(.20f, roomToPull));
+            closerStance = Mathf.Clamp(start.x - grip.x, 0f, enteringOpenDoor ? .3f : Mathf.Min(.20f, roomToPull));
             var stance = new Vector3(grip.x + closerStance, start.y, grip.z);
             // Approach from farther away or along the car. When already close,
             // the transfer of weight outward happens during the reach for the handle.
@@ -224,18 +226,31 @@ namespace Driving
             reachWeight = Ease(elapsed, approach, GripTime);
             progress = Mathf.Min(1f, StartFrame / LastFrame + Mathf.Max(0f, elapsed - GripTime) / duration);
             var root = origin;
-            root.x += closerStance * (1f - Ease(progress * LastFrame, GripFrame, ReleaseFrame));
+            float stanceBlend = enteringOpenDoor ? Ease(progress * LastFrame, StartFrame, 82f)
+                                                 : Ease(progress * LastFrame, GripFrame, ReleaseFrame);
+            root.x += closerStance * (1f - stanceBlend);
             root.y = Mathf.Lerp(start.y, seatedRootY, Ease(progress, .33f, .62f));
             walker.transform.SetPositionAndRotation(car.TransformPoint(root), car.rotation * Facing);
             animator.speed = 0;
             animator.SetFloat("Speed", 0);
             SampleClipPose();
-            Finished = progress >= 1f;
+            Finished = progress * LastFrame >= (missingDoor ? DoorlessEnd : LastFrame);
             return DoorTravel.Evaluate(progress * LastFrame);
         }
 
         void SampleClipPose()
         {
+            if (missingDoor && progress * LastFrame > BeforePull)
+            {
+                // Skip the authored pull as well as the hand correction for it.
+                animator.Play(State, 0, BeforePull / LastFrame);
+                animator.Update(0);
+                RememberStandingPose();
+                animator.Play(State, 0, 1f);
+                animator.Update(0);
+                BlendPose(Ease(progress * LastFrame, BeforePull, DoorlessEnd));
+                return;
+            }
             animator.Play(State, 0, progress);
             animator.Update(0);
             if (reachWeight >= 1f) return;
@@ -246,11 +261,16 @@ namespace Driving
             var lastHip = origin + Facing * gripHip + Vector3.right * closerStance;
             var desiredHip = car.TransformPoint(Vector3.Lerp(firstHip, lastHip, reachWeight));
             walker.transform.rotation = car.rotation * Quaternion.Slerp(reachFacing, Facing, reachWeight);
-            hips.localPosition = Vector3.Lerp(standingHipLocal, hips.localPosition, reachWeight);
+            BlendPose(reachWeight);
+            walker.transform.position += desiredHip - hips.position;
+        }
+
+        void BlendPose(float weight)
+        {
+            hips.localPosition = Vector3.Lerp(standingHipLocal, hips.localPosition, weight);
             for (int i = 0; i < blendBones.Length; i++)
                 if (blendBones[i]) blendBones[i].localRotation = Quaternion.Slerp(
-                    standingRotations[i], blendBones[i].localRotation, reachWeight);
-            walker.transform.position += desiredHip - hips.position;
+                    standingRotations[i], blendBones[i].localRotation, weight);
         }
 
         void LateUpdate() => ApplyEntryPose();
@@ -260,7 +280,7 @@ namespace Driving
             if (blender != null) return;
             float frame = progress * LastFrame;
             bool opening = frame > 16f && frame < 53f;
-            bool closing = frame > 91f && frame < 149f;
+            bool closing = !missingDoor && frame > 91f && frame < 149f;
             bool stepping = frame > 60f;
             if (!car || !driverDoor || !(opening || closing || stepping)) return;
             // Resample the authored pose so paused frames can be evaluated repeatedly.
@@ -268,6 +288,14 @@ namespace Driving
             if (closing) ApplyClosingPull(frame);
             else if (opening) ApplyOpeningGrip(frame);
             if (stepping) SettleOnSeat(frame);
+            if (enteringOpenDoor)
+            {
+                float release = missingDoor ? Ease(frame, BeforePull, DoorlessEnd) : Ease(frame, 87f, 103f);
+                float tuck = Ease(frame, 60f, 76f) * (1f - release);
+                var wrist = leftArm.EndPose;
+                wrist.position = hips.position + car.rotation * new Vector3(-.25f, .08f, .19f);
+                leftArm.KeepContact(wrist, -car.up - .4f * car.forward, .8f * tuck, tuck);
+            }
         }
 
         void SettleOnSeat(float frame)
@@ -277,18 +305,20 @@ namespace Driving
             // Lower the head as it crosses the roof rail, before sliding fully onto the seat.
             bodyShift.y = seatedBodyOffset.y * Ease(frame, 72f, 90f);
             // Settle onto the right hip while the left arm draws the door past the ribs.
-            bodyShift.x = .045f * Ease(frame, 111f, 120f) * (1f - Ease(frame, 127f, 139f));
+            if (!missingDoor) bodyShift.x = .045f * Ease(frame, 111f, 120f) * (1f - Ease(frame, 127f, 139f));
             if (bodyShift.sqrMagnitude > 0f)
             {
                 var leftContact = leftArm.EndPose;
                 var rightContact = rightArm.EndPose;
                 hips.position += car.TransformVector(bodyShift);
-                var recline = Quaternion.AngleAxis(-backrestAngle * Ease(frame, 116f, 145f), car.right);
+                // Keep the original foot timing while settling the upper body earlier.
+                float torsoFrame = missingDoor ? Mathf.Lerp(116f, 145f, Mathf.InverseLerp(BeforePull, DoorlessEnd, frame)) : frame;
+                var recline = Quaternion.AngleAxis(-backrestAngle * Ease(torsoFrame, 116f, 145f), car.right);
                 spine.rotation = recline * spine.rotation;
                 if (neck) neck.rotation = Quaternion.Inverse(recline) * neck.rotation;
 
                 var tuckedElbow = car.TransformDirection(new Vector3(.18f, -1f, -.30f));
-                float atWheel = Ease(frame, 125f, 142f);
+                float atWheel = Ease(torsoFrame, 125f, 142f);
                 if (head) head.rotation = Quaternion.AngleAxis(9f * atWheel, car.right) * head.rotation;
                 leftArm.KeepContact(leftContact, tuckedElbow, .65f * atWheel, Ease(frame, 87f, 92f));
                 rightArm.KeepContact(rightContact, -car.up - .30f * car.forward, .65f * atWheel, atWheel);
@@ -481,11 +511,11 @@ namespace Driving
             StopMotion();
         }
 
-        public void StopMotion()
+        public void StopMotion(bool leaveDoorOpen = false)
         {
             if (blender != null)
             {
-                blender.ResetDoor();
+                if (!leaveDoorOpen) blender.ResetDoor();
                 animator.enabled = true;
                 animator.Rebind();
                 blender = null;

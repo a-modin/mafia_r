@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 
 namespace Driving
 {
@@ -10,7 +11,7 @@ namespace Driving
         public RuntimeAnimatorController heroController;
         WalkingPlayer hero;
         VehicleInput driver;
-        TopDownCamera drivingCamera;
+        TopDownCamera follow;
         DrivingHUD drivingHud;
         int drivingTab;
         VehicleController FocusCar => driver.vehicle ? driver.vehicle : driver.TransitionVehicle;
@@ -20,23 +21,13 @@ namespace Driving
         bool endlessWaves;
         Camera view;
         ArenaFloorReflection floorReflection;
-        readonly FightCamera fightCamera = new();
-        const float DefaultDistance = 10.3f;
-        float cameraDistance = DefaultDistance, targetDistance = DefaultDistance;
-        bool gamepadCloseView;
-        internal float CameraDistance => targetDistance;
         Renderer floorRenderer;
         bool whiteFloor;
-        SceneModeSwitch modes;
-        Texture2D dot;
         readonly List<Material> materials = new();
         internal enum Scheme { Fixed, Drag, Auto, Movement }
         Scheme scheme = Scheme.Drag;
-        bool menu, dragging, aiming, captured, showFightSettings;
+        bool aiming, showFightSettings;
         Vector2 aimPixel;
-        bool Relative => scheme == Scheme.Auto || scheme == Scheme.Movement;
-        bool Suspended => menu || SceneModeSwitch.IsPaused || !Application.isFocused ||
-            Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
         static Rect Panel => new Rect((Screen.width - Mathf.Min(620, Screen.width - 16)) / 2f,
             Screen.height - 96, Mathf.Min(620, Screen.width - 16), 88);
         static Rect FightPanel
@@ -48,88 +39,21 @@ namespace Driving
                 return new Rect(panel.x, panel.y - height - 4, panel.width, height);
             }
         }
-        bool OverUI
-        {
-            get
-            {
-                var pixel = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
-                return (modes && modes.PointerOverControls(pixel)) ||
-                    (SceneModeSwitch.InterfaceVisible && (Panel.Contains(pixel) || (showFightSettings && FightPanel.Contains(pixel))));
-            }
-        }
-
-        void Capture(bool value)
-        {
-            if (captured == value && (!value || Cursor.lockState == CursorLockMode.Locked)) return;
-            captured = value;
-            Cursor.lockState = value ? CursorLockMode.Locked : CursorLockMode.None;
-            Cursor.visible = !value;
-        }
+        bool PointerOverFightPanel(Vector2 pixel) => !FocusCar &&
+            (Panel.Contains(pixel) || (showFightSettings && FightPanel.Contains(pixel)));
 
         internal void Select(Scheme next)
         {
-            if (next == scheme) return;
+            if (next != scheme) aiming = false;
             scheme = next;
-            menu = dragging = aiming = false;
-            Capture(false);
         }
 
-        internal bool MenuOpen => menu;
-        internal void ToggleMenu() => menu = !menu;
-
-        internal bool ReadControls()
+        internal void MoveAim(Vector2 delta)
         {
-            if (Input.GetKeyDown(KeyCode.Escape)) ToggleMenu();
-            if (Suspended)
-            {
-                dragging = false;
-                Capture(false);
-                return false;
-            }
-            if (captured) Capture(false);
-            ApplyGamepadCamera(GamepadControls.Current, Time.deltaTime);
-            bool world = view.pixelRect.Contains(Input.mousePosition) && !OverUI;
-            if (world) StreetLook(Input.GetAxisRaw("Mouse X"));
-            return world;
-        }
-
-        internal void ApplyGamepadCamera(GamepadControls.Frame pad, float dt)
-        {
-            if (pad.OrbitPressed)
-            {
-                gamepadCloseView = !gamepadCloseView;
-                targetDistance = gamepadCloseView ? 6.5f : DefaultDistance;
-            }
-            if (Mathf.Abs(pad.Look.x) > .01f) StreetLook(pad.Look.x * 40f * dt);
-            if (Mathf.Abs(pad.Look.y) > .01f)
-                targetDistance = Mathf.Clamp(targetDistance * Mathf.Exp(-pad.Look.y * dt), 5.5f, 19f);
-        }
-
-        internal void StreetLook(float horizontal)
-        {
-            if (Mathf.Abs(horizontal) < .001f) return;
-            view.transform.Rotate(Vector3.up, horizontal * 3f, Space.World);
-            Follow();
-        }
-
-        internal void Look(Vector2 delta)
-        {
-            if (!Relative && !dragging) return;
-            if (scheme == Scheme.Auto && hero.InGuard)
-            {
-                if (aiming)
-                {
-                    aimPixel += delta * 10f;
-                    aimPixel.x = Mathf.Clamp(aimPixel.x, 6, Screen.width - 6);
-                    aimPixel.y = Mathf.Clamp(aimPixel.y, 6, Screen.height - 6);
-                }
-            }
-            else
-            {
-                if (delta.x != 0f) fightCamera.ManualLook();
-                view.transform.Rotate(Vector3.up, delta.x * 3f, Space.World);
-                Follow();
-            }
+            if (scheme != Scheme.Auto || !hero.InGuard || !aiming) return;
+            aimPixel += delta * 10f;
+            aimPixel.x = Mathf.Clamp(aimPixel.x, 6, Screen.width - 6);
+            aimPixel.y = Mathf.Clamp(aimPixel.y, 6, Screen.height - 6);
         }
 
         internal void ApplyAim(Vector2 movement)
@@ -170,14 +94,10 @@ namespace Driving
 
         void Update()
         {
-            if (Input.GetKeyDown(KeyCode.F3)) ToggleFloor();
-            if (FocusCar)
-            {
-                if (captured) Capture(false);
-                return;
-            }
-            if (Input.GetKeyDown(KeyCode.F4)) ToggleOpponent();
-            if (Input.GetKeyDown(KeyCode.F6)) ToggleGroup();
+            if (DesktopInput.Pressed(Key.F3)) ToggleFloor();
+            if (FocusCar) return;
+            if (DesktopInput.Pressed(Key.F4)) ToggleOpponent();
+            if (DesktopInput.Pressed(Key.F6)) ToggleGroup();
             if (SceneModeSwitch.IsPaused) return;
             if (Group != null)
             {
@@ -272,18 +192,18 @@ namespace Driving
 
         void Start()
         {
-            modes = FindFirstObjectByType<SceneModeSwitch>();
             var floor = Resources.Load<Material>("ArenaFloor");
             whiteFloor = floor.GetFloat("_WhiteFloor") > .5f;
             var trim = new Material(Shader.Find("Standard")) { color = new Color(.075f, .085f, .095f) };
             materials.Add(trim);
-            float side = 18f * Mathf.Sqrt(20f);
+            float side = 18f * Mathf.Sqrt(60f);
             floorRenderer = Box("Пол", Vector3.down * .1f, new Vector3(side,.2f,side), floor).GetComponent<Renderer>();
             for (int i = 0; i < 4; i++)
             {
                 var turn = Quaternion.Euler(0, i * 90, 0);
                 Box("Борт", turn * Vector3.forward * (side * .5f - .1f), new Vector3(side,.6f,.2f), trim).rotation = turn;
             }
+            PlaceCrates();
 
             var light = Child("Свет").AddComponent<Light>();
             light.type = LightType.Directional;
@@ -293,15 +213,12 @@ namespace Driving
             view = Child("Камера").AddComponent<Camera>();
             view.tag = "MainCamera";
             view.gameObject.AddComponent<AudioListener>();
-            view.orthographic = false;
-            view.fieldOfView = 48f;
-            view.transform.rotation = Quaternion.Euler(55,0,0);
             view.clearFlags = CameraClearFlags.SolidColor;
             view.backgroundColor = trim.color;
             floorReflection = view.gameObject.AddComponent<ArenaFloorReflection>();
             floorReflection.floorRenderer = floorRenderer;
-            drivingCamera = view.gameObject.AddComponent<TopDownCamera>();
-            drivingCamera.enabled = false;
+            follow = view.gameObject.AddComponent<TopDownCamera>();
+            follow.PointerOverExtraControls = PointerOverFightPanel;
 
             hero = Child("Игрок").AddComponent<WalkingPlayer>();
             hero.Arena = this;
@@ -340,15 +257,79 @@ namespace Driving
             drivingHud = gameObject.AddComponent<DrivingHUD>();
             drivingHud.driver = driver;
             drivingHud.enabled = false;
-            Follow();
-            dot = new Texture2D(32,32,TextureFormat.RGBA32,false);
-            for (int y = 0; y < 32; y++)
-                for (int x = 0; x < 32; x++)
+            // VehicleInput changes the target on entry and exit, just as in the city.
+            follow.Driver = driver;
+            follow.target = hero.transform;
+        }
+
+        void PlaceCrates()
+        {
+            var prefab = Resources.Load<GameObject>("MarketCrate/Crate");
+            var targets = Child("Деревянные ящики").transform;
+            float height = MarketCrate.HeightForRows(4);
+            int seed = 0;
+            CrateImpact Place(Transform parent, Vector3 position, float yaw)
+            {
+                var root = Instantiate(prefab, parent, false);
+                root.name = $"Ящик {++seed}";
+                root.transform.localPosition = position;
+                root.transform.localRotation = Quaternion.Euler(0, yaw, 0) * prefab.transform.localRotation;
+                var crate = root.AddComponent<MarketCrate>();
+                crate.Initialize(seed);
+                crate.SetWear(.28f + .1f * (seed % 6));
+                crate.GetComponent<CourtyardPropSnow>().enabled = false;
+                crate.FitCollider(root.AddComponent<BoxCollider>());
+                return root.AddComponent<CrateImpact>();
+            }
+
+            void Stack(float x, float z, int count, float yaw)
+            {
+                var group = new CrateImpact[count];
+                for (int i = 0; i < count; i++)
                 {
-                    float r = new Vector2(x-15.5f,y-15.5f).magnitude;
-                    dot.SetPixel(x,y,r < 10 ? Color.white : r < 15 ? Color.black : Color.clear);
+                    group[i] = Place(targets, new Vector3(x, i * height, z), yaw);
+                    int hit = i;
+                    group[i].Initialize(travel =>
+                    {
+                        for (int j = 0; j < group.Length; j++)
+                            if (!group[j].Loose) group[j].Scatter(travel, j - hit, null);
+                    }, false);
                 }
-            dot.Apply();
+            }
+
+            // Stagger the targets along the five parking lanes, leaving the ring clear.
+            Stack(-3f, -7.5f, 2, -8f);
+            Stack(3f, -11f, 1, 15f);
+            Stack(-7f, -23f, 3, 5f);
+            Stack(-11.36f, -33f, 2, -6f);
+            Stack(-10.64f, -33f, 2, 8f);
+            Stack(-14.5f, -45f, 2, -12f);
+
+            // Each upper crate straddles four below it. Leave a small gap
+            // between neighbours so the pile is stable before the first hit.
+            var pyramid = new GameObject("Пирамида").transform;
+            pyramid.SetParent(targets, false);
+            pyramid.localPosition = new Vector3(-14.5f, 0, -20.5f);
+            var pile = new List<CrateImpact>(30);
+            for (int level = 0; level < 4; level++)
+            {
+                int width = 4 - level;
+                float middle = (width - 1) * .5f;
+                for (int row = 0; row < width; row++)
+                for (int col = 0; col < width; col++)
+                {
+                    var position = new Vector3((col - middle) * .63f, level * height, (row - middle) * .43f);
+                    var box = Place(pyramid, position, 0);
+                    pile.Add(box);
+                    box.Initialize(travel =>
+                    {
+                        // Only the struck box gets the impulse. Gravity and
+                        // contacts take over as the other boxes lose support.
+                        foreach (var part in pile)
+                            if (!part.Loose) part.Scatter(part == box ? travel : Vector3.zero, 0, null);
+                    }, false);
+                }
+            }
         }
 
         GameObject Child(string label)
@@ -368,26 +349,6 @@ namespace Driving
             var mesh = obj.GetComponent<Renderer>();
             mesh.sharedMaterial = material;
             return obj.transform;
-        }
-
-        internal void Zoom(float scroll, float dt)
-        {
-            float yaw = view.transform.eulerAngles.y;
-            fightCamera.Step(FocusCar ? null : hero, 55f, 1f, targetDistance, dragging || scheme == Scheme.Fixed, dt, ref yaw);
-            view.transform.rotation = Quaternion.Euler(55f, yaw, 0f);
-            float distance = fightCamera.Active ? fightCamera.Distance : targetDistance;
-            distance = Mathf.Clamp(distance * Mathf.Pow(.9f, scroll), 5.5f, 19f);
-            if (fightCamera.Active) fightCamera.Distance = distance;
-            else targetDistance = distance;
-            cameraDistance = Mathf.Lerp(cameraDistance, distance, 1f - Mathf.Exp(-15f * dt));
-            Follow();
-        }
-
-        void Follow()
-        {
-            var car = FocusCar;
-            var center = car ? car.transform.position : hero.transform.position + fightCamera.Offset;
-            view.transform.position = center + Vector3.up - view.transform.forward * cameraDistance;
         }
 
         internal Quaternion PointerDirection(Transform actor, Vector2 pixel)
@@ -427,53 +388,36 @@ namespace Driving
 
         void LateUpdate()
         {
-            if (FocusCar)
-            {
-                if (!drivingCamera.enabled) drivingCamera.enabled = true;
-                if (drivingHud) drivingHud.enabled = true;
-                floorReflection.first = FocusCar.transform;
-                floorReflection.second = null;
-                return;
-            }
-            if (drivingCamera.enabled) drivingCamera.enabled = false;
-            if (drivingHud) drivingHud.enabled = false;
-            bool canZoom = !Suspended && (captured || (view.pixelRect.Contains(Input.mousePosition) && !OverUI));
-            Zoom(canZoom ? Input.mouseScrollDelta.y : 0f, Time.deltaTime);
-            floorReflection.first = FocusCar ? FocusCar.transform : hero.transform;
-            floorReflection.second = rivals[0] ? rivals[0].transform : null;
-            if (Suspended) Capture(false);
+            var car = FocusCar;
+            drivingHud.enabled = car;
+            floorReflection.first = car ? car.transform : hero.transform;
+            floorReflection.second = !car && rivals[0] ? rivals[0].transform : null;
             if (!hero.InGuard) aiming = false;
-            Cursor.visible = !captured && (Suspended || OverUI || !view.pixelRect.Contains(Input.mousePosition));
         }
 
         void OnGUI()
         {
-            if (FocusCar)
+            if (SceneModeSwitch.InterfaceVisible)
             {
-                if (!SceneModeSwitch.InterfaceVisible) return;
                 float scale = WorldAtmosphere.SettingsScale;
                 var previous = GUI.matrix;
                 GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
                 GUI.BeginGroup(WorldAtmosphere.SettingsRect(scale), GUI.skin.box);
                 drivingTab = GUI.Toolbar(new Rect(10, 10, 320, 30), drivingTab, new[] { "Камера", "Авто" });
-                if (drivingTab == 0) drivingCamera.DrawCameraSettings();
+                if (drivingTab == 0) follow.DrawCameraSettings();
                 else drivingHud.DrawVehicleControls(310);
                 GUI.EndGroup();
                 GUI.matrix = previous;
-                return;
-            }
-            if (SceneModeSwitch.InterfaceVisible)
-            {
+                if (FocusCar) return;
+
                 var panel = Panel;
                 BoxingOpponent.DrawHealthBars(hero, view);
                 DrivingHUD.DrawStamina(hero, panel.center.x, (showFightSettings ? FightPanel.y : panel.y) - 8f);
                 GUI.Box(panel, GUIContent.none);
-                bool enabled = GUI.enabled;
-                GUI.enabled = enabled && !captured;
                 float buttonWidth = Mathf.Min(178, panel.width * .32f);
                 GUI.Label(new Rect(panel.x + 14, panel.y + 5, panel.width - buttonWidth - 24, 26),
-                    GamepadControls.Connected ? "Правый стик — обзор/масштаб · R3 — ближе" :
-                    "Мышь — камера · WASD — движение относительно камеры");
+                    GamepadControls.Connected ? "Правый стик — обзор · R3 — режим" :
+                    follow.OverheadView ? TopDownCamera.OverheadHint : "Мышь — обзор · Alt — курсор");
                 float half = (buttonWidth - 4) * .5f;
                 if (GUI.Button(new Rect(panel.xMax - buttonWidth - 6, panel.y + 5, half, 26),
                     rivals[0] && Group == null ? "Убрать · F4" : "1 на 1 · F4"))
@@ -488,9 +432,8 @@ namespace Driving
                 if (GUI.Button(new Rect(panel.x + 8, panel.y + 34, settingsWidth, 23),
                     showFightSettings ? "Бой   ▾" : "Бой   ▴")) showFightSettings = !showFightSettings;
                 if (showFightSettings) FightSettings.Draw(FightPanel);
-                GUI.enabled = enabled;
                 GUI.Label(new Rect(panel.x + 14 + settingsWidth, panel.y + 34, panel.width - buttonWidth - settingsWidth - 24, 23),
-                    menu ? "Esc — вернуться к управлению" : Group != null ? "ЛКМ — цель по курсору · ПКМ — блок" :
+                    follow.CursorMode ? "Esc — вернуться к управлению" : Group != null ? "ЛКМ — цель по курсору · ПКМ — блок" :
                     hero.FacingOpponent ? "Shift + WASD — убежать" : "ЛКМ — удар по курсору · ПКМ — блок");
                 var nearby = driver.NearestVehicle();
                 string hint = $"ЛКМ — удар · ПКМ — блок {FightSettings.BlockWindow:0.00} с · Пробел — рывок · Alt — меню";
@@ -501,34 +444,13 @@ namespace Driving
                 SetEndlessWaves(GUI.Toggle(new Rect(panel.xMax - buttonWidth - 6, panel.y + 59, buttonWidth, 23),
                     endlessWaves, "Бесконечные волны"));
             }
-            if (!dot || Suspended || dragging || scheme == Scheme.Movement ||
-                (Relative ? !aiming : OverUI)) return;
-            var pixel = Relative ? aimPixel : (Vector2)Input.mousePosition;
-            GUI.depth = -100;
-            GUI.DrawTexture(new Rect(pixel.x - 6, Screen.height - pixel.y - 6,12,12), dot);
         }
 
-        void OnEnable() => SceneModeSwitch.Resumed += ResumeControls;
-
-        void ResumeControls()
-        {
-            menu = dragging = false;
-            Capture(false);
-        }
-
-        void OnDisable()
-        {
-            SceneModeSwitch.Resumed -= ResumeControls;
-            FightSettings.Save();
-            Capture(false);
-            Cursor.visible = true;
-            dragging = false;
-        }
+        void OnDisable() => FightSettings.Save();
 
         void OnDestroy()
         {
             foreach (var material in materials) Destroy(material);
-            if (dot) Destroy(dot);
         }
     }
 }

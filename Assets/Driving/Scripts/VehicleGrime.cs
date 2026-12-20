@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Driving
@@ -12,7 +13,15 @@ namespace Driving
         int sootPercent;
         static readonly int Soot = Shader.PropertyToID("_BodySoot");
         int appliedSoot;
-        readonly System.Collections.Generic.List<(MeshRenderer renderer, int slot, Color color)> interior = new();
+        readonly List<Transform> physicalPanels = new();
+        readonly List<(MeshRenderer renderer, int slot, Material material, MaterialPropertyBlock original)> finishes = new();
+        internal static readonly Color CharColor = new(.035f, .034f, .033f);
+        internal const float CharMetallic = .9f;
+        internal const float CharGloss = .08f;
+        static readonly int Tint = Shader.PropertyToID("_Color");
+        static readonly int Metallic = Shader.PropertyToID("_Metallic");
+        static readonly int Gloss = Shader.PropertyToID("_Glossiness");
+        static readonly int Emission = Shader.PropertyToID("_EmissionColor");
 
         public int SootPercent
         {
@@ -34,21 +43,66 @@ namespace Driving
                 block.SetFloat(Soot, value * .01f);
                 panel.SetPropertyBlock(block);
             }
-            float charAmount = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(value / 70f));
-            foreach (var (renderer, slot, color) in interior)
+            if (value == 0)
             {
-                if (!renderer) continue;
+                foreach (var (renderer, slot, _, original) in finishes)
+                    if (renderer) renderer.SetPropertyBlock(original, slot);
+                finishes.Clear();
+                return;
+            }
+
+            // Collect once when burning starts, after runtime fittings such as plates are installed.
+            if (finishes.Count == 0)
+            {
+                CollectFinishes(transform);
+                foreach (var copy in physicalPanels)
+                    if (copy && !copy.IsChildOf(transform)) CollectFinishes(copy);
+            }
+            float amount = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(value / 70f));
+            foreach (var (renderer, slot, material, _) in finishes)
+            {
+                if (!renderer || !material) continue;
                 renderer.GetPropertyBlock(block, slot);
-                block.SetColor("_Color", Color.Lerp(color, new Color(.035f, .034f, .033f, color.a), charAmount));
+                var color = material.GetColor(Tint);
+                block.SetColor(Tint, Color.Lerp(color, new Color(CharColor.r, CharColor.g, CharColor.b, color.a), amount));
+                // Standard retains a bright dielectric reflection even on black in gamma space.
+                // Tint that reflection with the soot colour and keep the surface rough.
+                block.SetFloat(Metallic, Mathf.Lerp(material.GetFloat(Metallic), CharMetallic, amount));
+                block.SetFloat(Gloss, Mathf.Lerp(material.GetFloat(Gloss), CharGloss, amount));
+                block.SetColor(Emission, Color.Lerp(material.GetColor(Emission), Color.black, amount));
                 renderer.SetPropertyBlock(block, slot);
+            }
+        }
+
+        void CollectFinishes(Transform root)
+        {
+            // Enamel, windows, snow and fire have their own shaders. Standard slots
+            // can share a renderer with enamel, so only override the individual slot.
+            var standard = Shader.Find("Standard");
+            foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (renderer.GetComponentInParent<WalkingPlayer>(true)) continue;
+                var slots = renderer.sharedMaterials;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if (!slots[i] || slots[i].shader != standard) continue;
+                    renderer.GetPropertyBlock(block, i);
+                    MaterialPropertyBlock original = null;
+                    if (!block.isEmpty)
+                    {
+                        original = new MaterialPropertyBlock();
+                        renderer.GetPropertyBlock(original, i);
+                    }
+                    finishes.Add((renderer, i, slots[i], original));
+                }
             }
         }
 
         static readonly int Amount = Shader.PropertyToID("_RoadGrime");
         static readonly int PanelToCar = Shader.PropertyToID("_GrimePanelToCar");
-        readonly System.Collections.Generic.List<MeshRenderer> panels = new();
+        readonly List<MeshRenderer> panels = new();
         internal static readonly int WindowAmount = Shader.PropertyToID("_WindowGrime");
-        readonly System.Collections.Generic.List<(MeshRenderer pane, int index)> windows = new();
+        readonly List<(MeshRenderer pane, int index)> windows = new();
         MaterialPropertyBlock block;
         int applied;
 
@@ -67,17 +121,12 @@ namespace Driving
             block = new MaterialPropertyBlock();
             panels.Clear();
             windows.Clear();
-            interior.Clear();
             foreach (var panel in GetComponentsInChildren<MeshRenderer>(true))
             {
                 var materials = panel.sharedMaterials;
                 for (int i = 0; i < materials.Length; i++)
                 {
                     if (materials[i] && materials[i].HasProperty(WindowAmount)) windows.Add((panel, i));
-                    if (materials[i] && (materials[i].name == "Interior" || materials[i].name == "Car interior"
-                        || materials[i].name is "VAZ2107 Engine" or "Bay Liner")
-                        && materials[i].HasProperty("_Color"))
-                        interior.Add((panel, i, materials[i].GetColor("_Color")));
                 }
                 foreach (var material in materials)
                 {
@@ -97,29 +146,33 @@ namespace Driving
 
         internal void BindPhysicalPanel(Transform source, Transform copy)
         {
+            physicalPanels.Add(copy);
             var original = source.GetComponentsInChildren<MeshRenderer>(true);
             var copies = copy.GetComponentsInChildren<MeshRenderer>(true);
+            int finishCount = finishes.Count;
             for (int i = 0; i < original.Length; i++)
             {
                 original[i].GetPropertyBlock(block);
                 copies[i].SetPropertyBlock(block);
                 if (panels.Contains(original[i])) panels.Add(copies[i]);
-                foreach (var (renderer, slot, color) in interior.ToArray())
-                    if (renderer == original[i])
-                    {
-                        original[i].GetPropertyBlock(block, slot);
-                        copies[i].SetPropertyBlock(block, slot);
-                        interior.Add((copies[i], slot, color));
-                    }
+                for (int j = 0; j < finishCount; j++)
+                {
+                    var entry = finishes[j];
+                    if (entry.renderer != original[i]) continue;
+                    original[i].GetPropertyBlock(block, entry.slot);
+                    copies[i].SetPropertyBlock(block, entry.slot);
+                    finishes.Add((copies[i], entry.slot, entry.material, entry.original));
+                }
             }
         }
 
         internal void UnbindPhysicalPanel(Transform copy)
         {
+            physicalPanels.Remove(copy);
             foreach (var panel in copy.GetComponentsInChildren<MeshRenderer>(true))
             {
                 panels.Remove(panel);
-                interior.RemoveAll(entry => entry.renderer == panel);
+                finishes.RemoveAll(entry => entry.renderer == panel);
             }
         }
 

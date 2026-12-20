@@ -34,6 +34,26 @@ namespace Driving
                 seed == other.seed && missing == other.missing && broken == other.broken &&
                 wear == other.wear && chips == other.chips && rust == other.rust && tint == other.tint;
 
+            public BenchSettings Variant(BenchMetalWear bench)
+            {
+                var copy = (BenchSettings)MemberwiseClone();
+                var boards = bench.Boards;
+                // Missing seat boards reduce the number of possible fractures.
+                for (int attempt = 0; attempt < 64; attempt++)
+                {
+                    int candidate = Guid.NewGuid().GetHashCode();
+                    var removed = KhrushchevkaWorkshopModel.Pick(boards.Length,
+                        (float)missing / Mathf.Max(1, boards.Length), candidate ^ 0x39C581B);
+                    int seats = 0;
+                    for (int i = 0; i < boards.Length; i++)
+                        if (!removed[i] && BenchMetalWear.IsSeatBoard(boards[i])) seats++;
+                    if (seats < broken) continue;
+                    copy.seed = candidate;
+                    break;
+                }
+                return copy;
+            }
+
             public void Apply(BenchMetalWear bench)
             {
                 bench.variantSeed = seed;
@@ -129,7 +149,7 @@ namespace Driving
             var item = selected.item;
             clipboard = new Item
             {
-                model = item.model, damage = item.damage,
+                model = item.model, damage = item.damage, crate = item.crate, sandboxSeed = item.sandboxSeed,
                 yaw = selected.root.transform.eulerAngles.y,
                 source = string.IsNullOrEmpty(item.source) ? item.original : item.source
             };
@@ -187,7 +207,7 @@ namespace Driving
             }
             var item = JsonUtility.FromJson<Item>(JsonUtility.ToJson(clipboard));
             item.copyId = Guid.NewGuid().ToString("N");
-            item.position = streets ? OnGround(position, PlacementHeight(item)) : position;
+            item.position = ObjectGround(position, item);
             selected = Spawn(item);
             return true;
         }

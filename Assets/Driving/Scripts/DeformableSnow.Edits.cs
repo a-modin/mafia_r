@@ -61,6 +61,7 @@ namespace Driving
 
         void RebuildEditedTerrain(IEnumerable<Vector2Int> changed, bool detailBoundary = false)
         {
+            InvalidateLayers();
             foreach (var key in changed)
             {
                 if (!tiles.TryGetValue(key, out var tile)) continue;

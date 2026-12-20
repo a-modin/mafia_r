@@ -179,8 +179,8 @@ namespace Driving.Editor
             scenes.Insert(2, new EditorBuildSettingsScene(SceneModeSwitch.ViewerPath, true));
             scenes.Insert(3, new EditorBuildSettingsScene(SceneModeSwitch.WorkshopPath, true));
             scenes.Insert(4, new EditorBuildSettingsScene(SceneModeSwitch.BenchWorkshopPath, true));
-            scenes.RemoveAll(scene => scene.path == SceneModeSwitch.SparringPath);
-            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.SparringPath, true));
+            scenes.RemoveAll(scene => scene.path == SceneModeSwitch.CourtyardPath);
+            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.CourtyardPath, true));
             scenes.RemoveAll(scene => scene.path == SceneModeSwitch.StartupPath);
             scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.StartupPath, true));
             EditorBuildSettings.scenes = scenes.ToArray();

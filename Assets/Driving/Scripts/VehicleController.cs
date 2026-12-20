@@ -412,6 +412,15 @@ namespace Driving
         {
             if (!body) body = GetComponent<Rigidbody>();
             articulatedBus = GetComponent<ArticulatedBus>();
+            // The crate sweep is one-way. Neither the chassis nor suspension
+            // should receive a second, physical impulse from a box or a board.
+            body.excludeLayers |= CrateImpact.CrateMask;
+            if (articulatedBus && articulatedBus.trailer)
+                articulatedBus.trailer.excludeLayers |= CrateImpact.CrateMask;
+            var axles = articulatedBus ? articulatedBus.wheels : wheels;
+            if (axles != null)
+                foreach (var wheel in axles)
+                    if (wheel) wheel.excludeLayers |= CrateImpact.CrateMask;
             if (articulatedBus) { initialized = true; return; }
             body.excludeLayers |= WalkerRagdoll.ProneMask;
             body.centerOfMass = centerOfMass;
@@ -494,6 +503,7 @@ namespace Driving
             AdvanceIgnition(Time.fixedDeltaTime);
             AdvanceMisfire(Time.fixedDeltaTime);
             if (!initialized) Initialize();
+            if (CrateImpact.ActiveCount > 0 && body) ProtectCrates();
             if (articulatedBus)
             {
                 articulatedBus.Drive(EngineRunning ? throttleDemand : 0, steeringDemand,

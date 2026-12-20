@@ -89,6 +89,7 @@ namespace Driving
             wreckStarted = Time.time;
             wreckBurning = true;
             SetLevel(100f);
+            groundAsh.ScorchPaving(true);
             var volume = burner.GetComponentInChildren<FireVolume>();
             if (volume) volume.PulseCabin();
         }

@@ -24,9 +24,13 @@ namespace Driving
         const float ReachBlendTime = .18f;
         // Frame 12 of the 30 fps take is already reaching toward the handle.
         const float ReachClipTime = 11f / 30f;
+        // The outside step ends here. From here the hips travel into the cabin.
+        const float StepInTime = 55f / 30f;
+        // Keep the leg lift until the boot has cleared the sill.
+        const float ClearOfSill = 91f / 30f, SettleTime = .6f;
         readonly float clipStart;
         readonly bool enteringOpenDoor, doorMissing;
-        bool settling;
+        bool settling, capturedSeat;
         public bool PlayingClip { get; private set; }
         public float Progress { get; private set; }
         // The pelvis reaches the seat on frame 82 of the authored 30 fps take;
@@ -37,8 +41,8 @@ namespace Driving
             AnimationClip bodyClip, AnimationClip doorClip, bool doorAlreadyOpen, bool doorMissing = false, float seatTravel = 0f)
         {
             this.doorMissing = doorMissing;
-            enteringOpenDoor = doorAlreadyOpen;
-            clipStart = doorAlreadyOpen ? 45f / 30f : ReachClipTime;
+            enteringOpenDoor = doorAlreadyOpen || doorMissing;
+            clipStart = enteringOpenDoor ? StepInTime : ReachClipTime;
             this.player = player;
             this.car = car;
             this.door = door;
@@ -53,11 +57,10 @@ namespace Driving
             head = rig.GetBoneTransform(HumanBodyBones.Head);
             this.seatTravel = seatTravel;
             if (car.TryGetComponent<VehicleInteractions>(out var panels)) wheel = panels.driverWheel;
-            if (wheel)
-            {
+            if (wheel || enteringOpenDoor)
                 leftArm = new HumanoidLimb(rig, HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand);
+            if (wheel)
                 rightArm = new HumanoidLimb(rig, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand);
-            }
             bones = hips.GetComponentsInChildren<Transform>(true);
             arrivalPose = new Pose[bones.Length];
             start = car.InverseTransformPoint(player.transform.position);
@@ -71,7 +74,7 @@ namespace Driving
             Vector3 walkingRight = root.InverseTransformDirection(ThighAxis());
             CapturePose();
             AlignClipRoot();
-            bodyClip.SampleAnimation(rig.gameObject, doorAlreadyOpen ? clipStart : 0f);
+            bodyClip.SampleAnimation(rig.gameObject, enteringOpenDoor ? clipStart : 0f);
             Vector3 authoredRight = car.InverseTransformDirection(ThighAxis());
             finalFacing = Quaternion.AngleAxis(Vector3.SignedAngle(
                 Vector3.ProjectOnPlane(walkingRight,Vector3.up),
@@ -83,14 +86,14 @@ namespace Driving
                 bones[i].SetLocalPositionAndRotation(arrivalPose[i].position,arrivalPose[i].rotation);
 
             Vector3 path = destination - start;
-            bool walking = path.magnitude > .08f;
+            bool walking = path.magnitude > (enteringOpenDoor ? .4f : .08f);
             travelFacing = walking ? Quaternion.LookRotation(path) : startFacing;
             float speed = Mathf.Clamp(player.walkSpeed,.4f,1.9f) * ApproachSpeedMultiplier;
             walkTime = walking ? Mathf.Max(.125f,path.magnitude / speed) : 0f;
-            reachBlendTime = walking ? Mathf.Min(ReachBlendTime,walkTime * .5f) : ReachBlendTime;
+            reachBlendTime = enteringOpenDoor ? .22f : walking ? Mathf.Min(ReachBlendTime,walkTime * .5f) : ReachBlendTime;
             reachStart = Mathf.Max(0f,walkTime - reachBlendTime);
             previousAnimatorSpeed = rig.speed;
-            if (walking)
+            if (reachStart > 0f)
             {
                 rig.speed *= ApproachSpeedMultiplier;
                 rig.SetFloat("Speed",1f);
@@ -109,6 +112,13 @@ namespace Driving
         {
             for (int i=0;i<bones.Length;i++)
                 arrivalPose[i] = new Pose(bones[i].localPosition,bones[i].localRotation);
+        }
+
+        void BlendFromCapturedPose(float weight)
+        {
+            for (int i=0;i<bones.Length;i++)
+                bones[i].SetLocalPositionAndRotation(Vector3.Lerp(arrivalPose[i].position,bones[i].localPosition,weight),
+                    Quaternion.Slerp(arrivalPose[i].rotation,bones[i].localRotation,weight));
         }
 
         void AlignClipRoot()
@@ -146,22 +156,52 @@ namespace Driving
             AlignClipRoot();
             float reaching = seconds - reachStart;
             float time = Mathf.Min(clipStart + reaching, bodyClip.length);
+            if (doorMissing && time >= ClearOfSill)
+            {
+                // Reuse the approach buffer to join the seated pose directly to
+                // the fitted hands and feet, skipping the whole pull and release.
+                if (!capturedSeat)
+                {
+                    bodyClip.SampleAnimation(player.animator.gameObject, ClearOfSill);
+                    FitDriver(ClearOfSill * 30f);
+                    TuckFreeHand(1f);
+                    CapturePose();
+                    capturedSeat = true;
+                }
+                bodyClip.SampleAnimation(player.animator.gameObject, bodyClip.length);
+                FitDriver(bodyClip.length * 30f);
+                float weight = Ease(time - ClearOfSill, SettleTime);
+                BlendFromCapturedPose(weight);
+                PlayingClip = true;
+                Progress = Mathf.Lerp(ClearOfSill / bodyClip.length, 1f, weight);
+                return 1f;
+            }
             bodyClip.SampleAnimation(player.animator.gameObject,time);
+            FitDriver(time * 30f);
+            // With no opening stroke the hand stays beside the body until
+            // the driver is seated, then meets the inside pull on frame 101.
+            if (enteringOpenDoor) TuckFreeHand(doorMissing ? 1f : 1f - Ease(time * 30f - 83f, 18f));
             if (reaching < reachBlendTime)
             {
-                float weight = Ease(reaching,reachBlendTime);
-                for (int i=0;i<bones.Length;i++)
-                    bones[i].SetLocalPositionAndRotation(Vector3.Lerp(arrivalPose[i].position,bones[i].localPosition,weight),
-                        Quaternion.Slerp(arrivalPose[i].rotation,bones[i].localRotation,weight));
+                BlendFromCapturedPose(Ease(reaching,reachBlendTime));
                 return enteringOpenDoor ? 1f : 0f;
             }
-            FitDriver(time * 30f);
             PlayingClip = true;
             Progress = time / bodyClip.length;
             if (doorMissing) return 1f;
             doorClip.SampleAnimation(door.gameObject,time);
             door.localPosition = closedPosition; // The prefab origin is already on the hinge.
-            return Quaternion.Angle(closedRotation, door.localRotation) / 58f;
+            // The authored door holds at 56.84 degrees. For an already open
+            // door the caller applies this fraction to its actual starting angle.
+            return Quaternion.Angle(closedRotation, door.localRotation) / (enteringOpenDoor ? 56.84f : 58f);
+        }
+
+        void TuckFreeHand(float weight)
+        {
+            if (weight <= 0f) return;
+            var wrist = leftArm.EndPose;
+            wrist.position = hips.position + car.rotation * new Vector3(-.25f, .08f, .19f);
+            leftArm.KeepContact(wrist, -car.up - .4f * car.forward, .8f * weight, weight);
         }
 
         void FitDriver(float frame)

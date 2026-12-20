@@ -177,20 +177,46 @@ namespace Driving
             float displacedVolume=0f;
             int cellX=int.MinValue,cellZ=int.MinValue;
             Vector4 corners=default;
+            float lowestContact = Mathf.Min(from.y, to.y) + contactClearance;
+            // Most sweeps fit in a few coarse cells. Sample their shared vertices
+            // once, before visiting the much denser groove grid.
+            int minX = Mathf.CeilToInt(lo.x / GrooveStep), maxX = Mathf.FloorToInt(hi.x / GrooveStep);
+            int minZ = Mathf.CeilToInt(lo.y / GrooveStep), maxZ = Mathf.FloorToInt(hi.y / GrooveStep);
+            int x0 = Mathf.FloorToInt(minX * GrooveStep / CutStep);
+            int z0 = Mathf.FloorToInt(minZ * GrooveStep / CutStep);
+            int width = Mathf.FloorToInt(maxX * GrooveStep / CutStep) - x0 + 2;
+            int rows = Mathf.FloorToInt(maxZ * GrooveStep / CutStep) - z0 + 2;
+            System.Span<float> heights = stackalloc float[25];
+            bool local = width <= 5 && rows <= 5;
+            if (local)
+            {
+                float highest = float.NegativeInfinity;
+                for (int j = 0; j < rows; j++)
+                for (int i = 0; i < width; i++)
+                {
+                    float height = SurfaceAtVertex(x0 + i, z0 + j);
+                    heights[j * width + i] = height;
+                    highest = Mathf.Max(highest, height);
+                }
+                // A bilinear surface stays below its highest corner.
+                if (highest + .00001f < lowestContact) return 0f;
+            }
             bool changed=false;
-            for(int z=Mathf.CeilToInt(lo.y/GrooveStep);z<=Mathf.FloorToInt(hi.y/GrooveStep);z++)
-            for(int x=Mathf.CeilToInt(lo.x/GrooveStep);x<=Mathf.FloorToInt(hi.x/GrooveStep);x++)
+            for(int z=minZ;z<=maxZ;z++)
+            for(int x=minX;x<=maxX;x++)
             {
                 var point=new Vector2(x*GrooveStep,z*GrooveStep);
                 float t=length2>.000001f?Mathf.Clamp01(Vector2.Dot(point-a,delta)/length2):1f;
                 float distance=Vector2.Distance(point,a+t*delta);
                 if(distance>=reach || !WithinSnowBounds(point.x,point.y)) continue;
-                // Several fine samples share the same four terrain heights.
                 var grid=point/CutStep;
                 int cx=Mathf.FloorToInt(grid.x),cz=Mathf.FloorToInt(grid.y);
                 if(cx!=cellX || cz!=cellZ)
                 {
-                    corners=SurfaceCorners(cx,cz);cellX=cx;cellZ=cz;
+                    int k = (cz-z0)*width + cx-x0;
+                    corners = local ? new Vector4(heights[k], heights[k+1], heights[k+width], heights[k+width+1])
+                        : SurfaceCorners(cx,cz);
+                    cellX=cx;cellZ=cz;
                 }
                 float surface=InterpolateSurface(corners,grid.x-cx,grid.y-cz);
                 float ground=VisualBaseHeight(point.x,point.y);
@@ -235,10 +261,12 @@ namespace Driving
             walkingGrooves.TryGetValue(new Vector2Int(i,j),out float a);walkingGrooves.TryGetValue(new Vector2Int(i+1,j),out float b);
             walkingGrooves.TryGetValue(new Vector2Int(i,j+1),out float c);walkingGrooves.TryGetValue(new Vector2Int(i+1,j+1),out float d);
             float depression=Mathf.Lerp(Mathf.Lerp(a,b,u-i),Mathf.Lerp(c,d,u-i),v-j);
+            if (depression <= 0f) return depression;
             return Mathf.Min(depression,Mathf.Max(0,surface-VisualBaseHeight(x,z)-Residual));
         }
         float BootDepth(float x,float z)
         {
+            if (soles.Count == 0) return 0f;
             float u=x/BootStep,v=z/BootStep;
             int i=Mathf.FloorToInt(u),j=Mathf.FloorToInt(v);
             soles.TryGetValue(new Vector2Int(i,j),out float a);soles.TryGetValue(new Vector2Int(i+1,j),out float b);

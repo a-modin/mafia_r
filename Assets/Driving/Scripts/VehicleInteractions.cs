@@ -34,10 +34,12 @@ namespace Driving
         VehicleSnowCover wiperSnow;
 
         [SerializeField] bool startEngineOff;
+        [SerializeField] bool startDriverDoorOpen;
         int wipePass;
 
         void Awake()
         {
+            if (startDriverDoorOpen) RestoreParkedPanels(1);
             wiperDamage = GetComponent<VehicleDamage>();
             bool snowy = TryGetComponent(out wiperSnow) && wiperSnow.StartsWithSnow;
             Car.SetEngineRunning(!startEngineOff && !snowy);
@@ -238,10 +240,16 @@ namespace Driving
             }
         }
 
-        internal void IgnoreExitContact(int index, WalkingPlayer walker)
+        internal void LeaveDoorOpen(int index, WalkingPlayer walker)
         {
             Initialize();
-            if (index < 0 || index >= swingingDoors.Length) return;
+            ReleasePanel(index);
+            if (index < 0 || index >= swingingDoors.Length || !panels[index] || IsDoorDetached(index)) return;
+            SetPanelOpen(index, true);
+            // Clips write an angle directly. Invert ApplyPanel's SmoothStep so a
+            // half-open door continues from that exact angle when the hand lets go.
+            float fraction = Mathf.Clamp01(Quaternion.Angle(closedPanels[index], panels[index].localRotation) / OpenAngle);
+            progress[index] = .5f - Mathf.Sin(Mathf.Asin(1f - 2f * fraction) / 3f);
             (swingingDoors[index] ??= new SwingingDoor()).departingWalker = walker;
         }
 

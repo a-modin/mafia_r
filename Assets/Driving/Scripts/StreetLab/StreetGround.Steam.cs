@@ -11,12 +11,17 @@ namespace Driving.Streets
             int count = 0;
             foreach (var part in Iron)
             {
-                if (!part.anchor.grate) continue;
-                var p = part.centre;
+                bool grate = part.anchor.grate;
+                if (!grate && !part.anchor.open) continue;
+                // The lid slides along the road axis, leaving a crescent on the opposite side.
+                var p = grate ? part.centre : part.centre - part.axis * .23f;
                 var position = new Vector3(p.x, surface.Sample(p).bed + .012f, p.y);
                 var rotation = Quaternion.LookRotation(new Vector3(part.axis.x, 0, part.axis.y));
                 if (count == steam.Count) steam.Add(CreateSteam());
-                steam[count++].transform.SetLocalPositionAndRotation(position, rotation);
+                var source = steam[count++];
+                source.transform.SetLocalPositionAndRotation(position, rotation);
+                var shape = source.shape;
+                shape.scale = grate ? new Vector3(.30f, .008f, .48f) : new Vector3(.28f, .008f, .06f);
             }
             while (steam.Count > count)
             {
@@ -30,7 +35,7 @@ namespace Driving.Streets
 
         ParticleSystem CreateSteam()
         {
-            var go = new GameObject("Пар из решётки");
+            var go = new GameObject("Пар из решётки или люка");
             go.transform.SetParent(owner, false);
             var plume = go.AddComponent<ParticleSystem>();
             plume.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -43,7 +48,6 @@ namespace Driving.Streets
             main.startRotation = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
             var shape = plume.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(.30f, .008f, .48f);
             var emission = plume.emission;
             emission.rateOverTime = 7;
             // Shared breeze in world space, independent of the road direction.

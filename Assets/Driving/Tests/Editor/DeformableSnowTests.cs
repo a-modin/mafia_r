@@ -7,6 +7,59 @@ namespace Driving.Tests
     public class DeformableSnowTests
     {
         [Test]
+        public void RestingCrateCompressesOnlyTheSnowBelowItsBase()
+        {
+            var root = new GameObject("Crate snow");
+            try
+            {
+                var snow = root.AddComponent<DeformableSnow>();
+                snow.Initialize();
+                var point = Vector2.one;
+                float top = snow.SnowSurfaceY(point);
+                var contact = new Vector3(1, top - .008f, 1);
+                for (int i = 0; i < 2; i++)
+                {
+                    snow.QueueCratePrint(contact, Vector2.right, new Vector2(.3f, .2f));
+                    Assert.AreEqual(1, snow.FlushCratePrints());
+                    Assert.That(snow.SnowSurfaceY(point), Is.EqualTo(top - .018f).Within(.001f));
+                    Assert.That(snow.SnowSurfaceY(point + Vector2.up * .4f), Is.EqualTo(top).Within(.001f));
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void CachedLayerFollowsTerrainEditsUndoAndSnowDepth()
+        {
+            var root = new GameObject("Snow layer changes");
+            try
+            {
+                var snow = root.AddComponent<DeformableSnow>();
+                snow.courtyardRoadSnow = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(
+                    "Assets/Driving/Materials/Courtyard Road Snow.mat");
+                snow.Initialize();
+                // Exact cut-grid vertex, on the negative side of both region boundaries.
+                var point = new Vector2(-25f, -35f);
+                float Read()
+                {
+                    float expected = snow.UndisturbedDepthAt(point.x, point.y);
+                    Assert.That(snow.SnowSurfaceY(point), Is.EqualTo(expected).Within(.00001f));
+                    return expected;
+                }
+                float initial = Read();
+                var undo = snow.ApplyTerrainEdits(new[] { new GroundEdit {
+                    tool = GroundTool.PileSnow, from = point, to = point, radius = 2f, snowHeight = 1.5f
+                } });
+                Assert.That(Read(), Is.Not.EqualTo(initial));
+                Assert.That(snow.UndoTerrainEdits(undo), Is.True);
+                Assert.That(Read(), Is.EqualTo(initial).Within(.00001f));
+                snow.SetSnowHeight(.55f);
+                Read();
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void DistantWheelMarksRestoreSharedSnowWithoutErasingNearbyTyres()
         {
             var root = new GameObject("Distant tracks");

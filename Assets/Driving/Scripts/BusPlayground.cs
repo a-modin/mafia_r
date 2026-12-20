@@ -13,14 +13,14 @@ namespace Driving
         {
             var pad = GamepadControls.Current;
             (pedal, turn, parking, _, brake) = VehicleInput.DrivingControls(pad);
-            if (Input.GetMouseButton(1))
+            if (DesktopInput.RightHeld)
             {
-                yaw += Input.GetAxis("Mouse X") * 4f;
-                pitch -= Input.GetAxis("Mouse Y") * 4f;
+                yaw += DesktopInput.LookDelta.x * 4f;
+                pitch -= DesktopInput.LookDelta.y * 4f;
             }
             yaw += pad.Look.x * Time.unscaledDeltaTime * 110;
             pitch = Mathf.Clamp(pitch - pad.Look.y * Time.unscaledDeltaTime * 80, 5, 88);
-            distance = Mathf.Clamp(distance * Mathf.Pow(.87f, Input.mouseScrollDelta.y), 4, 45);
+            distance = Mathf.Clamp(distance * Mathf.Pow(.87f, DesktopInput.Scroll), 4, 45);
         }
 
         void FixedUpdate() => bus.Drive(pedal, turn, parking, brake, Time.fixedDeltaTime);

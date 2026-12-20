@@ -21,28 +21,37 @@ namespace Driving
         sealed class SnowSamples<T>
         {
             readonly int span;
-            readonly Dictionary<Vector2Int, Dictionary<Vector2Int, T>> regions = new();
+            readonly Dictionary<Vector2Int, Dictionary<int, T>> regions = new();
             readonly List<Vector2Int> expired = new();
-            Vector2Int last;
-            Dictionary<Vector2Int, T> current;
+            Vector2Int last, origin;
+            bool located;
+            Dictionary<int, T> current;
             public int Count { get; private set; }
 
             public SnowSamples(float step) => span = Mathf.RoundToInt(RegionSize / step);
 
-            Dictionary<Vector2Int, T> Region(Vector2Int key, bool create)
+            Dictionary<int, T> Region(Vector2Int key, bool create)
             {
-                var id = new Vector2Int(Mathf.FloorToInt(key.x / (float)span), Mathf.FloorToInt(key.y / (float)span));
-                if (current != null && last == id) return current;
-                last = id;
-                if (!regions.TryGetValue(id, out current) && create)
-                    regions.Add(id, current = new Dictionary<Vector2Int, T>());
+                // Adjacent samples usually share a region, including empty regions.
+                if (!located || (uint)(key.x - origin.x) >= span || (uint)(key.y - origin.y) >= span)
+                {
+                    last = new Vector2Int(Mathf.FloorToInt(key.x / (float)span), Mathf.FloorToInt(key.y / (float)span));
+                    origin = last * span;
+                    located = true;
+                    regions.TryGetValue(last, out current);
+                }
+                if (current == null && create)
+                    regions.Add(last, current = new Dictionary<int, T>());
                 return current;
             }
+
+            // Each coordinate lies in [0, span) relative to this region.
+            int Index(Vector2Int key) => (key.y - origin.y) * span + (key.x - origin.x);
 
             public bool TryGetValue(Vector2Int key, out T value)
             {
                 var region = Region(key, false);
-                if (region != null) return region.TryGetValue(key, out value);
+                if (region != null) return region.TryGetValue(Index(key), out value);
                 value = default;
                 return false;
             }
@@ -53,14 +62,15 @@ namespace Driving
                 {
                     var region = Region(key, true);
                     int before = region.Count;
-                    region[key] = value;
+                    region[Index(key)] = value;
                     Count += region.Count - before;
                 }
             }
 
             public void Remove(Vector2Int key)
             {
-                if (Region(key, false)?.Remove(key) == true) Count--;
+                var region = Region(key, false);
+                if (region != null && region.Remove(Index(key))) Count--;
             }
 
             public void Trim(Vector3 focus, Plane[] planes)
@@ -79,6 +89,7 @@ namespace Driving
             public void Clear()
             {
                 regions.Clear();
+                located = false;
                 current = null;
                 Count = 0;
             }

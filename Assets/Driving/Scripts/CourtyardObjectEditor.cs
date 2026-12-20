@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 
 namespace Driving
 {
@@ -8,7 +9,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor : MonoBehaviour
     {
         // Keep existing IDs stable in saved layouts.
-        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman }
+        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman, Crate }
         enum Tool { Select, Place, StartPoint }
 
         [Serializable]
@@ -42,6 +43,9 @@ namespace Driving
             public KhrushchevkaWorkshop.ModelSettings house;
             public BenchSettings bench;
             public StreetLampSettings lamp;
+            public CrateSettings crate;
+            public string stackOn;
+            public int sandboxSeed;
             public int model;
             public Vector3 position;
             public float yaw;
@@ -80,15 +84,18 @@ namespace Driving
             public Transform space;
             public SandboxDamage sandbox;
             public CourtyardPropSnow snow;
+            [NonSerialized] public PlacedObject above, below;
+            public CrateImpact crateBody;
             public MeshCollider[] sandboxColliders;
             public Bounds? localPickBounds;
         }
 
         const string KioskLampId = "lamp:kiosk";
         const string SaveKey = "DrivingPlayground.PlacedObjects.v1";
-        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина" };
+        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина", "Деревянный ящик" };
         static readonly Model[] NpcModels = { Model.Gopnik, Model.Woman };
-        static readonly Model[] PlaceableModels = { Model.House, Model.Tree, Model.StreetLamp, Model.Bench, Model.Dome, Model.Sandbox, Model.Slide, Model.Swing, Model.Kiosk, Model.RuinedWall, Model.Substation, Model.Dumpster };
+        static readonly Model[] PlaceableModels = { Model.House, Model.Tree, Model.StreetLamp, Model.Bench, Model.Crate, Model.Dome, Model.Sandbox, Model.Slide, Model.Swing, Model.Kiosk, Model.RuinedWall, Model.Substation, Model.Dumpster };
+        GameObject cratePrefab;
         [SerializeField] GameObject benchPrefab, domePrefab, sandboxPrefab, slidePrefab, swingPrefab, kioskPrefab, ruinedWallPrefab;
         [SerializeField] GameObject substationPrefab;
         [SerializeField] GameObject dumpsterPrefab;
@@ -103,6 +110,7 @@ namespace Driving
         readonly Dictionary<string, GameObject> copySources = new();
         readonly List<Item> deferredCopies = new();
         Item clipboard;
+        readonly Dictionary<(Model, string), Item> placementDefaults = new();
         int nextHouseNumber = 30;
         enum EditorTab { Objects, Cars, Npc, Terrain }
         static readonly string[] EditorTabs = { "Объекты", "Машины", "NPC", "Дороги и снег" };
@@ -152,6 +160,7 @@ namespace Driving
         Model model;
         string status;
         Vector2 scroll;
+        bool revealSettings;
 
         internal void Configure(GameObject bench, GameObject dome, GameObject sandbox, Material metal, GameObject slide, GameObject swing, GameObject kiosk, GameObject ruinedWall = null)
         {
@@ -171,6 +180,7 @@ namespace Driving
         {
             // Same winter model, with a humanoid avatar and combat-compatible idle.
             womanPrefab = Resources.Load<GameObject>("BoxingGrandma");
+            cratePrefab = Resources.Load<GameObject>("MarketCrate/Crate");
             if (vazPrefab) copySources[VazSource] = vazPrefab;
             if (vaz2106Prefab) copySources[Vaz2106Source] = vaz2106Prefab;
             if (vaz2109Prefab) copySources[Vaz2109Source] = vaz2109Prefab;
@@ -404,6 +414,12 @@ namespace Driving
         void ApplySnow(PlacedObject placed, bool geometryChanged = false)
         {
             var type = (Model)placed.item.model;
+            if (type == Model.Crate)
+            {
+                placed.snow.SetDepth(placed.above != null || placed.crateBody.Loose ? 0f : placed.item.crate.Depth(snowAmount));
+                placed.localPickBounds = null;
+                return;
+            }
             if (type == Model.Bench)
             {
                 placed.root.GetComponent<BenchMetalWear>().SetSnowDepth(snowAmount * BenchSnow.MaxDepth);
@@ -418,6 +434,8 @@ namespace Driving
 
         void OnDestroy()
         {
+            if (cratePreviewMaterial) Destroy(cratePreviewMaterial);
+            if (cratePreview) Destroy(cratePreview.gameObject);
             if (terrainPreviewMaterial) Destroy(terrainPreviewMaterial);
             if (!weather) return;
             weather.HouseSnowChanged -= SetSnowAmount;
@@ -444,6 +462,7 @@ namespace Driving
             Model.Tree => treeTemplate,
             Model.StreetLamp => lampTemplate,
             Model.Bench => benchPrefab,
+            Model.Crate => cratePrefab,
             Model.Dome => domePrefab,
             Model.Sandbox => sandboxPrefab,
             Model.Slide => slidePrefab,
@@ -546,10 +565,17 @@ namespace Driving
             foreach (var removed in originals.Values)
                 if (deleted.Contains(removed.item.original) || (saved.version == 0 && removed.item.model <= (int)Model.Sandbox))
                     Remove(removed);
+            RestoreStacks();
         }
 
         void RestoreItem(PlacedObject placed, Item item)
         {
+            if (placed.crateBody)
+            {
+                MoveStack(placed, item.position, item.yaw, true);
+                if (placed.item.stackOn != item.stackOn)
+                    AttachCrate(placed, objects.Find(p => p.crateBody && p.item.copyId == item.stackOn));
+            }
             if (placed.item.position != item.position || !Mathf.Approximately(placed.item.yaw, item.yaw))
                 SetPose(placed, placed.space ? placed.space.TransformPoint(item.position) : item.position, item.yaw);
             if (placed.item.damage != item.damage && item.bench == null) ApplyDamage(placed, item.damage);
@@ -566,6 +592,13 @@ namespace Driving
             var prefab = PlacementPrefab(type);
             var root = Instantiate(prefab, item.position, Quaternion.Euler(0, item.yaw, 0) * prefab.transform.rotation, courtyard);
             root.name = item.source == BusSource ? "Икарус-280" : ModelNames[item.model];
+            if (type == Model.Crate)
+            {
+                if (string.IsNullOrEmpty(item.copyId)) item.copyId = Guid.NewGuid().ToString("N");
+                if (item.crate.rows == 0) item.crate = CrateSettings.Default;
+                root.AddComponent<MarketCrate>().Initialize(item.crate.seed);
+                root.AddComponent<BoxCollider>();
+            }
             if (type is Model.Gopnik or Model.Woman)
             {
                 // Override the original scene's patrol and entrance placement before Start.
@@ -595,7 +628,7 @@ namespace Driving
             var placed = byRoot[root.transform];
             if (item.bench == null) ApplyDamage(placed, item.damage);
             ApplySettings(placed);
-            if (type != Model.Sandbox) ApplySnow(placed);
+            if (type is not (Model.Sandbox or Model.Crate)) ApplySnow(placed);
             return placed;
         }
 
@@ -680,6 +713,7 @@ namespace Driving
         void ApplySettings(PlacedObject placed)
         {
             var item = placed.item;
+            if ((Model)item.model == Model.Crate) ApplyCrate(placed);
             if ((Model)item.model == Model.StreetLamp && weather)
                 weather.ApplyStreetLampSettings(placed.root, item.lamp);
             if (item.house != null && placed.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
@@ -702,6 +736,7 @@ namespace Driving
 
         void Remove(PlacedObject placed, bool keepForUndo = false)
         {
+            if (placed.crateBody) RemoveFromStack(placed);
             objects.Remove(placed);
             byRoot.Remove(placed.root.transform);
             if (!string.IsNullOrEmpty(placed.item.original))
@@ -762,7 +797,7 @@ namespace Driving
                         var yaw = placed.root.transform.rotation;
                         placed.root.transform.rotation = Quaternion.identity;
                         placed.sandbox = placed.root.AddComponent<SandboxDamage>();
-                        placed.sandbox.Initialize(0);
+                        placed.sandbox.Initialize(0, placed.item.sandboxSeed);
                         placed.root.transform.rotation = yaw;
                         var filters = placed.root.GetComponentsInChildren<MeshFilter>();
                         placed.sandboxColliders = new MeshCollider[filters.Length];
@@ -866,6 +901,8 @@ namespace Driving
             CancelTerrainAction();
             hovered = null;
             open = value;
+            ResetCratePhysics();
+            HideCratePreview();
             paintMenu = null;
             tool = Tool.Select;
             status = null;
@@ -884,6 +921,7 @@ namespace Driving
 
         void OnDisable()
         {
+            HideCratePreview();
             ClearTraffic();
             EndGrab(cancel: false);
             CaptureChangedHouseSettings();
@@ -914,33 +952,33 @@ namespace Driving
             if (worldObjectsDirty) SyncWorldObjects();
             CaptureChangedHouseSettings();
             if (selected != null && (!selected.root || !selected.root.activeInHierarchy)) selected = null;
-            if (!Input.GetMouseButton(0))
+            if (!DesktopInput.LeftHeld)
             {
                 settingsUndoTarget = null;
                 if (savePending) Save();
             }
-            if (streets && SceneModeSwitch.InterfaceVisible && Input.GetKeyDown(KeyCode.B) && (!open || !textFieldActive))
+            if (streets && SceneModeSwitch.InterfaceVisible && DesktopInput.Pressed(Key.B) && (!open || !textFieldActive))
                 SetPlacement(!open);
             if (!cameraMode || !cameraMode.FreeMode || !SceneModeSwitch.InterfaceVisible)
             {
                 if (open) SetOpen(false);
                 return;
             }
-            if (!streets && Input.GetKeyDown(KeyCode.B)) SetOpen(!open);
+            if (!streets && DesktopInput.Pressed(Key.B)) SetOpen(!open);
             if (!open) return;
             if (paintMenu)
             {
-                if (selected == null || paintMenu.gameObject != selected.root || Input.GetKeyDown(KeyCode.Escape))
+                if (selected == null || paintMenu.gameObject != selected.root || DesktopInput.Pressed(Key.Escape))
                     paintMenu = null;
                 return;
             }
-            if (!terrainMode && !textFieldActive && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
-                Input.GetKey(KeyCode.LeftCommand) || Input.GetKey(KeyCode.RightCommand)))
+            if (!terrainMode && !textFieldActive && (DesktopInput.Held(Key.LeftCtrl) || DesktopInput.Held(Key.RightCtrl) ||
+                DesktopInput.Held(Key.LeftCommand) || DesktopInput.Held(Key.RightCommand)))
             {
-                if (Input.GetKeyDown(KeyCode.C) && selected != null) CopySelected();
-                if (Input.GetKeyDown(KeyCode.V) && clipboard != null) PasteOnce();
+                if (DesktopInput.Pressed(Key.C) && selected != null) CopySelected();
+                if (DesktopInput.Pressed(Key.V) && clipboard != null) PasteOnce();
             }
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (DesktopInput.Pressed(Key.Escape))
             {
                 if (terrainMode && (hasRoadStart || brushing))
                 {
@@ -954,7 +992,7 @@ namespace Driving
                 return;
             }
 
-            Vector2 pointer = new(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            Vector2 pointer = new(DesktopInput.Position.x, Screen.height - DesktopInput.Position.y);
             var overUi = PointerOverMenu(pointer) || SceneModeSwitch.ToolbarArea.Contains(pointer) ||
                 new Rect(Screen.width * .5f - 235, 72, 470, 28).Contains(pointer) ||
                 new Rect(12, 12, 80, 28).Contains(pointer);
@@ -966,21 +1004,33 @@ namespace Driving
             }
             if (grabbed != null)
             {
-                if (!Input.GetMouseButton(0)) EndGrab(cancel: false);
-                else if (!overUi && !Input.GetMouseButton(1)) Drag(pointer);
+                if (!DesktopInput.LeftHeld) EndGrab(cancel: false);
+                else if (!overUi && !DesktopInput.RightHeld) Drag(pointer);
                 return;
             }
-            if (overUi || Cursor.lockState == CursorLockMode.Locked || Input.GetMouseButton(1))
+            if (overUi || Cursor.lockState == CursorLockMode.Locked || DesktopInput.RightHeld)
                 return;
 
-            var ray = view.ScreenPointToRay(Input.mousePosition);
-            if (tool == Tool.Select) hovered = Pick(ray);
-            if (!Input.GetMouseButtonDown(0)) return;
+            var ray = view.ScreenPointToRay(DesktopInput.Position);
+            if (DesktopInput.LeftPressed) ClickMap(ray, pointer, OffsetCrate);
+            else if (tool == Tool.Select) hovered = Pick(ray);
+            else if (tool == Tool.Place && model == Model.Crate && StackTarget(ray, OffsetCrate, out var support, out var point))
+                ShowCratePreview(point, support.item.yaw);
+        }
+
+        internal void ClickMap(Ray ray, Vector2 pointer, bool offset = false)
+        {
             clearFieldFocus = true;
             status = null;
-            if (tool == Tool.Select)
+            if (tool == Tool.Place && model == Model.Crate && StackTarget(ray, offset, out var support, out var target))
             {
-                selected = hovered;
+                PlaceObject(Model.Crate, target, null, support);
+                HideCratePreview();
+                return;
+            }
+            if (tool == Tool.Select || (tool == Tool.Place && selected != null && Pick(ray) == selected))
+            {
+                if (tool == Tool.Select) selected = Pick(ray);
                 if (selected != null && SafeToEdit(selected) && TryGround(ray, out var ground))
                     BeginGrab(pointer, ground);
                 return;
@@ -999,15 +1049,44 @@ namespace Driving
             Place(model, point, carSource);
         }
 
-        internal void Place(Model type, Vector3 point, string source = null)
+        static (Model, string) PlacementKey(Model type, string source) =>
+            (type, type == Model.Car ? source : null);
+
+        void RememberDefaults(Item item)
         {
-            var item = new Item { model = (int)type, position = point };
+            placementDefaults[PlacementKey((Model)item.model, item.source)] = item;
+        }
+
+        internal void Place(Model type, Vector3 point, string source = null) => PlaceObject(type, point, source, null);
+
+        void PlaceObject(Model type, Vector3 point, string source, PlacedObject support)
+        {
+            placementDefaults.TryGetValue(PlacementKey(type, source), out var previous);
+            var item = previous?.Copy() ?? new Item { model = (int)type };
+            item.position = point;
+            item.source = item.original = item.copyId = null;
+            item.houseNumber = 0;
+            bool usePreview = support != null && cratePreview && cratePreview.gameObject.activeSelf &&
+                previewSource.Equals(item.crate);
+            if (type == Model.Crate)
+            {
+                item.stackOn = null;
+                if (usePreview) item.crate.seed = cratePreview.LayoutSeed;
+                if (support == null) item.position = ObjectGround(point, item);
+                else item.yaw = support.item.yaw;
+            }
+            if (type == Model.Sandbox) item.sandboxSeed = Guid.NewGuid().GetHashCode();
+            if (type == Model.Bench && item.bench != null) item.bench = item.bench.Variant(benchPrefab.GetComponent<BenchMetalWear>());
             if (type == Model.Tree) item.source = TreeSource;
             if (type == Model.StreetLamp) item.source = LampSource;
-            if (type == Model.House) item.copyId = Guid.NewGuid().ToString("N");
+            if (type == Model.House)
+            {
+                item.copyId = Guid.NewGuid().ToString("N");
+                if (item.house != null) item.house = item.house.Variant();
+            }
             if (type == Model.Car)
             {
-                if (streets)
+                if (streets && !item.hasSnowCover)
                 {
                     item.hasSnowCover = true;
                     item.snowCovered = streets.plan.cover != Streets.Cover.Dry;
@@ -1016,9 +1095,20 @@ namespace Driving
                 item.position += Vector3.up * (.06f + (source == BusSource ? ArticulatedBus.GroundOffset : 0));
                 item.copyId = Guid.NewGuid().ToString("N");
             }
+            revealSettings = selected == null || tool != Tool.Place || model != type || carSource != source;
             selected = Spawn(item);
+            if (support != null) AttachCrate(selected, support);
+            if (type == Model.Crate && previous != null && !usePreview)
+            {
+                var crate = selected.root.GetComponent<MarketCrate>();
+                crate.ShuffleDamage();
+                item.crate.seed = crate.LayoutSeed;
+            }
+            RememberDefaults(item);
             RememberPlacement(selected);
-            tool = Tool.Select;
+            model = type;
+            carSource = source;
+            tool = Tool.Place;
             Save();
         }
 
@@ -1034,7 +1124,7 @@ namespace Driving
         void Drag(Vector2 pointer)
         {
             if (!moving && (pointer - grabPointer).sqrMagnitude < 16f) return;
-            if (!TryGround(view.ScreenPointToRay(Input.mousePosition), out var ground)) return;
+            if (!TryGround(view.ScreenPointToRay(DesktopInput.Position), out var ground)) return;
             MoveGrab(ground);
         }
 
@@ -1042,7 +1132,19 @@ namespace Driving
         {
             var point = ground + grabOffset;
             if (!InsideMap(point)) return;
-            if (streets && !grabbed.space) point = OnGround(point, PlacementHeight(grabbed.item));
+            if (!grabbed.space)
+            {
+                if ((Model)grabbed.item.model == Model.Crate) point.y = ground.y;
+                point = ObjectGround(point, grabbed.item);
+            }
+            if (grabbed.crateBody)
+            {
+                dragSupport = FindCrateUnder(point, grabbed);
+                if (dragSupport != null) point = StackPoint(dragSupport, point, OffsetCrate);
+                MoveStack(grabbed, point, grabbed.item.yaw, false);
+                moving = true;
+                return;
+            }
             if (!moving && grabbed.root.TryGetComponent<VehicleController>(out var car))
             {
                 grabbedBody = car.GetComponent<Rigidbody>();
@@ -1067,7 +1169,19 @@ namespace Driving
                 else grabbedBody.isKinematic = wasKinematic;
                 grabbedBody = null;
             }
-            if (cancel) SetPose(grabbed, grabStart, grabbed.item.yaw);
+            if (grabbed.crateBody && moving)
+            {
+                if (cancel) MoveStack(grabbed, grabStart, grabbed.item.yaw, false);
+                else
+                {
+                    RememberObjectState(grabbed);
+                    MoveStack(grabbed, grabbed.root.transform.position, grabbed.item.yaw, true);
+                    AttachCrate(grabbed, dragSupport);
+                    Save();
+                }
+                dragSupport = null;
+            }
+            else if (cancel) SetPose(grabbed, grabStart, grabbed.item.yaw);
             else if (moving)
             {
                 RememberObjectState(grabbed, grabStart);
@@ -1221,7 +1335,7 @@ namespace Driving
             else if (GUI.Button(ToggleRect, open ? "Закрыть расстановку · B" : "Расстановка объектов · B")) SetOpen(!open);
             if (!open) return;
             if (clearFieldFocus) { GUI.FocusControl(null); GUIUtility.keyboardControl = 0; clearFieldFocus = false; }
-            if (!terrainMode && tool == Tool.Select)
+            if (!terrainMode && tool != Tool.StartPoint)
             {
                 DrawSelectionFrame(selected, new Color(1f,.78f,.2f));
                 if (hovered != selected) DrawSelectionFrame(hovered, new Color(.35f,.92f,1f));
@@ -1236,6 +1350,13 @@ namespace Driving
                     !EditingSeedField() && DeleteSelected()) evt.Use();
             }
             GUILayout.BeginArea(PanelRect, GUI.skin.box);
+            if (tool == Tool.Place)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(model == Model.Crate ? "Ящик · Shift — сдвиг" : "Ставим · " + ModelNames[(int)model]);
+                if (GUILayout.Button("Завершить · Esc", GUILayout.Width(130))) { tool = Tool.Select; status = null; }
+                GUILayout.EndHorizontal();
+            }
             scroll = GUILayout.BeginScrollView(scroll);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Сохранить JSON")) ExportLayout();
@@ -1278,9 +1399,7 @@ namespace Driving
                 foreach (var option in activeTab == EditorTab.Npc ? NpcModels : PlaceableModels)
                     if (PlacementPrefab(option) && GUILayout.Button(ModelNames[(int)option]))
                     {
-                        model = option;
-                        tool = Tool.Place;
-                        status = null;
+                        ChooseModel(option);
                     }
             }
 
@@ -1288,6 +1407,12 @@ namespace Driving
             {
                 GUILayout.Space(6);
                 GUILayout.Label(SelectionLabel(selected));
+                // Reveal the controls once. Further placements keep the current slider in view.
+                if (revealSettings && Event.current.type == EventType.Repaint)
+                {
+                    scroll.y = GUILayoutUtility.GetLastRect().y;
+                    revealSettings = false;
+                }
                 if ((Model)selected.item.model == Model.Car &&
                     selected.root.TryGetComponent<VehicleInteractions>(out var panels))
                     DrawVehicleSetup(panels);
@@ -1314,6 +1439,8 @@ namespace Driving
                     DrawPaintPicker(paint);
                 if ((Model)selected.item.model == Model.StreetLamp)
                     DrawLampSettings();
+                if ((Model)selected.item.model == Model.Crate)
+                    DrawCrateSettings();
                 if ((Model)selected.item.model is Model.Bench or Model.Sandbox)
                 {
                     GUILayout.Label($"Разрушение {selected.item.damage}%");
@@ -1339,7 +1466,7 @@ namespace Driving
             if (clipboard != null && GUILayout.Button("Вставить рядом")) PasteOnce();
             GUILayout.Label(status ?? (tool == Tool.Select
                 ? "ЛКМ — выбрать или перетащить · ⌘C / ⌘V / ⌘Z"
-                : "ЛКМ по земле · Esc — отмена"));
+                : "ЛКМ по земле — поставить · Esc — завершить"));
             GUILayout.EndScrollView();
             GUILayout.EndArea();
 
@@ -1450,7 +1577,6 @@ namespace Driving
             EndGrab(cancel: true);
             DeleteWithUndo(selected);
             selected = hovered = null;
-            tool = Tool.Select;
             Save();
             return true;
         }
@@ -1523,12 +1649,15 @@ namespace Driving
             Save();
         }
 
-        void ChooseCar(string source)
+        void ChooseCar(string source) => ChooseModel(Model.Car, source);
+
+        internal void ChooseModel(Model type, string source = null)
         {
-            model = Model.Car;
+            selected = hovered = null;
+            model = type;
             carSource = source;
             tool = Tool.Place;
-            status = "Кликни по земле, чтобы поставить машину";
+            status = null;
         }
 
         static string SelectionLabel(PlacedObject placed) =>
@@ -1575,8 +1704,13 @@ namespace Driving
         {
             if (selected == null || !selected.root || !SafeToEdit(selected)) return;
             RememberSettings(selected);
-            selected.item.yaw = Mathf.Repeat(degrees, 360);
-            SetPose(selected, selected.root.transform.position, selected.item.yaw);
+            float yaw = Mathf.Repeat(degrees, 360);
+            if (selected.crateBody) MoveStack(selected, selected.item.position, yaw, true);
+            else
+            {
+                selected.item.yaw = yaw;
+                SetPose(selected, selected.root.transform.position, yaw);
+            }
             savePending = true;
         }
     }

@@ -2,6 +2,8 @@ Shader "Driving/Street Lab"
 {
     Properties
     {
+        [HideInInspector] _VehicleSoot ("Soot on paving", 2D) = "black" {}
+        [HideInInspector] _SootMap ("Soot coordinates", Vector) = (0,0,0,0)
         _Asphalt ("Patched road", 2D) = "gray" {}
         _Footway ("Weathered footway", 2D) = "gray" {}
         _KerbConcrete ("Kerb concrete", 2D) = "gray" {}
@@ -34,7 +36,15 @@ Shader "Driving/Street Lab"
         {
             return lerp(float3(.594,.64,.694), float3(.90,.92,.94), _ClearSunlight);
         }
+        sampler2D _VehicleSoot;
+        float4 _SootMap;
         struct Input { float3 worldPos; float3 geoNormal; float4 layers; float4 detail; };
+
+        float sootAt(float2 p)
+        {
+            UNITY_BRANCH if (_SootMap.z<=0) return 0;
+            return tex2Dlod(_VehicleSoot, float4((p - _SootMap.xy) * _SootMap.z + _SootMap.w, 0, 0)).r;
+        }
 
         void vert(inout appdata_full v, out Input o)
         {
@@ -94,6 +104,13 @@ Shader "Driving/Street Lab"
                 nearest=float2(min(nearest.x,r),min(nearest.y,max(nearest.x,r)));
             }
             return sqrt(nearest.y)-sqrt(nearest.x);
+        }
+
+        // The vehicle heat mask stays on the tile after the wreck moves.
+        // Reuse the surface grain to break up the soot without another texture.
+        float scorch(float heat, float coarse, float fine)
+        {
+            return smoothstep(.08,.98,heat)*saturate(.81+.32*(coarse-.5)+.19*(fine-.5));
         }
 
         void surf(Input i, inout SurfaceOutputStandard o)
@@ -183,6 +200,8 @@ Shader "Driving/Street Lab"
                 concrete=lerp(concrete, float3(.265,.278,.084)*(.29+clumps*.64+grit*.61),moss);
                 float frost=smoothstep(.025,.32,i.detail.z+(.18*grit+.19*clumps-.21)*saturate(i.detail.z*8));
                 float3 cap=snowTint()+.094*(clumps-.5)+.065*(grit-.5)-.055*gaps;
+                float heat=sootAt(i.worldPos.xz);
+                concrete*=1-scorch(heat,clumps,grit);
                 o.Albedo=lerp(concrete*(1-.24*foot-.26*gaps),cap,frost);
                 o.Smoothness=.075+.08*frost;
                 o.Occlusion=1-(.46*gaps+.23*foot)*(1-.75*frost);
@@ -395,7 +414,9 @@ Shader "Driving/Street Lab"
             float3 baseRock=float3(.16,.141,.115)+aggregate*1.31+.06*(medium-.5)+.09*grit;
             baseRock+=float3(.19,.15,.12)*smoothstep(.12,.24,aggregate+.075*flakes);
             ground=lerp(ground,baseRock,bedding);
-            // Dark wet asphalt only in the winter melt around a lid.
+            // Soot darkens exposed paving only. Keep the snow and its tracks intact.
+            float soot=scorch(sootAt(p),medium,fine);
+            ground*=1-soot;
             ground*=1-.70*smoothstep(.05,.82,thaw);
             UNITY_BRANCH if (i.detail.z<=0 && bank==0 && thaw==0)
             {
@@ -506,8 +527,10 @@ Shader "Driving/Street Lab"
                 o.Normal=normalize(float3(o.Normal.xy-bump,o.Normal.z));
             }
             o.Albedo=lerp(ground,powder,mask);
-            o.Smoothness=lerp(.17+.55*wet+.06*thaw,.15+.18*compact,mask)+mud*.11;
+            float sheen=.17+.55*wet+.06*thaw;
+            o.Smoothness=lerp(lerp(sheen,.08,soot),.15+.18*compact,mask)+mud*.11;
             o.Occlusion=1-(.26*apron+.24*pit)*(1-mask)-(.10*recess+.25*innerWall)*mask;
+            o.Occlusion*=1-.65*soot*(1-mask);
             o.Occlusion*=1-snowRoad*(.12*max(print,traffic)+.21*innerWall+.12*lip);
         }
         ENDCG

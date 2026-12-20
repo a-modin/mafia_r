@@ -5,7 +5,7 @@ namespace Driving
     internal sealed class BlenderExitPlayback
     {
         readonly WalkingPlayer player;
-        readonly Transform door, hips, leftThigh, rightThigh;
+        readonly Transform door, hips;
         readonly VehicleInteractions panels;
         readonly AnimationClip bodyClip, doorClip;
         readonly Pose seatedRoot, closedDoor;
@@ -23,7 +23,6 @@ namespace Driving
         public bool CanLeaveDoorOpen(float elapsed) => !doorMissing && elapsed >= ClearOfSill && elapsed < 144f / 60f;
 
         public Vector3 HipPosition => hips.position;
-        public Quaternion Facing => Quaternion.LookRotation(Vector3.Cross(rightThigh.position-leftThigh.position,Vector3.up),Vector3.up);
 
         public static BlenderExitPlayback Begin(WalkingPlayer player, Transform car, VehicleInteractions panels)
         {
@@ -47,8 +46,6 @@ namespace Driving
             seatedRoot = new Pose(root.localPosition,root.localRotation);
             var rig = player.animator;
             hips = rig.GetBoneTransform(HumanBodyBones.Hips);
-            leftThigh = rig.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
-            rightThigh = rig.GetBoneTransform(HumanBodyBones.RightUpperLeg);
             bones = hips.GetComponentsInChildren<Transform>(true);
             seatedPose = new Pose[bones.Length];
             for (int i=0;i<bones.Length;i++) seatedPose[i] = new Pose(bones[i].localPosition,bones[i].localRotation);

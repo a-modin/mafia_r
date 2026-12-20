@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 using Unity.Profiling;
 using UnityEngine.SceneManagement;
 
@@ -10,7 +11,7 @@ namespace Driving
     {
         public const string GamePath = "Assets/Driving/Scenes/DrivingPlayground.unity";
         public const string CourtyardPath = "Assets/Driving/Scenes/NewCourtyard.unity";
-        public const string StartupPath = CourtyardPath;
+        public const string StartupPath = SparringPath;
         public const string ViewerPath = "Assets/Driving/Scenes/ModelViewer.unity";
         public const string WorkshopPath = "Assets/Driving/Scenes/KhrushchevkaWorkshop.unity";
 
@@ -268,13 +269,13 @@ namespace Driving
         void Update()
         {
             // Switch before skinning, even when the request came from OnGUI.
-            if (detailRequested || Input.GetKeyDown(KeyCode.F9))
+            if (detailRequested || DesktopInput.Pressed(Key.F9))
             {
                 detailRequested = false;
                 ToggleDetail();
             }
-            if (Input.GetKeyDown(KeyCode.F11)) ToggleCars();
-            if (Input.GetKeyDown(KeyCode.F10)) ToggleHeadlightShadows();
+            if (DesktopInput.Pressed(Key.F11)) ToggleCars();
+            if (DesktopInput.Pressed(Key.F10)) ToggleHeadlightShadows();
             frameSeconds+=Time.unscaledDeltaTime; frameCount++;
             if(frameSeconds>=.5f)
             {
@@ -283,16 +284,16 @@ namespace Driving
                     ? $"Треуг.  {triangles.LastValue:#,0}".Replace(',', ' ') : "Треуг.  —";
                 frameSeconds=0; frameCount=0;
             }
-            if(Input.GetKeyDown(KeyCode.H)) InterfaceVisible=!InterfaceVisible;
+            if(DesktopInput.Pressed(Key.H)) InterfaceVisible=!InterfaceVisible;
             var pad = GamepadControls.Active;
             string destination = requestedPath;
             requestedPath = null;
             if (loadingPath != null) return;
-            if (Input.GetKeyDown(KeyCode.P)) SetPaused(!IsPaused);
-            if (Input.GetKeyDown(KeyCode.F5)) { RestartGame(); return; }
-            if (Input.GetKeyDown(KeyCode.F8)) NextDropout();
-            else if (Input.GetKeyDown(KeyCode.F7)) PlayDropout();
-            if (destination == null && (Input.GetKeyDown(KeyCode.F2) ||
+            if (DesktopInput.Pressed(Key.P)) SetPaused(!IsPaused);
+            if (DesktopInput.Pressed(Key.F5)) { RestartGame(); return; }
+            if (DesktopInput.Pressed(Key.F8)) NextDropout();
+            else if (DesktopInput.Pressed(Key.F7)) PlayDropout();
+            if (destination == null && (DesktopInput.Pressed(Key.F2) ||
                 (pad != null && pad.selectButton.wasPressedThisFrame)))
             {
                 int current = System.Array.IndexOf(Paths, SceneManager.GetActiveScene().path);

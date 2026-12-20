@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
@@ -184,11 +185,11 @@ namespace Driving
                 orbit.SetAngles(angles.y, Mathf.DeltaAngle(0f, angles.x));
             }
 
-            Vector3 mouse = Input.mousePosition;
+            Vector3 mouse = DesktopInput.Position;
             var pointer = new Vector2(mouse.x, Screen.height - mouse.y);
             bool overView = !SceneModeSwitch.InterfaceVisible || (!ControlsArea.Contains(pointer) && !SceneModeSwitch.ToolbarArea.Contains(pointer));
             bool typing = editingSeed && SceneModeSwitch.InterfaceVisible;
-            if (!typing && Input.GetKeyDown(KeyCode.F)) SetFreeCamera(!freeCamera);
+            if (!typing && DesktopInput.Pressed(Key.F)) SetFreeCamera(!freeCamera);
             if (freeCamera)
             {
                 if (typing || !Application.isFocused) flight.ReleaseCursor();
@@ -196,8 +197,8 @@ namespace Driving
             }
             else
             {
-                if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1)) orbitDrag = false;
-                if (overView && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))) orbitDrag = true;
+                if (!DesktopInput.LeftHeld && !DesktopInput.RightHeld) orbitDrag = false;
+                if (overView && (DesktopInput.LeftPressed || DesktopInput.RightPressed)) orbitDrag = true;
                 orbit.ReadInput(orbitCamera, orbitDrag, overView, transform.position.y + .25f);
             }
             savedShadowDistance ??= QualitySettings.shadowDistance;
@@ -310,6 +311,13 @@ namespace Driving
             public int seed, entrances;
             public bool panelFacade, flatRoof, tripleLandingWindows;
             public float glazing, grilles, wear, litWindows, roofWear, downpipeWear, icicleAmount;
+
+            internal ModelSettings Variant()
+            {
+                var copy = (ModelSettings)MemberwiseClone();
+                copy.seed = System.Guid.NewGuid().GetHashCode();
+                return copy;
+            }
         }
 
         internal ModelSettings CaptureSettings() => new()

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 
 namespace Driving
 {
@@ -156,7 +157,7 @@ namespace Driving
             recoil=0;
             gun.localPosition=Grip;
             FollowHero();
-            lastMouse=Input.mousePosition;
+            lastMouse=DesktopInput.Position;
             stickAim=GamepadControls.Connected;
             hitMarkerUntil=0;
             aimLine.enabled=false;
@@ -179,13 +180,13 @@ namespace Driving
             if(SceneModeSwitch.IsPaused) return;
             if(!view || !controller) return;
             panel=showPanel?new Rect(12,112,Mathf.Min(500,Screen.width-24),254):new Rect(12,112,190,28);
-            if(Input.GetKeyDown(KeyCode.Tab)) showPanel=!showPanel;
-            if(Input.GetKeyDown(KeyCode.Alpha1)) SetMode(CombatMode.Tactical);
-            if(Input.GetKeyDown(KeyCode.Alpha2)) SetMode(CombatMode.Balanced);
-            if(Input.GetKeyDown(KeyCode.Alpha3)) SetMode(CombatMode.Action);
-            if(Input.GetKeyDown(KeyCode.C)) ToggleCover();
+            if(DesktopInput.Pressed(Key.Tab)) showPanel=!showPanel;
+            if(DesktopInput.Pressed(Key.Digit1)) SetMode(CombatMode.Tactical);
+            if(DesktopInput.Pressed(Key.Digit2)) SetMode(CombatMode.Balanced);
+            if(DesktopInput.Pressed(Key.Digit3)) SetMode(CombatMode.Action);
+            if(DesktopInput.Pressed(Key.C)) ToggleCover();
             var pad=GamepadControls.Current;
-            if(Input.GetKeyDown(KeyCode.Return) || ((down || Won) && pad.RestartPressed)) ResetRound();
+            if(DesktopInput.Pressed(Key.Enter) || ((down || Won) && pad.RestartPressed)) ResetRound();
             for(int i=traces.Count-1;i>=0;i--) if(Time.time>=traces[i].expires)
             { Destroy(traces[i].line.gameObject); traces.RemoveAt(i); }
             AdvanceRounds(Time.deltaTime);
@@ -197,30 +198,30 @@ namespace Driving
             }
             elapsed+=Time.deltaTime;
             if(reloadUntil>0 && elapsed>=reloadUntil) { ammo=12; reloadUntil=0; }
-            if((Input.GetKeyDown(KeyCode.R) || pad.ReloadPressed) && ammo<12 && reloadUntil==0)
+            if((DesktopInput.Pressed(Key.R) || pad.ReloadPressed) && ammo<12 && reloadUntil==0)
                 reloadUntil=elapsed+1.4f;
 
-            var mouse=Input.mousePosition;
+            var mouse=DesktopInput.Position;
             var pointer=new Vector2(mouse.x,Screen.height-mouse.y);
             overUI=SceneModeSwitch.InterfaceVisible && (pointer.y<106 || panel.Contains(pointer));
-            if(!GamepadControls.Connected || mouse!=lastMouse || Input.GetMouseButton(0) || Input.GetMouseButton(1))
+            if(!GamepadControls.Connected || mouse!=lastMouse || DesktopInput.LeftHeld || DesktopInput.RightHeld)
                 stickAim=false;
             lastMouse=mouse;
             if(pad.Look.sqrMagnitude>.01f || pad.FireHeld ||
-                (pad.Move.sqrMagnitude>.01f && !Input.GetMouseButton(0) && !Input.GetMouseButton(1)))
+                (pad.Move.sqrMagnitude>.01f && !DesktopInput.LeftHeld && !DesktopInput.RightHeld))
                 stickAim=true;
 
-            bool aiming=!stickAim && Input.GetMouseButton(1) && !overUI;
-            var input=new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),
-                                  (Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
+            bool aiming=!stickAim && DesktopInput.RightHeld && !overUI;
+            var input=new Vector2((DesktopInput.Held(Key.D)?1:0)-(DesktopInput.Held(Key.A)?1:0),
+                                  (DesktopInput.Held(Key.W)?1:0)-(DesktopInput.Held(Key.S)?1:0));
             bool useStick=input==Vector2.zero && pad.Move!=Vector2.zero;
             if(useStick) input=pad.Move;
             walker.walkSpeed=Current.speed*(1.5f/4.8f);
             walker.runSpeed=Current.sprint*(5f/7f);
-            bool run=useStick ? input.magnitude>.55f : Input.GetKey(KeyCode.LeftShift);
+            bool run=useStick ? input.magnitude>.55f : DesktopInput.Held(Key.LeftShift);
             var previousAim=player.forward;
             walker.MoveWithStick(input,Quaternion.identity,Time.deltaTime,run && !aiming);
-            view.orthographicSize=Mathf.Clamp(view.orthographicSize-Input.mouseScrollDelta.y,5f,19f);
+            view.orthographicSize=Mathf.Clamp(view.orthographicSize-DesktopInput.Scroll,5f,19f);
             FollowHero();
 
             var origin=player.position+Vector3.up*Grip.y;
@@ -247,7 +248,7 @@ namespace Driving
             aimLine.SetPosition(0,muzzle);
             aimLine.SetPosition(1,blocked?obstruction.point:Physics.Raycast(muzzle,desired.normalized,out var hit,Mathf.Min(40,desired.magnitude),~0,QueryTriggerInteraction.Ignore)?hit.point:aimPoint);
             aimLine.startColor=aimLine.endColor=blocked?Color.red:new Color(.3f,.8f,1,.6f);
-            bool firing=pad.FireHeld || (!stickAim && Input.GetMouseButton(0) && !overUI);
+            bool firing=pad.FireHeld || (!stickAim && DesktopInput.LeftHeld && !overUI);
             if(firing && elapsed>=nextShot && reloadUntil==0 && ammo>0)
             {
                 recoil=1; ammo--; shots++; nextShot=elapsed+.22f;

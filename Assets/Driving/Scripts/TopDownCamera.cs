@@ -1,4 +1,5 @@
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 namespace Driving
 {
     [RequireComponent(typeof(Camera))]
@@ -61,15 +62,18 @@ namespace Driving
         Vector3 focus,velocity;
         float yaw,yawVelocity,topDownYawOffset,orbitYaw,orbitPitch=25f,originalNearClip,originalFieldOfView;
         bool dragging,previousCursorVisible,usingCameraRelativeMovement;
-        bool captured, cursorMode;
+        bool captured;
+        internal bool CursorMode { get; private set; }
+        internal void ToggleCursorMode() => CursorMode = !CursorMode;
+        internal System.Func<Vector2, bool> PointerOverExtraControls;
         SceneModeSwitch navigation;
         PlaygroundPopulation population;
         internal const string OverheadHint = "Зажми колесо — обзор · Прокрутка — зум";
-        static bool CursorRequested => Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
-        bool PointerInWorld => view && view.pixelRect.Contains(Input.mousePosition) && !PointerOverControls();
+        static bool CursorRequested => DesktopInput.Held(Key.LeftAlt) || DesktopInput.Held(Key.RightAlt);
+        bool PointerInWorld => view && view.pixelRect.Contains(DesktopInput.Position) && !PointerOverControls();
         internal bool GameplayMouse => !FreeMode && !SceneModeSwitch.IsPaused && Application.isFocused &&
-            !cursorMode && !CursorRequested && !Input.GetKeyDown(KeyCode.Escape) &&
-            (OverheadView ? !captured && !Input.GetMouseButton(2) && PointerInWorld
+            !CursorMode && !CursorRequested && !DesktopInput.Pressed(Key.Escape) &&
+            (OverheadView ? !captured && !DesktopInput.MiddleHeld && PointerInWorld
                           : captured && Cursor.lockState == CursorLockMode.Locked);
         float recenterDelay;
         Transform idleTarget;
@@ -172,39 +176,39 @@ namespace Driving
         }
         void Update()
         {
-            if (pitchLimitsDirty && !Input.GetMouseButton(0)) SavePitchLimits();
+            if (pitchLimitsDirty && !DesktopInput.LeftHeld) SavePitchLimits();
             if(renderScaleActive) UpdateRenderScale();
             var pad=GamepadControls.Current;
             usingCameraRelativeMovement=pad.Move.sqrMagnitude>.0001f || WalkingPlayer.KeyboardMovement.sqrMagnitude>0f;
-            idleInput=(Input.anyKey && !(Input.GetMouseButton(0) && PointerOverControls())) || usingCameraRelativeMovement || pad.Look.sqrMagnitude>.001f ||
+            idleInput=(DesktopInput.AnyHeld && !(DesktopInput.LeftHeld && PointerOverControls())) || usingCameraRelativeMovement || pad.Look.sqrMagnitude>.001f ||
                 Mathf.Abs(pad.Throttle)>.02f || pad.Handbrake;
-            if(Input.GetKeyDown(KeyCode.F)) SetFreeMode(!FreeMode);
+            if(DesktopInput.Pressed(Key.F)) SetFreeMode(!FreeMode);
             if(FreeMode) { UpdateFreeCamera(pad); return; }
             if(SceneModeSwitch.IsPaused) { ReleaseCursor(); return; }
             if(pad.OrbitPressed) SetOrbitMode(!OrbitMode);
             if(!target) { ReleaseCursor(); return; }
             RotateOrbit(pad.Look*(120f*Time.deltaTime/Mathf.Max(.01f,orbitSensitivity)));
-            if (Input.GetKeyDown(KeyCode.Escape)) cursorMode = !cursorMode;
+            if (DesktopInput.Pressed(Key.Escape)) ToggleCursorMode();
             // Unity can release the pointer independently when the Game view loses focus.
             if (captured && Cursor.lockState != CursorLockMode.Locked) ReleaseCursor();
-            if (!Application.isFocused || cursorMode || CursorRequested)
+            if (!Application.isFocused || CursorMode || CursorRequested)
             {
                 ReleaseCursor();
                 return;
             }
             if (OverheadView)
             {
-                if (!Input.GetMouseButton(2) || !dragging) ReleaseCursor();
+                if (!DesktopInput.MiddleHeld || !dragging) ReleaseCursor();
                 if (!dragging)
                 {
                     if (!PointerInWorld) return;
-                    if (Input.GetMouseButtonDown(2))
+                    if (DesktopInput.MiddlePressed)
                     {
                         CaptureCursor();
                         dragging = true;
                     }
                     // Ignore the pointer warp on capture and allow zoom without dragging.
-                    ApplyMouseLook(Vector2.zero, Input.mouseScrollDelta.y);
+                    ApplyMouseLook(Vector2.zero, DesktopInput.Scroll);
                     return;
                 }
             }
@@ -214,8 +218,8 @@ namespace Driving
                 CaptureCursor();
                 return;
             }
-            ApplyMouseLook(new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")),
-                Input.mouseScrollDelta.y, dragging);
+            ApplyMouseLook(DesktopInput.LookDelta,
+                DesktopInput.Scroll, dragging);
         }
 
         internal void ApplyMouseLook(Vector2 delta, float scroll, bool wheelDrag = false)
@@ -340,14 +344,14 @@ namespace Driving
 
         internal void MoveFreeCamera(Transform rig, GamepadControls.Frame pad, float delta, bool allowLook)
         {
-            if(Input.GetMouseButtonDown(1) && allowLook)
+            if(DesktopInput.RightPressed && allowLook)
             {
                 CaptureCursor();
                 dragging=true;
             }
-            if(dragging && !Input.GetMouseButton(1)) ReleaseCursor();
+            if(dragging && !DesktopInput.RightHeld) ReleaseCursor();
             Vector2 look=pad.Look*120f*delta;
-            if(dragging) look+=new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y"))*orbitSensitivity;
+            if(dragging) look+=DesktopInput.LookDelta*orbitSensitivity;
             if (look != Vector2.zero)
             {
                 var angles = rig.eulerAngles;
@@ -356,15 +360,15 @@ namespace Driving
             }
             var move = pad.Move;
             float height = pad.Throttle;
-            if (!Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl) &&
-                !Input.GetKey(KeyCode.LeftCommand) && !Input.GetKey(KeyCode.RightCommand))
+            if (!DesktopInput.Held(Key.LeftCtrl) && !DesktopInput.Held(Key.RightCtrl) &&
+                !DesktopInput.Held(Key.LeftCommand) && !DesktopInput.Held(Key.RightCommand))
             {
                 move += WalkingPlayer.KeyboardMovement;
-                height += (Input.GetKey(KeyCode.E)?1f:0f)-(Input.GetKey(KeyCode.Q)?1f:0f);
+                height += (DesktopInput.Held(Key.E)?1f:0f)-(DesktopInput.Held(Key.Q)?1f:0f);
             }
             Vector3 movement=rig.right*move.x+rig.forward*move.y+Vector3.up*height;
             const float speed = 12f;
-            bool boost = pad.RunHeld || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            bool boost = pad.RunHeld || DesktopInput.Held(Key.LeftShift) || DesktopInput.Held(Key.RightShift);
             var step = Vector3.ClampMagnitude(movement, 1f) * (speed * (boost ? 5f : 1f)) * delta;
             if (BuildingBetween(rig.position, step, out var wall))
                 step = Vector3.ClampMagnitude(step, Mathf.Max(0f, wall.distance - .1f));
@@ -698,9 +702,10 @@ namespace Driving
         }
         bool PointerOverControls()
         {
-            var pixel = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            var pixel = new Vector2(DesktopInput.Position.x, Screen.height - DesktopInput.Position.y);
             if (navigation && navigation.PointerOverControls(pixel)) return true;
             if(!SceneModeSwitch.InterfaceVisible) return false;
+            if (PointerOverExtraControls?.Invoke(pixel) == true) return true;
             if (population && population.isActiveAndEnabled && population.PointerOverPanel(pixel)) return true;
             float scale=WorldAtmosphere.SettingsScale;
             var pointer=pixel/scale;
@@ -723,7 +728,7 @@ namespace Driving
             captured = false;
             dragging=false; Cursor.lockState=previousCursorLock; Cursor.visible=previousCursorVisible;
         }
-        void ResumeControls() => cursorMode = false;
+        void ResumeControls() => CursorMode = false;
 
         void OnEnable()
         {

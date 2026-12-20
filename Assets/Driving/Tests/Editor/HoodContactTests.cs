@@ -14,7 +14,9 @@ namespace Driving.Tests
         [TestCase(8f, 0f, false)]
         [TestCase(6f, 90f, false)]
         [TestCase(12f, 90f, false)]
-        public void BodySeparatesFromMovingCar(float speed, float yaw, bool crossesRoof)
+        [TestCase(12f, 0f, true, true)]
+        [TestCase(18f, 0f, true, true)]
+        public void BodySeparatesFromMovingCar(float speed, float yaw, bool crossesRoof, bool streetNpc = false)
         {
             EditorSceneManager.OpenScene(SceneModeSwitch.RagdollPath);
             var mode = Physics.simulationMode;
@@ -24,12 +26,14 @@ namespace Driving.Tests
                 var car = Object.FindFirstObjectByType<VehicleController>();
                 var body = car.GetComponent<Rigidbody>();
                 var walkers = Object.FindObjectsByType<WalkingPlayer>(FindObjectsSortMode.None);
-                var target = walkers.First();
+                var target = walkers.OrderBy(w => w.name).First();
                 foreach (var walker in walkers) if (walker != target) walker.gameObject.SetActive(false);
                 car.transform.rotation = Quaternion.Euler(0, yaw, 0);
                 body.rotation = car.transform.rotation;
                 var chassis = car.GetComponent<BoxCollider>();
                 Physics.SyncTransforms();
+                // Street pedestrians don't use the playground's adjustable friction material.
+                if (streetNpc) target.transform.SetParent(null);
                 target.SetWalking(true, new Vector3(body.position.x, .05f, chassis.bounds.max.z + .32f));
                 target.animator.Rebind();
                 target.animator.Update(0);
@@ -47,6 +51,8 @@ namespace Driving.Tests
                 float initialHeight = hips.worldCenterOfMass.y;
                 float firstSecondRise = 0f;
                 float finalHeight = hips.position.y;
+                Vector3? landing = null;
+                float slide = 0f;
                 for (int frame = 0; frame < 150; frame++)
                 {
                     var v = body.linearVelocity;
@@ -55,6 +61,9 @@ namespace Driving.Tests
                     if (!target.IsFallen) break;
                     Physics.Simulate(.02f);
                     var p = hips.worldCenterOfMass;
+                    if (p.y < .32f) landing ??= p;
+                    if (landing.HasValue)
+                        slide = Mathf.Max(slide, Vector3.ProjectOnPlane(p - landing.Value, Vector3.up).magnitude);
                     finalHeight = hips.position.y;
                     if (frame < 50)
                     {
@@ -68,6 +77,13 @@ namespace Driving.Tests
                     if (p.z < chassis.bounds.min.z - .15f) passedRear = true;
                 }
                 TestContext.WriteLine($"speed {speed}, yaw {yaw}, body tilt {firstSecondRotation:F0} degrees, rise {firstSecondRise:F2} m");
+                if (streetNpc)
+                {
+                    TestContext.WriteLine($"Slide after landing {slide:F2} m");
+                    Assert.IsTrue(target.IsDead && landing.HasValue);
+                    Assert.Less(firstSecondRise, 1.25f);
+                    Assert.Less(slide, 1.5f);
+                }
                 if (speed <= 8f)
                 {
                     Assert.That(firstSecondRotation, Is.LessThan(180f), "Gentle contact should tip the body without a somersault");

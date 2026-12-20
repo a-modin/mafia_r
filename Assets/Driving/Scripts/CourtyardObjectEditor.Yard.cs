@@ -35,8 +35,21 @@ namespace Driving
             return p;
         }
 
-        static float PlacementHeight(Item item) =>
-            (Model)item.model == Model.Car ? .08f + (item.source == BusSource ? ArticulatedBus.GroundOffset : 0) : .02f;
+        Vector3 ObjectGround(Vector3 point, Item item)
+        {
+            if ((Model)item.model == Model.Crate)
+            {
+                // A crate can be shorter than the snow cover. Set it just into the surface.
+                var snow = streets ? streets.Banks : DeformableSnow.Active;
+                if (streets) point.y = streets.HeightAt(point);
+                if (snow && (!streets || snow.HasStreetSnow))
+                    point.y = Mathf.Max(point.y, snow.SnowSurfaceY(new Vector2(point.x, point.z)) - .008f);
+                return point;
+            }
+            if (!streets) return point;
+            return OnGround(point, (Model)item.model == Model.Car
+                ? .08f + (item.source == BusSource ? ArticulatedBus.GroundOffset : 0) : .02f);
+        }
 
         void InitializeYard(Layout saved)
         {
@@ -49,10 +62,10 @@ namespace Driving
                 // Attached benches use house-local coordinates and follow the house.
                 foreach (var item in saved.items)
                 {
-                    if (!string.IsNullOrEmpty(item.original)) continue;
+                    if (!string.IsNullOrEmpty(item.original) || !string.IsNullOrEmpty(item.stackOn)) continue;
                     bool car = (Model)item.model == Model.Car;
-                    var floor = OnGround(item.position, PlacementHeight(item));
-                    if (car || item.position.y < floor.y) item.position = floor;
+                    var floor = ObjectGround(item.position, item);
+                    if (car || (Model)item.model == Model.Crate || item.position.y < floor.y) item.position = floor;
                 }
             }
             // Keep the player and vehicles on the finite mesh, including during test drives.
@@ -108,12 +121,14 @@ namespace Driving
             foreach (var placed in objects)
             {
                 // Benches attached to a building use local coordinates. Live cars move with physics.
-                if (!placed.root || placed.space) continue;
+                if (!placed.root || placed.space || placed.below != null) continue;
                 bool car = (Model)placed.item.model == Model.Car;
-                placed.item.position = OnGround(placed.item.position, PlacementHeight(placed.item));
+                placed.item.position = ObjectGround(placed.item.position, placed.item);
                 if (!car) placed.root.transform.position = placed.item.position;
                 else if (placed.root.TryGetComponent<TireMarks>(out var marks)) marks.enabled = streets.plan.cover == Cover.Dry;
+                if (placed.crateBody) ReflowStack(placed);
             }
+            ResetCratePhysics();
             if (hasStartPoint) startPoint = OnGround(startPoint, .05f);
             Save();
         }

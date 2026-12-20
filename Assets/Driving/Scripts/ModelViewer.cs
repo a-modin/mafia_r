@@ -25,9 +25,13 @@ namespace Driving
         public Material[] sedanColours;
         VehiclePaint paint;
         SandboxDamage sandboxDamage;
+        MarketCrate marketCrate;
         int sandboxDamagePercent;
         CourtyardPropSnow propSnow;
         float propSnowDepth;
+        bool showCrateSnow;
+        float crateSnowDepth = .03f;
+        float SnowDepth => marketCrate ? (showCrateSnow ? crateSnowDepth : 0f) : propSnowDepth;
         VehicleGrime grime;
         VehicleSnowCover snow;
         Animator animator;
@@ -49,10 +53,32 @@ namespace Driving
         void Start()
         {
             viewCamera = Camera.main;
+            var cratePrefab = Resources.Load<GameObject>("MarketCrate/Crate");
+            if (cratePrefab)
+            {
+                var catalog = new List<Entry>(entries ?? Array.Empty<Entry>());
+                if (!catalog.Exists(e => e.label == "Деревянный ящик"))
+                    catalog.Add(new Entry { category = "Окружение", label = "Деревянный ящик", prefab = cratePrefab });
+                entries = catalog.ToArray();
+            }
             if (entries != null && entries.Length > 0) Select(0);
         }
+        void OnEnable()
+        {
+            // After a script reload Unity restores the selection but not the runtime renderer caches.
+            if (!marketCrate || modelRenderers.Count != 0) return;
+            int rows = marketCrate.Rows;
+            float wear = marketCrate.Wear;
+            int broken = marketCrate.Broken, missing = marketCrate.Missing;
+            int layout = marketCrate.LayoutSeed;
+            Select(selected, layout);
+            marketCrate.SetRows(rows);
+            marketCrate.SetWear(wear);
+            marketCrate.SetDamage(broken, missing);
+            Frame();
+        }
         void OnDestroy() { if (graph.IsValid()) graph.Destroy(); if (solidMaterial) Destroy(solidMaterial); }
-        void Select(int index)
+        void Select(int index, int layout = 0)
         {
             if (graph.IsValid()) graph.Destroy();
             pendingPanelClick = false;
@@ -61,6 +87,7 @@ namespace Driving
             selected = index; animationIndex = -1; headlights = false;
             var entry = entries[index];
             sandboxDamage = null;
+            marketCrate = null;
             propSnow = null;
             if (!entry.prefab) return;
             current = Instantiate(entry.prefab);
@@ -76,6 +103,11 @@ namespace Driving
             {
                 sandboxDamage = current.AddComponent<SandboxDamage>();
                 sandboxDamage.Initialize(sandboxDamagePercent);
+            }
+            if (entry.label == "Деревянный ящик")
+            {
+                marketCrate = current.AddComponent<MarketCrate>();
+                marketCrate.Initialize(layout);
             }
             grime = current.GetComponent<VehicleGrime>();
             snow = current.GetComponent<VehicleSnowCover>();
@@ -101,7 +133,7 @@ namespace Driving
                 modelRenderers.Add(renderer); originalMaterials.Add(renderer.sharedMaterials);
             }
             CharacterMeshes.OnSpawn(current);
-            if (entry.supportsPropSnow)
+            if (entry.supportsPropSnow || marketCrate)
                 propSnow = current.GetComponent<CourtyardPropSnow>() ?? current.AddComponent<CourtyardPropSnow>();
             ApplyDisplayMode();
             if (animator) { animator.runtimeAnimatorController = null; animator.applyRootMotion = false; }
@@ -124,7 +156,7 @@ namespace Driving
         void Update()
         {
             if (!viewCamera || !current) return;
-            Vector3 mouse = Input.mousePosition;
+            Vector3 mouse = DesktopInput.Position;
             bool overView = !SceneModeSwitch.InterfaceVisible || (mouse.x > PanelWidth && mouse.x < Screen.width - PanelWidth);
             if (SceneModeSwitch.InterfaceVisible)
             {
@@ -132,19 +164,19 @@ namespace Driving
                 overView &= !SceneModeSwitch.ToolbarArea.Contains(guiPoint) &&
                             !new Rect((Screen.width - 160f) / 2, 72, 315, 28).Contains(guiPoint);
             }
-            if (Input.GetMouseButtonDown(0))
+            if (DesktopInput.LeftPressed)
             {
                 pendingPanelClick = overView && interactions;
                 pressPosition = mouse;
             }
-            if (!overView || Input.GetMouseButton(1) || ((Vector2)mouse - pressPosition).sqrMagnitude > 25f)
+            if (!overView || DesktopInput.RightHeld || ((Vector2)mouse - pressPosition).sqrMagnitude > 25f)
                 pendingPanelClick = false;
-            if (Input.GetMouseButtonUp(0) && pendingPanelClick)
+            if (DesktopInput.LeftReleased && pendingPanelClick)
             {
                 pendingPanelClick = false;
                 TogglePanelAt(viewCamera.ScreenPointToRay(mouse));
             }
-            bool drag = Input.GetMouseButton(1) || (Input.GetMouseButton(0) && !pendingPanelClick);
+            bool drag = DesktopInput.RightHeld || (DesktopInput.LeftHeld && !pendingPanelClick);
             orbit.ReadInput(viewCamera, overView && drag, overView);
             viewCamera.lensShift = Vector2.zero;
         }
@@ -172,7 +204,7 @@ namespace Driving
         void ApplyDisplayMode()
         {
             if (!viewCamera) return;
-            if (propSnow) propSnow.SetDepth(displayMode == DisplayMode.Textured ? propSnowDepth : 0f);
+            if (propSnow) propSnow.SetDepth(displayMode == DisplayMode.Textured ? SnowDepth : 0f);
             if (!solidMaterial) { solidMaterial=new Material(Shader.Find("Standard")); solidMaterial.color=Color.gray; }
             for (int i=0;i<modelRenderers.Count;i++)
             {
@@ -243,6 +275,29 @@ namespace Driving
             if (GUILayout.Button("Серый без сетки", displayMode == DisplayMode.Solid ? selectedButton : button)) { displayMode = DisplayMode.Solid; ApplyDisplayMode(); }
             if (GUILayout.Button("Материалы + сетка", displayMode == DisplayMode.Wire ? selectedButton : button)) { displayMode = DisplayMode.Wire; ApplyDisplayMode(); }
             if (GUILayout.Button("Серый + сетка", displayMode == DisplayMode.ClayWire ? selectedButton : button)) { displayMode = DisplayMode.ClayWire; ApplyDisplayMode(); }
+            if (marketCrate)
+            {
+                GUILayout.Label($"Досок по высоте · {marketCrate.Rows}", small);
+                int rows = Mathf.RoundToInt(GUILayout.HorizontalSlider(marketCrate.Rows, 3, 5));
+                if (rows != marketCrate.Rows) { marketCrate.SetRows(rows); Frame(); }
+                GUILayout.Label($"Износ · {Mathf.RoundToInt(marketCrate.Wear * 100)}%", small);
+                float wear = GUILayout.HorizontalSlider(marketCrate.Wear, 0, 1);
+                if (wear != marketCrate.Wear) marketCrate.SetWear(wear);
+                int limit = marketCrate.DamageLimit;
+                GUILayout.Space(8);
+                GUILayout.Label($"Повреждено · {marketCrate.Broken + marketCrate.Missing} из {limit} возможных", small);
+                GUILayout.Label($"Сломано пополам · {marketCrate.Broken}", small);
+                int broken = Mathf.RoundToInt(GUILayout.HorizontalSlider(marketCrate.Broken, 0, limit));
+                if (broken != marketCrate.Broken) marketCrate.SetDamage(broken, marketCrate.Missing);
+                GUILayout.Label($"Отсутствует досок · {marketCrate.Missing}", small);
+                int missing = Mathf.RoundToInt(GUILayout.HorizontalSlider(marketCrate.Missing, 0, limit));
+                if (missing != marketCrate.Missing)
+                    marketCrate.SetDamage(Mathf.Min(marketCrate.Broken, limit - missing), missing);
+                bool enabledBefore = GUI.enabled;
+                GUI.enabled = enabledBefore && marketCrate.Broken + marketCrate.Missing > 0;
+                if (GUILayout.Button("Перемешать доски", button)) marketCrate.ShuffleDamage();
+                GUI.enabled = enabledBefore;
+            }
             if (sandboxDamage)
             {
                 GUILayout.Label($"Разрушение {sandboxDamagePercent}%", small);
@@ -251,11 +306,21 @@ namespace Driving
             }
             if (propSnow && displayMode == DisplayMode.Textured)
             {
-                GUILayout.Label($"Снег · {propSnowDepth * 100f:0.0} см", small);
-                float depth = GUILayout.HorizontalSlider(propSnowDepth, 0f, BenchSnow.MaxDepth);
-                if (!Mathf.Approximately(depth, propSnowDepth))
+                if (marketCrate && GUILayout.Button(showCrateSnow ? "Убрать снег" : "Показать снег", button))
                 {
-                    propSnowDepth = depth;
+                    showCrateSnow = !showCrateSnow;
+                    propSnow.SetDepth(SnowDepth);
+                }
+                GUILayout.Label($"Снег · {SnowDepth * 100f:0.0} см", small);
+                float depth = GUILayout.HorizontalSlider(SnowDepth, 0f, BenchSnow.MaxDepth);
+                if (!Mathf.Approximately(depth, SnowDepth))
+                {
+                    if (marketCrate)
+                    {
+                        showCrateSnow = depth > 0;
+                        if (showCrateSnow) crateSnowDepth = depth;
+                    }
+                    else propSnowDepth = depth;
                     propSnow.SetDepth(depth);
                 }
             }

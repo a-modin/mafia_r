@@ -250,7 +250,7 @@ namespace Driving
 #if UNITY_EDITOR
             SampleFrame();
 #endif
-            if (!Input.GetMouseButton(0)) GameAudio.SaveChanges();
+            if (!DesktopInput.LeftHeld) GameAudio.SaveChanges();
             if (copiedLampsPending)
             {
                 copiedLampsPending = false;
@@ -587,7 +587,7 @@ namespace Driving
                 lamp.shadows=lit && shadowBudget && (!damage || damage.BurningPercent <= 0f)
                     ? LightShadows.Soft : LightShadows.None;
                 lamp.color=HalogenColour;
-                if(lens&&!broken) SetGlow(lens,HalogenColour*(lightsOn?0.9f:0));
+                if(lens&&!broken) SetLensGlow(lens,HalogenColour*(lightsOn?0.9f:0));
             }
         }
         void SetGlow(Renderer lens,Color colour)
@@ -600,8 +600,22 @@ namespace Driving
                     lens.GetPropertyBlock(emission,i); emission.SetColor("_EmissionColor",colour);
                     lens.SetPropertyBlock(emission,i); return;
                 }
-            if(lens.sharedMaterial&&!lens.sharedMaterial.IsKeywordEnabled("_EMISSION")) lens.sharedMaterial.EnableKeyword("_EMISSION");
-            lens.GetPropertyBlock(emission); emission.SetColor("_EmissionColor",colour); lens.SetPropertyBlock(emission);
+            SetLensGlow(lens, colour);
+        }
+
+        static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
+
+        // Headlights use a renderer-wide block. Only street posts need a search
+        // through material slots for the luminous glass.
+        void SetLensGlow(Renderer lens, Color colour)
+        {
+            var material = lens.sharedMaterial;
+            if (material && !material.IsKeywordEnabled("_EMISSION")) material.EnableKeyword("_EMISSION");
+            lens.GetPropertyBlock(emission);
+            // Damage and repairs can clear the block between physics ticks.
+            if (emission.HasColor(EmissionColor) && emission.GetColor(EmissionColor).Equals(colour)) return;
+            emission.SetColor(EmissionColor, colour);
+            lens.SetPropertyBlock(emission);
         }
         internal static float SettingsScale => Mathf.Min(Mathf.Max(.6f,Screen.height/900f),Mathf.Min(Screen.width/356f,Screen.height/544f));
 

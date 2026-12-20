@@ -78,7 +78,7 @@ namespace Driving.Streets
             public List<(Rect bounds, float spacing)> patches;
             public float[] refinement;
             public MeshRenderer renderer;
-            public Texture2D marks;
+            public Texture2D marks, soot;
             public bool dirty;
             public MeshCollider collider;
             public string key;
@@ -146,6 +146,7 @@ namespace Driving.Streets
             {
                 if (tile.renderer) Release(tile.renderer.gameObject);
                 if (tile.marks) Release(tile.marks);
+                if (tile.soot) Release(tile.soot);
                 Release(tile.mesh);
                 Release(tile.relief);
                 Release(tile.contact);
@@ -289,7 +290,7 @@ namespace Driving.Streets
         {
             foreach (var tile in tiles)
             {
-                if (tile.marks == null && tile.relief == null && !tile.pending) continue;
+                if (tile.marks == null && tile.soot == null && tile.relief == null && !tile.pending) continue;
                 if (!DeformableSnow.KeepRegion(tile.origin, focus, planes)) ClearTracks(tile);
             }
             changedTracks.RemoveAll(tile => !tile.dirty);
@@ -307,12 +308,10 @@ namespace Driving.Streets
                 Release(tile.relief);
                 tile.relief = null;
             }
-            if (tile.marks)
-            {
-                tile.renderer.SetPropertyBlock(null);
-                Release(tile.marks);
-                tile.marks = null;
-            }
+            if (tile.marks || tile.soot) tile.renderer.SetPropertyBlock(null);
+            if (tile.marks) Release(tile.marks);
+            if (tile.soot) Release(tile.soot);
+            tile.marks = tile.soot = null;
         }
 
         internal void FlushTracks()
@@ -323,6 +322,22 @@ namespace Driving.Streets
                 tile.dirty = false;
             }
             changedTracks.Clear();
+        }
+
+        internal void ScorchPaving(VehicleHeat heat)
+        {
+            if (!HasSnow) return;
+            int Cell(float v) => Mathf.Clamp(Mathf.FloorToInt((v + StreetPlan.Limit) / Size), 0, TileCount - 1);
+            for (int row = Cell(heat.min.y); row <= Cell(heat.max.y); row++)
+            for (int col = Cell(heat.min.x); col <= Cell(heat.max.x); col++)
+            {
+                var tile = tiles[row * TileCount + col];
+                heat.Apply(ref tile.soot, tile.renderer, tile.origin, Size, p =>
+                {
+                    var s = tile.part.Sample(p);
+                    return s.snow < .1f ? 0 : s.snowDepth;
+                });
+            }
         }
 
         internal float SnowDepth(Vector3 contact, bool forAudio = false)
@@ -344,6 +359,15 @@ namespace Driving.Streets
             Paint(new Vector2(point.x, point.z), true, axis.sqrMagnitude > .001f ? axis.normalized : Vector2.up, left);
         }
 
+        internal void StampCrate(Vector3 point, Vector2 axis, Vector2 half)
+        {
+            if (!HasSnow) return;
+            var center = new Vector2(point.x, point.z);
+            var sample = surface.Sample(center);
+            if (sample.snow < .1f || sample.snowDepth <= 0 || point.y > sample.height + .03f) return;
+            Paint(center, false, axis, false, crate: half);
+        }
+
         // Paint a swept contact patch rather than overlapping discs every 6 cm.
         // Carry the tread phase across physics steps, turns and tile boundaries.
         const float Pitch = .105f;
@@ -360,10 +384,13 @@ namespace Driving.Streets
         }
 
         // A footprint can straddle four tiles. Only upload touched tiles once
-        // per frame. Red stores tyres and green stores left/right boot soles.
-        void Paint(Vector2 point, bool boot, Vector2 axis, bool left, float length = 0, float travel = 0, float skid = 0)
+        // per frame. Red stores tyres and green stores boots and crates.
+        void Paint(Vector2 point, bool boot, Vector2 axis, bool left, float length = 0, float travel = 0,
+            float skid = 0, Vector2 crate = default)
         {
-            float reach = boot ? .17f : .137f;
+            bool box = crate.x > 0;
+            float reach = box ? crate.magnitude : boot ? .17f : .137f;
+            int channel = boot || box ? 1 : 0;
             var end = point + axis * length;
             var low = Vector2.Min(point, end) - Vector2.one * reach;
             var high = Vector2.Max(point, end) + Vector2.one * reach;
@@ -377,6 +404,7 @@ namespace Driving.Streets
                     tile.marks = new Texture2D(TrackSize, TrackSize, TextureFormat.RG16, false, true)
                         { wrapMode = TextureWrapMode.Clamp };
                     tile.marks.GetRawTextureData<byte>().AsSpan().Clear();
+                    tile.renderer.GetPropertyBlock(block);
                     block.SetTexture("_Tracks", tile.marks);
                     block.SetVector("_TrackOrigin", new Vector4(tile.origin.x, tile.origin.y, 1f / Size, 0));
                     tile.renderer.SetPropertyBlock(block);
@@ -394,7 +422,13 @@ namespace Driving.Streets
                     float along = dx * axis.x + dy * axis.y;
                     float across = dx * axis.y - dy * axis.x;
                     float mask;
-                    if (boot) mask = DeformableSnow.SoleDepth(along, across, left) / .02f;
+                    if (box)
+                    {
+                        float edge = Mathf.Min(crate.x - Mathf.Abs(along), crate.y - Mathf.Abs(across));
+                        // Soft compression with a darker rim under the frame.
+                        mask = Mathf.Clamp01(edge * 45f) * (.5f + .38f * Mathf.Clamp01(2f - edge * 24f));
+                    }
+                    else if (boot) mask = DeformableSnow.SoleDepth(along, across, left) / .02f;
                     else
                     {
                         float over = along - Mathf.Clamp(along, 0, length);
@@ -411,7 +445,7 @@ namespace Driving.Streets
                         mask = Mathf.Clamp01((reach * reach - r2) * 112) * (1 - .42f * tread);
                     }
                     if (mask <= 0) continue;
-                    int index = 2 * (x + y * TrackSize) + (boot ? 1 : 0);
+                    int index = 2 * (x + y * TrackSize) + channel;
                     pixels[index] = (byte)Mathf.Max(pixels[index], mask * 255);
                 }
                 if (tile.dirty) continue;

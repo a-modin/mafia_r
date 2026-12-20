@@ -70,12 +70,12 @@ namespace Driving
                 orbit.SetAngles(angles.y, Mathf.DeltaAngle(0, angles.x));
                 initialized = true;
             }
-            var pointer = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            var pointer = new Vector2(DesktopInput.Position.x, Screen.height - DesktopInput.Position.y);
             bool overView = !SceneModeSwitch.InterfaceVisible ||
                 (!ControlsArea.Contains(pointer) && !SceneModeSwitch.ToolbarArea.Contains(pointer) &&
                  !new Rect(0, 70, Screen.width, 65).Contains(pointer));
-            if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1)) dragging = false;
-            if (overView && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))) dragging = true;
+            if (!DesktopInput.LeftHeld && !DesktopInput.RightHeld) dragging = false;
+            if (overView && (DesktopInput.LeftPressed || DesktopInput.RightPressed)) dragging = true;
             orbit.ReadInput(previewCamera, dragging, overView, .04f);
         }
 

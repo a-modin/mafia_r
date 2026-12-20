@@ -20,13 +20,14 @@ namespace Driving
         Vector3 hinge, start, standingHip;
         Quaternion startFacing;
         float ground, approachTime, t;
-        bool enteringOpenDoor;
+        bool enteringOpenDoor, missingDoor;
         public bool Seated => t >= 1.98f;
-        public bool Finished => t >= 3.24f;
+        public bool Finished => t >= (missingDoor ? 2.5f : 3.24f);
 
-        public void Begin(Transform carRoot, Transform driverDoor, WalkingPlayer walker, Vector3 driverSeatOffset = default, bool doorAlreadyOpen = false)
+        public void Begin(Transform carRoot, Transform driverDoor, WalkingPlayer walker, Vector3 driverSeatOffset = default, bool doorAlreadyOpen = false, bool doorMissing = false)
         {
-            enteringOpenDoor = doorAlreadyOpen;
+            missingDoor = doorMissing;
+            enteringOpenDoor = doorAlreadyOpen || doorMissing;
             animator = walker.animator;
             previousCulling = animator.cullingMode;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -170,8 +171,9 @@ namespace Driving
             var handAtSide = hips - .32f * side - .16f * forward - .045f * up;
             tuckedLeft = Vector3.Lerp(handAtSide, tuckedLeft, Phase(.85f,1.30f));
             var armrest = door.position + doorFrame * new Vector3(.15f,.075f,-.49f);
-            var leftTarget = Vector3.Lerp(tuckedLeft, armrest, Phase(2.24f,2.65f));
-            leftTarget = Vector3.Lerp(leftTarget, World(new Vector3(.18f,.28f,-.40f)), Phase(3.05f,3.23f));
+            var leftTarget = missingDoor ? tuckedLeft : Vector3.Lerp(tuckedLeft, armrest, Phase(2.24f,2.65f));
+            float atWheel = missingDoor ? Phase(1.98f,2.49f) : Phase(3.05f,3.23f);
+            leftTarget = Vector3.Lerp(leftTarget, World(new Vector3(.18f,.28f,-.40f)), atWheel);
             float carry = Phase(.15f,.50f);
             leftArm.Reach(leftTarget, leftElbow, carry);
             leftArm.OrientPalm(forward - .46f * up, side, leftPalmFrame, carry);

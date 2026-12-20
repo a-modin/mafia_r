@@ -63,7 +63,34 @@ namespace Driving
             return Mathf.Lerp(.80f, .48f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Residual, .15f, depth)));
         }
 
-        float OriginalLayer(Vector2Int key) => streets != null ? BankProfile(key).x : UndisturbedDepthAt(key.x*CutStep,key.y*CutStep);
+        // Cache only the authored courtyard layer. Wheel cuts and raised surfaces
+        // are read live. A collision replaces one entry, never another cell's height.
+        struct LayerSample
+        {
+            public Vector2Int key;
+            public float height;
+            public bool valid;
+        }
+        LayerSample[] layerCache;
+        void InvalidateLayers()
+        {
+            if (layerCache != null) System.Array.Clear(layerCache, 0, layerCache.Length);
+        }
+        float OriginalLayer(Vector2Int key)
+        {
+            if (streets != null) return BankProfile(key).x;
+            if (network == null) return snowHeight;
+            layerCache ??= new LayerSample[8192];
+            int slot = unchecked(key.x * 73856093 ^ key.y * 19349663) & (layerCache.Length - 1);
+            ref var sample = ref layerCache[slot];
+            if (!sample.valid || sample.key != key)
+            {
+                sample.height = UndisturbedDepthAt(key.x * CutStep, key.y * CutStep);
+                sample.key = key;
+                sample.valid = true;
+            }
+            return sample.height;
+        }
         void SetOffset(Vector2Int key,float value)
         {
             if (streets != null) { WriteBankCut(key, value); return; }
@@ -166,9 +193,26 @@ namespace Driving
             if(network==null && !HasStreetSnow) return;
             var side=new Vector2(direction.y,-direction.x);
             float radius=halfWidth+.6f;
+            // Intersect the original search square with the rotated strip
+            // behind the bumper. The exact contact tests below still decide.
+            var lo = bumper - Vector2.one * radius;
+            var hi = bumper + Vector2.one * radius;
+            float length2 = direction.sqrMagnitude;
+            if (length2 > .0001f)
+            {
+                var centre = bumper - direction * ((CutStep + .275f) / length2);
+                var extent = new Vector2(
+                    Mathf.Abs(direction.x) * .275f + Mathf.Abs(side.x) * halfWidth,
+                    Mathf.Abs(direction.y) * .275f + Mathf.Abs(side.y) * halfWidth) / length2;
+                extent += Vector2.one * .001f;
+                lo = Vector2.Max(lo, centre - extent);
+                hi = Vector2.Min(hi, centre + extent);
+            }
+            int minX = Mathf.CeilToInt(lo.x / CutStep), maxX = Mathf.FloorToInt(hi.x / CutStep);
+            int minZ = Mathf.CeilToInt(lo.y / CutStep), maxZ = Mathf.FloorToInt(hi.y / CutStep);
             float moved=0;
-            for(int z=Mathf.CeilToInt((bumper.y-radius)/CutStep);z<=Mathf.FloorToInt((bumper.y+radius)/CutStep);z++)
-            for(int x=Mathf.CeilToInt((bumper.x-radius)/CutStep);x<=Mathf.FloorToInt((bumper.x+radius)/CutStep);x++)
+            for(int z=minZ;z<=maxZ;z++)
+            for(int x=minX;x<=maxX;x++)
             {
                 var key=new Vector2Int(x,z);
                 var delta=new Vector2(x*CutStep,z*CutStep)-bumper;
@@ -682,6 +726,7 @@ namespace Driving
         }
         void ClearPloughedSnow()
         {
+            cratePrints.Clear();
             landingCredit=wheelCredit=0;
             sprayRemainder=clodRemainder=dustRemainder=0f;
             foreach(var deposits in new[]{impactDeposits,tyreSnowDeposits,tyreDirtDeposits})
@@ -702,6 +747,7 @@ namespace Driving
                 if(pair.Key.filter) pair.Key.filter.sharedMesh=pair.Key.mesh ? pair.Key.mesh : flat;
                 Release(pair.Value);
             }
+            InvalidateLayers();
             cutMeshes.Clear(); dirtyCuts.Clear(); offsets.Clear(); walkingGrooves.Clear();
         }
     }

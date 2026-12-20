@@ -141,6 +141,7 @@ namespace Driving
         }
         void OnDisable()
         {
+            cratePrints.Clear();
             if (Active == this) Active = null;
 #if UNITY_EDITOR
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload-=BeforeScriptReload;
@@ -313,8 +314,43 @@ namespace Driving
             if (!paused && networkMaterial) restoreRoadAppearance = true;
         }
 
+        // Snapshot the contact, not the body. Fragments can move or be
+        // recycled before a burst of simultaneous landings has been painted.
+        readonly Queue<(Vector3 point, Vector2 axis, Vector2 half)> cratePrints = new(96);
+
+        internal void QueueCratePrint(Vector3 point, Vector2 axis, Vector2 half)
+        {
+            if (cratePrints.Count < 96 && isActiveAndEnabled && (streets == null || HasStreetSnow))
+                cratePrints.Enqueue((point, axis, half));
+        }
+
+        internal int FlushCratePrints()
+        {
+            int count = Mathf.Min(cratePrints.Count, streets != null ? 2 : 1);
+            for (int i = 0; i < count; i++)
+            {
+                var (point, axis, half) = cratePrints.Dequeue();
+                if (!WithinSnowBounds(point.x, point.z)) continue;
+                if (streets != null)
+                {
+                    streets.StampCrate(point, axis, half);
+                    continue;
+                }
+                Initialize();
+                // The old courtyard uses a height field instead of a track mask.
+                // Cut a shallow rounded patch relative to the undisturbed layer.
+                float top = VehicleSurfaceY(new Vector2(point.x, point.z));
+                if (point.y > top + .03f) continue;
+                point.y = top - .018f;
+                var span = new Vector3(axis.x, 0, axis.y) * (half.x - half.y);
+                PressGroove(point - span, point + span, 1.5f, half.y, Residual, .01f, 0, false);
+            }
+            return count;
+        }
+
         void LateUpdate()
         {
+            if (cratePrints.Count > 0) FlushCratePrints();
             if (streets != null)
             {
                 streets.FlushTracks();

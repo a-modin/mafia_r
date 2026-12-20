@@ -87,25 +87,25 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator StartsInCourtyardAndCanSwitchToTheGameAndBack()
+        public IEnumerator StartsInSparringAndCanSwitchToTheGameAndBack()
         {
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
             EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
             yield return new EnterPlayMode();
-            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
-            var yard = Object.FindFirstObjectByType<CourtyardObjectEditor>();
-            Assert.That(yard, Is.Not.Null);
-            Assert.That(Object.FindFirstObjectByType<SparringArena>(), Is.Null);
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            Assert.That(arena, Is.Not.Null);
+            Assert.That(Object.FindFirstObjectByType<CourtyardObjectEditor>(), Is.Null);
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             switcher.SwitchTo(SceneModeSwitch.GamePath);
             yield return WaitFor(SceneModeSwitch.GamePath);
             Assert.IsTrue(Object.FindFirstObjectByType<VehicleInput>().walker.IsWalking);
-            switcher.SwitchTo(SceneModeSwitch.SparringPath);
-            yield return WaitFor(SceneModeSwitch.SparringPath);
-            Assert.IsTrue(Object.FindFirstObjectByType<SparringArena>().isActiveAndEnabled);
             switcher.SwitchTo(SceneModeSwitch.CourtyardPath);
             yield return WaitFor(SceneModeSwitch.CourtyardPath);
-            Assert.AreSame(yard, Object.FindFirstObjectByType<CourtyardObjectEditor>());
+            Assert.IsTrue(Object.FindFirstObjectByType<CourtyardObjectEditor>().isActiveAndEnabled);
+            switcher.SwitchTo(SceneModeSwitch.SparringPath);
+            yield return WaitFor(SceneModeSwitch.SparringPath);
+            Assert.AreSame(arena, Object.FindFirstObjectByType<SparringArena>());
             yield return new ExitPlayMode();
         }
 
@@ -432,13 +432,13 @@ namespace Driving.Tests
         public IEnumerator ModesKeepTheirOwnStateAcrossSwitches()
         {
             Assert.That(EditorSceneManager.playModeStartScene, Is.Not.Null);
-            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.CourtyardPath));
+            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.SparringPath));
             EditorSceneManager.OpenScene(SceneModeSwitch.WorkshopPath);
             yield return new EnterPlayMode();
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             Assert.That(switcher, Is.Not.Null);
-            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
             yield return null;
             switcher.SwitchTo(SceneModeSwitch.ViewerPath);
             yield return WaitFor(SceneModeSwitch.ViewerPath);

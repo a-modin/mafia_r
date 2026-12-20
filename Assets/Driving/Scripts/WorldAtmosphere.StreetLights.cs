@@ -23,6 +23,7 @@ namespace Driving
             public bool courtyard;
             public bool mercury;
             public readonly List<Renderer> bulbs=new();
+            public Color? lastGlow;
             public StreetLampFault fault;
             public float phase,period,dimAmount,offSeconds,warmupSeconds;
         }
@@ -181,9 +182,12 @@ namespace Driving
                     output *= .85f;
                 if (state.impact && output > 0f)
                     output *= state.impact.ElectricalOutput(time);
-                state.light.intensity=3.1f*output;
-                state.light.enabled=output>.001f;
+                float intensity = 3.1f * output;
+                if (state.light.intensity != intensity) state.light.intensity = intensity;
+                if (state.light.enabled != (output > .001f)) state.light.enabled = output > .001f;
                 var colour=state.light.color*(4.1f*output);
+                if (state.lastGlow.HasValue && state.lastGlow.Value.Equals(colour)) continue;
+                state.lastGlow = colour;
                 foreach(var bulb in state.bulbs) SetGlow(bulb,colour);
             }
         }

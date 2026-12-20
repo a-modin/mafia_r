@@ -8,6 +8,88 @@ namespace Driving.Tests
     public class SparringArenaTests
     {
         [UnityTest]
+        public IEnumerator EveryParkingLaneHasCratesAndOnlyTheHitStackFalls()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var cars = arena.GetComponent<VehicleInput>().vehicles;
+            var crates = arena.GetComponentsInChildren<MarketCrate>();
+            Assert.AreEqual(42, crates.Length);
+            foreach (var car in cars)
+            {
+                var ahead = System.Array.Find(crates, c =>
+                {
+                    var p = car.transform.InverseTransformPoint(c.transform.position);
+                    return Mathf.Abs(p.x) < .6f && p.z > 10;
+                });
+                Assert.IsNotNull(ahead, car.name);
+            }
+            foreach (var crate in crates)
+            {
+                Assert.Greater(crate.transform.position.magnitude, 7f);
+                Assert.IsFalse(crate.GetComponent<CrateImpact>().Loose);
+            }
+
+            var body = System.Array.Find(cars, c => Mathf.Abs(c.transform.position.x + 3f) < .2f).body;
+            body.position = new Vector3(-3f, .1f, -4f);
+            body.linearVelocity = Vector3.back * 19;
+            Physics.SyncTransforms();
+            float until = Time.realtimeSinceStartup + 5;
+            while (!System.Array.Exists(crates, c => c.GetComponent<CrateImpact>().Loose)
+                && Time.realtimeSinceStartup < until) yield return null;
+            foreach (var crate in crates)
+                Assert.AreEqual(Mathf.Abs(crate.transform.position.x + 3f) < 1.8f,
+                    crate.GetComponent<CrateImpact>().Loose, crate.name);
+            Assert.IsTrue(System.Array.Exists(crates, c => c.GetComponent<CrateImpact>().PieceCount > 1));
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator PyramidStaysStackedUntilTheHatchbackHitsItsBase()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var pile = arena.transform.Find("Деревянные ящики/Пирамида");
+            var boxes = pile.GetComponentsInChildren<CrateImpact>();
+            Assert.AreEqual(30, boxes.Length);
+            var car = System.Array.Find(arena.GetComponent<VehicleInput>().vehicles, c => c.name.Contains("2109"));
+            var target = car.transform.InverseTransformPoint(pile.position);
+            Assert.That(target.x, Is.EqualTo(0).Within(.1f));
+            Assert.That(target.z, Is.EqualTo(30).Within(.1f));
+            float height = MarketCrate.HeightForRows(4);
+            var tick = new WaitForFixedUpdate();
+            float until = Time.fixedTime + .5f;
+            while (Time.fixedTime < until) yield return tick;
+            CrateImpact top = null;
+            for (int level = 0; level < 4; level++)
+            {
+                int width = 4 - level;
+                float middle = (width - 1) * .5f;
+                for (int row = 0; row < width; row++)
+                for (int col = 0; col < width; col++)
+                {
+                    var slot = new Vector3((col - middle) * .63f, level * height, (row - middle) * .43f);
+                    var box = System.Array.Find(boxes, b => Vector3.Distance(b.transform.localPosition, slot) < .001f);
+                    Assert.IsNotNull(box, $"Missing crate at {slot}");
+                    Assert.IsFalse(box.Loose);
+                    if (width == 1) top = box;
+                }
+            }
+            car.body.position = pile.position + Vector3.forward * 5 + Vector3.up * .1f;
+            car.body.linearVelocity = Vector3.back * 18;
+            Physics.SyncTransforms();
+            until = Time.fixedTime + 1.5f;
+            while (Time.fixedTime < until) yield return tick;
+            Assert.IsTrue(System.Array.TrueForAll(boxes, b => b.Loose));
+            Assert.IsTrue(System.Array.Exists(boxes, b => b.PieceCount > 1));
+            Assert.Less(top.GetComponent<Rigidbody>().worldCenterOfMass.y, 2 * height);
+            Assert.Less(car.body.position.z, pile.position.z - 3);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator CanDriveEachArenaCarAndReturnToSparring()
         {
             yield return SceneModeSwitchTests.EnterSparring();
@@ -15,7 +97,7 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var driver = arena.GetComponent<VehicleInput>();
             var hero = driver.walker;
-            Assert.AreEqual(4, driver.vehicles.Length);
+            Assert.AreEqual(5, driver.vehicles.Length);
             foreach (var car in driver.vehicles)
             {
                 var door = car.transform.TransformPoint(-1.35f, 0f, .3f);
@@ -38,7 +120,8 @@ namespace Driving.Tests
                     yield return null;
                 }
                 Assert.IsTrue(car.EngineRunning);
-                AssertCentered(car.transform);
+                // In motion the game camera leads the car down the road.
+                Assert.AreSame(car.transform, Camera.main.GetComponent<TopDownCamera>().target);
                 driver.HandleDrivingInput(new GamepadControls.Frame { Handbrake = true });
                 limit = Time.realtimeSinceStartup + 8;
                 while (car.SpeedKph > 1f)
@@ -46,6 +129,7 @@ namespace Driving.Tests
                     Assert.Less(Time.realtimeSinceStartup, limit, car.name);
                     yield return null;
                 }
+                AssertCentered(car.transform);
                 driver.enabled = true;
                 Assert.IsTrue(driver.BeginExitVehicle(), car.name + " " + driver.Hint);
                 yield return WaitForTransition(driver);
@@ -72,7 +156,11 @@ namespace Driving.Tests
 
         static void AssertCentered(Transform target)
         {
-            var center = Camera.main.WorldToViewportPoint(target.position + Vector3.up);
+            var follow = Camera.main.GetComponent<TopDownCamera>();
+            Assert.That(follow.target, Is.SameAs(target));
+            // Let the driving lead or walking follow lag settle.
+            for (int i = 0; i < 40; i++) follow.FollowStep(.02f);
+            var center = Camera.main.WorldToViewportPoint(target.position);
             Assert.AreEqual(.5f, center.x, .04f);
             Assert.AreEqual(.5f, center.y, .04f);
         }
@@ -88,23 +176,30 @@ namespace Driving.Tests
             Assert.IsTrue(hero.Attacking);
             var camera = Camera.main;
             Assert.IsFalse(camera.orthographic);
-            float Distance() => Vector3.Distance(camera.transform.position, hero.transform.position + Vector3.up);
-            Assert.AreEqual(10.3f, Distance(), .01f);
-            hero.Arena.Zoom(1, 1f);
-            Assert.Less(Distance(), 10.3f);
-            hero.Arena.Zoom(-1, 1f);
-            Assert.AreEqual(10.3f, Distance(), .01f);
-            hero.Arena.Zoom(50, 1f);
-            Assert.AreEqual(5.5f, Distance(), .01f);
-            hero.Arena.Zoom(-50, 1f);
-            Assert.AreEqual(19f, Distance(), .01f);
+            var follow = camera.GetComponent<TopDownCamera>();
+            float Distance() => Vector3.Distance(camera.transform.position, hero.transform.position);
+            void Zoom(float scroll)
+            {
+                follow.ApplyMouseLook(Vector2.zero, scroll);
+                follow.FollowStep(1f);
+            }
+            float initialDistance = Distance();
+            Assert.AreEqual(follow.heightDistance * follow.HeightScale, initialDistance, .02f);
+            Zoom(1f);
+            Assert.Less(Distance(), initialDistance);
+            Zoom(-1f);
+            Assert.AreEqual(initialDistance, Distance(), .02f);
+            Zoom(50f);
+            Assert.AreEqual(follow.heightDistance * .2f, Distance(), .02f);
+            Zoom(-50f);
+            Assert.AreEqual(follow.heightDistance * 1.4f, Distance(), .02f);
             Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(Resources.Load<Shader>("SparringFloor")));
             var size = hero.Arena.transform.Find("Пол").GetComponent<Collider>().bounds.size;
-            Assert.AreEqual(18f * 18f * 20f, size.x * size.z, .01f);
+            Assert.AreEqual(6480f * 3f, size.x * size.z, .01f);
             for (int i = 0; i < 4; i++)
             {
                 var direction = Quaternion.Euler(0, i * 90, 0) * Vector3.forward;
-                Assert.IsTrue(Physics.Raycast(hero.transform.position + Vector3.up * .15f, direction, out var wall, 42f));
+                Assert.IsTrue(Physics.Raycast(hero.transform.position + Vector3.up * .15f, direction, out var wall, size.x * .5f));
                 Assert.AreEqual(size.x * .5f - .2f, wall.distance, .01f);
             }
             var pixel = camera.WorldToScreenPoint(hero.transform.position + Vector3.up + Vector3.right);
@@ -131,19 +226,23 @@ namespace Driving.Tests
             Assert.IsFalse(hero.animator.GetBool("Running"));
             hero.MoveWithStick(Vector2.zero, Quaternion.identity, .05f);
             Assert.AreEqual(1f, hero.animator.speed);
-            foreach (var scheme in new[] { SparringArena.Scheme.Fixed, SparringArena.Scheme.Drag })
+            var follow = camera.GetComponent<TopDownCamera>();
+            follow.FollowStep(.02f);
+            float yaw = camera.eulerAngles.y;
+            foreach (SparringArena.Scheme scheme in System.Enum.GetValues(typeof(SparringArena.Scheme)))
             {
                 arena.Select(scheme);
-                arena.Look(Vector2.right * 30);
-                Assert.AreEqual(0f, camera.eulerAngles.y, .01f);
+                follow.ApplyMouseLook(Vector2.right * 30, 0f);
+                follow.FollowStep(.02f);
+                Assert.AreEqual(yaw, camera.eulerAngles.y, .01f);
             }
+            follow.ApplyMouseLook(Vector2.right * ((90f - yaw) / follow.orbitSensitivity), 0f, wheelDrag: true);
+            follow.FollowStep(.02f);
             arena.Select(SparringArena.Scheme.Auto);
-            arena.Look(Vector2.right * 30);
-            Assert.AreEqual(90f, camera.eulerAngles.y, .01f);
             hero.Strike();
             arena.ApplyAim(Vector2.zero);
             Assert.Greater(hero.transform.forward.z, .99f);
-            arena.Look(Vector2.up * 30);
+            arena.MoveAim(Vector2.up * 30);
             arena.ApplyAim(Vector2.zero);
             Assert.AreEqual(90f, camera.eulerAngles.y, .01f);
             Assert.Greater(hero.transform.forward.z, .99f);
@@ -151,7 +250,8 @@ namespace Driving.Tests
             arena.Select(SparringArena.Scheme.Movement);
             arena.ApplyAim(Vector2.down);
             Assert.Less(hero.transform.forward.x, -.99f);
-            arena.Look(Vector2.right * 30);
+            follow.ApplyMouseLook(Vector2.right * 30, 0f, wheelDrag: true);
+            follow.FollowStep(.02f);
             Assert.AreEqual(180f, camera.eulerAngles.y, .01f);
             yield return new ExitPlayMode();
         }
@@ -188,6 +288,7 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
             var view = Camera.main;
+            var follow = view.GetComponent<TopDownCamera>();
             bool savedCamera = FightSettings.AutoCamera;
             try
             {
@@ -198,7 +299,7 @@ namespace Driving.Tests
                 var opponent = arena.GetComponentInChildren<BoxingOpponent>();
                 void Settle()
                 {
-                    for (int i = 0; i < 100; i++) arena.Zoom(0f, .03f);
+                    for (int i = 0; i < 100; i++) follow.FollowStep(.03f);
                 }
                 Settle();
                 Assert.That(Vector3.Distance(initial, view.transform.position), Is.LessThan(.01f));
@@ -209,7 +310,8 @@ namespace Driving.Tests
                 Assert.That(a.y, Is.EqualTo(b.y).Within(.01f));
                 Assert.That(a.x + b.x, Is.EqualTo(1f).Within(.01f));
                 Assert.That(view.transform.position.y - hero.transform.position.y, Is.EqualTo(height * .9f).Within(.01f));
-                arena.Zoom(1f, 1f);
+                follow.ApplyMouseLook(Vector2.zero, 1f);
+                follow.FollowStep(1f);
                 Assert.Less(view.transform.position.y, initial.y);
                 arena.ToggleOpponent();
                 Settle();
@@ -548,7 +650,7 @@ namespace Driving.Tests
                 arena.Select(scheme);
                 hero.transform.rotation = Quaternion.Euler(0, 123, 0);
                 arena.ApplyAim(Vector2.right);
-                arena.Look(Vector2.left * 15);
+                arena.MoveAim(Vector2.left * 15);
                 arena.ApplyAim(Vector2.down);
                 Assert.AreEqual(123f, hero.transform.eulerAngles.y, .01f);
             }
@@ -709,12 +811,13 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponentInChildren<WalkingPlayer>();
             var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
-            arena.ToggleMenu();
-            Assert.IsTrue(arena.MenuOpen);
+            var follow = Camera.main.GetComponent<TopDownCamera>();
+            follow.ToggleCursorMode();
+            Assert.IsTrue(follow.CursorMode);
             modes.SetPaused(true);
             yield return null;
             modes.SetPaused(false);
-            Assert.IsFalse(arena.MenuOpen);
+            Assert.IsFalse(follow.CursorMode);
             hero.HandleBoxingInput(new GamepadControls.Frame { AttackPressed = true });
             Assert.IsTrue(hero.Attacking);
             modes.SetPaused(true);

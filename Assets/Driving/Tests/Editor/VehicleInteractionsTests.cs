@@ -392,6 +392,37 @@ namespace Driving.Tests
             Assert.That(Quaternion.Angle(Quaternion.identity, door.localRotation), Is.LessThan(.05f));
         }
 
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void InsideContactAwayFromWorldOriginCannotSlamDoorShut(int index)
+        {
+            var door = OpenSwingingDoor(index, 1f);
+            root.transform.position = Vector3.back * 100f;
+            var controls = (VehicleInteractions)interactions;
+            var shape = door.GetComponent<BoxCollider>();
+            var walker = new GameObject("Walker").AddComponent<WalkingPlayer>();
+            walker.controller = walker.GetComponent<CharacterController>();
+            walker.controller.radius = .3f;
+            var limit = typeof(WalkingPlayer).GetMethod("LimitStepAtVehicle", BindingFlags.Instance | BindingFlags.NonPublic);
+            Physics.SyncTransforms();
+            var axis = index % 2 == 0 ? Vector3.up : Vector3.down;
+            var normal = Vector3.Cross(axis, shape.bounds.center - door.position).normalized;
+            // Start slightly overlapping the inside face, as allowed by the controller skin.
+            walker.transform.position = shape.bounds.center - normal * .32f - walker.controller.center;
+            Physics.SyncTransforms();
+            var before = door.localRotation;
+            var step = (Vector3)limit.Invoke(walker, new object[] { walker.controller.bounds, normal * .05f });
+            Assert.That(step.magnitude, Is.LessThan(.001f));
+            var away = -normal * .05f;
+            var retreat = (Vector3)limit.Invoke(walker, new object[] { walker.controller.bounds, away });
+            Assert.That(Vector3.Distance(retreat, away), Is.LessThan(.001f));
+            for (int i = 0; i < 150; i++) controls.StepDoorPhysics(.02f);
+            Assert.That(Quaternion.Angle(Quaternion.identity, door.localRotation),
+                Is.GreaterThan(Quaternion.Angle(Quaternion.identity, before)));
+        }
+
         [Test] public void WalkingAwayAfterPushingDoorToStopDoesNotPullItShut()
         {
             var door = OpenSwingingDoor(0, 1f);

@@ -21,8 +21,8 @@ namespace Driving
 
         internal void ReadInput(Camera camera, bool mouseDrag, bool mouseZoom, float floor = float.NegativeInfinity)
         {
-            var drag = mouseDrag ? new Vector2(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y")) : Vector2.zero;
-            float wheel = mouseZoom ? Input.mouseScrollDelta.y : 0f;
+            var drag = mouseDrag ? DesktopInput.LookDelta : Vector2.zero;
+            float wheel = mouseZoom ? DesktopInput.Scroll : 0f;
             Move(camera, drag, GamepadControls.Current.Look, wheel, Time.unscaledDeltaTime, floor);
         }
 

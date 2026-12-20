@@ -14,6 +14,9 @@ namespace Driving
         Vector3 localUp;
         Mesh mesh;
         MeshRenderer cover;
+        float currentDepth;
+        bool surfaceDirty;
+        internal bool ManagedByEditor { get; set; }
 
         [SerializeField] MeshFilter accumulationSurface;
         [SerializeField] bool automaticSnow;
@@ -22,16 +25,26 @@ namespace Driving
 
         void Start()
         {
-            if (!accumulationSurface && !automaticSnow) return;
+            if (ManagedByEditor) return;
+            bool crate = TryGetComponent<MarketCrate>(out _);
+            if (!accumulationSurface && !automaticSnow && !crate) return;
             weather = FindFirstObjectByType<WorldAtmosphere>();
+            if (crate && !weather) return; // Manual depth in the model viewer.
             if (weather) weather.HouseSnowChanged += ApplyWeather;
             ApplyWeather(weather ? weather.HouseSnowAmount : 1f);
         }
 
         void ApplyWeather(float amount) => SetDepth(Mathf.Clamp01(amount) * (automaticSnow ? automaticMaxDepth : BenchSnow.MaxDepth));
 
+        internal void SurfaceChanged()
+        {
+            surfaceDirty = true;
+            if (currentDepth > 0) SetDepth(currentDepth);
+        }
+
         internal void Rebuild()
         {
+            surfaceDirty = false;
             surface.Clear();
             accumulation.Clear();
             triangles.Clear();
@@ -90,7 +103,9 @@ namespace Driving
                 for (int i = 2; i < n; i++) Triangle(strip[0], strip[i - 1], strip[i]);
             }
 
-            foreach (var filter in accumulationSurface ? new[] { accumulationSurface } : GetComponentsInChildren<MeshFilter>())
+            if (TryGetComponent<MarketCrate>(out var crate))
+                crate.BuildSnow(Vertex, Triangle);
+            else foreach (var filter in accumulationSurface ? new[] { accumulationSurface } : GetComponentsInChildren<MeshFilter>())
             {
                 var source = filter.sharedMesh;
                 if (!source || !source.isReadable || source == mesh ||
@@ -156,7 +171,8 @@ namespace Driving
 
         internal void SetDepth(float depth)
         {
-            if (!cover) Rebuild();
+            currentDepth = depth;
+            if (!cover || surfaceDirty) Rebuild();
             cover.enabled = depth > 0f && triangles.Count > 0;
             if (!cover.enabled) return;
 
@@ -175,7 +191,9 @@ namespace Driving
         void OnDestroy()
         {
             if (weather) weather.HouseSnowChanged -= ApplyWeather;
-            if (mesh) Destroy(mesh);
+            if (!mesh) return;
+            if (Application.isPlaying) Destroy(mesh);
+            else DestroyImmediate(mesh);
         }
     }
 }

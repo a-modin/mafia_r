@@ -29,6 +29,8 @@ namespace Driving
                 post.DepositSoot(source, strength * Mathf.InverseLerp(radius, 2f, range));
             }
 
+            // Cars and street tiles may share the workshop root. Exclude the
+            // emitter itself and rigid bodies, not the rest of the workshop.
             int count = Physics.RaycastNonAlloc(source + Vector3.up, Vector3.down, hits, 5f, ~0, QueryTriggerInteraction.Ignore);
             float distance = float.PositiveInfinity;
             RaycastHit floor = default;
@@ -36,11 +38,12 @@ namespace Driving
             {
                 var hit = hits[i];
                 if (hit.normal.y < .55f || hit.distance >= distance || hit.collider.attachedRigidbody ||
-                    hit.collider.transform.IsChildOf(transform.root) || hit.collider is CharacterController) continue;
+                    hit.collider.transform.IsChildOf(transform) || hit.collider is CharacterController) continue;
                 distance = hit.distance;
                 floor = hit;
             }
             if (float.IsInfinity(distance)) return;
+            ScorchPaving(false);
             Vector3 surface = SurfacePoint(floor.point);
             if (!current || (current.centre - surface).sqrMagnitude > 2.25f)
             {
@@ -50,6 +53,28 @@ namespace Driving
                 patches.Enqueue(current);
             }
             current.Deposit(strength);
+        }
+
+        internal void ScorchPaving(bool blast)
+        {
+            var car = GetComponentInParent<VehicleDamage>();
+            if (!car || !car.TryGetComponent<SnowWheelTracks>(out var tracks)) return;
+            var snow = tracks.streetBanks;
+            if (!snow || !snow.isActiveAndEnabled || !snow.HasStreetSnow || snow.gameObject.scene != car.gameObject.scene) return;
+            var chassis = car.GetComponent<BoxCollider>();
+            var size = chassis ? Vector3.Scale(chassis.size, car.transform.lossyScale) : new Vector3(1.8f, 1, 4.2f);
+            var centre = chassis ? car.transform.TransformPoint(chassis.center) : car.transform.position;
+            var source = transform.TransformPoint(localSource);
+            var forward = car.transform.forward;
+            var half = new Vector2(size.x, size.z) * .5f;
+            if (!blast)
+            {
+                // Localise an engine fire at the hood until the cabin catches.
+                centre = Vector3.Lerp(source, centre, strength);
+                half.y *= Mathf.Lerp(.35f, 1f, strength);
+            }
+            snow.ScorchPaving(new VehicleHeat(new Vector2(centre.x, centre.z), new Vector2(forward.x, forward.z),
+                half, strength, blast));
         }
 
         internal static Vector3 SurfacePoint(Vector3 point)

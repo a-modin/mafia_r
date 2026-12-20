@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 
 namespace Driving.Streets
 {
@@ -48,12 +49,12 @@ namespace Driving.Streets
 
         void UpdateIron()
         {
-            if (ironIndex >= 0 && (Input.GetKeyDown(KeyCode.Delete) || Input.GetKeyDown(KeyCode.Backspace)))
+            if (ironIndex >= 0 && (DesktopInput.Pressed(Key.Delete) || DesktopInput.Pressed(Key.Backspace)))
             {
                 ChangeIron(null);
                 return;
             }
-            if (validPointer && Input.GetMouseButtonDown(0))
+            if (validPointer && DesktopInput.LeftPressed)
             {
                 if (ironMode != 0)
                 {
@@ -76,7 +77,7 @@ namespace Driving.Streets
                 draggingIron = ironIndex >= 0;
                 handleStart = Mouse;
             }
-            if (!draggingIron || Input.GetMouseButton(0)) return;
+            if (!draggingIron || DesktopInput.LeftHeld) return;
             draggingIron = false;
             if (!validPointer || (Mouse-handleStart).sqrMagnitude < 4) return;
             var moved = IronPreview();

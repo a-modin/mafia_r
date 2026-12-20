@@ -46,7 +46,8 @@ namespace Driving.Tests
                 SessionState.SetBool(BackupActive, true);
             }
             PlayerPrefs.DeleteKey(key);
-            EditorSceneManager.OpenScene(SceneModeSwitch.StartupPath);
+            EditorSceneManager.OpenScene(SceneModeSwitch.CourtyardPath);
+            EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.CourtyardPath);
             yield return new EnterPlayMode();
             {
                 yield return null;

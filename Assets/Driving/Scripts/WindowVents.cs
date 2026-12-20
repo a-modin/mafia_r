@@ -60,16 +60,16 @@ namespace Driving
         void Update()
         {
             if (moving) Advance(Time.deltaTime);
-            if (pressed < 0 && !Input.GetMouseButtonDown(0)) return;
-            Vector2 mouse = Input.mousePosition;
+            if (pressed < 0 && !DesktopInput.LeftPressed) return;
+            Vector2 mouse = DesktopInput.Position;
             if (SceneManager.GetActiveScene() != gameObject.scene || !Application.isFocused ||
-                Cursor.lockState == CursorLockMode.Locked || Input.GetMouseButton(1) ||
+                Cursor.lockState == CursorLockMode.Locked || DesktopInput.RightHeld ||
                 (pressed >= 0 && Vector2.Distance(start, mouse) > 6f))
             {
                 pressed = -1;
                 return;
             }
-            if (!Input.GetMouseButtonDown(0) && !Input.GetMouseButtonUp(0)) return;
+            if (!DesktopInput.LeftPressed && !DesktopInput.LeftReleased) return;
             var camera = Camera.main;
             if (!camera || !camera.pixelRect.Contains(mouse) || Blocked(camera, mouse))
             {
@@ -83,13 +83,13 @@ namespace Driving
                 obstacle.transform != transform && !obstacle.transform.IsChildOf(transform) &&
                 obstacle.distance < Vector3.Distance(ray.origin, transform.TransformPoint(leaves[hit].hinge)))
                 hit = -1;
-            if (Input.GetMouseButtonDown(0))
+            if (DesktopInput.LeftPressed)
             {
                 start = mouse;
                 pressed = hit;
                 pressedLower = lower;
             }
-            if (Input.GetMouseButtonUp(0))
+            if (DesktopInput.LeftReleased)
             {
                 if (pressed >= 0 && pressed == hit && pressedLower == lower) Toggle(hit, lower);
                 pressed = -1;

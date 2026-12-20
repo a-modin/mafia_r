@@ -65,7 +65,7 @@ namespace Driving
                 return false;
             }
             undoHistory.RemoveLast();
-            tool = Tool.Select;
+            if (tool == Tool.StartPoint) tool = Tool.Select;
             Save();
             status = "Последняя правка отменена";
             return true;
@@ -92,6 +92,7 @@ namespace Driving
                 var current = FindUndoObject(placed);
                 if (current == null || !current.root || !SafeToEdit(current)) return false;
                 RestoreItem(current, state);
+                RememberDefaults(state);
                 return true;
             });
         }
@@ -100,6 +101,7 @@ namespace Driving
         {
             // An entire slider drag is one edit.
             if (settingsUndoTarget == placed) return;
+            RememberDefaults(placed.item);
             var state = placed.item.Copy();
             state.CaptureSnow(placed.root);
             if (!state.hasHeadlightSetting) state.CaptureVehicleSetup(placed.root, weather && weather.VehicleLightsOn);
@@ -113,7 +115,7 @@ namespace Driving
             if ((Model)placed.item.model == Model.StreetLamp && weather)
                 state.lamp = weather.CaptureStreetLampSettings(placed.root);
             RememberObjectState(placed, state);
-            if (Input.GetMouseButton(0)) settingsUndoTarget = placed;
+            if (DesktopInput.LeftHeld) settingsUndoTarget = placed;
         }
 
         void RememberPlacement(PlacedObject placed)
@@ -131,6 +133,8 @@ namespace Driving
         {
             string id = placed.item.original;
             bool wasGenerated = !string.IsNullOrEmpty(id) && generated.ContainsKey(id);
+            var below = placed.below;
+            var above = placed.above;
             Remove(placed, keepForUndo: true);
             RememberUndo(() =>
             {
@@ -148,6 +152,12 @@ namespace Driving
                     house.snowAmount = snowAmount;
                 }
                 placed.root.SetActive(true);
+                if (placed.crateBody)
+                {
+                    if (above != null) AttachCrate(above, placed);
+                    AttachCrate(placed, below);
+                    placed.crateBody.ResetPose(placed.item.position, placed.root.transform.rotation, open);
+                }
                 if (!placed.space) ApplySnow(placed);
                 QueueWorldObjects();
                 return true;

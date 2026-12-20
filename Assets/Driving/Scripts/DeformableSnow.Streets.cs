@@ -51,6 +51,8 @@ namespace Driving
             return snow;
         }
 
+        internal void ScorchPaving(VehicleHeat heat) => streets?.ScorchPaving(heat);
+
         internal void ResetStreetBanks()
         {
             ClearPloughedSnow();

@@ -38,6 +38,42 @@ namespace Driving.Tests
 
         float AtFrame(float frame) => entry.GripTime + (frame - 30f) * duration / 164f;
 
+        [TestCase("VAZ2107")]
+        [TestCase("MercedesW140")]
+        public void MissingDoorSkipsThePullAndBlendsIntoDrivingPose(string model)
+        {
+            Create(model, new Vector3(-1.35f, -.04f, -.15f), enter: false);
+            var door = panels.panels[0];
+            panels.SetPanelProgress(0, .8f);
+            door.gameObject.SetActive(false);
+            var driver = root.AddComponent<VehicleInput>();
+            driver.walker = walker;
+            driver.vehicles = new[] { car.GetComponent<VehicleController>() };
+            var wrist = walker.animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            var foot = walker.animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            var hip = walker.animator.GetBoneTransform(HumanBodyBones.Hips);
+            Assert.IsTrue(driver.BeginEnterNearestVehicle());
+            var motion = walker.animator.GetComponent<MixamoCarEntry>();
+            bool seated = false;
+            for (int tick = 0; tick < 240 && driver.IsTransitioning; tick++)
+            {
+                var lastWrist = wrist.position;
+                var lastFoot = foot.position;
+                driver.AdvanceDoorTransition(1f / 60f);
+                motion.ApplyEntryPose();
+                if (seated)
+                {
+                    Assert.That(Vector3.Distance(lastWrist, wrist.position), Is.LessThan(.09f), "Hand snapped to wheel");
+                    Assert.That(Vector3.Distance(lastFoot, foot.position), Is.LessThan(.09f), "Foot snapped to pedal");
+                    Assert.That(car.transform.InverseTransformPoint(wrist.position).x, Is.GreaterThan(-.9f), "Reached out for a missing door");
+                }
+                seated |= car.transform.InverseTransformPoint(hip.position).x > -.5f;
+            }
+            Assert.IsTrue(seated);
+            Assert.That(driver.vehicle, Is.SameAs(driver.vehicles[0]));
+            Assert.IsTrue(panels.IsDoorDetached(0));
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void SamaraDriverMatchesSeatAndWheelAndStartsExitWithoutSnapping(bool animated)

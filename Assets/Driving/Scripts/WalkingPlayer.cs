@@ -1,4 +1,5 @@
 using UnityEngine;
+using Key = UnityEngine.InputSystem.Key;
 namespace Driving
 {
     [RequireComponent(typeof(CharacterController))]
@@ -368,7 +369,7 @@ namespace Driving
             Fall(direction * 2f, controller.bounds.center, 0f, recover: false, combatHero: true);
         }
 
-        void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover, bool combatHero = false)
+        void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover, bool combatHero = false, bool severeStrike = false)
         {
             getUp = null;
             HitsTaken = 0;
@@ -378,11 +379,11 @@ namespace Driving
             GroundVelocity = Vector3.zero;
             controller.enabled = false;
             if (animator) animator.enabled = false;
-            ragdoll = new WalkerRagdoll(this, velocity, contact, rollover);
+            playerFall = combatHero || FindFirstObjectByType<VehicleInput>()?.walker == this;
+            ragdoll = new WalkerRagdoll(this, velocity, contact, rollover, severeStrike && !playerFall);
             fallCamera = Object.FindFirstObjectByType<TopDownCamera>();
             if (fallCamera && fallCamera.target == transform) fallCamera.target = ragdoll.Pelvis;
             // Only a player defeat triggers the camera effect.
-            playerFall = combatHero || FindFirstObjectByType<VehicleInput>()?.walker == this;
             if (!recover && playerFall)
             {
                 MarkDead();
@@ -391,7 +392,10 @@ namespace Driving
             }
         }
 
-        internal static Vector2 KeyboardMovement => new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));
+        internal static Vector2 KeyboardMovement => new Vector2((DesktopInput.Held(Key.D)?1:0)-(DesktopInput.Held(Key.A)?1:0),(DesktopInput.Held(Key.W)?1:0)-(DesktopInput.Held(Key.S)?1:0));
+        internal Vector2 WalkInput => Arena ? KeyboardMovement + new Vector2(
+            (DesktopInput.Held(Key.RightArrow) ? 1 : 0) - (DesktopInput.Held(Key.LeftArrow) ? 1 : 0),
+            (DesktopInput.Held(Key.UpArrow) ? 1 : 0) - (DesktopInput.Held(Key.DownArrow) ? 1 : 0)) : KeyboardMovement;
 
         void Update()
         {
@@ -412,27 +416,28 @@ namespace Driving
             dodgeCooldown = Mathf.Max(0f, dodgeCooldown - Time.deltaTime);
             var pad=GamepadControls.Current;
             if(ControlsLocked && !IsFallen) return;
-            if(Input.GetKeyDown(KeyCode.R)||pad.ResetPressed) { ReturnToSafeGround(); return; }
+            if(DesktopInput.Pressed(Key.R)||pad.ResetPressed) { ReturnToSafeGround(); return; }
             if(IsFallen) return;
             var camera = Camera.main;
             var follow = camera ? camera.GetComponent<TopDownCamera>() : null;
-            var input = KeyboardMovement;
-            if (Arena)
-                input += new Vector2((Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.LeftArrow) ? 1 : 0),
-                    (Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.DownArrow) ? 1 : 0));
+            var input = WalkInput;
             bool keyboard = input.sqrMagnitude > 0f;
             if (keyboard)
             {
-                pad.RunHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                pad.RunHeld = DesktopInput.Held(Key.LeftShift) || DesktopInput.Held(Key.RightShift);
                 // Walking with WASD must not replace the stick used to aim a gamepad attack.
                 if (pad.RunHeld) pad.Move = input;
             }
-            bool gameplay = Arena ? Arena.ReadControls() : follow && follow.GameplayMouse;
-            bool punchClick = gameplay && Input.GetMouseButtonDown(0);
-            bool blockClick = gameplay && Input.GetMouseButtonDown(1);
-            bool usePointer = (punchClick || blockClick) && (Arena || follow.OverheadView);
-            HandleBoxingInput(pad, blockClick, usePointer ? (Vector2?)Input.mousePosition : null, punchClick);
-            if (Arena && gameplay) Arena.ApplyAim(input);
+            bool gameplay = follow && follow.GameplayMouse;
+            bool punchClick = gameplay && DesktopInput.LeftPressed;
+            bool blockClick = gameplay && DesktopInput.RightPressed;
+            bool usePointer = (punchClick || blockClick) && follow.OverheadView;
+            HandleBoxingInput(pad, blockClick, usePointer ? (Vector2?)DesktopInput.Position : null, punchClick);
+            if (Arena && gameplay)
+            {
+                Arena.MoveAim(DesktopInput.LookDelta);
+                Arena.ApplyAim(input);
+            }
             if (Staggered && punch.SteppingBack)
             {
                 dodgeTime = 0f;
@@ -441,7 +446,7 @@ namespace Driving
             }
             bool strafe = follow && follow.EyeView && follow.target == transform;
             var rotation = camera ? camera.transform.rotation : transform.rotation;
-            bool dodge = gameplay && Input.GetKeyDown(KeyCode.Space) && InGuard;
+            bool dodge = gameplay && DesktopInput.Pressed(Key.Space) && InGuard;
             if (keyboard || dodgeTime > 0f || dodge)
                 MoveKeyboard(input, rotation, Time.deltaTime, keyboard && pad.RunHeld, strafe, dodge);
             else
@@ -804,8 +809,14 @@ namespace Driving
                 var normal = Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
                 float approach = -Vector3.Dot(direction, normal);
                 if (approach <= 0f) continue;
-                if (hit.collider.isTrigger && (!hit.rigidbody.TryGetComponent<VehicleInteractions>(out var panels) ||
-                    !panels.PushDoor(hit.collider,hit.point,direction*length,this))) continue;
+                if (hit.collider.isTrigger)
+                {
+                    if (!hit.rigidbody.TryGetComponent<VehicleInteractions>(out var panels)) continue;
+                    // An initial overlap reports the world origin as the hit point.
+                    // Keep the hinge lever arm on the door even when the capsule starts against it.
+                    var point = hit.distance > 0f ? hit.point : hit.collider.ClosestPoint(bounds.center);
+                    if (!panels.PushDoor(hit.collider, point, direction * length, this)) continue;
+                }
                 float allowed = Mathf.Max(0f, hit.distance * approach - clearance);
                 step += normal * Mathf.Max(0f, -Vector3.Dot(step, normal) - allowed);
             }
@@ -893,7 +904,7 @@ namespace Driving
                 // A fast frontal bumper strike catches the legs below the centre of mass.
                 float frontal = vehicle ? Mathf.InverseLerp(.45f, .9f, Vector3.Dot(body.rotation * Vector3.forward, normal)) : 0f;
                 float rollover = frontal * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 12f, strikeSpeed));
-                Fall(velocity, contact, rollover, recover);
+                Fall(velocity, contact, rollover, recover, severeStrike: severe);
                 if (severe) RunOver();
                 var playground = vehicle ? GetComponentInParent<PlaygroundPopulation>() : null;
                 float brakingScale = playground ? playground.BrakingScale : 1f;
