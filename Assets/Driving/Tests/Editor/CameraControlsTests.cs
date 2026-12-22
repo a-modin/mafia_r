@@ -277,9 +277,12 @@ namespace Driving.Tests
             Assert.That(walker.transform.eulerAngles.y, Is.EqualTo(60f).Within(.1f));
             follow.target = car.transform;
             follow.targetBody = car;
+            follow.Driver = view.gameObject.AddComponent<VehicleInput>();
+            follow.Driver.walker = walker;
             follow.Boarding = true;
             Step(1);
-            Assert.That(renderer.forceRenderingOff, Is.False);
+            Assert.That(renderer.forceRenderingOff, Is.True);
+            Assert.That(Vector3.Distance(view.transform.position, head.transform.position), Is.LessThan(.2f));
             walker.transform.SetParent(car.transform, false);
             walker.transform.localPosition = new Vector3(-.4f, -.5f, .2f);
             follow.Boarding = false;

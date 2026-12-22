@@ -6,6 +6,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Model = Driving.CourtyardObjectEditor.Model;
+using Tool = Driving.CourtyardObjectEditor.Tool;
 
 namespace Driving.Tests
 {
@@ -13,11 +14,70 @@ namespace Driving.Tests
     {
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
 
+        [TestCase(KeyCode.Delete, 12, false)]
+        [TestCase(KeyCode.Backspace, 35, true)]
+        public void DeleteCarGroupInOneUndoStep(KeyCode keyCode, int count, bool freezeOne)
+        {
+            var host = new GameObject("Group deletion test");
+            var type = typeof(CourtyardObjectEditor);
+            var prefs = (string)type.GetField("SaveKey",BindingFlags.NonPublic | BindingFlags.Static).GetRawConstantValue();
+            bool existed = PlayerPrefs.HasKey(prefs);
+            string previous = PlayerPrefs.GetString(prefs);
+            try
+            {
+                var editor = host.AddComponent<CourtyardObjectEditor>();
+                editor.enabled = false;
+                object Call(string method, params object[] args) => type.GetMethod(method,Hidden).Invoke(editor,args);
+                var itemType = type.GetNestedType("Item",BindingFlags.NonPublic);
+                var objects = (IList)type.GetField("objects",Hidden).GetValue(editor);
+                var group = (IList)type.GetField("selection",Hidden).GetValue(editor);
+                int selectedCount = count + (freezeOne ? 1 : 0);
+                var cars = new GameObject[selectedCount+1];
+                for (int i=0; i<cars.Length; i++)
+                {
+                    var car = cars[i] = new GameObject($"Car {i}");
+                    car.transform.SetParent(host.transform);
+                    var item = System.Activator.CreateInstance(itemType,true);
+                    itemType.GetField("model").SetValue(item,(int)Model.Car);
+                    itemType.GetField("copyId").SetValue(item,$"car-{i}");
+                    Call("Track",car,item,null);
+                }
+                var original = objects.Cast<object>().ToArray();
+                for (int i=selectedCount-1; i>=0; i--) Call("SelectOne",original[i],true,false);
+                if (freezeOne) Call("ToggleFreeze",original[1]);
+                var evt = new Event { type = EventType.KeyDown, keyCode = keyCode };
+                type.GetField("textFieldActive",Hidden).SetValue(editor,true);
+                editor.HandleDeleteKey(evt);
+                Assert.AreEqual(EventType.KeyDown,evt.type);
+                Assert.AreEqual(cars.Length,objects.Count);
+                type.GetField("textFieldActive",Hidden).SetValue(editor,false);
+                editor.HandleDeleteKey(evt);
+                Assert.AreEqual(EventType.Used,evt.type);
+                Assert.AreEqual(cars.Length-count,objects.Count);
+                Assert.AreEqual(selectedCount-count,group.Count);
+                if (freezeOne) Assert.AreSame(original[1],group[0]);
+                for (int i=0; i<cars.Length; i++)
+                    Assert.AreEqual(i == selectedCount || (freezeOne && i == 1),cars[i].activeSelf);
+                StringAssert.DoesNotContain("\"car-0\"",PlayerPrefs.GetString(prefs));
+                Assert.IsTrue((bool)Call("UndoLastEdit"));
+                CollectionAssert.AreEqual(original,objects);
+                Assert.IsTrue(cars.All(c=>c.activeSelf));
+                StringAssert.Contains("\"car-0\"",PlayerPrefs.GetString(prefs));
+                Assert.IsFalse((bool)Call("UndoLastEdit"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+                if (existed) PlayerPrefs.SetString(prefs,previous);
+                else PlayerPrefs.DeleteKey(prefs);
+            }
+        }
+
         [UnityTest]
         public IEnumerator RepeatedPlacementsKeepSettingsButSaveSeparateFractures()
         {
             yield return SceneModeSwitchTests.EnterSparring();
-            const string key = CourtyardObjectEditor.YardKey;
+            string key = TestYard.Key;
             bool hadYard = PlayerPrefs.HasKey(key);
             string original = PlayerPrefs.GetString(key);
             PlayerPrefs.DeleteKey(key);
@@ -86,6 +146,7 @@ namespace Driving.Tests
                 Click(-10);
                 editor.SetSelectedYaw(85);
                 editor.SetSelectedPaint(3);
+                editor.SetSelectedGrime(37);
                 editor.ChooseModel(Model.Car, "catalog:vaz2107");
                 Click(-20);
                 editor.SetSelectedYaw(215);
@@ -95,7 +156,101 @@ namespace Driving.Tests
                 Assert.AreEqual(3, cars.Length);
                 Assert.That(cars[0].transform.eulerAngles.y, Is.EqualTo(85).Within(.01f));
                 Assert.That(cars[0].GetComponent<VehiclePaint>().colourIndex, Is.EqualTo(3));
+                Assert.AreEqual(37, cars[0].GetComponent<VehicleGrime>().Percent);
                 Assert.That(cars[1].transform.eulerAngles.y, Is.EqualTo(215).Within(.01f));
+                Physics.SyncTransforms();
+                object Invoke(string method, params object[] args) =>
+                    typeof(CourtyardObjectEditor).GetMethod(method, Hidden).Invoke(editor, args);
+                var start = first.transform.position;
+                var originalRotation = first.transform.rotation;
+                editor.ChooseTool(Tool.Select);
+                var camera = Camera.main;
+                var cameraPose = new Pose(camera.transform.position, camera.transform.rotation);
+                camera.transform.SetPositionAndRotation(start + Vector3.up * 6, Quaternion.Euler(90, 0, 0));
+                var group = (IList)typeof(CourtyardObjectEditor).GetField("selection", Hidden).GetValue(editor);
+                Vector2 Project(float x)
+                {
+                    var screen = camera.WorldToScreenPoint(new Vector3(x,start.y,4));
+                    return new Vector2(screen.x, Screen.height-screen.y);
+                }
+                void Box(float from, float to, bool add, bool toggle)
+                {
+                    Invoke("BeginSelection", default(Ray), Project(from) + Vector2.up*5, add, toggle);
+                    Invoke("FinishSelection", Project(to) - Vector2.up*5);
+                }
+                Box(5,4,false,false);
+                Assert.AreEqual(2, group.Count);
+                Invoke("FrameSelection");
+                foreach (var x in new[] { 4f, 5f })
+                {
+                    var point = camera.WorldToViewportPoint(new Vector3(x,start.y,4));
+                    Assert.That(point.x, Is.InRange(.05f,.95f));
+                    Assert.Greater(point.z, 0);
+                }
+                camera.transform.position = start + Vector3.up * 6;
+                Box(5,6,true,false);
+                Assert.AreEqual(3, group.Count);
+                Box(4,5,false,true);
+                Assert.AreEqual(1, group.Count);
+                Box(4,5,false,false);
+                Assert.AreEqual(2, group.Count);
+                camera.transform.SetPositionAndRotation(cameraPose.position, cameraPose.rotation);
+                Click(4);
+                Assert.AreEqual(1, group.Count);
+                Assert.IsNull(typeof(CourtyardObjectEditor).GetField("grabbed", Hidden).GetValue(editor));
+                editor.ChooseTool(Tool.Rotate);
+                Click(4);
+                Invoke("Drag", new Vector2(180, 0));
+                Assert.That(Quaternion.Angle(originalRotation, first.transform.rotation), Is.EqualTo(90).Within(.01f));
+                Invoke("EndGrab", true);
+                Assert.That(Quaternion.Angle(originalRotation, first.transform.rotation), Is.LessThan(.01f));
+                Click(4);
+                Invoke("Drag", new Vector2(60, 0));
+                Invoke("Drag", new Vector2(120, 0));
+                Invoke("EndGrab", false);
+                Assert.IsTrue((bool)Invoke("UndoLastEdit"));
+                Assert.That(Quaternion.Angle(originalRotation, first.transform.rotation), Is.LessThan(.01f));
+                editor.ChooseTool(Tool.Move);
+                Click(4);
+                Invoke("MoveGrab", start + Vector3.right);
+                Assert.That(first.transform.position.x, Is.EqualTo(5).Within(.01f));
+                Invoke("EndGrab", true);
+                Assert.That(first.transform.position.x, Is.EqualTo(4).Within(.01f));
+                var selection = typeof(CourtyardObjectEditor).GetField("selected", Hidden).GetValue(editor);
+                Invoke("ToggleFreeze", selection);
+                editor.SetSelectedYaw(15);
+                Assert.IsFalse((bool)Invoke("DeleteSelected"));
+                Assert.That(Quaternion.Angle(originalRotation, first.transform.rotation), Is.LessThan(.01f));
+                Invoke("ToggleFreeze", selection);
+                Invoke("ToggleVisibility", selection);
+                Assert.IsFalse(first.gameObject.activeSelf);
+                yield return null;
+                Assert.AreSame(selection, typeof(CourtyardObjectEditor).GetField("selected", Hidden).GetValue(editor));
+                Invoke("ToggleVisibility", selection);
+                Assert.IsTrue(first.gameObject.activeSelf);
+                void DragAxis(int axis, float pixels)
+                {
+                    Invoke("BeginAxisGrab", Vector2.zero, axis, Vector2.right * 10);
+                    Invoke("Drag", Vector2.right * pixels);
+                    Invoke("EndGrab", false);
+                }
+                editor.GridSnap = false;
+                Invoke("CopySelected");
+                Invoke("PasteOnce");
+                Assert.AreEqual(Tool.Move, typeof(CourtyardObjectEditor).GetField("tool", Hidden).GetValue(editor));
+                Assert.AreNotSame(selection, typeof(CourtyardObjectEditor).GetField("selected", Hidden).GetValue(editor));
+                Assert.IsTrue((bool)Invoke("UndoLastEdit"));
+                Invoke("SelectOne", selection, false, false);
+                DragAxis(2, 10);
+                Assert.That(first.transform.position.z, Is.EqualTo(start.z + 1).Within(.01f));
+                Assert.IsTrue((bool)Invoke("UndoLastEdit"));
+                DragAxis(1, 20);
+                Assert.That(first.transform.position.y, Is.EqualTo(start.y + 2).Within(.01f));
+                editor.ChooseTool(Tool.Rotate);
+                DragAxis(0, 5);
+                DragAxis(2, 7);
+                var tilted = Quaternion.Euler(50,63,70);
+                Assert.That(Quaternion.Angle(tilted, first.transform.rotation), Is.LessThan(.1f));
                 modes.RestartGame();
                 until = Time.realtimeSinceStartup + 25;
                 while (editor && Time.realtimeSinceStartup < until) yield return null;
@@ -104,6 +259,8 @@ namespace Driving.Tests
                 Assert.IsFalse(editor);
                 var crates = Object.FindObjectsByType<MarketCrate>(FindObjectsSortMode.None).OrderBy(c => c.transform.position.x).ToArray();
                 CollectionAssert.AreEqual(seeds, crates.Select(c => c.LayoutSeed));
+                Assert.That(crates[0].transform.position.y, Is.EqualTo(start.y + 2).Within(.01f));
+                Assert.That(Quaternion.Angle(tilted, crates[0].transform.rotation), Is.LessThan(.1f));
                 foreach (var crate in crates)
                 {
                     Assert.AreEqual((5, 2, 3), (crate.Rows, crate.Broken, crate.Missing));

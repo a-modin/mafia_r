@@ -37,6 +37,11 @@ namespace Driving
             public BenchSettings Variant(BenchMetalWear bench)
             {
                 var copy = (BenchSettings)MemberwiseClone();
+                if (missing == 0 || broken == 0)
+                {
+                    copy.seed = Guid.NewGuid().GetHashCode();
+                    return copy;
+                }
                 var boards = bench.Boards;
                 // Missing seat boards reduce the number of possible fractures.
                 for (int attempt = 0; attempt < 64; attempt++)
@@ -94,7 +99,7 @@ namespace Driving
             if (int.TryParse(benchSeedText, out int seed)) settings.seed = seed;
             if (GUILayout.Button("Новый вариант износа"))
             {
-                settings.seed = Guid.NewGuid().GetHashCode();
+                settings = settings.Variant(bench);
                 benchSeedText = settings.seed.ToString();
             }
             benchSeedValue = settings.seed;
@@ -149,11 +154,15 @@ namespace Driving
             var item = selected.item;
             clipboard = new Item
             {
-                model = item.model, damage = item.damage, crate = item.crate, sandboxSeed = item.sandboxSeed,
-                yaw = selected.root.transform.eulerAngles.y,
+                model = item.model, damage = item.damage, crate = item.crate, pile = item.pile, kiosk = item.kiosk, garage = item.garage,
+                dentSeed = item.dentSeed, dentCount = item.dentCount,
+                shellWear = item.shellWear, sandboxSeed = item.sandboxSeed,
+                grandmotherOutfit = item.grandmotherOutfit, noCollisions = item.noCollisions,
+                Angles = selected.space ? (selected.space.rotation * item.Rotation).eulerAngles : item.Angles,
                 source = string.IsNullOrEmpty(item.source) ? item.original : item.source
             };
             clipboard.CaptureSnow(selected.root);
+            clipboard.CaptureGrime(selected.root);
             clipboard.CaptureVehicleSetup(selected.root, weather && weather.VehicleLightsOn);
             if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
                 clipboard.house = house.CaptureSettings();
@@ -183,17 +192,16 @@ namespace Driving
             if (lastPasteFrame == Time.frameCount) return;
             lastPasteFrame = Time.frameCount;
             EndGrab(cancel: false);
-            Vector3 point = pasteAnchor + Vector3.right * pasteSpacing;
+            Vector3 point = SnapPoint(pasteAnchor + Vector3.right * pasteSpacing);
             if (!InsideMap(point))
             {
-                point = pasteAnchor + Vector3.forward * pasteRowSpacing;
+                point = SnapPoint(pasteAnchor + Vector3.forward * pasteRowSpacing);
                 if (!InsideMap(point)) { status = "Нет места для копии у края карты"; return; }
                 pasteSpacing = -pasteSpacing;
             }
             if (!PasteAt(point)) return;
             pasteAnchor = point;
             RememberPlacement(selected);
-            tool = Tool.Select;
             status = "Копия выделена";
             Save();
         }
@@ -208,11 +216,77 @@ namespace Driving
             var item = JsonUtility.FromJson<Item>(JsonUtility.ToJson(clipboard));
             item.copyId = Guid.NewGuid().ToString("N");
             item.position = ObjectGround(position, item);
-            selected = Spawn(item);
+            SelectOne(Spawn(item, variant: true));
             return true;
         }
 
         string DefaultPath => Path.Combine(Application.persistentDataPath, FileName);
+
+        DateTime nextCityBackup;
+
+        void StoreLayout(string json)
+        {
+            string key = LayoutKey;
+            if (key == LiveYardKey) CheckCityBackup();
+            PlayerPrefs.SetString(key, json);
+        }
+
+        // Use the last committed city even while paused or midway through a drag.
+        void CheckCityBackup()
+        {
+            var now = DateTime.Now;
+            if (now < nextCityBackup || YardKey != LiveYardKey) return;
+            var saved = PlayerPrefs.GetString(LiveYardKey);
+            if (string.IsNullOrEmpty(saved))
+            {
+                nextCityBackup = now.AddSeconds(1);
+                return;
+            }
+            try
+            {
+                BackupYard(Path.Combine(Application.persistentDataPath, "CityBackups"), saved, now);
+                nextCityBackup = FiveMinuteSlot(now).AddMinutes(5);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                nextCityBackup = now.AddSeconds(30);
+                Debug.LogWarning("Не удалось создать копию города: " + e.Message);
+            }
+        }
+
+        static DateTime FiveMinuteSlot(DateTime now) =>
+            new(now.Year, now.Month, now.Day, now.Hour, now.Minute / 5 * 5, 0);
+
+        internal static void BackupYard(string directory, string saved, DateTime now)
+        {
+            Directory.CreateDirectory(directory);
+            // Keep the original prefix so older ten-minute snapshots rotate out normally.
+            WriteSnapshot("city-", FiveMinuteSlot(now));
+            WriteSnapshot("hourly-", new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0));
+
+            void WriteSnapshot(string prefix, DateTime slot)
+            {
+                const string format = "yyyyMMdd-HHmm";
+                var culture = System.Globalization.CultureInfo.InvariantCulture;
+                string path = Path.Combine(directory, prefix + slot.ToString(format, culture) + ".json");
+                if (!File.Exists(path))
+                {
+                    File.WriteAllText(path + ".tmp", saved);
+                    File.Move(path + ".tmp", path);
+                }
+
+                var files = Directory.GetFiles(directory, prefix + "????????-????.json");
+                Array.Sort(files, StringComparer.Ordinal);
+                int kept = 0;
+                for (int i = files.Length - 1; i >= 0; i--)
+                {
+                    var stamp = Path.GetFileNameWithoutExtension(files[i]).Substring(prefix.Length);
+                    if (!DateTime.TryParseExact(stamp, format, culture, System.Globalization.DateTimeStyles.None, out _))
+                        continue;
+                    if (++kept > 10) File.Delete(files[i]);
+                }
+            }
+        }
 
         void ExportLayout()
         {
@@ -262,7 +336,7 @@ namespace Driving
                 EndGrab(cancel: false);
                 WriteLayout(Path.Combine(Application.persistentDataPath, streets ? "new-courtyard-before-import.json" : "courtyard-layout-before-import.json"));
                 savePending = false;
-                PlayerPrefs.SetString(LayoutKey, JsonUtility.ToJson(layout));
+                StoreLayout(JsonUtility.ToJson(layout));
                 PlayerPrefs.Save();
                 scenes.RestartGame();
             }

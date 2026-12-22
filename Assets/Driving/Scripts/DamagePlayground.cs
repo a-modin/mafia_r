@@ -23,6 +23,7 @@ namespace Driving
         void OnGUI()
         {
             if (!SceneModeSwitch.InterfaceVisible) return;
+            using var flatButtons = FlatButtons.Use();
             var camera = Camera.main ? Camera.main.GetComponent<TopDownCamera>() : null;
             var hud = FindFirstObjectByType<DrivingHUD>();
             float scale = WorldAtmosphere.SettingsScale;

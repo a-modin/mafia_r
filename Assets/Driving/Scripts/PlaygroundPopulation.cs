@@ -181,6 +181,7 @@ namespace Driving
         void OnGUI()
         {
             if (!SceneModeSwitch.InterfaceVisible) return;
+            using var flatButtons = FlatButtons.Use();
             var panel = PanelRect(out var scale);
             var previousMatrix = GUI.matrix;
             GUI.matrix = previousMatrix * Matrix4x4.Scale(new Vector3(scale, scale, 1f));

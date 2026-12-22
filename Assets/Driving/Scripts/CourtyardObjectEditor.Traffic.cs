@@ -28,9 +28,14 @@ namespace Driving
         {
             pedestrians?.Clear();
             pedestrians = null;
+            ClearStreetCars();
+        }
+
+        internal void ClearStreetCars()
+        {
             if (streetLanes == null) return;
             foreach (var ai in streetCars)
-                if (ai) ai.gameObject.SetActive(false);
+                if (ai && (!driver || !driver.vehicle || ai.vehicle != driver.vehicle)) ai.gameObject.SetActive(false);
             streetLanes = null;
             carStarts.Clear();
             nextCar = 0;
@@ -112,7 +117,7 @@ namespace Driving
                 }
                 var car = free.vehicle;
                 var speeds = TrafficDriver.StreetSpeeds(route, routeWidths, Random.value);
-                free.FollowStreet(route, speeds[0], speeds);
+                free.FollowStreet(route, speeds[0], speeds, routeWidths.ToArray());
                 // Parked prefabs can start with lights explicitly off. Restore the
                 // normal driving mode on both first spawn and pool reuse.
                 car.SpawnWithRunningEngine();

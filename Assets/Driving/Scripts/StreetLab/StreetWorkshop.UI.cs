@@ -5,6 +5,7 @@ namespace Driving.Streets
     public sealed partial class StreetWorkshop
     {
         static readonly string[] Tools = { "Выбор", "Дорога", "Бордюр", "Тротуар", "Понижение", "Тропинка", "Снег" };
+        static int ToolIndex(Feature kind) => (int)(kind == Feature.BootTrail ? Feature.Footpath : kind) + 1;
         static readonly string[] Modes = { "Линия", "Кисть", "Контур" };
         static readonly string[] Profiles = { "Жилая", "Центр", "Двор", "Обочина" };
         static readonly string[] Snow = { "Без снега", "Свежий снег", "Накатано", "После уборки" };
@@ -13,7 +14,7 @@ namespace Driving.Streets
         Vector2 scroll;
         // Unity can restore empty GUIStyle instances when scripts reload in play mode.
         [System.NonSerialized] GUISkin styleSkin;
-        [System.NonSerialized] GUIStyle label, title, caption, button, toggle, hint;
+        [System.NonSerialized] GUIStyle label, title, caption, button, primaryButton, toggle, hint;
 
         internal void Styles(GUISkin skin)
         {
@@ -23,6 +24,7 @@ namespace Driving.Streets
             title = new GUIStyle(label) { fontSize = 19, fontStyle = FontStyle.Bold };
             caption = new GUIStyle(label) { fontSize = 12, fontStyle = FontStyle.Bold, normal = { textColor = Mint } };
             button = new GUIStyle(skin.button) { fontSize = 13, fixedHeight = 28 };
+            primaryButton = FlatButtons.Highlight(button);
             toggle = new GUIStyle(skin.toggle) { fontSize = 14, fixedHeight = 23 };
             hint = new GUIStyle(label) { alignment = TextAnchor.MiddleCenter, wordWrap = true, fontSize = 13 };
             styleSkin = skin;
@@ -136,13 +138,13 @@ namespace Driving.Streets
             if (Outlining) { OutlinePreview(brush, true); return; }
             if (Painting)
             {
-                if (brush.Count > 0) BrushPreview(brush, draft.width, Mint);
+                if (brush.Count > 0) BrushPreview(brush, trailStart?.width ?? draft.width, Mint);
                 else if (validPointer) BrushRing(pointer, draft.width * .5f, Gold);
                 if (validPointer && draft.kind == Feature.Snow && draft.CoreRadius > .01f)
                     BrushRing(pointer, draft.CoreRadius, draft.height > 0 ? Mint : new Color(1,.42f,.32f));
                 return;
             }
-            if (ConnectingWalk && snapping)
+            if (ConnectingWalk && (!courtyard || !courtyard.GridSnap) && snapping)
                 foreach (var door in entrances) Mark(door, Mint, 6);
             if (tool != 0 && clicks == 0)
             {
@@ -152,9 +154,9 @@ namespace Driving.Streets
             var s = handle >= 0 || tool != 0 ? draft : selected;
             if (s == null) return;
             if (s.Outline) { OutlinePreview(s.stroke, false); return; }
-            if (s.mode == DrawMode.Brush || s.kind == Feature.Footpath)
+            if (s.mode == DrawMode.Brush || s.IsTrail)
             {
-                BrushPreview(s.stroke, s.width, Gold);
+                foreach (var run in s.Runs()) BrushPreview(run.stroke, s.width, Gold);
                 return;
             }
             if (tool != 0) Preview();
@@ -196,14 +198,7 @@ namespace Driving.Streets
             GUILayout.Label(text, caption);
         }
 
-        bool Button(string text, bool active = false)
-        {
-            var old = GUI.backgroundColor;
-            if (active) GUI.backgroundColor = new Color(.25f, .81f, .74f);
-            bool clicked = GUILayout.Button(text, button);
-            GUI.backgroundColor = old;
-            return clicked;
-        }
+        bool Button(string text, bool active = false) => GUILayout.Button(text, active ? primaryButton : button);
 
         float Slide(string name, float value, float min, float max, int units = 10)
         {
@@ -278,10 +273,12 @@ namespace Driving.Streets
                 s.height = Slide("Высота", s.height, .01f, .25f, 100);
                 s.wear = Slide("Изношенность", s.wear, 0, 1, 1);
             }
-            else if (s.kind == Feature.Footpath)
+            else if (s.IsTrail)
             {
-                s.width = Slide("Ширина тропинки", s.width, GroundEdit.MinFootpathWidth, 4);
-                brushWidth = s.width;
+                if (s.kind == Feature.BootTrail)
+                    bootWidth = s.width = Slide("Ширина тропинки", s.width, Street.MinBootWidth, 4, 100);
+                else
+                    s.width = Slide("Ширина тропинки", s.width, GroundEdit.MinFootpathWidth, 4);
             }
             else
             {
@@ -291,22 +288,37 @@ namespace Driving.Streets
             if (tool == 0 && GUI.changed) dirty = true;
         }
 
+        internal void DrawToolbar()
+        {
+            var bar = new SceneModeSwitch.CityToolbar(car ? 1 : 4, car ? 0 : 7);
+            if (car)
+            {
+                if (bar.Button("К редактированию")) StopDrive();
+            }
+            else
+            {
+                if (bar.Button("Объекты")) courtyard.ExitRoads(true);
+                if (bar.Button("Ландшафт", true)) SetTool(0);
+                bar.ObjectTools(courtyard, null);
+                bar.GridTools(courtyard);
+                bar.Lighting(courtyard);
+                if (bar.Button("Открыть")) Load();
+                if (bar.Button("Сохранить")) Save();
+            }
+        }
+
         void Controls()
         {
-            if (courtyard)
+            if (!courtyard)
             {
+                GUILayout.Label("Мастерская улиц", title);
                 GUILayout.BeginHorizontal();
-                if (Button("В игру", true)) courtyard.ExitRoads(false);
-                if (Button("Расстановка")) courtyard.ExitRoads(true);
+                if (Button("Отмена")) UndoStroke();
+                if (Button("Повтор")) RedoStroke();
+                if (Button("Сохранить")) Save();
+                if (Button("Загрузить")) Load();
                 GUILayout.EndHorizontal();
             }
-            else GUILayout.Label("Мастерская улиц", title);
-            GUILayout.BeginHorizontal();
-            if (Button("Отмена")) UndoStroke();
-            if (Button("Повтор")) RedoStroke();
-            if (Button("Сохранить")) Save();
-            if (Button("Загрузить")) Load();
-            GUILayout.EndHorizontal();
             Section("ПОКРЫТИЕ");
             int cover = GUILayout.SelectionGrid((int)plan.cover, Snow, 2, button);
             if (cover != (int)plan.cover) { plan.cover = (Cover)cover; Commit(); }
@@ -320,8 +332,9 @@ namespace Driving.Streets
                 if (GUI.changed) dirty = true;
             }
             Section("ИНСТРУМЕНТЫ");
-            int choice = GUILayout.SelectionGrid(tool, Tools, 3, button);
-            if (choice != tool) SetTool(choice);
+            int active = tool == 0 ? 0 : ToolIndex(draft.kind);
+            int choice = GUILayout.SelectionGrid(active, Tools, 3, button);
+            if (choice != active) SetTool(choice);
             if (tool != 0 && (draft.kind == Feature.Road || draft.kind == Feature.Path))
             {
                 GUILayout.Space(4);
@@ -336,7 +349,7 @@ namespace Driving.Streets
                 GUI.enabled = brush.Count > 0;
                 if (Button("Убрать точку")) brush.RemoveAt(brush.Count - 1);
                 GUI.enabled = true;
-                grid = GUILayout.Toggle(grid, "0,5 м", toggle);
+                if (!courtyard) grid = GUILayout.Toggle(grid, "0,5 м", toggle);
                 GUILayout.EndHorizontal();
             }
             if (tool != 0 && !Painting && !Outlining)
@@ -347,8 +360,9 @@ namespace Driving.Streets
             if (!editingIron && !Painting && !Outlining)
             {
                 GUILayout.BeginHorizontal();
-                snapping = GUILayout.Toggle(snapping, "Привязка", toggle);
-                grid = GUILayout.Toggle(grid, "Шаг 0,5 м", toggle);
+                if (courtyard && courtyard.GridSnap) GUILayout.Label("По сетке · 0,5 м");
+                else snapping = GUILayout.Toggle(snapping, "К дорогам", toggle);
+                if (!courtyard) grid = GUILayout.Toggle(grid, "Шаг 0,5 м", toggle);
                 GUILayout.EndHorizontal();
             }
             scroll = GUILayout.BeginScrollView(scroll);
@@ -356,7 +370,7 @@ namespace Driving.Streets
             else if (Current != null)
             {
                 var s = Current;
-                Section(Tools[(int)s.kind + 1].ToUpperInvariant() + (tool == 0 ? $"   /   № {plan.items.IndexOf(s) + 1}" : "   /   НОВЫЙ УЧАСТОК"));
+                Section(Tools[ToolIndex(s.kind)].ToUpperInvariant() + (tool == 0 ? $"   /   № {plan.items.IndexOf(s) + 1}" : "   /   НОВЫЙ УЧАСТОК"));
                 if (tool == 0)
                 {
                     if (s.kind == Feature.Road && !s.Area)
@@ -375,7 +389,7 @@ namespace Driving.Streets
                         GUILayout.EndHorizontal();
                     }
                     GUILayout.BeginHorizontal();
-                    if (!s.Area && s.kind != Feature.Footpath && Button(splitting ? "Отменить разрез" : "Разделить", splitting)) splitting = !splitting;
+                    if (!s.Area && !s.IsTrail && Button(splitting ? "Отменить разрез" : "Разделить", splitting)) splitting = !splitting;
                     if (s.curved && Button("Выпрямить")) { s.curved = false; Commit(); }
                     if (Button("Удалить")) Remove();
                     GUILayout.EndHorizontal();
@@ -400,7 +414,7 @@ namespace Driving.Streets
                 string measurement = item.kind == Feature.Snow ? $"{item.height * 100:+0;-0} см · Ø {item.width:0.#} м" :
                     item.Outline ? $"Контур · {item.stroke.Length} т." :
                     (item.Area ? "Кисть · " : "") + $"{item.width:0.##} м";
-                if (!Button($"{i+1}   {Tools[(int)item.kind+1]}   ·   {measurement}", item == selected)) continue;
+                if (!Button($"{i+1}   {Tools[ToolIndex(item.kind)]}   ·   {measurement}", item == selected)) continue;
                 selected = item;
                 focus = item.At(.5f);
                 if (courtyard)
@@ -431,10 +445,11 @@ namespace Driving.Streets
             if (Outlining) return "ЛКМ — точка  ·  Первая точка или Enter — замкнуть  ·  Backspace — убрать точку  ·  Esc — отмена";
             if (tool == 0 && selected?.Outline == true) return "Перетащи вершину контура  ·  Delete — удалить площадку";
             if (tool == 0 && selected?.Area == true) return "Измени ширину мазка слева  ·  Delete — удалить мазок";
+            if (Painting && draft.IsTrail) return "Зажми ЛКМ и рисуй  ·  Начни на тропинке, чтобы продолжить её  ·  Esc — отмена";
             if (Painting) return "Зажми ЛКМ и рисуй от руки  ·  Отпусти для завершения  ·  Esc — отмена";
             if (splitting) return "ЛКМ по участку для разреза   ·   Esc для отмены";
-            if (tool == 0 && selected?.kind == Feature.Footpath) return "Тропинка  ·  Измени ширину слева или удали весь мазок";
-            if (ConnectingWalk && snapping && (!curved || clicks != 1))
+            if (tool == 0 && selected?.IsTrail == true) return "Тропинка  ·  Измени ширину слева  ·  Delete — удалить всю тропинку";
+            if (ConnectingWalk && (!courtyard || !courtyard.GridSnap) && snapping && (!curved || clicks != 1))
                 return "Кликни на тротуаре и у подъезда  ·  Бирюзовые точки — входы  ·  Shift — без привязки";
             if (tool == 0) return "Тяни концы или белую точку изгиба   ·   Бирюзовая точка — начало";
             if (clicks == 0 && draft.kind == Feature.Ramp) return "Проведи линию поперёк бордюра или через всю улицу";
@@ -445,6 +460,7 @@ namespace Driving.Streets
         void OnGUI()
         {
             if (plan == null || !SceneModeSwitch.InterfaceVisible) return;
+            using var flatButtons = FlatButtons.Use();
             Styles(GUI.skin);
             var old = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1));

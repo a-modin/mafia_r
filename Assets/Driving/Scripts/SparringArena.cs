@@ -286,15 +286,8 @@ namespace Driving
             {
                 var group = new CrateImpact[count];
                 for (int i = 0; i < count; i++)
-                {
                     group[i] = Place(targets, new Vector3(x, i * height, z), yaw);
-                    int hit = i;
-                    group[i].Initialize(travel =>
-                    {
-                        for (int j = 0; j < group.Length; j++)
-                            if (!group[j].Loose) group[j].Scatter(travel, j - hit, null);
-                    }, false);
-                }
+                CrateImpact.InitializeStack(group);
             }
 
             // Stagger the targets along the five parking lanes, leaving the ring clear.
@@ -321,15 +314,9 @@ namespace Driving
                     var position = new Vector3((col - middle) * .63f, level * height, (row - middle) * .43f);
                     var box = Place(pyramid, position, 0);
                     pile.Add(box);
-                    box.Initialize(travel =>
-                    {
-                        // Only the struck box gets the impulse. Gravity and
-                        // contacts take over as the other boxes lose support.
-                        foreach (var part in pile)
-                            if (!part.Loose) part.Scatter(part == box ? travel : Vector3.zero, 0, null);
-                    }, false);
                 }
             }
+            CrateImpact.InitializeStack(pile.ToArray());
         }
 
         GameObject Child(string label)
@@ -397,6 +384,7 @@ namespace Driving
 
         void OnGUI()
         {
+            using var flatButtons = FlatButtons.Use();
             if (SceneModeSwitch.InterfaceVisible)
             {
                 float scale = WorldAtmosphere.SettingsScale;

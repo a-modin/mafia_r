@@ -115,7 +115,7 @@ namespace Driving.Streets
                     float side = i % 2 == 0 ? -1 : 1;
                     if (!Place(distance, false, side)) Place(distance, false, -side);
                 }
-                int pairs = Mathf.CeilToInt((length - 5) / 26);
+                int pairs = Mathf.CeilToInt((length - 5) / 52);
                 for (int i = 0; i < pairs; i++)
                 {
                     if (s.left.kerb) Place(length * (i + .23f) / pairs, true, -1);

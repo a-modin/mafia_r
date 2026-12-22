@@ -423,6 +423,7 @@ namespace Driving
         {
             if(!view) return;
             if(!SceneModeSwitch.InterfaceVisible) { DrawCrosshair(); return; }
+            using var flatButtons = FlatButtons.Use();
             title ??=new GUIStyle(GUI.skin.label) { fontSize=18,fontStyle=FontStyle.Bold };
             text ??=new GUIStyle(GUI.skin.label) { fontSize=14,wordWrap=true };
             if (Won && !down) GUI.Box(new Rect(Screen.width*.5f-190,Screen.height*.5f-45,380,90),

@@ -46,7 +46,12 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator PyramidStaysStackedUntilTheHatchbackHitsItsBase()
+        public IEnumerator PyramidStaysStackedUntilTheHatchbackHitsItsBase() => HitPyramid(0f);
+
+        [UnityTest]
+        public IEnumerator PyramidGlancingHitDoesNotLaunchDebrisFromTheWheels() => HitPyramid(.65f);
+
+        static IEnumerator HitPyramid(float offset)
         {
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
@@ -77,14 +82,30 @@ namespace Driving.Tests
                     if (width == 1) top = box;
                 }
             }
-            car.body.position = pile.position + Vector3.forward * 5 + Vector3.up * .1f;
-            car.body.linearVelocity = Vector3.back * 18;
+            var topStart = top.transform.position;
+            car.body.position = pile.position + new Vector3(offset, .1f, 5);
+            const float speed = 18f;
+            car.body.linearVelocity = Vector3.back * speed;
             Physics.SyncTransforms();
             until = Time.fixedTime + 1.5f;
-            while (Time.fixedTime < until) yield return tick;
+            float peak = 0, sideways = 0, rise = 0;
+            while (Time.fixedTime < until)
+            {
+                yield return tick;
+                foreach (var box in pile.GetComponentsInChildren<CrateImpact>())
+                {
+                    var v = box.GetComponent<Rigidbody>().linearVelocity;
+                    peak = Mathf.Max(peak, v.magnitude);
+                    sideways = Mathf.Max(sideways, Mathf.Abs(v.x));
+                    rise = Mathf.Max(rise, v.y);
+                }
+            }
+            Debug.Log($"Pyramid peak {peak:F2}, lateral {sideways:F2}, up {rise:F2} m/s");
+            // Regression guard for the delayed impulse when the suspension reaches the pile.
+            Assert.Less(peak, speed * 2f);
             Assert.IsTrue(System.Array.TrueForAll(boxes, b => b.Loose));
             Assert.IsTrue(System.Array.Exists(boxes, b => b.PieceCount > 1));
-            Assert.Less(top.GetComponent<Rigidbody>().worldCenterOfMass.y, 2 * height);
+            Assert.Greater(Vector3.Distance(top.transform.position, topStart), height);
             Assert.Less(car.body.position.z, pile.position.z - 3);
             yield return new ExitPlayMode();
         }

@@ -191,6 +191,7 @@ namespace Driving
                 foreach (var arm in walker.arms) Add(arm, arm.position - arm.up * .51f, torso, .07f, 4);
             }
 
+            RegisterContacts(true);
             Physics.SyncTransforms();
             Rigidbody nearest = null;
             float distance = float.PositiveInfinity;
@@ -435,8 +436,14 @@ namespace Driving
             root.SetActive(false);
         }
 
+        internal void RegisterContacts(bool active)
+        {
+            foreach (var part in parts) VehicleController.PedestrianContact(part.collider, active, false);
+        }
+
         public void Restore()
         {
+            RegisterContacts(false);
             root.SetActive(false);
             foreach (var part in parts)
                 part.bone.SetLocalPositionAndRotation(part.localPosition, part.localRotation);

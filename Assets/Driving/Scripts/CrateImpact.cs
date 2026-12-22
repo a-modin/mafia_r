@@ -8,32 +8,38 @@ namespace Driving
     {
         Rigidbody body;
         BoxCollider shape;
-        Action<Vector3> release;
+        Action release;
+        CrateImpact[] arenaStack;
         DeformableSnow snow;
         const int CrateLayer = 28;
         internal const int CrateMask = 1 << CrateLayer;
-        const float MaxLift = 4f;
-        bool landed;
         Vector3 lastPrint;
-        bool printed;
-        float lastHit = float.NegativeInfinity;
-        internal static int ActiveCount { get; private set; }
+        bool printed, cleared;
+        const float CleanupDistance = 45f;
         internal bool Loose => body.useGravity;
+        internal bool Dropping { get; private set; }
+        internal bool AtRest => body.IsSleeping() ||
+            (body.linearVelocity.sqrMagnitude < .0025f && body.angularVelocity.sqrMagnitude < .01f);
 
-        void OnEnable() => ActiveCount++;
-        void OnDisable() => ActiveCount--;
+        internal void Drop(Vector3 spin)
+        {
+            Dropping = true;
+            snow = null;
+            body.isKinematic = false;
+            body.useGravity = true;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            body.angularVelocity = spin;
+            body.WakeUp();
+        }
 
         void Awake()
         {
             gameObject.layer = CrateLayer;
             shape = GetComponent<BoxCollider>();
             body = GetComponent<Rigidbody>();
-            body.angularDamping = 1.6f;
-            body.maxAngularVelocity = 6f;
-            body.maxDepenetrationVelocity = 1.6f;
         }
 
-        internal void Initialize(Action<Vector3> onHit, bool editing)
+        internal void Initialize(Action onHit, bool editing)
         {
             release = onHit;
             ResetPose(transform.position, transform.rotation, editing);
@@ -41,12 +47,16 @@ namespace Driving
 
         internal void ResetPose(Vector3 position, Quaternion rotation, bool editing)
         {
+            Dropping = false;
+            CancelInvoke(nameof(CheckDistance));
+            if (cleared)
+            {
+                cleared = false;
+                gameObject.SetActive(true);
+            }
             RestoreCrate();
             printed = false;
             snow = null;
-            landed = false;
-            pushingCar = null;
-            lastHit = float.NegativeInfinity;
             body.mass = 3.2f;
             if (!body.isKinematic)
             {
@@ -59,39 +69,144 @@ namespace Driving
             transform.SetPositionAndRotation(position, rotation);
             body.position = position;
             body.rotation = rotation;
-            if (!editing) body.Sleep();
+            if (!editing)
+            {
+                body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                body.Sleep();
+            }
+        }
+
+        internal static void InitializeStack(CrateImpact[] group)
+        {
+            foreach (var part in group)
+            {
+                part.arenaStack = group;
+                part.ResetPose(part.transform.position, part.transform.rotation, false);
+            }
+        }
+
+        internal void Rebind(Action onHit) => release = onHit;
+
+        void TriggerRelease()
+        {
+            // Delegates are lost during a Play Mode script reload. A detached
+            // crate must still fall even when its original owner is unavailable.
+            if (release != null) release();
+            else if (arenaStack is { Length: > 0 })
+            {
+                foreach (var part in arenaStack)
+                    if (part && !part.Loose) part.Release(null);
+            }
+            else Release(DeformableSnow.Active);
         }
 
         void OnCollisionEnter(Collision collision)
         {
-            HandleContact(collision);
-            if (body.isKinematic || !collision.rigidbody) return;
-            var other = collision.rigidbody;
-            var travel = Vector3.ProjectOnPlane(collision.relativeVelocity, Vector3.up);
-            if (Vector3.Dot(travel, body.worldCenterOfMass - other.worldCenterOfMass) < 0f) travel = -travel;
-            if (!Loose && other.TryGetComponent<CrateImpact>(out var crate) && crate.Loose)
-                release(travel * .5f);
-        }
-
-        void OnCollisionStay(Collision collision) => HandleContact(collision);
-
-        void HandleContact(Collision collision)
-        {
+            if (Dropping || body.isKinematic || !collision.rigidbody || collision.contactCount == 0) return;
+            if (collision.rigidbody.TryGetComponent<CrateImpact>(out var other) &&
+                (other.Dropping || (!Loose && !other.Loose && collision.relativeVelocity.sqrMagnitude < .01f))) return;
+            float powder = !Loose && TryGetComponent<CourtyardPropSnow>(out var cover) ? cover.VisibleDepth : 0f;
+            if (!Loose) TriggerRelease();
             if (!Loose) return;
-            // A fast fragment can already be bouncing upward by the time
-            // PhysX reports the landing. Ignore only the launch contact.
-            if (!collision.rigidbody && collision.contactCount > 0 && collision.GetContact(0).normal.y > .5f
-                && (body.linearVelocity.y < .1f || mesh && Time.fixedTime - lastHit > .08f))
-                Land();
-            LimitRise();
+
+            // Damage depends on the normal speed. PhysX has already resolved the impulse.
+            var velocity = collision.relativeVelocity;
+            float speed = 0;
+            for (int i = 0; i < collision.contactCount; i++)
+                speed = Mathf.Max(speed, Mathf.Abs(Vector3.Dot(velocity, collision.GetContact(i).normal)));
+            bool intact = !mesh;
+            var center = body.worldCenterOfMass;
+            if (intact) ApplyDamage(velocity, speed);
+            if (!mesh || !collision.rigidbody.TryGetComponent<VehicleController>(out _)) return;
+
+            // Only a fresh fracture owns the whole group. Later contacts affect
+            // just the struck board, even if it uses the original crate body.
+            SlideOffBumper(collision.rigidbody, speed);
+            if (!intact) return;
+            foreach (var piece in siblings) piece.SlideOffBumper(collision.rigidbody, speed);
+
+            var motion = Vector3.ProjectOnPlane(collision.rigidbody.linearVelocity, Vector3.up);
+            if (powder > 0 && snow)
+                snow.ThrowImpactSnow(center, new Vector2(motion.x, motion.z).normalized,
+                    Mathf.Min(speed, 9f), powder, .08f, true);
+            if (siblings.Length == 3) ScatterSplinters(center, motion);
         }
 
-        void Land()
+        void OnCollisionStay(Collision collision)
         {
-            if (landed) return;
-            landed = true;
-            body.linearDamping = mesh ? 2.5f : 1.6f;
-            if (snow) PrintOnSnow(snow);
+            if (mesh && collision.rigidbody && collision.rigidbody.TryGetComponent<VehicleController>(out _))
+                SlideOffBumper(collision.rigidbody, 0f);
+        }
+
+        void SlideOffBumper(Rigidbody car, float impact)
+        {
+            var travel = Vector3.ProjectOnPlane(car.linearVelocity, Vector3.up);
+            float speed = travel.magnitude;
+            if (speed < 4f) return;
+            var forward = travel / speed;
+            var offset = body.worldCenterOfMass - car.worldCenterOfMass;
+            if (Vector3.Dot(offset, forward) <= 0f) return;
+            var right = Vector3.Cross(Vector3.up, forward);
+            float side = Vector3.Dot(offset, right);
+            var outward = right * Mathf.Sign(side);
+            var v = body.linearVelocity;
+            // Redirect a small fraction of the incoming motion. The two sides
+            // of a centred split peel apart, a glancing hit favours one edge.
+            float spread = Mathf.Min(speed, impact) * Mathf.Lerp(.16f, .24f, Mathf.Abs(side));
+            float target = Mathf.Min(5.5f, Mathf.Max(spread, speed * .12f));
+            float lateral = Vector3.Dot(v - car.linearVelocity, outward);
+            float change = Mathf.Clamp(target - lateral, 0f, target);
+            if (impact < 5f) change = Mathf.Min(change, 14f * Time.fixedDeltaTime);
+            if (change <= 0f) return;
+            body.linearVelocity = v + outward * change;
+            body.angularVelocity = Vector3.ClampMagnitude(body.angularVelocity +
+                Vector3.Cross(Vector3.up, outward) * change, body.maxAngularVelocity);
+        }
+
+        internal void ApplyDamage(Vector3 velocity, float speed)
+        {
+            float kmh = speed * 3.6f;
+            if (kmh >= 45f) Split(velocity, kmh >= 70f ? 4 : 2);
+            else if (kmh >= 25f && !damaged)
+            {
+                var crate = GetComponent<MarketCrate>();
+                RememberDamage(crate);
+                crate.DamageFromImpact();
+            }
+        }
+
+        internal void Release(DeformableSnow surface)
+        {
+            if (Application.isPlaying && node == null && !Loose)
+                InvokeRepeating(nameof(CheckDistance), 1f, .5f);
+            snow = surface;
+            body.useGravity = true;
+            body.WakeUp();
+        }
+
+        void CheckDistance()
+        {
+            var camera = Camera.main;
+            if (!camera || !camera.TryGetComponent<TopDownCamera>(out var follow) || !follow.target) return;
+            var player = follow.target.position;
+            bool Nearby(CrateImpact part)
+            {
+                var center = part.body.worldCenterOfMass;
+                var delta = center - player;
+                delta.y = 0;
+                return delta.sqrMagnitude < CleanupDistance * CleanupDistance || follow.SphereReachesView(center, 1f);
+            }
+
+            // The original body owns the whole fracture, including sleeping pieces.
+            if (Nearby(this)) return;
+            if (siblings != null)
+                foreach (var piece in siblings)
+                    if (piece && piece.node != null && Nearby(piece)) return;
+
+            CancelInvoke(nameof(CheckDistance));
+            RestoreCrate();
+            cleared = true;
+            gameObject.SetActive(false);
         }
 
         internal void PrintOnSnow(DeformableSnow surface)
@@ -121,84 +236,19 @@ namespace Driving
             surface.QueueCratePrint(p, new Vector2(axis.x, axis.z).normalized, half);
         }
 
-        // The solver can turn a horizontal impact into a vertical kick when
-        // the bumper wedges a board against another piece. Clamp it before rendering.
-        void LimitRise()
-        {
-            if (!Loose) return;
-            var velocity = body.linearVelocity;
-            float limit = mesh && landed ? 1.2f : MaxLift;
-            if (velocity.y <= limit) return;
-            velocity.y = limit;
-            body.linearVelocity = velocity;
-        }
-
-        internal void Hit(Vector3 relative, Vector3 normal, Vector3 incoming)
-        {
-            relative.y = 0;
-            float closing = Vector3.Dot(relative, normal);
-            if (body.isKinematic || closing < .1f || Time.fixedTime - lastHit < .3f) return;
-            lastHit = Time.fixedTime;
-            if (!Loose) incoming = Vector3.zero;
-            // Friction can transfer only a fraction of the normal impulse
-            // along the bumper, even in a high-speed sideswipe.
-            var push = normal * closing;
-            var impulse = push + Vector3.ClampMagnitude(relative - push, .3f * closing);
-            if (!Loose) release(impulse);
-            else Launch(impulse, incoming, 0);
-            if (!Loose || mesh) return;
-            if (closing >= 12f) Split(impulse, incoming, closing >= 20f ? 4 : 2);
-            else if (closing >= 5f && !damaged)
-            {
-                var crate = GetComponent<MarketCrate>();
-                RememberDamage(crate);
-                crate.DamageFromImpact();
-            }
-        }
-
-        internal void Scatter(Vector3 travel, int level, DeformableSnow surface)
-        {
-            snow = surface;
-            body.useGravity = true;
-            float transfer = 1f / (1f + .35f * Mathf.Abs(level));
-            float spread = level == 0 ? 0f : (level & 1) == 0 ? .08f : -.08f;
-            Launch(travel * transfer, Vector3.zero, spread);
-        }
-
-        void Launch(Vector3 travel, Vector3 incoming, float spread)
-        {
-            travel.y = 0;
-            var lateral = Vector3.Cross(Vector3.up, travel);
-            // Separate from the bumper quickly without increasing vertical lift.
-            float restitution = landed ? .28f : .55f;
-            float lift = Mathf.Min(MaxLift - incoming.y, travel.magnitude * .17f);
-            landed = false;
-            body.linearDamping = .4f;
-            body.collisionDetectionMode = CollisionDetectionMode.Continuous;
-            body.linearVelocity = incoming + travel * (1f + restitution) + lateral * spread + Vector3.up * lift;
-            body.angularVelocity = Vector3.ClampMagnitude(lateral * .55f + travel * (spread * 2f), body.maxAngularVelocity);
-        }
-
         void FixedUpdate()
         {
             if (body.isKinematic || body.IsSleeping()) return;
-            if (!Loose)
-            {
-                if (body.linearVelocity.sqrMagnitude > .01f) release(body.linearVelocity);
-                return;
-            }
-            LimitRise();
+            if (!Loose && (body.linearVelocity.sqrMagnitude > .01f || body.angularVelocity.sqrMagnitude > .01f)) TriggerRelease();
             if (!snow || !snow.isActiveAndEnabled) return;
             var p = body.worldCenterOfMass;
             float depth = snow.SnowSurfaceY(new Vector2(p.x, p.z)) - shape.bounds.min.y;
-            if (landed && body.linearVelocity.sqrMagnitude < .25f)
-                PrintOnSnow(snow);
             if (depth <= .02f) return;
             var v = body.linearVelocity;
-            if (v.y <= 0f) Land();
+            if (v.y <= 0f || v.sqrMagnitude < .25f) PrintOnSnow(snow);
             // Critically damped support from the visible surface, with no spring launch.
             float lift = Mathf.Clamp((depth - .02f) * 230f - v.y * 30f, 0, 60f);
-            body.AddForce(Vector3.up * lift - new Vector3(v.x, 0, v.z) * 5f, ForceMode.Acceleration);
+            body.AddForce(Vector3.up * lift - new Vector3(v.x, 0, v.z) * (mesh ? 3f : 5f), ForceMode.Acceleration);
             body.AddTorque(-body.angularVelocity * 4f, ForceMode.Acceleration);
             if (Mathf.Abs(lift - 9.81f) < .6f && v.sqrMagnitude < .0025f && body.angularVelocity.sqrMagnitude < .01f)
                 body.Sleep();

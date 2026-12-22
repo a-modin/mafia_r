@@ -72,6 +72,7 @@ namespace Driving
         GUIStyle title,small,speed,label;
         void OnGUI()
         {
+            using var flatButtons = FlatButtons.Use();
             if (driver) vehicle = driver.vehicle;
             bool showControls = SceneModeSwitch.InterfaceVisible;
             bool drawSpeedometer = vehicle && showSpeedometer;

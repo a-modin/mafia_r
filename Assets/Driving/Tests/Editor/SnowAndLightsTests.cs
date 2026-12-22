@@ -9,6 +9,36 @@ namespace Driving.Tests
     public class SnowAndLightsTests
     {
         [TearDown] public void Cleanup()=>EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        [Test]
+        public void LilacBranchesFollowSharedSnowAtEveryLOD()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var weather = new GameObject("Weather").AddComponent<WorldAtmosphere>();
+            weather.SetHouseSnowAmount(.5f);
+            var lilac = Object.Instantiate(Resources.Load<GameObject>("WinterLilac"));
+            var start = typeof(CourtyardPropSnow).GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic);
+            foreach (var snow in lilac.GetComponentsInChildren<CourtyardPropSnow>())
+                start.Invoke(snow, null);
+            var levels = lilac.GetComponent<LODGroup>().GetLODs();
+            Assert.AreEqual(3, levels.Length);
+            foreach (var level in levels)
+            {
+                Assert.AreEqual(2, level.renderers.Length);
+                var branch = level.renderers[0];
+                var cover = level.renderers[1];
+                Assert.AreEqual(branch.transform, cover.transform.parent);
+                Assert.AreSame(Resources.Load<Material>("Bench Snow"), cover.sharedMaterial);
+                Assert.IsTrue(cover.enabled);
+                Assert.Greater(cover.GetComponent<MeshFilter>().sharedMesh.vertexCount, 0);
+                Assert.That(branch.GetComponent<CourtyardPropSnow>().VisibleDepth, Is.EqualTo(.0075f).Within(.00001f));
+            }
+            weather.SetHouseSnowAmount(0);
+            Assert.IsTrue(levels.All(level => !level.renderers[1].enabled));
+            weather.SetHouseSnowAmount(1);
+            foreach (var snow in lilac.GetComponentsInChildren<CourtyardPropSnow>())
+                Assert.That(snow.VisibleDepth, Is.EqualTo(.015f).Within(.00001f));
+        }
+
         [TestCase("VAZ2106")]
         [TestCase("VAZ2109")]
         public void LightbarFollowsMilitiaPaintAndFlashesPerCar(string model)

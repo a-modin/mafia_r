@@ -10,7 +10,14 @@ namespace Driving
         [SerializeField] KhrushchevkaWorkshop houseTemplate;
         [SerializeField] GameObject treeTemplate, lampTemplate;
         const string TreeSource = "catalog:birch", LampSource = "catalog:lamp";
-        internal const string YardKey = "NewCourtyard.Layout.v1";
+        internal const string LiveYardKey = "NewCourtyard.Layout.v1";
+#if UNITY_EDITOR
+        // SessionState survives EnterPlayMode domain reloads, but is local to this editor.
+        internal const string TestYardSession = "Driving.TestYardSession";
+        internal static string YardKey => UnityEditor.SessionState.GetString(TestYardSession, LiveYardKey);
+#else
+        internal const string YardKey = LiveYardKey;
+#endif
         const string YardFormat = "NewCourtyard.Layout";
         static readonly string[] YardTabs = { "Объекты", "Машины", "NPC" };
         static Rect RoadsRect => new(222, 112, 134, 28);
@@ -37,18 +44,24 @@ namespace Driving
 
         Vector3 ObjectGround(Vector3 point, Item item)
         {
+            if (item.manualHeight) return point;
             if ((Model)item.model == Model.Crate)
             {
-                // A crate can be shorter than the snow cover. Set it just into the surface.
-                var snow = streets ? streets.Banks : DeformableSnow.Active;
-                if (streets) point.y = streets.HeightAt(point);
-                if (snow && (!streets || snow.HasStreetSnow))
-                    point.y = Mathf.Max(point.y, snow.SnowSurfaceY(new Vector2(point.x, point.z)) - .008f);
-                return point;
+                return CrateGround(point);
             }
             if (!streets) return point;
             return OnGround(point, (Model)item.model == Model.Car
                 ? .08f + (item.source == BusSource ? ArticulatedBus.GroundOffset : 0) : .02f);
+        }
+
+        Vector3 CrateGround(Vector3 point)
+        {
+            // A crate can be shorter than the snow cover. Set it just into the surface.
+            var snow = streets ? streets.Banks : DeformableSnow.Active;
+            if (streets) point.y = streets.HeightAt(point);
+            if (snow && (!streets || snow.HasStreetSnow))
+                point.y = Mathf.Max(point.y, snow.SnowSurfaceY(new Vector2(point.x, point.z)) - .008f);
+            return point;
         }
 
         void InitializeYard(Layout saved)
@@ -78,6 +91,44 @@ namespace Driving
             }
         }
 
+        internal bool EditorNight { get; private set; }
+        bool previewWeather, savedClearWeather, savedClock, savedTwilight;
+        float savedHour;
+        Transform weatherParent;
+
+        void SetEditorWeather(bool editing)
+        {
+            if (!weather || previewWeather == editing) return;
+            previewWeather = editing;
+            var finish = GetComponent<CameraFinish>();
+            if (editing)
+            {
+                savedHour = weather.hour;
+                savedClock = weather.runClock;
+                savedClearWeather = weather.ClearWeather;
+                savedTwilight = finish && finish.WinterTwilight;
+                if (finish) finish.SetWinterTwilight(false);
+                weather.runClock = false;
+                weather.hour = EditorNight ? 0 : 12;
+            }
+            else
+            {
+                weather.hour = savedHour;
+                weather.runClock = savedClock;
+                if (finish) finish.SetWinterTwilight(savedTwilight);
+            }
+            bool clear = editing || savedClearWeather;
+            if (weather.ClearWeather == clear) weather.ApplyLighting();
+            else weather.SetClearWeather(clear);
+        }
+
+        internal void SetEditorNight(bool night)
+        {
+            EditorNight = night;
+            weather.hour = night ? 0 : 12;
+            weather.ApplyLighting();
+        }
+
         internal void SetPlacement(bool value)
         {
             if (driver.IsTransitioning || SceneModeSwitch.IsPaused) return;
@@ -93,6 +144,9 @@ namespace Driving
             streets.EditRoads(true);
             SetPlacement(false);
             if (driver.vehicle) driver.vehicle.ParkWithCurrentSteering();
+            // The gameplay root also owns the atmosphere. Keep it running for the road camera.
+            weatherParent = weather.transform.parent;
+            weather.transform.SetParent(streets.transform, true);
             driver.gameObject.SetActive(false);
         }
 
@@ -107,9 +161,15 @@ namespace Driving
                 if (p.y < floor.y) walker.transform.position = floor;
             }
             driver.gameObject.SetActive(true);
+            weather.transform.SetParent(weatherParent, true);
             if (placement)
                 transform.SetPositionAndRotation(streets.view.transform.position, streets.view.transform.rotation);
             SetPlacement(placement);
+            if (placement && streets.view.orthographic)
+            {
+                view.orthographic = true;
+                view.orthographicSize = streets.view.orthographicSize;
+            }
         }
 
         internal void OnStreetsChanged()
@@ -128,7 +188,7 @@ namespace Driving
                 else if (placed.root.TryGetComponent<TireMarks>(out var marks)) marks.enabled = streets.plan.cover == Cover.Dry;
                 if (placed.crateBody) ReflowStack(placed);
             }
-            ResetCratePhysics();
+            ResetPropPhysics();
             if (hasStartPoint) startPoint = OnGround(startPoint, .05f);
             Save();
         }

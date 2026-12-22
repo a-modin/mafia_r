@@ -127,7 +127,7 @@ namespace Driving
         {
             if(configuredPreview!=previewAgedStreetLights || configuredStreetLights!=streetLights || configuredStreetBulbs!=streetBulbs)
                 ConfigureStreetLampFaults();
-            bool streetLightsOff = NightAmount <= 0f;
+            bool streetLightsOff = lampsOff || NightAmount <= 0f;
             if(streetLightsOff && streetLightsAlreadyOff) return;
             streetLightsAlreadyOff = streetLightsOff;
             emission ??=new MaterialPropertyBlock();
@@ -144,7 +144,7 @@ namespace Driving
                 };
                 var tint = mercury ? mercuryColour : sodiumColour;
                 if (state.light.color != tint) state.light.color = tint;
-                float output=NightAmount;
+                float output=streetLightsOff ? 0f : NightAmount;
                 var fault = settings != null && settings.condition != StreetLampSettings.Condition.Automatic
                     ? (StreetLampFault)((int)settings.condition - 1) : state.fault;
                 switch(fault)

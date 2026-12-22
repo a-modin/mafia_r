@@ -7,7 +7,7 @@ namespace Driving.Streets
     internal struct SurfacePoint
     {
         public float height, asphalt, pavement, kerb, grass;
-        public float wear, hole, repair, snow, tracks, trail;
+        public float wear, hole, repair, snow, tracks, trail, bootProfile;
         // Signed centre lines for street-side, garden and free-standing stones.
         public Vector3 lines, widths, crowns, caps;
         public float bed, drive, bank, shoulder, kerbWear, freeWear;
@@ -55,9 +55,9 @@ namespace Driving.Streets
                 street = s;
                 // Castings are keyed per tile, independently of the traffic bake.
                 stamp = JsonUtility.ToJson(s.manualIron ? s.CopyProfile() : s);
-                if (s.Area)
+                if (s.Area || s.kind == Feature.BootTrail)
                 {
-                    range = s.kind == Feature.Snow ? s.Reach : s.Reach + 2;
+                    range = s.Reach + (s.kind == Feature.Snow ? 0 : s.kind == Feature.BootTrail ? .32f : 2);
                     var prev = s.Outline ? s.b : s.a;
                     Vector2 lo = prev, hi = prev;
                     foreach (var point in s.stroke)
@@ -125,7 +125,7 @@ namespace Driving.Streets
 
                 side = distance = 0;
                 tangent = default;
-                if (street.Area && !bounds.Contains(p)) return false;
+                if ((street.Area || street.kind == Feature.BootTrail) && !bounds.Contains(p)) return false;
                 bool inside = street.Contains(p);
                 if (inside) best = float.PositiveInfinity;
                 for (int i = 0; i < spans.Count; i++)
@@ -179,12 +179,13 @@ namespace Driving.Streets
             if (route.street.a != route.street.b)
                 foreach (var span in route.spans) run += span.length;
             float tail = Mathf.Min(fade, run);
+            float reach = radius + shoulder;
             for (int i = 0; i < route.spans.Count; i++)
             {
                 var span = route.spans[i];
                 var start = span.origin - span.axis * (i == 0 ? tail : 0);
                 var end = span.origin + span.axis * (span.length + (i == route.spans.Count - 1 ? tail : 0));
-                var padding = Vector2.one * (radius + shoulder);
+                var padding = Vector2.one * reach;
                 var lo = Vector2.Min(start, end) - padding;
                 var hi = Vector2.Max(start, end) + padding;
                 for (int z = Cell(lo.y); z <= Cell(hi.y); z++)
@@ -195,13 +196,13 @@ namespace Driving.Streets
                     var centre = span.origin + span.axis * Mathf.Clamp(along, i == 0 ? -tail : 0,
                         span.length + (i == route.spans.Count - 1 ? tail : 0));
                     float distance = Vector2.Distance(p, centre);
-                    if (distance >= radius + shoulder) continue;
+                    if (distance >= reach) continue;
                     // Break up the edge once while painting. World coordinates keep
                     // adjoining spans and the shader on the same irregular outline.
                     float scuff = Mathf.PerlinNoise(p.x * 2.7f + 16, p.y * 2.7f + 41);
                     distance += Mathf.Min(distance, shoulder) * (scuff - .5f) * 2.1f;
-                    var sample = SnowRoadNetwork.PaintFootpath(p, distance, radius, shoulder, offset + along, run, fade, tail);
                     ref var pixel = ref PathPixels[z * PathSize + x];
+                    var sample = SnowRoadNetwork.PaintFootpath(p, distance, radius, shoulder, offset + along, run, fade, tail);
                     if (sample.wear <= pixel.r) continue;
                     // Reserve a narrow fringe for the shader's scattered steps.
                     if (pixel.r == 0)
@@ -238,12 +239,13 @@ namespace Driving.Streets
         public StreetSurface(StreetPlan plan) : this(plan.cover, plan.groundSnowCm, plan.snowReliefCm)
         {
             var traffic = new System.Text.StringBuilder();
-            foreach (var street in plan.items)
+            foreach (var item in plan.items)
+            foreach (var street in item.Runs())
             {
                 if (street.kind == Feature.Snow && cover == Cover.Dry) continue;
                 var route = new Route(street);
                 if (street.kind == Feature.Footpath) { IndexTrail(route); continue; }
-                if (street.Area) { routes.Add(route); continue; }
+                if (street.Area || street.kind == Feature.BootTrail) { routes.Add(route); continue; }
                 foreach (var other in plan.items)
                 {
                     if (other == street || other.Area || other.kind != street.kind) continue;
@@ -348,13 +350,29 @@ namespace Driving.Streets
             Vector2 direction = default, nextDirection = default, outward = default;
             bool straightRoad = false;
             float freeLoss = 0;
-            float snowChange = 0;
+            float snowChange = 0, bootProfile = 0, bootWidth = 0;
             Verge side = default, nextSide = default;
             foreach (var route in routes)
             {
                 if (!route.Project(p, out float distance, out float lateral, out var axis)) continue;
                 var s = route.street;
                 float half = s.width * .5f;
+                if (s.kind == Feature.BootTrail)
+                {
+                    // A narrow stroke can be smaller than one texel of the legacy trail map.
+                    // Project onto the stroke itself and carry the profile on the snow mesh.
+                    float fringe = Mathf.Clamp(half * .7f, .10f, .26f);
+                    float marginToEdge = half - distance;
+                    if (marginToEdge < -fringe - .025f) continue;
+                    float scuff = Mathf.PerlinNoise(p.x * 2.7f + 16, p.y * 2.7f + 41) - .5f;
+                    float profile = Mathf.Clamp01(.5f + marginToEdge / (2 * fringe) + scuff * .10f);
+                    if (profile > bootProfile || (profile == bootProfile && s.width > bootWidth))
+                    {
+                        bootProfile = profile;
+                        bootWidth = s.width;
+                    }
+                    continue;
+                }
                 if (s.kind == Feature.Snow)
                 {
                     // Project once onto the nearest segment of each stroke. A
@@ -557,7 +575,8 @@ namespace Driving.Streets
             float grass = strip > 0 ? Band(edge - lip - strip * .5f, strip * .5f) * (1 - paved) * outside : 0;
             float openGround = outside * (1 - Mathf.Max(paved, Mathf.Max(kerb, standalone)));
             float paint = TrailAt(p, out float ridge);
-            float trail = paint * (1 - Mathf.Max(road, Mathf.Max(kerb, standalone)));
+            float boots = Fade((bootProfile - .34f) / .60f);
+            float trail = Mathf.Max(paint, boots) * (1 - Mathf.Max(road, Mathf.Max(kerb, standalone)));
             float compression = cover == Cover.Dry ? 0 : Fade(paint * 1.16f) * openGround;
             float chip = edge < 0
                 ? StreetDamage.Potholes.Sample(p, wear) * Fade(-edge * 4) : 0;
@@ -619,6 +638,17 @@ namespace Driving.Streets
                     }
                     snow = Mathf.Max(snow, Mathf.Max(fringe * stone, Fade(bank * 9)) * (1 - lowered));
                 }
+            }
+            if (bootProfile > 0 && openGround > 0 && depth > .045f)
+            {
+                // Keep the loose shoulders low and let the width limit the cut even
+                // in deep snow. At crossings only the stronger depression wins.
+                float crest = Fade(bootProfile / .24f) * Fade((.5f - bootProfile) / .26f);
+                float churn = Mathf.PerlinNoise(p.x * 4.7f + 32, p.y * 4.7f + 17);
+                float cut = Mathf.Min(.14f, bootWidth * .14f) * (.8f + .4f * churn);
+                float displaced = Mathf.Min(cut, (depth - .042f) * .68f);
+                bank += displaced * crest * (.19f + .22f * churn) * openGround;
+                compression = Mathf.Max(compression, boots * openGround * displaced / (depth - .042f));
             }
             if (compression > 0)
             {
@@ -725,7 +755,7 @@ namespace Driving.Streets
                 shoulder = road * Fade(1 + edge * 2.3f),
                 asphalt = road, grass = grass, pavement = paved, kerb = Mathf.Max(standalone, kerb),
                 wear = road > 0 ? wear : paved > 0 ? walkWear : 0,
-                hole = hole, repair = repair, snow = snow, tracks = tracks, trail = trail
+                hole = hole, repair = repair, snow = snow, tracks = tracks, trail = trail, bootProfile = bootProfile
             };
         }
     }

@@ -32,7 +32,11 @@ namespace Driving
             }
             if (!shortcut && !(evt.type == EventType.ExecuteCommand && command)) return;
             evt.Use();
+            UndoCurrentEdit();
+        }
 
+        void UndoCurrentEdit()
+        {
             if (grabbed != null && moving)
             {
                 EndGrab(cancel: true);
@@ -52,6 +56,7 @@ namespace Driving
 
         bool UndoLastEdit()
         {
+            scatterStroke = null;
             settingsUndoTarget = null;
             var last = undoHistory.Last;
             if (last == null)
@@ -104,6 +109,7 @@ namespace Driving
             RememberDefaults(placed.item);
             var state = placed.item.Copy();
             state.CaptureSnow(placed.root);
+            state.CaptureGrime(placed.root);
             if (!state.hasHeadlightSetting) state.CaptureVehicleSetup(placed.root, weather && weather.VehicleLightsOn);
             if (placed.root.TryGetComponent<VehiclePaint>(out var paint))
             {
@@ -124,44 +130,59 @@ namespace Driving
             {
                 if (!placed.root || !SafeToEdit(placed)) return false;
                 Remove(placed);
-                if (selected == placed) selected = null;
                 return true;
             });
         }
 
-        void DeleteWithUndo(PlacedObject placed)
+        void DeleteWithUndo(List<PlacedObject> targets)
         {
-            string id = placed.item.original;
-            bool wasGenerated = !string.IsNullOrEmpty(id) && generated.ContainsKey(id);
-            var below = placed.below;
-            var above = placed.above;
-            Remove(placed, keepForUndo: true);
+            // Remove changes both the selection and the links of neighbouring crates.
+            // Record each step against the current list and replay in reverse order.
+            var removed = new List<(PlacedObject placed, int index, bool generated,
+                PlacedObject below, PlacedObject above)>(targets.Count);
+            foreach (var placed in targets)
+            {
+                string id = placed.item.original;
+                removed.Add((placed, objects.IndexOf(placed), !string.IsNullOrEmpty(id) && generated.ContainsKey(id),
+                    placed.below, placed.above));
+                Remove(placed, keepForUndo: true);
+            }
             RememberUndo(() =>
             {
-                if (!placed.root) return false;
-                if (!string.IsNullOrEmpty(id))
+                foreach (var entry in removed)
+                    if (!entry.placed.root || byRoot.ContainsKey(entry.placed.root.transform)) return false;
+                for (int i = removed.Count - 1; i >= 0; i--)
                 {
-                    deleted.Remove(id);
-                    if (wasGenerated) generated[id] = placed;
+                    var (placed, index, wasGenerated, below, above) = removed[i];
+                    string id = placed.item.original;
+                    if (!string.IsNullOrEmpty(id))
+                    {
+                        deleted.Remove(id);
+                        if (wasGenerated) generated[id] = placed;
+                    }
+                    objects.Insert(Mathf.Clamp(index, 0, objects.Count), placed);
+                    byRoot.Add(placed.root.transform, placed);
+                    if (placed.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
+                    {
+                        house.RemovedFromLayout = false;
+                        house.snowAmount = snowAmount;
+                    }
+                    placed.root.SetActive(true);
+                    if (placed.crateBody)
+                    {
+                        if (above != null) AttachCrate(above, placed);
+                        AttachCrate(placed, below);
+                        placed.crateBody.ResetPose(placed.item.position, placed.root.transform.rotation, open);
+                    }
+                    if (placed.item.pile) MarkPile(placed.item.position);
+                    if (!placed.space) ApplySnow(placed);
                 }
-                objects.Add(placed);
-                byRoot.Add(placed.root.transform, placed);
-                if (placed.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
-                {
-                    house.RemovedFromLayout = false;
-                    house.snowAmount = snowAmount;
-                }
-                placed.root.SetActive(true);
-                if (placed.crateBody)
-                {
-                    if (above != null) AttachCrate(above, placed);
-                    AttachCrate(placed, below);
-                    placed.crateBody.ResetPose(placed.item.position, placed.root.transform.rotation, open);
-                }
-                if (!placed.space) ApplySnow(placed);
                 QueueWorldObjects();
                 return true;
-            }, () => ReleaseRemovedObject(placed));
+            }, () =>
+            {
+                foreach (var entry in removed) ReleaseRemovedObject(entry.placed);
+            });
         }
     }
 }

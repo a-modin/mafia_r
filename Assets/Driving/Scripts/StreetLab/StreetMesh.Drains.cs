@@ -82,7 +82,7 @@ namespace Driving.Streets
                     float t = da / (da - db);
                     int mid = vertices.Count;
                     vertices.Add(Vector3.Lerp(vertices[a], vertices[b], t));
-                    snow.Add(Vector2.Lerp(snow[a], snow[b], t));
+                    snow.Add(Vector3.Lerp(snow[a], snow[b], t));
                     colours.Add(Color.Lerp(colours[a], colours[b], t));
                     details.Add(Vector4.Lerp(details[a], details[b], t));
                     inside.Add(mid);

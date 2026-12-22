@@ -497,22 +497,39 @@ namespace Driving.Tests
             walker.animator.Update(0);
             Physics.SyncTransforms();
             var hips = walker.animator.GetBoneTransform(HumanBodyBones.Hips);
+            var camera = new GameObject("Camera", typeof(Camera)).AddComponent<TopDownCamera>();
+            camera.target = walker.transform;
+            typeof(TopDownCamera).GetMethod("Start",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(camera,null);
+            camera.SetFirstPersonMode(true);
+            var head = walker.animator.GetBoneTransform(HumanBodyBones.Head);
+            void CheckEyes()
+            {
+                camera.FollowStep(1f/30);
+                Assert.That(camera.EyeView, Is.True);
+                Assert.That(Vector3.Distance(camera.transform.position, head.position), Is.LessThan(.2f));
+            }
             Assert.That(input.BeginEnterNearestVehicle(),Is.True);
             Assert.That(input.IsTransitioning,Is.True);
             var standing = hips.position;
-            for (int i=0;i<90 && input.IsTransitioning;i++) input.AdvanceDoorTransition(1f/30);
+            for (int i=0;i<90 && input.IsTransitioning;i++)
+            {
+                input.AdvanceDoorTransition(1f/30);
+                CheckEyes();
+            }
             Assert.That(input.vehicle,Is.SameAs(car));
             Assert.That(input.IsTransitioning,Is.False);
             Assert.That(Vector3.Distance(standing,hips.position),Is.GreaterThan(.2f));
             Assert.That(input.BeginExitVehicle(),Is.True);
             var seated = hips.position;
             input.AdvanceDoorTransition(.45f);
+            CheckEyes();
             Assert.That(input.IsTransitioning,Is.True);
             Assert.That(Vector3.Distance(seated,hips.position),Is.GreaterThan(.1f));
             input.AdvanceDoorTransition(.45f);
             Assert.That(input.IsTransitioning,Is.False);
             Assert.That(input.vehicle,Is.Null);
             Assert.That(walker.IsWalking,Is.True);
+            camera.SetFirstPersonMode(false);
             Assert.That(Quaternion.Angle(hinge.localRotation,detachedRotation),Is.LessThan(.01f));
         }
 

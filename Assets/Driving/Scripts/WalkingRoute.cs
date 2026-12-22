@@ -27,6 +27,7 @@ namespace Driving
         {
             Reset();
             chassis = null;
+            if (!vehicle) return;
             foreach (var box in vehicle.GetComponents<BoxCollider>())
                 if (box.enabled && !box.isTrigger && (!chassis || box.size.z > chassis.size.z)) chassis = box;
         }
@@ -189,7 +190,7 @@ namespace Driving
             var top = feet + Vector3.up * (height - width);
             var direction = step / length;
             // A capsule cast ignores shapes already overlapping its origin.
-            float back = streets ? .1f : 0;
+            float back = pavement != null ? .1f : 0;
             int count = Physics.CapsuleCastNonAlloc(bottom - direction * back, top - direction * back,
                 width, direction, hits, length + back, ~0, QueryTriggerInteraction.Ignore);
             if (count == hits.Length) return false;
@@ -197,7 +198,18 @@ namespace Driving
             {
                 var hit = hits[i].collider.transform;
                 if (hit.IsChildOf(body.transform) || (target && hit.IsChildOf(target))) continue;
-                if (streets && hits[i].distance < back && Vector3.Dot(hits[i].normal, direction) >= 0) continue;
+                if (hits[i].distance < back)
+                {
+                    if (Vector3.Dot(hits[i].normal, direction) >= 0) continue;
+                    // At initial overlap the cast reports -direction even for a
+                    // sideways step. Use the actual side of the touching obstacle.
+                    var shape = hits[i].collider;
+                    var centre = (bottom + top) * .5f;
+                    var closest = shape is BoxCollider or CapsuleCollider or SphereCollider
+                        ? shape.ClosestPoint(centre) : shape.bounds.ClosestPoint(centre);
+                    var away = Vector3.ProjectOnPlane(centre-closest, Vector3.up);
+                    if (away.sqrMagnitude > .0001f && Vector3.Dot(away, direction) >= 0) continue;
+                }
                 return false;
             }
             if (!streets)

@@ -180,6 +180,25 @@ namespace Driving
         bool seated;
         ParticleSystem breath;
 
+        static readonly System.Collections.Generic.List<WalkingPlayer> activeWalkers = new();
+        internal static System.Collections.Generic.IReadOnlyList<WalkingPlayer> ActiveWalkers => activeWalkers;
+
+        void OnEnable()
+        {
+            activeWalkers.Add(this);
+            if (!controller) controller = GetComponent<CharacterController>();
+            VehicleController.PedestrianContact(controller, true, true);
+            ragdoll?.RegisterContacts(true);
+        }
+
+        void OnDisable()
+        {
+            passer?.LeaveBench();
+            activeWalkers.Remove(this);
+            VehicleController.PedestrianContact(controller, false, true);
+            ragdoll?.RegisterContacts(false);
+        }
+
         void Awake()
         {
             if (!TryGetComponent<FootstepAudio>(out _)) gameObject.AddComponent<FootstepAudio>();
@@ -257,6 +276,7 @@ namespace Driving
         }
         public void SetWalking(bool walking,Vector3 position)
         {
+            passer?.LeaveBench();
             punch = finishingPose = null;
             HitsTaken = 0;
             if (!walking && bodyFire) bodyFire.Extinguish();
@@ -371,6 +391,7 @@ namespace Driving
 
         void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover, bool combatHero = false, bool severeStrike = false)
         {
+            passer?.LeaveBench();
             getUp = null;
             HitsTaken = 0;
             recoverOnPlayground = recover;
@@ -761,7 +782,7 @@ namespace Driving
             if(animator)
             {
                 // Supply the resting pose underneath the procedural last step.
-                float cadence = passer != null && !InGuard && !runHeld ? passer.Pace / 1.65f : 1f;
+                float cadence = passer != null && !InGuard && !runHeld ? passer.Pace / (passer.Elderly ? 1.04f : 1.65f) : 1f;
                 animator.SetFloat("Speed", walkStop?.Stopping == true ? 0f : MovementAmount * cadence);
                 // Keep the last stride pose while fading to idle. Resetting the blend here
                 // would swap a planted sprint foot for the jog pose on the release frame.
@@ -825,6 +846,7 @@ namespace Driving
 
         internal void FixedUpdate()
         {
+            if (WorldAtmosphere.PhysicsOff) return;
             if (IsFallen)
             {
                 ragdoll.AdvanceBumperContact(Time.fixedDeltaTime);
@@ -855,7 +877,7 @@ namespace Driving
                 var shape = impactCandidates[i];
                 var body = shape.attachedRigidbody;
                 if (!body || shape is WheelCollider) continue;
-                bool vehicle = body.TryGetComponent<VehicleController>(out _);
+                bool vehicle = body.TryGetComponent<VehicleController>(out var car);
                 if (!vehicle)
                 {
                     var other = body.GetComponentInParent<WalkingPlayer>();
@@ -889,9 +911,19 @@ namespace Driving
                 float reachAhead = closingSpeed * Time.fixedDeltaTime;
                 if (vehicle)
                 {
-                    // Only the controller skin/contact offset counts as touching the bumper.
-                    reachAhead = Mathf.Min(reachAhead, controller.skinWidth + shape.contactOffset);
-                    if (impactSpeed < velocity.magnitude * .45f) continue;
+                    if (impactSpeed <= 0 || closingSpeed <= 0 ||
+                        distance > radius + reachAhead + shape.contactOffset) continue;
+                    if (impactSpeed < threshold || closingSpeed < threshold || impactSpeed < velocity.magnitude * .45f)
+                    {
+                        var outward = Vector3.ProjectOnPlane(normal, Vector3.up).normalized;
+                        var right = body.rotation * Vector3.right;
+                        right.y = 0;
+                        float sign = Mathf.Sign(Vector3.Dot(axis - body.worldCenterOfMass, right));
+                        float step = Mathf.Clamp(radius + reachAhead + shape.contactOffset - distance, 0, .18f);
+                        float sidestep = Mathf.Min(1.6f, impactSpeed) * Time.fixedDeltaTime;
+                        controller.Move(outward * step + right.normalized * (sign * sidestep));
+                        return;
+                    }
                 }
                 if (impactSpeed < threshold || closingSpeed < threshold || distance > radius + reachAhead) continue;
                 if (!WalkerRagdoll.HasSkeleton(animator) && !(visual && visual.Find("Torso") && visual.Find("Head")
@@ -909,19 +941,14 @@ namespace Driving
                 var playground = vehicle ? GetComponentInParent<PlaygroundPopulation>() : null;
                 float brakingScale = playground ? playground.BrakingScale : 1f;
                 float traceMetres = playground ? playground.TraceMetres : .35f;
-                if (vehicle && !body.isKinematic && brakingScale > 0f)
-                {
-                    // The walker switches to moving bodies before PhysX solves the initial contact.
-                    // Return the opposing impulse for that transfer once, at the actual hit point.
-                    float reducedMass = body.mass * ragdoll.Mass / (body.mass + ragdoll.Mass);
-                    var push = Vector3.ProjectOnPlane(normal, Vector3.up).normalized;
-                    body.AddForceAtPosition(-push * (brakingScale * reducedMass * strikeSpeed), contact, ForceMode.Impulse);
-                }
-                if (vehicle && traceMetres > 0f && body.linearVelocity.magnitude > 30f / 3.6f)
+                if (vehicle) car.PedestrianImpulse(body, ragdoll.Mass, strikeSpeed, brakingScale);
+                if (vehicle && FightSettings.ShowBlood)
                 {
                     if (!body.TryGetComponent<VehicleBloodMarks>(out var marks))
                         marks = body.gameObject.AddComponent<VehicleBloodMarks>();
-                    marks.AddMark(this, contact, normal, traceMetres);
+                    marks.TrySplash(this, contact, normal);
+                    if (traceMetres > 0f && body.linearVelocity.magnitude > 30f / 3.6f)
+                        marks.AddMark(this, contact, normal, traceMetres);
                 }
                 return;
             }
@@ -1056,12 +1083,46 @@ namespace Driving
             }
         }
 
+        // Applied after the humanoid clip so the head stays up over a rounded back.
+        internal void ApplyElderlyGait()
+        {
+            Vector3 axis = transform.right;
+            void Bend(HumanBodyBones joint, float degrees)
+            {
+                var bone = animator.GetBoneTransform(joint);
+                bone.rotation = Quaternion.AngleAxis(degrees, axis) * bone.rotation;
+            }
+            Bend(HumanBodyBones.Spine, 9f);
+            Bend(HumanBodyBones.Chest, 13f);
+            Bend(HumanBodyBones.Head, -15f);
+            Bend(HumanBodyBones.LeftUpperArm, -18f);
+            Bend(HumanBodyBones.RightUpperArm, -18f);
+
+            // Match the shorter step to the walk state's faster cadence.
+            void Shorten(HumanBodyBones hip, HumanBodyBones ankle)
+            {
+                var foot = animator.GetBoneTransform(ankle);
+                var rotation = foot.rotation;
+                var leg = foot.position - animator.GetBoneTransform(hip).position;
+                float swing = Mathf.Atan2(Vector3.Dot(leg, transform.forward), -leg.y);
+                Bend(hip, swing * Mathf.Rad2Deg * .33f * MovementAmount);
+                foot.rotation = rotation;
+            }
+            Shorten(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftFoot);
+            Shorten(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightFoot);
+        }
+
         internal void AdvancePose(float dt)
         {
             AdvancePunch(dt);
             if (IsWalking && !ControlsLocked && !IsFallen && punch == null && animator &&
                 animator.isActiveAndEnabled && animator.isHuman)
             {
+                if (passer?.Elderly == true && dt > 0f && !InGuard && !passer.fighter.Retaliating)
+                {
+                    ApplyElderlyGait();
+                    passer.Visit?.Animate();
+                }
                 if (handRig != animator || handController != animator.runtimeAnimatorController)
                 {
                     handRig = animator;
@@ -1108,6 +1169,7 @@ namespace Driving
         public void ReturnToSafeGround() { if(IsWalking) SetWalking(true,safePosition); }
         void OnControllerColliderHit(ControllerColliderHit hit)
         {
+            if (WorldAtmosphere.PhysicsOff) return;
             var body=hit.rigidbody;
             if(body&&!body.isKinematic&&body.mass<10f&&Mathf.Abs(hit.moveDirection.y)<0.3f)
                 body.AddForceAtPosition(new Vector3(hit.moveDirection.x,0,hit.moveDirection.z)*6f,hit.point);

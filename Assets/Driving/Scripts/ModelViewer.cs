@@ -26,6 +26,10 @@ namespace Driving
         VehiclePaint paint;
         SandboxDamage sandboxDamage;
         MarketCrate marketCrate;
+        KioskPreview kioskPreview;
+        MetalGarage garage;
+        ShellGarage shell;
+        GarageDents dents;
         int sandboxDamagePercent;
         CourtyardPropSnow propSnow;
         float propSnowDepth;
@@ -67,17 +71,17 @@ namespace Driving
         {
             // After a script reload Unity restores the selection but not the runtime renderer caches.
             if (!marketCrate || modelRenderers.Count != 0) return;
+            bool pallet = marketCrate.IsPallet;
             int rows = marketCrate.Rows;
             float wear = marketCrate.Wear;
             int broken = marketCrate.Broken, missing = marketCrate.Missing;
             int layout = marketCrate.LayoutSeed;
             Select(selected, layout);
-            marketCrate.SetRows(rows);
+            marketCrate.SetLayout(rows, layout, broken, missing, pallet);
             marketCrate.SetWear(wear);
-            marketCrate.SetDamage(broken, missing);
             Frame();
         }
-        void OnDestroy() { if (graph.IsValid()) graph.Destroy(); if (solidMaterial) Destroy(solidMaterial); }
+        void OnDestroy() { kioskPreview?.Release(); if (graph.IsValid()) graph.Destroy(); if (solidMaterial) Destroy(solidMaterial); }
         void Select(int index, int layout = 0)
         {
             if (graph.IsValid()) graph.Destroy();
@@ -88,6 +92,12 @@ namespace Driving
             var entry = entries[index];
             sandboxDamage = null;
             marketCrate = null;
+            kioskPreview?.Release();
+            kioskPreview = null;
+            garage = null;
+            shell = null;
+            dents = null;
+            controlsScroll = Vector2.zero;
             propSnow = null;
             if (!entry.prefab) return;
             current = Instantiate(entry.prefab);
@@ -95,6 +105,18 @@ namespace Driving
             current.transform.position = Vector3.zero;
             current.transform.rotation = Quaternion.identity;
             foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover || behaviour is VehicleLightbar;
+            shell = current.GetComponent<ShellGarage>();
+            if (current.TryGetComponent(out garage))
+            {
+                garage.enabled = true;
+                garage.InViewer = true;
+                garage.Apply(default);
+            }
+            if (garage || shell)
+            {
+                dents = current.AddComponent<GarageDents>();
+                dents.Apply(System.Guid.NewGuid().GetHashCode(), 0);
+            }
             if (current.GetComponent<VehicleController>()) current.AddComponent<VehicleLod>();
             foreach (var body in current.GetComponentsInChildren<Rigidbody>(true)) { body.isKinematic = true; body.detectCollisions = false; }
             foreach (var collider in current.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
@@ -108,7 +130,9 @@ namespace Driving
             {
                 marketCrate = current.AddComponent<MarketCrate>();
                 marketCrate.Initialize(layout);
+                marketCrate.PreparePallet();
             }
+            if (current.GetComponent<KioskSnowWear>()) kioskPreview = new KioskPreview(current);
             grime = current.GetComponent<VehicleGrime>();
             snow = current.GetComponent<VehicleSnowCover>();
             paint = current.GetComponent<VehiclePaint>();
@@ -133,7 +157,9 @@ namespace Driving
                 modelRenderers.Add(renderer); originalMaterials.Add(renderer.sharedMaterials);
             }
             CharacterMeshes.OnSpawn(current);
-            if (entry.supportsPropSnow || marketCrate)
+            if (kioskPreview != null)
+                propSnow = current.GetComponentInChildren<CourtyardPropSnow>(true);
+            else if (entry.supportsPropSnow || marketCrate)
                 propSnow = current.GetComponent<CourtyardPropSnow>() ?? current.AddComponent<CourtyardPropSnow>();
             ApplyDisplayMode();
             if (animator) { animator.runtimeAnimatorController = null; animator.applyRootMotion = false; }
@@ -166,7 +192,7 @@ namespace Driving
             }
             if (DesktopInput.LeftPressed)
             {
-                pendingPanelClick = overView && interactions;
+                pendingPanelClick = overView && (interactions || garage);
                 pressPosition = mouse;
             }
             if (!overView || DesktopInput.RightHeld || ((Vector2)mouse - pressPosition).sqrMagnitude > 25f)
@@ -182,24 +208,25 @@ namespace Driving
         }
         void TogglePanelAt(Ray ray)
         {
-            int index = PickPanel(ray);
-            if (index >= 0) interactions.SetPanelOpen(index, !interactions.IsPanelOpen(index));
-        }
-
-        // The viewer disables driving colliders. Pick the nearest visible surface,
-        // including the fixed body so a click cannot pass through to the far door.
-        int PickPanel(Ray ray)
-        {
+            // The viewer disables colliders, so pick only the nearest visible mesh.
             float nearest = float.PositiveInfinity;
             Transform surface = null;
             foreach (var renderer in modelRenderers)
             {
                 if (MeshPick.Closer(renderer, ray, ref nearest)) surface = renderer.transform;
             }
-            if (surface)
-                for (int i = 0; i < interactions.panels.Length; i++)
-                    if (interactions.panels[i] && surface.IsChildOf(interactions.panels[i])) return i;
-            return -1;
+            if (garage)
+            {
+                garage.Toggle(garage.Part(surface));
+                return;
+            }
+            if (!surface || !interactions) return;
+            for (int i = 0; i < interactions.panels.Length; i++)
+            {
+                if (!interactions.panels[i] || !surface.IsChildOf(interactions.panels[i])) continue;
+                interactions.SetPanelOpen(i, !interactions.IsPanelOpen(i));
+                break;
+            }
         }
         void ApplyDisplayMode()
         {
@@ -248,12 +275,29 @@ namespace Driving
             heading = new GUIStyle(GUI.skin.label) { fontSize = 19, fontStyle = FontStyle.Bold, wordWrap = true, normal = { textColor = Color.white } };
             small = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true, normal = { textColor = new Color(.7f,.76f,.8f) } };
             button = new GUIStyle(GUI.skin.button) { fontSize = 15, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(10, 8, 9, 9), wordWrap = true };
-            selectedButton = new GUIStyle(button) { fontStyle = FontStyle.Bold, normal = { textColor = new Color(.4f,.85f,1f) } };
+            selectedButton = FlatButtons.Highlight(button);
+            selectedButton.fontStyle = FontStyle.Bold;
             panel = new GUIStyle(GUI.skin.box) { padding = new RectOffset(10,10,10,8) };
         }
+        void DrawKioskPreview()
+        {
+            GUILayout.Space(8);
+            var settings = kioskPreview.Current;
+            if (!settings.Draw(button, small)) return;
+            bool surfaceChanged = settings.press != kioskPreview.IsPress || settings.colour != kioskPreview.Current.colour ||
+                !Mathf.Approximately(settings.wear, kioskPreview.Wear);
+            kioskPreview.Apply(settings);
+            if (surfaceChanged && displayMode != DisplayMode.Textured)
+            {
+                displayMode = DisplayMode.Textured;
+                ApplyDisplayMode();
+            }
+        }
+
         void OnGUI()
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
+            using var flatButtons = FlatButtons.Use();
             Styles();
             GUILayout.BeginArea(new Rect(0,0,PanelWidth,Screen.height), panel);
             GUILayout.Label("КАТАЛОГ МОДЕЛЕЙ", heading); GUILayout.Label("Выбери объект для просмотра", small); GUILayout.Space(8);
@@ -270,6 +314,27 @@ namespace Driving
             GUILayout.Label(selected >= 0 ? entries[selected].label : "Просмотр", heading);
             GUILayout.Space(8); GUILayout.Label("Мышь или правый стик — вращение\nКолесо — масштаб", small);
             if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(135, 18); Frame(); }
+            if (kioskPreview != null) DrawKioskPreview();
+            if (shell && shell.DrawWear(small, out float shellWear))
+            {
+                shell.SetWear(shellWear);
+                if (displayMode != DisplayMode.Textured)
+                {
+                    displayMode = DisplayMode.Textured;
+                    ApplyDisplayMode();
+                }
+            }
+            if (garage && garage.Draw(button, small, out var garageSettings))
+            {
+                garage.Apply(garageSettings);
+                if (displayMode != DisplayMode.Textured)
+                {
+                    displayMode = DisplayMode.Textured;
+                    ApplyDisplayMode();
+                }
+            }
+            if (dents && dents.Draw(small, button, out int dentCount, out int dentSeed))
+                dents.Apply(dentSeed, dentCount);
             GUILayout.Space(8); GUILayout.Label("ОТОБРАЖЕНИЕ", small);
             if (GUILayout.Button("С текстурой", displayMode == DisplayMode.Textured ? selectedButton : button)) { displayMode = DisplayMode.Textured; ApplyDisplayMode(); }
             if (GUILayout.Button("Серый без сетки", displayMode == DisplayMode.Solid ? selectedButton : button)) { displayMode = DisplayMode.Solid; ApplyDisplayMode(); }
@@ -277,9 +342,19 @@ namespace Driving
             if (GUILayout.Button("Серый + сетка", displayMode == DisplayMode.ClayWire ? selectedButton : button)) { displayMode = DisplayMode.ClayWire; ApplyDisplayMode(); }
             if (marketCrate)
             {
-                GUILayout.Label($"Досок по высоте · {marketCrate.Rows}", small);
-                int rows = Mathf.RoundToInt(GUILayout.HorizontalSlider(marketCrate.Rows, 3, 5));
-                if (rows != marketCrate.Rows) { marketCrate.SetRows(rows); Frame(); }
+                var crate = marketCrate;
+                bool pallet = GUILayout.Toggle(crate.IsPallet, "Палет");
+                if (pallet != crate.IsPallet)
+                {
+                    crate.SetLayout(crate.Rows, crate.LayoutSeed, crate.Broken, crate.Missing, pallet);
+                    Frame();
+                }
+                if (!pallet)
+                {
+                    GUILayout.Label($"Досок по высоте · {crate.Rows}", small);
+                    int rows = Mathf.RoundToInt(GUILayout.HorizontalSlider(crate.Rows, 3, 5));
+                    if (rows != crate.Rows) { crate.SetRows(rows); Frame(); }
+                }
                 GUILayout.Label($"Износ · {Mathf.RoundToInt(marketCrate.Wear * 100)}%", small);
                 float wear = GUILayout.HorizontalSlider(marketCrate.Wear, 0, 1);
                 if (wear != marketCrate.Wear) marketCrate.SetWear(wear);

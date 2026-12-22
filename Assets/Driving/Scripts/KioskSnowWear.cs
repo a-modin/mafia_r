@@ -34,18 +34,43 @@ namespace Driving
             lastRight = Vector3.zero;
         }
 
-        internal float ShapeRoof(ref Vector3 point)
+        // A regular grid lets the snow round over the trim independently of the metal mesh.
+        internal void BuildRoof(Vector3 origin, System.Func<Vector3, float, int> vertex,
+            System.Action<int, int, int> triangle)
         {
-            var p = transform.InverseTransformPoint(point);
-            float across = Mathf.InverseLerp(-1.585f, 1.585f, p.x);
-            float grain = Mathf.PerlinNoise(p.x * 2.8f + 7f, p.z * 3.4f + 12f);
-            float corner = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-.6f, 1.3f, p.z));
-            // Pull in the windward boundary, tapering to a wider bare patch at the front corner.
-            p.x += (.025f + corner * (.19f + .085f * grain)) * Mathf.Pow(1f - across, 5f);
-            point = transform.TransformPoint(p);
-            float ridge = (across - .88f - .04f * Mathf.Sin(2.7f * p.z)) / .19f;
-            float drift = Mathf.Exp(-ridge * ridge) * (.66f + .28f * Mathf.Cos(1.8f * p.z));
-            return Mathf.SmoothStep(.06f, .78f, Mathf.Clamp01(across * 5f)) + drift + .18f * grain;
+            const int nx = 96, nz = 80;
+            var strip = new int[nx + 1];
+            var seed = transform.position;
+            float sx = 31f + seed.x * .73f, sz = 73f + seed.z * .57f;
+            for (int j = 0; j <= nz; j++)
+            {
+                float z = Mathf.Lerp(-1.53f, 1.33f, (float)j / nz);
+                float y = Mathf.Min(2.654f, 2.581f + .055f * z);
+                float end = Mathf.Min(z + 1.53f, 1.33f - z);
+                int previous = 0;
+                for (int i = 0; i <= nx; i++)
+                {
+                    float x = Mathf.Lerp(-1.6f, 1.6f, (float)i / nx);
+                    float u = sx + x, v = sz + z;
+                    float banks = Mathf.PerlinNoise(u * 1.3f, v * 1.6f);
+                    float lumps = Mathf.PerlinNoise(u * 4.7f, v * 5.2f);
+                    float grain = Mathf.PerlinNoise(u * 11f, v * 11f);
+                    float edge = Mathf.Min(1.6f - Mathf.Abs(x), end);
+                    float rim = Mathf.SmoothStep(.35f, 1f, edge / (.11f + .13f * lumps));
+                    float ridge = (x - 1.17f + .28f * (banks - .5f)) / .34f;
+                    float drift = Mathf.Exp(-ridge * ridge) * (.24f + .65f * banks);
+                    float depth = rim * (.38f + .72f * banks + .28f * lumps + .14f * grain + drift);
+                    int top = vertex(transform.TransformPoint(new Vector3(x, y, z)) - origin, depth);
+                    int above = strip[i];
+                    if (i > 0 && j > 0)
+                    {
+                        triangle(previous, strip[i - 1], top);
+                        triangle(previous, top, above);
+                    }
+                    previous = above;
+                    strip[i] = top;
+                }
+            }
         }
     }
 }

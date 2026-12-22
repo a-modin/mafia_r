@@ -7,6 +7,60 @@ namespace Driving.Tests
 {
     public class DesktopInputTests : InputTestFixture
     {
+        [TestCase(Key.LeftCtrl)]
+        [TestCase(Key.RightCtrl)]
+        [TestCase(Key.LeftCommand)]
+        [TestCase(Key.RightCommand)]
+        public void FrameSelectionDoesNotInterceptUndo(Key modifier)
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(modifier, Key.Z));
+            InputSystem.Update();
+            Assert.IsFalse(CourtyardObjectEditor.FrameSelectionPressed);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            InputSystem.Update();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            InputSystem.Update();
+            Assert.IsTrue(CourtyardObjectEditor.FrameSelectionPressed);
+            InputSystem.Update();
+            Assert.IsFalse(CourtyardObjectEditor.FrameSelectionPressed);
+        }
+
+        [TestCase(Key.LeftShift)]
+        [TestCase(Key.RightShift)]
+        public void RotationSnapsToFiveDegreesOnlyWhileShiftIsHeld(Key shift)
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            Assert.AreEqual(63, CourtyardObjectEditor.SnapYaw(63));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(shift));
+            InputSystem.Update();
+            Assert.AreEqual(65, CourtyardObjectEditor.SnapYaw(63));
+            Assert.AreEqual(60, CourtyardObjectEditor.SnapYaw(62));
+            Assert.AreEqual(355, CourtyardObjectEditor.SnapYaw(-4));
+            Assert.AreEqual(0, CourtyardObjectEditor.SnapYaw(359));
+            Assert.AreEqual(5, CourtyardObjectEditor.SnapYaw(364));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            InputSystem.Update();
+            Assert.AreEqual(359, CourtyardObjectEditor.SnapYaw(-1));
+        }
+
+        [TestCase(Key.LeftShift)]
+        [TestCase(Key.RightShift)]
+        public void CityEditorShortcutRequiresShiftAndANewPress(Key shift)
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.B));
+            InputSystem.Update();
+            Assert.IsFalse(DesktopInput.CityEditorShortcut);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(shift));
+            InputSystem.Update();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(shift, Key.B));
+            InputSystem.Update();
+            Assert.IsTrue(DesktopInput.CityEditorShortcut);
+            InputSystem.Update();
+            Assert.IsFalse(DesktopInput.CityEditorShortcut);
+        }
+
         [Test]
         public void KeyboardDrivesWalkingAndVehicleAndDistinguishesHeldKeys()
         {

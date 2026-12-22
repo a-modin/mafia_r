@@ -11,6 +11,7 @@ Shader "Driving/Street Lab"
         _SoleRelief ("Packed footpath prints", 2D) = "gray" {}
         _SnowNoise ("Snow grains", 2D) = "gray" {}
         _Traffic ("Earlier traffic", 2D) = "black" {}
+        _BootTrail ("Painted boot prints", 2D) = "black" {}
         _Tracks ("Tyres and boots", 2D) = "black" {}
         _TrackOrigin ("Tile coordinates", Vector) = (0,0,0,0)
         _Span ("Area", Float) = 120
@@ -21,9 +22,9 @@ Shader "Driving/Street Lab"
         CGPROGRAM
         #pragma surface surf Standard vertex:vert addshadow fullforwardshadows
         #pragma target 3.5
-        sampler2D _SnowNoise, _Traffic, _Tracks, _Asphalt, _Footway, _KerbConcrete;
+        sampler2D _BootTrail, _SnowNoise, _Traffic, _Tracks, _Asphalt, _Footway, _KerbConcrete;
         #include "PackedFootpaths.cginc"
-        float4 _TrackOrigin;
+        float4 _TrackOrigin, _BootTrail_TexelSize;
         float _Span, _ClearSunlight;
         float4 _SnowNoise_TexelSize;
         float snowNoise(float2 p)
@@ -38,7 +39,12 @@ Shader "Driving/Street Lab"
         }
         sampler2D _VehicleSoot;
         float4 _SootMap;
-        struct Input { float3 worldPos; float3 geoNormal; float4 layers; float4 detail; };
+        struct Input { float3 worldPos; float3 geoNormal; float4 layers; float4 detail; float bootProfile; };
+
+        float2 liveMarks(float2 p)
+        {
+            return tex2D(_Tracks,(p-_TrackOrigin.xy)*_TrackOrigin.z).rg;
+        }
 
         float sootAt(float2 p)
         {
@@ -54,6 +60,15 @@ Shader "Driving/Street Lab"
             o.geoNormal=UnityObjectToWorldNormal(v.normal);
             o.layers = v.color;
             o.detail = v.texcoord;
+            o.bootProfile = v.texcoord1.z;
+            // Fade only the authored geometry. Deeper live footprints keep their height.
+            float sink=v.texcoord1.w;
+            if (o.bootProfile>0 && abs(sink)>.00001 && abs(v.vertex.y+sink-v.texcoord1.x)<.0001)
+            {
+                float range=unity_OrthoParams.w>0 ? unity_OrthoParams.y :
+                    distance(_WorldSpaceCameraPos,mul(unity_ObjectToWorld,v.vertex).xyz);
+                v.vertex.y+=sink*smoothstep(32,44,range);
+            }
             // Loose snow already has a physical rut. Add the shallow print only on packed surfaces.
             if (v.texcoord.w >= -.5 && v.texcoord.z > 0 && v.texcoord1.y <= .001)
             {
@@ -200,10 +215,13 @@ Shader "Driving/Street Lab"
                 concrete=lerp(concrete, float3(.265,.278,.084)*(.29+clumps*.64+grit*.61),moss);
                 float frost=smoothstep(.025,.32,i.detail.z+(.18*grit+.19*clumps-.21)*saturate(i.detail.z*8));
                 float3 cap=snowTint()+.094*(clumps-.5)+.065*(grit-.5)-.055*gaps;
+                // Continue the road tread across the cap without projecting it down the stone.
+                float tread=liveMarks(i.worldPos.xz).r*smoothstep(.15,.75,i.geoNormal.y);
                 float heat=sootAt(i.worldPos.xz);
                 concrete*=1-scorch(heat,clumps,grit);
+                cap=lerp(cap,concrete*(.65+.18*grit),tread);
                 o.Albedo=lerp(concrete*(1-.24*foot-.26*gaps),cap,frost);
-                o.Smoothness=.075+.08*frost;
+                o.Smoothness=.075+(.08+.09*tread)*frost;
                 o.Occlusion=1-(.46*gaps+.23*foot)*(1-.75*frost);
                 return;
             }
@@ -232,7 +250,8 @@ Shader "Driving/Street Lab"
                 grit=(streetHash(floor(p*130))-.5)*saturate(1-aa*19);
                 flakes=noise(p*61+fine)-.5;
             }
-            float3 ground=0, trailMask=0;
+            float3 ground=0;
+            float3 trailMask=0;
             // Solid asphalt already hides the grass, dirt and footpath layers.
             UNITY_BRANCH if (!snowAsphalt)
             {
@@ -240,7 +259,7 @@ Shader "Driving/Street Lab"
                 float3 lawn=float3(.36,.394,.245)*(.60+.48*broad+.30*medium)+.10*(fine-.5)+grit*.12;
                 ground=lerp(dirt,lawn,saturate(i.layers.w));
                 trailMask=tex2Dlod(_Footpaths,float4((p+_RoadFieldMap.xy)*_RoadFieldMap.zw,0,0)).rgb;
-                float worn=smoothstep(.14,.93,trailMask.r+.16*(fine-.5)+.12*(medium-.5));
+                float worn=smoothstep(.14,.93,max(trailMask.r,smoothstep(.34,.94,i.bootProfile))+.16*(fine-.5)+.12*(medium-.5));
                 ground=lerp(ground,dirt*.66+.057*(fine-.5),worn);
                 if (i.detail.z<=0 && i.layers.x<=0 && i.layers.y<=0 && i.layers.z==0)
                 {
@@ -249,7 +268,7 @@ Shader "Driving/Street Lab"
                     return;
                 }
             }
-            float2 marks=tex2D(_Tracks,(p-_TrackOrigin.xy)*_TrackOrigin.z).rg;
+            float2 marks=liveMarks(p);
             float print=marks.r;
             float sole=marks.g*saturate(i.detail.z*3);
             float3 powder=snowTint()+.055*(broad-.5)+.048*(medium-.5)+.053*(fine-.5)
@@ -257,8 +276,53 @@ Shader "Driving/Street Lab"
             // Thin snow over paving has a cooler shade, without any automatic steps.
             powder-=float3(.082,.074,.063)*i.layers.y;
             powder-=.22*sole;
+            // The trail profile extends over the loose banks. Use the same edges
+            // as the mesh and break up the packed bed with smaller, gritty clumps.
+            UNITY_BRANCH if (i.bootProfile>.02 && i.detail.z>0 && i.layers.x<.01)
+            {
+                float profile=i.bootProfile;
+                // Include height on steep faces to keep grains from stretching vertically.
+                float2 faceUV=p+i.worldPos.y*float2(.45,.63);
+                float3 lumps=field(faceUV*10.1+medium*.45);
+                float3 crumbs=field(faceUV*32.7+float2(3.2,9.1));
+                float core=smoothstep(.36,.86,profile+.09*(lumps.x-.5)+.06*(fine-.5));
+                float rim=smoothstep(.02,.24,profile)*(1-smoothstep(.24,.50,profile));
+                float2 uv=(p-_TrackOrigin.xy)*_TrackOrigin.z;
+                float depth=0;
+                float2 slope=0;
+                UNITY_BRANCH if (_TrackOrigin.w>0)
+                {
+                    uv+=float2(lumps.y,crumbs.z)*.0015;
+                    depth=tex2D(_BootTrail,uv).r;
+                    float2 dx=float2(_BootTrail_TexelSize.x,0);
+                    slope=float2(tex2D(_BootTrail,uv+dx).r-tex2D(_BootTrail,uv-dx).r,
+                                 tex2D(_BootTrail,uv+dx.yx).r-tex2D(_BootTrail,uv-dx.yx).r);
+                }
+                float edgeFade=smoothstep(.29,.64,profile);
+                depth*=edgeFade;
+                slope*=edgeFade;
+                float worn=saturate(.59*core+.48*depth);
+                float gritMix=.41*lumps.x+.24*crumbs.x+.22*medium+.13*fine+.12*flakes;
+                float dirt=worn*smoothstep(.25,.78,gritMix+.19*depth);
+                float ice=smoothstep(.47,.83,crumbs.x+.16*flakes)*(1-dirt);
+                float stain=saturate(.27*worn+.78*dirt-.24*ice*worn)*i.detail.z;
+                float3 trailColour=powder*lerp(float3(1,1,1),float3(.46,.36,.28),stain);
+                trailColour*=1+(.12*rim*(crumbs.x-.27)-.15*depth+.14*worn*(lumps.x-.5))*i.detail.z;
+                powder=lerp(trailColour,powder,.30);
+                float relief=saturate(worn+.54*rim)*i.detail.z;
+                float2 clumps=lumps.yz*.37*saturate(1-aa*6)+crumbs.yz*.24*saturate(1-aa*17);
+                o.Normal=normalize(float3(slope*.49*i.detail.z-clumps*relief,1));
+                o.Occlusion=1-.19*dirt*i.detail.z-.08*relief*(1-lumps.x);
+                sole=max(sole,worn);
+                if (i.detail.z>.999 && i.layers.x<.001 && i.layers.z<=0 && print<.001 && trailMask.b==0)
+                {
+                    o.Albedo=powder;
+                    o.Smoothness=.16+.08*sole+.1*dirt;
+                    return;
+                }
+            }
             // The blue channel includes room for scattered prints beyond the painted edge.
-            UNITY_BRANCH if (trailMask.b>0 && i.detail.z>0 && i.layers.x<.01)
+            UNITY_BRANCH if (trailMask.b>0 && i.bootProfile<.43 && i.detail.z>0 && i.layers.x<.01)
             {
                 float footprint=max(length(ddx(p)),length(ddy(p)));
                 float3 drift=field(p*.7);

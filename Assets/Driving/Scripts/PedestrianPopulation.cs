@@ -10,10 +10,11 @@ namespace Driving
         readonly StreetWorkshop streets;
         readonly VehicleInput driver;
         readonly BoxingOpponent.ResidentFight residents;
-        readonly GameObject man, woman;
+        readonly GameObject man, woman, grandmother;
         readonly PedestrianMap map;
         readonly List<Walker> walkers = new();
         readonly Plane[] viewPlanes = new Plane[6];
+        readonly Collider[] nearby = new Collider[96];
         readonly RaycastHit[] vehicleHits = new RaycastHit[24];
         readonly List<Vector2> starts = new();
         Vector2 centre;
@@ -21,14 +22,24 @@ namespace Driving
         bool indexed;
 
         internal PedestrianPopulation(StreetWorkshop streets, VehicleInput driver,
-            BoxingOpponent.ResidentFight residents, GameObject man, GameObject woman)
+            BoxingOpponent.ResidentFight residents, GameObject man, GameObject woman) : this(streets.WalkingMap())
         {
             this.streets = streets;
             this.driver = driver;
             this.residents = residents;
             this.man = man;
             this.woman = woman;
-            map = streets.WalkingMap();
+            grandmother = Resources.Load<GameObject>("WalkingGrandmother");
+        }
+
+        internal PedestrianPopulation(PedestrianMap map) => this.map = map;
+
+        internal void Register(Walker walker, WalkingPlayer actor, BoxingOpponent fighter)
+        {
+            walker.actor = actor;
+            walker.fighter = fighter;
+            actor.passer = walker;
+            walkers.Add(walker);
         }
 
         static Vector2 Flat(Vector3 p) => new(p.x, p.z);
@@ -75,22 +86,26 @@ namespace Driving
                 spawn.y = streets.HeightAt(spawn) + .05f;
                 if (Physics.CheckCapsule(spawn + Vector3.up * .39f, spawn + Vector3.up * 1.45f,
                     .32f, ~0, QueryTriggerInteraction.Ignore)) continue;
-                var prefab = Random.value < .5f ? man : woman;
+                float roll = Random.value;
+                var prefab = roll < .4f ? man : roll < .8f || !grandmother ? woman : grandmother;
                 var walker = new Walker(this, prefab == man);
                 if (!map.Route(p, walker.path)) continue;
                 var heading = walker.path[^1] - p;
                 var root = Object.Instantiate(prefab, spawn,
                     Quaternion.LookRotation(new Vector3(heading.x, 0, heading.y)), streets.transform);
                 if (root.TryGetComponent<GopnikResident>(out var resident)) resident.enabled = false;
-                var actor = walker.actor = root.GetComponent<WalkingPlayer>();
-                actor.passer = walker;
+                var actor = root.GetComponent<WalkingPlayer>();
                 actor.stationaryPedestrian = false;
-                actor.walkSpeed = prefab == woman ? Random.Range(.9f, 1.1f) : Random.Range(1.15f, 1.65f);
+                if (prefab == grandmother)
+                {
+                    GrandmotherOutfit.Apply(root, GrandmotherOutfit.Choose(0));
+                    walker.SetGrandmotherPace(actor);
+                }
+                else actor.walkSpeed = prefab == woman ? Random.Range(.9f, 1.1f) : Random.Range(1.15f, 1.65f);
                 root.GetComponent<SnowFootprints>().StreetSnow = streets.Banks;
                 if (!root.TryGetComponent<BoxingOpponent>(out var fighter)) fighter = root.AddComponent<BoxingOpponent>();
-                walker.fighter = fighter;
+                Register(walker, actor, fighter);
                 fighter.BindResident(driver, residents);
-                walkers.Add(walker);
                 return;
             }
         }
@@ -111,10 +126,41 @@ namespace Driving
             internal BoxingOpponent fighter;
             internal Vector2 Position => Flat(actor.transform.position);
             float blocked, wait, passing;
+            Vector2 progressOrigin;
             Vector2 passDirection, lastHeading;
             Vector2 Heading => path.Count == 0 ? Vector2.zero : (path[^1] - Position).normalized;
 
             readonly bool isMan;
+            float untilRest, benchScan;
+            internal BenchVisit Visit { get; private set; }
+
+            internal bool TryVisitBench()
+            {
+                if (!Elderly || Visit != null || !population.map.Contains(Position)) return false;
+                Visit = BenchVisit.Find(actor, population.streets, population.nearby);
+                return Visit != null;
+            }
+
+            internal void LeaveBench()
+            {
+                if (Visit == null) return;
+                Visit.Cancel();
+                Visit = null;
+                benchScan = Random.Range(24f, 42f);
+                untilRest = Random.Range(10f, 20f);
+                blocked = passing = 0;
+            }
+
+            internal bool Elderly { get; private set; }
+
+            internal void SetGrandmotherPace(WalkingPlayer pedestrian)
+            {
+                Elderly = true;
+                pedestrian.walkSpeed = Random.Range(.52f, .72f);
+                untilRest = Random.Range(8f, 18f);
+                benchScan = Random.Range(2f, 6f);
+            }
+
             Walker overtaking;
             Vector2 along, lane;
             float elapsed;
@@ -184,42 +230,63 @@ namespace Driving
             }
 
             WalkingRoute detour;
-            float nextProbe, stalled;
+            float nextProbe;
             int rejoin = -1;
 
-            bool AroundCar(Vector2 p, float dt)
+            void BeginDetour(int index, VehicleController car = null)
             {
-                if (rejoin < 0)
-                {
-                    nextProbe -= dt;
-                    if (nextProbe > 0) return false;
-                    nextProbe = .16f;
-                    var car = VehicleAhead(actor.controller, Heading, population.vehicleHits);
-                    if (!car) return false;
-                    rejoin = RejoinPoint(path, p, Heading, Flat(car.transform.position), population.map);
-                    if (rejoin < 0) return false;
-                    detour ??= new WalkingRoute(population.streets, population.map);
-                    detour.AvoidVehicle(car);
-                    overtaking = null;
-                    passing = blocked = stalled = 0;
-                }
+                rejoin = index;
+                detour ??= new WalkingRoute(population.streets, population.map);
+                detour.AvoidVehicle(car);
+                overtaking = null;
+                passing = blocked = 0;
+                progressOrigin = Position;
+            }
 
+            void ProbeCar(Vector2 p, float dt)
+            {
+                nextProbe -= dt;
+                if (nextProbe > 0) return;
+                nextProbe = .16f;
+                var car = VehicleAhead(actor.controller, Heading, population.vehicleHits);
+                if (!car) return;
+                int index = RejoinPoint(path, p, Heading, Flat(car.transform.position), population.map);
+                if (index >= 0) BeginDetour(index, car);
+            }
+
+            // Measure net travel so a pair shuffling in place also recovers.
+            bool Stuck(Vector2 p, float dt, float timeout)
+            {
+                if ((p - progressOrigin).sqrMagnitude >= .4f * .4f)
+                {
+                    progressOrigin = p;
+                    blocked = 0;
+                }
+                blocked += dt;
+                return blocked >= timeout;
+            }
+
+            bool FollowDetour(Vector2 p, float dt)
+            {
                 var goal = path[rejoin];
                 if ((goal - p).sqrMagnitude < .09f && population.map.Contains(p))
                 {
                     path.RemoveRange(rejoin, path.Count - rejoin);
                     rejoin = -1;
+                    blocked = 0;
                     return false;
                 }
 
                 var step = detour.Next(actor.controller, new Vector3(goal.x, 0, goal.y), null, dt);
                 actor.MoveWithStick(Vector2.ClampMagnitude(Flat(step) / (dt * Pace), 1f), Quaternion.identity, dt);
-                stalled = actor.GroundVelocity.sqrMagnitude < .01f ? stalled + dt : 0;
-                if (stalled > 2f && population.map.Contains(p))
+                if (Stuck(p, dt, 2f))
                 {
-                    // A wall or another parked car may close both sides.
+                    // Both sides may be closed. Try the other direction after a pause.
                     rejoin = -1;
+                    blocked = 0;
                     path.Clear();
+                    lastHeading = -lastHeading;
+                    wait = Random.Range(.25f, .6f);
                 }
                 return true;
             }
@@ -265,23 +332,61 @@ namespace Driving
             {
                 if (fighter.Retaliating)
                 {
+                    LeaveBench();
                     overtaking = null;
+                    wait = 0;
                     rejoin = -1;
+                    blocked = 0;
                     path.Clear();
                     return;
                 }
                 var p = Position;
                 var map = population.map;
+                if (Elderly && rejoin < 0 && wait <= 0 && passing <= 0)
+                {
+                    benchScan -= dt;
+                    if (Visit == null && benchScan <= 0)
+                    {
+                        benchScan = Random.Range(2f, 4f);
+                        if (Random.value < .45f) TryVisitBench();
+                    }
+                    if (Visit != null)
+                    {
+                        if (Visit.Tick(dt)) return;
+                        LeaveBench();
+                        // Replan if the return leg was interrupted before reaching the pavement.
+                        if (!map.Contains(p)) path.Clear();
+                    }
+                }
+                // Pause only on the pavement, never halfway through avoiding someone.
+                if (Elderly && wait <= 0 && rejoin < 0 && passing <= 0 && actor.MovementAmount > .5f)
+                {
+                    untilRest -= dt;
+                    if (untilRest <= 0 && map.Contains(p))
+                    {
+                        untilRest = Random.Range(12f, 26f);
+                        wait = Random.Range(2f, 4.5f);
+                        progressOrigin = p;
+                        blocked = 0;
+                    }
+                }
                 if (wait > 0)
                 {
                     wait -= dt;
                     actor.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
                     return;
                 }
-                if (rejoin >= 0 && AroundCar(p, dt)) return;
+                if (rejoin >= 0 && FollowDetour(p, dt)) return;
                 while (path.Count > 0 && (path[^1] - p).sqrMagnitude < .09f) path.RemoveAt(path.Count - 1);
                 if (path.Count == 0 && !map.Route(p, path, lastHeading))
                 {
+                    if (!map.Contains(p) && map.NearestPavement(p, out var pavement))
+                    {
+                        path.Add(pavement);
+                        BeginDetour(0);
+                        FollowDetour(p, dt);
+                        return;
+                    }
                     wait = 1;
                     actor.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
                     return;
@@ -291,15 +396,21 @@ namespace Driving
                     path.RemoveAt(path.Count - 1);
                 var direction = Heading;
                 lastHeading = direction;
-                if (AroundCar(p, dt)) return;
+                ProbeCar(p, dt);
+                // A short yield to a slower neighbour shouldn't start a search.
+                if (rejoin < 0 && Stuck(p, dt, 1.5f))
+                {
+                    int index = path.Count-1;
+                    while (index > 0 && (path[index]-p).sqrMagnitude < 9f) index--;
+                    BeginDetour(index);
+                }
+                if (rejoin >= 0 && FollowDetour(p, dt)) return;
                 Walker nearest = null;
-                bool inCrowd = false;
                 float closest = 2.2f;
                 foreach (var other in population.walkers)
                 {
                     if (other == this || !other.actor) continue;
                     var delta = other.Position - p;
-                    if (delta.sqrMagnitude < 1.5f * 1.5f) inCrowd = true;
                     float ahead = Vector2.Dot(direction, delta);
                     if (ahead <= 0 || ahead >= closest || (delta - direction * ahead).sqrMagnitude >= .74f * .74f) continue;
                     closest = ahead;
@@ -312,7 +423,6 @@ namespace Driving
                 if (Overtake(nearest, p, ref direction, dt))
                 {
                     actor.MoveWithStick(direction, Quaternion.identity, dt);
-                    blocked = 0;
                     return;
                 }
                 if (passing > 0 && map.Clear(p, p + passDirection * .1f))
@@ -334,14 +444,6 @@ namespace Driving
                     }
                 }
                 actor.MoveWithStick(direction, Quaternion.identity, dt);
-                blocked = Vector2.Dot(Flat(actor.GroundVelocity), Heading) < .15f ? blocked + dt : 0;
-                if (blocked < .8f) return;
-                blocked = 0;
-                passing = 0;
-                // Waiting for a slower neighbour or yielding is not a failed trip.
-                // Only abandon the route at a persistent non-pedestrian obstacle.
-                if (!inCrowd && nearest == null) path.Clear();
-                wait = Random.Range(.15f, .45f);
             }
 
             internal static Vector2 Avoid(PedestrianMap map, Vector2 p, Vector2 forward, Vector2 delta)

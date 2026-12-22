@@ -116,6 +116,7 @@ namespace Driving
         void OnGUI()
         {
             if (!SceneModeSwitch.InterfaceVisible || SceneManager.GetActiveScene() != gameObject.scene || !bench) return;
+            using var flatButtons = FlatButtons.Use();
             int boardCount = bench.Boards.Length;
             var matrix = GUI.matrix;
             var area = ControlsArea;

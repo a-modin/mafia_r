@@ -1,8 +1,9 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 namespace Driving
 {
     [RequireComponent(typeof(VehicleController))]
-    public sealed class TrafficDriver : MonoBehaviour
+    public sealed partial class TrafficDriver : MonoBehaviour
     {
         public VehicleController vehicle;
         public Vector3[] waypoints;
@@ -23,7 +24,12 @@ namespace Driving
         }
 
 
-        float[] streetSpeeds;
+        float[] streetSpeeds, streetWidths;
+        readonly Collider[] clearance = new Collider[32];
+        float passOffset, retryDelay;
+        Vector3 passEnd, passAxis;
+        Collider waitingFor;
+        float waitingTime;
 
         internal static float[] StreetSpeeds(Vector3[] route, System.Collections.Generic.List<float> widths, float pace)
         {
@@ -49,10 +55,13 @@ namespace Driving
         internal float SpawnSpeedMps() =>
             Mathf.Min(7.5f, CornerSpeed(Vector3.Distance(waypoints[0], waypoints[1])) / 3.6f);
 
-        internal void FollowStreet(Vector3[] route, float speed, float[] speeds = null)
+        internal void FollowStreet(Vector3[] route, float speed, float[] speeds = null, float[] widths = null)
         {
             waypoints = route;
             streetSpeeds = speeds;
+            streetWidths = widths;
+            passOffset = retryDelay = waitingTime = closeRemaining = 0;
+            waitingFor = null;
             cruisingSpeed = speed;
             StreetRoute = true;
             Arrived = false;
@@ -73,7 +82,7 @@ namespace Driving
             remaining = distance;
             var goal = waypoints[waypoint] - axis * distance;
             float look = Mathf.Lerp(3.5f, 6f, vehicle.SpeedKph / 35f);
-            for (int i = waypoint; i <= last && remaining < 40f; i++)
+            for (int i = waypoint; i <= last && (look > 0 || remaining < 40f); i++)
             {
                 if (i > waypoint) remaining += Vector3.Distance(waypoints[i-1], waypoints[i]);
                 if (look <= 0) continue;
@@ -90,7 +99,10 @@ namespace Driving
         TrafficStopLine committedAmber;
         readonly RaycastHit[] obstacles=new RaycastHit[24];
         void OnEnable() { initialized=false; committedAmber=null; }
-        void FixedUpdate() => DriveStep();
+        void FixedUpdate()
+        {
+            if (!WorldAtmosphere.PhysicsOff) DriveStep();
+        }
         public void DriveStep()
         {
             if(!enabled) return;
@@ -134,11 +146,6 @@ namespace Driving
             }
             goal.y = transform.position.y;
             var local=transform.InverseTransformPoint(goal);
-            float wheelbase=2.5f;
-            float angle=Mathf.Atan2(2f*wheelbase*local.x,Mathf.Max(1f,local.x*local.x+local.z*local.z))*Mathf.Rad2Deg;
-            float steerLimit=Mathf.Lerp(vehicle.lowSpeedSteer,vehicle.highSpeedSteer,vehicle.SpeedKph/90f);
-            float steering=Mathf.Clamp(angle/steerLimit,-1,1);
-            if(local.z<0) steering=local.x<0?-1f:1f;
             float target=local.z<0?8f:CornerSpeed(routeDistance);
             if (StreetRoute) target = Mathf.Min(target, Mathf.Sqrt(6f * Mathf.Max(0, remaining - 2.7f)) * 3.6f);
             if(lateralError>2f) target=Mathf.Min(target,Mathf.Lerp(28f,12f,Mathf.InverseLerp(2f,7f,lateralError)));
@@ -148,6 +155,7 @@ namespace Driving
                 float distance=Vector3.Dot(committedAmber.transform.position-transform.position,committedAmber.transform.forward);
                 if(distance<-16||(distance>0&&speed<2)) committedAmber=null;
             }
+            bool yielding = false;
             if(stopLines!=null) foreach(var line in stopLines)
             {
                 if(!line||!line.AheadOf(transform.position,transform.forward,out float distance)||line==committedAmber) continue;
@@ -155,17 +163,87 @@ namespace Driving
                 // A car already too close to stop comfortably may clear on amber.
                 if(line.Colour==SignalColour.Amber&&distance<speed*speed/8f+6&&speed>2)
                 { committedAmber=line; continue; }
+                yielding = true;
                 target=Mathf.Min(target,Mathf.Sqrt(8f*Mathf.Max(0,distance-3f))*3.6f);
             }
             float stopDistance=4f+speed+speed*speed/8f;
-            int count=Physics.SphereCastNonAlloc(transform.position+Vector3.up*Mathf.Max(.35f,vehicle.centerOfMass.y+.55f),0.48f,transform.forward,obstacles,stopDistance,~0,QueryTriggerInteraction.Ignore);
-            for(int i=0;i<count;i++)
+            var world = gameObject.scene.GetPhysicsScene();
+            bool canPlan = streetWidths != null && !yielding && closeRemaining <= 0 &&
+                (passOffset == 0 || speed < .5f);
+            var origin = transform.position + Vector3.up * Mathf.Max(.35f,vehicle.centerOfMass.y+.55f);
+            int count = canPlan
+                ? world.BoxCast(transform.position + Vector3.up * .8f, new Vector3(.86f,.49f,.1f),
+                    transform.forward, obstacles, transform.rotation, Mathf.Max(17f,stopDistance), ~0, QueryTriggerInteraction.Ignore)
+                : world.SphereCast(origin,.48f,transform.forward,obstacles,stopDistance,~0,QueryTriggerInteraction.Ignore);
+            float nearest = float.PositiveInfinity;
+            Collider blocker = null;
+            for (int i = 0; i < count; i++)
             {
-                var collider=obstacles[i].collider;
-                if(!collider||collider.transform.IsChildOf(transform)) continue;
-                if(collider.GetComponentInParent<VehicleController>()||collider.GetComponentInParent<WalkingPlayer>()||(!collider.attachedRigidbody&&obstacles[i].normal.y<0.6f))
-                    target=Mathf.Min(target,Mathf.Sqrt(8f*Mathf.Max(0,obstacles[i].distance-3f))*3.6f);
+                var hit = obstacles[i];
+                var c = hit.collider;
+                if (!c || hit.distance >= nearest || c.transform.IsChildOf(transform)) continue;
+                // The curved preview handles stationary obstacles during a close pass.
+                // Keep the immediate brake for pedestrians and approaching traffic.
+                if (closeRemaining > 0 && !c.GetComponentInParent<WalkingPlayer>() &&
+                    (!c.attachedRigidbody || Vector3.Dot(c.attachedRigidbody.linearVelocity,transform.forward) > -2f)) continue;
+                if (!c.GetComponentInParent<VehicleController>() && !c.GetComponentInParent<WalkingPlayer>() &&
+                    (hit.normal.y >= .6f || (!canPlan && c.attachedRigidbody))) continue;
+                nearest = hit.distance;
+                blocker = c;
             }
+            float buffer = 3f;
+            if (canPlan)
+            {
+                // Both drivers need room to steer when closing head-on.
+                if (blocker && blocker.attachedRigidbody &&
+                    Vector3.Dot(blocker.attachedRigidbody.linearVelocity,transform.forward) < -1f)
+                    buffer = 6f;
+                // Leave enough turning room even when we must wait for oncoming traffic.
+                if (blocker && nearest <= 17f && !blocker.GetComponentInParent<WalkingPlayer>() &&
+                    (!blocker.attachedRigidbody || blocker.attachedRigidbody.linearVelocity.sqrMagnitude < .36f))
+                {
+                    if (waitingFor != blocker) { waitingFor = blocker; waitingTime = retryDelay = 0; }
+                    waitingTime += Time.fixedDeltaTime;
+                    retryDelay -= Time.fixedDeltaTime;
+                    buffer = 9f;
+                    var leader = blocker.GetComponentInParent<TrafficDriver>();
+                    bool facing = leader && Vector3.Dot(leader.transform.forward,transform.forward) < -.5f;
+                    if (retryDelay <= 0 && waitingTime >= .25f)
+                    {
+                        retryDelay = .3f;
+                        if (speed < 2.5f && nearest < 11f && BeginClosePass(world,nearest))
+                        {
+                            passOffset = 0;
+                            waitingFor = null;
+                        }
+                        else if (passOffset == 0 && !facing && nearest >= 5.5f && (!leader || !leader.enabled || waitingTime >= 3f))
+                            TryPass(world, blocker, nearest);
+                    }
+                    if (passOffset != 0) buffer = 3f;
+                }
+                else waitingFor = null;
+            }
+            if (closeRemaining > 0)
+            {
+                FollowClosePass(world,ref goal,ref target);
+                if (!canPlan && nearest <= stopDistance) target = 0;
+                local = transform.InverseTransformPoint(goal);
+            }
+            else if (nearest <= stopDistance || buffer > 3f)
+                target = Mathf.Min(target, Mathf.Sqrt(8f * Mathf.Max(0, nearest - buffer)) * 3.6f);
+            if (passOffset != 0)
+            {
+                target = Mathf.Min(target, 15f);
+                float left = Vector3.Dot(passEnd - transform.position, passAxis);
+                if (left <= 0) passOffset = 0;
+                else goal += Vector3.Cross(Vector3.up, passAxis) * passOffset;
+                local = transform.InverseTransformPoint(goal);
+            }
+            float wheelbase=2.5f;
+            float angle=Mathf.Atan2(2f*wheelbase*local.x,Mathf.Max(1f,local.x*local.x+local.z*local.z))*Mathf.Rad2Deg;
+            float steerLimit=Mathf.Lerp(vehicle.lowSpeedSteer,vehicle.highSpeedSteer,vehicle.SpeedKph/90f);
+            float steering=Mathf.Clamp(angle/steerLimit,-1,1);
+            if(local.z<0) steering=local.x<0?-1f:1f;
             float demand=Mathf.Clamp((target-vehicle.SpeedKph)*0.15f,-1f,1f);
             // A negative pedal request applies reverse gear when the car is already rolling backward.
             // Traffic has no reverse maneuver here, so use the forward pedal to brake that roll.
@@ -173,6 +251,72 @@ namespace Driving
                 demand = vehicle.ForwardSpeed < -.5f ? -demand : 0f;
             vehicle.SetInput(demand,steering,target<0.1f&&vehicle.SpeedKph<1f);
         }
+        void TryPass(PhysicsScene world, Collider blocker, float distance)
+        {
+            var axis = (waypoints[waypoint] - waypoints[waypoint-1]).normalized;
+            if (Vector3.Dot(axis, transform.forward) < .96f) return;
+            var right = Vector3.Cross(Vector3.up, axis);
+            var lane = transform.position + right * Vector3.Dot(waypoints[waypoint] - transform.position, right);
+            var bounds = blocker.bounds;
+            float far = Vector3.Dot(bounds.center - lane, axis) +
+                Mathf.Abs(axis.x)*bounds.extents.x + Mathf.Abs(axis.z)*bounds.extents.z;
+            float end = Mathf.Max(distance + 4f, far) + 3f;
+            // A straight passing corridor must fit all the way through the merge.
+            float width = streetWidths[waypoint-1];
+            for (int i = waypoint; i < waypoints.Length; i++)
+            {
+                width = Mathf.Min(width, streetWidths[i]);
+                var delta = waypoints[i] - lane;
+                float along = Vector3.Dot(delta,axis);
+                if (Mathf.Abs(Vector3.Dot(delta,right)) > .45f) return;
+                if (along >= end + 6f) break;
+                if (i == waypoints.Length - 1) return;
+            }
+            float centre = width >= 5.6f ? width * .25f : 0;
+            var rotation = Quaternion.LookRotation(axis);
+            bool Clear(float offset, float from, float to, float halfWidth)
+            {
+                var point = lane + Vector3.up * .82f + right * offset + axis * ((from+to)*.5f);
+                int hits = world.OverlapBox(point, new Vector3(halfWidth,.5f,(to-from)*.5f),
+                    clearance, rotation, ~0, QueryTriggerInteraction.Ignore);
+                if (hits == clearance.Length) return false;
+                for (int i = 0; i < hits; i++)
+                    if (!clearance[i].transform.IsChildOf(transform)) return false;
+                return true;
+            }
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float room = width * .5f - side * centre - 1.05f;
+                for (float shift = 1.6f; shift < room + .4f; shift += .4f)
+                {
+                    float offset = side * Mathf.Min(shift, room);
+                    if (room < 1f || !Clear(offset, -4f, end + 7f, 1.28f)) continue;
+                    // Check both diagonal transitions, including the space between lanes.
+                    float half = Mathf.Abs(offset)*.5f + .95f;
+                    if (!Clear(offset*.5f, -2f, distance-.25f, half) ||
+                        !Clear(offset*.5f, end-2f, end+7f, half)) continue;
+                    var ahead = lane + Vector3.up*.82f + right*offset + axis*(end+42f);
+                    int n = world.OverlapBox(ahead, new Vector3(1.15f,.5f,35f), clearance,
+                        rotation, ~0, QueryTriggerInteraction.Ignore);
+                    bool oncoming = n == clearance.Length;
+                    for (int j = 0; j < n; j++)
+                    {
+                        var body = clearance[j].attachedRigidbody;
+                        if (!body) continue;
+                        float approaching = -Vector3.Dot(body.linearVelocity, axis);
+                        if (approaching > 0 && Vector3.Dot(body.position-lane,axis) < end+7f+approaching*(end/4f+2f))
+                            oncoming = true;
+                    }
+                    if (oncoming) continue;
+                    passAxis = axis;
+                    passEnd = lane + axis*end;
+                    passOffset = offset;
+                    waitingFor = null;
+                    return;
+                }
+            }
+        }
+
         Vector3 RingGoal(out float lateralError, out float routeDistance)
         {
             var position = transform.position;

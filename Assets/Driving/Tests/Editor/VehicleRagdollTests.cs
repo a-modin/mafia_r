@@ -84,6 +84,36 @@ namespace Driving.Tests
             }
         }
 
+        [Test]
+        public void SlowCarMovesStandingWalkerAside()
+        {
+            var person = new GameObject("Walker");
+            var car = new GameObject("Slow car");
+            try
+            {
+                var walker = person.AddComponent<WalkingPlayer>();
+                walker.SetWalking(true, Vector3.up * 130);
+                var capsule = walker.controller;
+                car.AddComponent<BoxCollider>().size = new Vector3(2, 1, 3);
+                car.transform.position = capsule.bounds.center - Vector3.forward * (1.5f + capsule.radius);
+                car.AddComponent<VehicleController>();
+                var body = car.GetComponent<Rigidbody>();
+                body.useGravity = false;
+                body.linearVelocity = Vector3.forward;
+                Physics.SyncTransforms();
+                walker.FixedUpdate();
+                Assert.IsFalse(walker.IsFallen);
+                Assert.Greater(Mathf.Abs(person.transform.position.x), .001f);
+                Assert.Greater(person.transform.position.z, 0);
+                Assert.AreEqual(Vector3.zero, body.GetAccumulatedForce());
+            }
+            finally
+            {
+                Object.DestroyImmediate(person);
+                Object.DestroyImmediate(car);
+            }
+        }
+
         [TestCase(8f, 0f, true)]
         [TestCase(8f, 2f, false)]
         [TestCase(.5f, 0f, false)]

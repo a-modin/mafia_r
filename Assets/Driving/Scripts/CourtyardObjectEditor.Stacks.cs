@@ -13,19 +13,17 @@ namespace Driving
         int previewFrame;
         static bool OffsetCrate => DesktopInput.Held(Key.LeftShift) || DesktopInput.Held(Key.RightShift);
 
-        static float CrateTop(PlacedObject box) =>
-            box.item.position.y + box.item.crate.Height;
-
         static Vector3 StackPoint(PlacedObject support, Vector3 hit, bool offset)
         {
             var top = support.item.position;
-            top.y = CrateTop(support);
+            top += support.item.Rotation * Vector3.up * support.item.crate.Height;
             if (!offset) return top;
-            var rotation = Quaternion.Euler(0, support.item.yaw, 0);
+            var rotation = support.item.Rotation;
             var delta = Quaternion.Inverse(rotation) * (hit - top);
             // Keep the centre of mass comfortably inside the footprint.
-            return top + rotation * new Vector3(Mathf.Clamp(delta.x, -.18f, .18f), 0,
-                Mathf.Clamp(delta.z, -.12f, .12f));
+            float scale = support.item.crate.pallet ? 2f : 1f;
+            return top + rotation * new Vector3(Mathf.Clamp(delta.x, -.18f * scale, .18f * scale), 0,
+                Mathf.Clamp(delta.z, -.12f * scale, .12f * scale));
         }
 
         bool StackTarget(Ray ray, bool offset, out PlacedObject support, out Vector3 point)
@@ -33,7 +31,7 @@ namespace Driving
             support = null;
             point = default;
             if (!Physics.Raycast(ray, out var hit, 1000, ~0, QueryTriggerInteraction.Ignore) ||
-                !byRoot.TryGetValue(hit.transform, out support) || !support.crateBody) return false;
+                !byRoot.TryGetValue(hit.transform, out support) || support.item.falling || !support.crateBody) return false;
             while (support.above != null) support = support.above;
             point = StackPoint(support, hit.point, offset);
             return InsideMap(point);
@@ -43,9 +41,10 @@ namespace Driving
         {
             foreach (var box in objects)
             {
-                if (!box.crateBody || box.above != null && box.above != movingBox) continue;
+                if (!box.crateBody || box.item.falling || !box.root.activeInHierarchy || box.above != null && box.above != movingBox) continue;
                 var local = box.root.transform.InverseTransformPoint(point);
-                if (Mathf.Abs(local.x) > .3f || Mathf.Abs(local.z) > .2f) continue;
+                float scale = box.item.crate.pallet ? 2f : 1f;
+                if (Mathf.Abs(local.x) > .3f * scale || Mathf.Abs(local.z) > .2f * scale) continue;
                 // The top of the moving group cannot support its own base.
                 var candidate = box;
                 while (candidate != null && candidate != movingBox) candidate = candidate.below;
@@ -54,7 +53,7 @@ namespace Driving
             return null;
         }
 
-        void ShowCratePreview(Vector3 point, float yaw)
+        void ShowCratePreview(Vector3 point, Quaternion rotation)
         {
             if (!cratePreview)
             {
@@ -62,6 +61,7 @@ namespace Driving
                 ghost.name = "Предпросмотр стопки";
                 cratePreview = ghost.AddComponent<MarketCrate>();
                 cratePreview.Initialize();
+                cratePreview.PreparePallet();
                 ghost.GetComponent<CourtyardPropSnow>().ManagedByEditor = true;
                 cratePreviewMaterial = new Material(Shader.Find("Sprites/Default"))
                     { color = new Color(.36f, .92f, 1f, .32f) };
@@ -74,14 +74,14 @@ namespace Driving
             }
             var next = placementDefaults.TryGetValue((Model.Crate, null), out var prior)
                 ? prior.crate : CrateSettings.Default;
-            if (next.rows != previewSource.rows || next.broken != previewSource.broken ||
+            if (next.pallet != previewSource.pallet || next.rows != previewSource.rows || next.broken != previewSource.broken ||
                 next.missing != previewSource.missing || next.seed != previewSource.seed)
             {
-                cratePreview.SetLayout(next.rows, next.seed, next.broken, next.missing);
+                cratePreview.SetLayout(next.rows, next.seed, next.broken, next.missing, next.pallet);
                 cratePreview.ShuffleDamage();
             }
             previewSource = next;
-            cratePreview.transform.SetPositionAndRotation(point, Quaternion.Euler(0, yaw, 0) * cratePrefab.transform.rotation);
+            cratePreview.transform.SetPositionAndRotation(point, rotation * cratePrefab.transform.rotation);
             cratePreview.gameObject.SetActive(true);
             previewFrame = Time.frameCount;
         }
@@ -97,7 +97,7 @@ namespace Driving
         }
 
         // Links use stable IDs in the file. The physical bodies stay independent siblings.
-        void RestoreStacks()
+        void RestoreStacks(bool linksOnly = false)
         {
             var crates = new Dictionary<string, PlacedObject>();
             foreach (var box in objects)
@@ -116,8 +116,9 @@ namespace Driving
                 if (bottom == box) { box.item.stackOn = null; continue; }
                 support.above = box;
                 box.below = support;
-                ApplySnow(support);
+                if (!linksOnly) ApplySnow(support);
             }
+            if (linksOnly) return;
             foreach (var box in crates.Values)
                 if (box.below == null)
                 {
@@ -130,7 +131,9 @@ namespace Driving
         {
             for (var upper = box.above; upper != null; upper = upper.above)
             {
-                upper.item.position.y = CrateTop(upper.below);
+                var lower = upper.below.item;
+                var normal = lower.Rotation * Vector3.up;
+                upper.item.position += normal * (lower.crate.Height - Vector3.Dot(upper.item.position - lower.position, normal));
                 upper.root.transform.position = upper.item.position;
             }
         }
@@ -162,58 +165,77 @@ namespace Driving
             {
                 var basePoint = above.item.position;
                 basePoint.y = box.item.position.y;
-                MoveStack(above, ObjectGround(basePoint, above.item), above.item.yaw, true);
+                MoveStack(above, ObjectGround(basePoint, above.item), above.item.Angles, true);
             }
         }
 
         // A drag previews transforms only. Committing updates every saved world pose once.
-        static void MoveStack(PlacedObject box, Vector3 position, float yaw, bool commit)
+        void MoveStack(PlacedObject box, Vector3 position, Vector3 angles, bool commit)
         {
             var origin = box.item.position;
-            float delta = Mathf.DeltaAngle(box.item.yaw, yaw);
-            var turn = Quaternion.Euler(0, delta, 0);
+            var turn = angles == box.item.Angles ? Quaternion.identity : Quaternion.Euler(angles) * Quaternion.Inverse(box.item.Rotation);
             for (var part = box; part != null; part = part.above)
             {
                 var target = position + turn * (part.item.position - origin);
-                float angle = Mathf.Repeat(part.item.yaw + delta, 360);
+                var angle = part == box ? angles : turn == Quaternion.identity ? part.item.Angles : (turn * part.item.Rotation).eulerAngles;
                 SetPose(part, target, angle);
                 if (!commit) continue;
+                if (part.item.pile)
+                {
+                    MarkPile(part.item.position);
+                    MarkPile(target);
+                }
                 part.item.position = target;
-                part.item.yaw = angle;
+                part.item.Angles = angle;
             }
         }
 
         void PrintCrateBase(PlacedObject box)
         {
-            if (open || box.below != null) return;
+            if (open || box.item.falling || box.below != null) return;
             var snow = streets ? streets.Banks : DeformableSnow.Active;
             if (snow && (!streets || snow.HasStreetSnow)) box.crateBody.PrintOnSnow(snow);
         }
+
+#if UNITY_EDITOR
+        void RebindCrates()
+        {
+            RestoreStacks(linksOnly: true);
+            foreach (var box in objects)
+            {
+                if (!box.crateBody) continue;
+                box.crateBody.Rebind(() => ReleaseStack(box));
+                if (!open && !box.crateBody.Loose &&
+                    (box.root.transform.position - box.item.position).sqrMagnitude > .01f)
+                    ReleaseStack(box);
+            }
+        }
+#endif
 
         void ResetCratePhysics()
         {
             foreach (var box in objects)
             {
-                if (!box.crateBody) continue;
-                var rotation = Quaternion.Euler(0, box.item.yaw, 0) * box.baseRotation;
+                if (!box.crateBody || box.item.falling) continue;
+                var rotation = box.item.Rotation * box.baseRotation;
                 bool scattered = box.crateBody.Loose;
-                box.crateBody.ResetPose(box.item.position, rotation, open);
+                box.crateBody.ResetPose(box.item.position, rotation, open || box.item.noCollisions);
                 PrintCrateBase(box);
                 if (scattered) ApplySnow(box);
             }
         }
 
-        void ScatterStack(PlacedObject hit, Vector3 velocity)
+        void ReleaseStack(PlacedObject hit)
         {
             if (open || hit.crateBody.Loose) return;
             var snow = streets ? streets.Banks : DeformableSnow.Active;
             if (streets && snow && !snow.HasStreetSnow) snow = null;
             var box = hit;
-            int level = 0;
-            while (box.below != null) { box = box.below; level--; }
-            for (; box != null; box = box.above, level++)
+            while (box.below != null) box = box.below;
+            for (; box != null; box = box.above)
             {
-                box.crateBody.Scatter(velocity, level, snow);
+                if (box.item.noCollisions) continue;
+                box.crateBody.Release(snow);
                 ApplySnow(box);
             }
         }

@@ -17,6 +17,7 @@ namespace Driving
         BenchSnow snow;
         BenchBreaks breaks;
         internal float BreakGroundHeight { get; set; }
+        internal WalkingPlayer visitor;
         internal int BrokenBoardCount { get; private set; }
 
         internal void SetSnowDepth(float metres)

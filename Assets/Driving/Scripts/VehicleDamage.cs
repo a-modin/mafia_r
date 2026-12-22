@@ -68,7 +68,10 @@ namespace Driving
         GlassDebris debris;
         int leftHingeVertex, rightHingeVertex;
         int antennaVertex = -1;
-        void FixedUpdate() => panelState.damagedHood?.ApplyAirflow();
+        void FixedUpdate()
+        {
+            if (!WorldAtmosphere.PhysicsOff) panelState.damagedHood?.ApplyAirflow();
+        }
         Vector3 hoodVentPosition;
         int bayRearVertex, bayFrontVertex;
         internal float EngineHalfLength { get; private set; } = .35f;

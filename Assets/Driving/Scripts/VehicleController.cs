@@ -171,6 +171,15 @@ namespace Driving
         }
         // Contact modification runs on PhysX workers. Publish a read-only snapshot
         // when cars enter or leave the scene, never query components from a worker.
+        // The contact callback runs on PhysX worker threads, so keep Unity objects out of it.
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> pedestrianShapes = new();
+        internal static void PedestrianContact(Collider shape, bool active, bool standing)
+        {
+            if (!shape) return;
+            if (active) pedestrianShapes[shape.GetInstanceID()] = standing;
+            else pedestrianShapes.TryRemove(shape.GetInstanceID(), out _);
+        }
+
         static volatile HashSet<int> chassisIds = new();
         int contactBodyId;
         Vector3 barrierNormal;
@@ -195,6 +204,18 @@ namespace Driving
             if (outward > 0f) body.linearVelocity -= barrierNormal * outward;
         }
         float scrapeSlip;
+        static void PushGarage(Collision collision)
+        {
+            if (collision.rigidbody || collision.collider is not BoxCollider ||
+                collision.collider.GetComponentInParent<MetalGarage>() is not MetalGarage garage) return;
+            for (int i = 0; i < collision.contactCount; i++)
+            {
+                var hit = collision.GetContact(i);
+                float load = Mathf.Abs(Vector3.Dot(hit.impulse, hit.normal));
+                garage.Push(hit.otherCollider.transform, hit.point, -hit.normal * load);
+            }
+        }
+
         void OnCollisionStay(Collision collision)
         {
             var other = collision.rigidbody;
@@ -215,6 +236,7 @@ namespace Driving
                     scrapeSlip = Mathf.Max(scrapeSlip, Mathf.InverseLerp(.12f,.55f,into) * Mathf.InverseLerp(.85f,.72f,into));
                 }
             }
+            PushGarage(collision);
             SampleScrape(collision, car);
             PreventSecondaryRebound();
         }
@@ -251,6 +273,22 @@ namespace Driving
                 bool first = ids.Contains(pair.bodyInstanceID);
                 bool second = ids.Contains(pair.otherBodyInstanceID);
                 if (!first && !second) continue;
+                if (first != second && pedestrianShapes.TryGetValue(
+                    first ? pair.otherColliderInstanceID : pair.colliderInstanceID, out bool standing))
+                {
+                    if (standing)
+                    {
+                        // WalkingPlayer resolves the capsule sweep, including a pedestrian pinned to a wall.
+                        for (int i = 0; i < pair.contactCount; i++) pair.IgnoreContact(i);
+                        continue;
+                    }
+                    // Let the bumper carry the ragdoll without the limbs braking or steering the car.
+                    var contact = pair;
+                    var mass = contact.massProperties;
+                    if (first) mass.inverseMassScale = mass.inverseInertiaScale = 0;
+                    else mass.otherInverseMassScale = mass.otherInverseInertiaScale = 0;
+                    contact.massProperties = mass;
+                }
                 for (int i = 0; i < pair.contactCount; i++)
                 {
                     pair.SetBounciness(i, 0f);
@@ -275,6 +313,7 @@ namespace Driving
         void OnCollisionEnter(Collision impact)
         {
             if (!body || body.isKinematic) return;
+            PushGarage(impact);
             Vector3 normal = Vector3.zero;
             Vector3 contactPoint = default;
             float strongest = .5f;
@@ -412,11 +451,8 @@ namespace Driving
         {
             if (!body) body = GetComponent<Rigidbody>();
             articulatedBus = GetComponent<ArticulatedBus>();
-            // The crate sweep is one-way. Neither the chassis nor suspension
-            // should receive a second, physical impulse from a box or a board.
-            body.excludeLayers |= CrateImpact.CrateMask;
-            if (articulatedBus && articulatedBus.trailer)
-                articulatedBus.trailer.excludeLayers |= CrateImpact.CrateMask;
+            // Suspension raycasts treat light debris as road support and can
+            // launch it with the full wheel load. Keep physical chassis contacts.
             var axles = articulatedBus ? articulatedBus.wheels : wheels;
             if (axles != null)
                 foreach (var wheel in axles)
@@ -467,6 +503,17 @@ namespace Driving
         public static void ResolvePedals(float demand,float forwardSpeed,out float drive,out float brake)
             => VehiclePedals.Resolve(demand,forwardSpeed,out drive,out brake);
 
+        double lastPedestrianImpact = double.NegativeInfinity;
+        internal void PedestrianImpulse(Rigidbody chassis, float mass, float speed, float scale)
+        {
+            // A crowd hit in one physics step still takes at most 4% of the speed.
+            if (chassis.isKinematic || scale <= 0 || lastPedestrianImpact == Time.fixedTimeAsDouble) return;
+            lastPedestrianImpact = Time.fixedTimeAsDouble;
+            var travel = Vector3.ProjectOnPlane(chassis.linearVelocity, Vector3.up);
+            float loss = Mathf.Min(.04f, scale * mass / (chassis.mass + mass));
+            chassis.AddForce(-travel.normalized * (loss * Mathf.Min(travel.magnitude, speed)), ForceMode.VelocityChange);
+        }
+
         static Collider[] proneContacts = new Collider[16];
 
         void PassOverPedestrians()
@@ -500,10 +547,10 @@ namespace Driving
 
         void FixedUpdate()
         {
+            if (WorldAtmosphere.PhysicsOff) return;
             AdvanceIgnition(Time.fixedDeltaTime);
             AdvanceMisfire(Time.fixedDeltaTime);
             if (!initialized) Initialize();
-            if (CrateImpact.ActiveCount > 0 && body) ProtectCrates();
             if (articulatedBus)
             {
                 articulatedBus.Drive(EngineRunning ? throttleDemand : 0, steeringDemand,

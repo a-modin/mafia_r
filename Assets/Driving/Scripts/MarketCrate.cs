@@ -21,13 +21,15 @@ namespace Driving
         public float Wear { get; private set; } = .5f;
         public int Broken { get; private set; }
         public int Missing { get; private set; }
-        public int DamageLimit => Rows * 2;
+        public int DamageLimit => IsPallet ? PalletDamageLimit : Rows * 2;
         internal static float HeightForRows(int rows) => .25f + RowPitch * (rows - 3);
+
+        internal static Vector3 BoxSize(float height) => new(.605f, height, .405f);
 
         internal void FitCollider(BoxCollider box)
         {
-            float height = HeightForRows(Rows);
-            box.size = new Vector3(.605f, height, .405f);
+            float height = IsPallet ? PalletHeight : HeightForRows(Rows);
+            box.size = IsPallet ? new Vector3(1.2f, height, .8f) : BoxSize(height);
             box.center = Vector3.up * (height * .5f);
         }
 
@@ -65,6 +67,27 @@ namespace Driving
             if (!TryGetComponent<CourtyardPropSnow>(out _)) gameObject.AddComponent<CourtyardPropSnow>();
         }
 
+#if UNITY_EDITOR
+        // Unity does not restore readonly collections on a Play Mode reload.
+        void OnEnable()
+        {
+            if (!wood || order.Count != 0) return;
+            foreach (var part in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (pallet && part.transform.IsChildOf(pallet.transform)) continue;
+                if (part.name.StartsWith("Угловая стойка"))
+                {
+                    var scale = part.transform.localScale;
+                    scale.z /= 1 + RowPitch * (Rows - 3) / .25f;
+                    posts.Add((part.transform, scale));
+                }
+                bool rail = part.name.StartsWith("Продольная доска") || part.name.StartsWith("Торцевая доска");
+                if (rail || part.name.StartsWith("Гвоздь")) Register(part, !rail, rail);
+            }
+            ArrangeSlots();
+        }
+#endif
+
         void Register(MeshRenderer part, bool nail, bool rail)
         {
             Vector3 center = part.transform.localPosition;
@@ -99,10 +122,11 @@ namespace Driving
             part.SetPropertyBlock(block);
         }
 
-        public void SetRows(int rows) => SetLayout(rows, LayoutSeed, Broken, Missing);
+        public void SetRows(int rows) => SetLayout(rows, LayoutSeed, Broken, Missing, IsPallet);
 
-        internal void SetLayout(int rows, int seed, int broken, int missing)
+        internal void SetLayout(int rows, int seed, int broken, int missing, bool palletMode = false)
         {
+            ShowPallet(palletMode);
             LayoutSeed = seed;
             Rows = Mathf.Clamp(rows, 3, 5);
             ArrangeSlots();
@@ -122,7 +146,8 @@ namespace Driving
         void ArrangeSlots()
         {
             order.Clear();
-            foreach (int slot in DefaultOrder)
+            if (IsPallet) order.AddRange(PalletOrder);
+            else foreach (int slot in DefaultOrder)
                 if (slot % 5 < Rows) order.Add(slot);
             if (LayoutSeed == 0) return;
             var shuffle = new System.Random(LayoutSeed);
@@ -174,17 +199,29 @@ namespace Driving
 
         void RefreshDamage(int extraBroken, int extraMissing)
         {
-            for (int i = 0; i < rails.Length; i++)
+            for (int i = 0; i < (IsPallet ? boards.Length : rails.Length); i++)
             {
-                var rail = rails[i];
                 int rank = order.IndexOf(i);
                 bool visible = rank >= 0 && rank < order.Count - extraMissing &&
                     (rank >= DamageLimit || rank < DamageLimit - Missing);
-                rail.gameObject.SetActive(visible);
+
                 bool split = visible && (rank < Broken || rank >= DamageLimit && rank < DamageLimit + extraBroken);
-                if (split && !fragments[i]) fragments[i] = BreakRail(intact[i], i);
+                if (IsPallet)
+                {
+                    UpdatePalletBoard(i, visible, split);
+                    continue;
+                }
+                var rail = rails[i];
+                rail.gameObject.SetActive(visible);
+                if (split && !fragments[i]) fragments[i] = BreakRail(intact[i], i, i < 10 ? 0 : 1);
                 rail.sharedMesh = split ? fragments[i] : intact[i];
             }
+            if (!IsPallet) UpdateCrateNails();
+            if (TryGetComponent<CourtyardPropSnow>(out var snow)) snow.SurfaceChanged();
+        }
+
+        void UpdateCrateNails()
+        {
             foreach (var (nail, slot) in nails)
             {
                 var rail = rails[slot];
@@ -192,15 +229,13 @@ namespace Driving
                     Mathf.Sign(nail.localPosition.x) == Mathf.Sign(rail.sharedMesh.bounds.center.x);
                 nail.gameObject.SetActive(rail.gameObject.activeSelf && attached);
             }
-            if (TryGetComponent<CourtyardPropSnow>(out var snow)) snow.SurfaceChanged();
         }
 
         // Keep the fixed end and its bevel. The other end has closely spaced loops
         // across the grain, which form a solid, splintered edge near the midpoint.
-        static Mesh BreakRail(Mesh original, int slot)
+        static Mesh BreakRail(Mesh original, int slot, int axis)
         {
             Mesh mesh = Instantiate(original);
-            int axis = slot < 10 ? 0 : 1;
             var extents = mesh.bounds.extents;
             float half = extents[axis];
             float direction = slot % 2 == 0 ? 1f : -1f;
@@ -244,6 +279,7 @@ namespace Driving
         void OnDestroy()
         {
             foreach (var mesh in fragments) Release(mesh);
+            if (brokenBoards != null) foreach (var mesh in brokenBoards) Release(mesh);
             Release(wood);
             Release(iron);
         }

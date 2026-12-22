@@ -355,6 +355,8 @@ namespace Driving
             {
                 streets.FlushTracks();
                 streets.FlushRelief(this);
+                if (streetOwner && streets.HasTrailTiles)
+                    streets.UpdateTrailDetail(streetOwner.view && streetOwner.view.isActiveAndEnabled ? streetOwner.view : Camera.main, this);
                 SettleVehicleClods(Time.deltaTime);
                 return;
             }

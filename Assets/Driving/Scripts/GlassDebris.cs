@@ -13,6 +13,32 @@ namespace Driving
         internal static int BlastScrapCount => 3 * Mathf.RoundToInt(180 * FireGraphicsQuality.ExplosionDebrisScale);
         internal static int BlastGlassCount => Mathf.RoundToInt(60 * FireGraphicsQuality.ExplosionDebrisScale);
 
+        internal void EmitWood(Material wood, Vector3 motion)
+        {
+            var cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+            var right = Vector3.Cross(Vector3.up, motion.normalized);
+            var props = new MaterialPropertyBlock();
+            props.SetFloat("_Fragment", 1f);
+            for (int i = 0; i < 5; i++)
+            {
+                float side = i % 2 == 0 ? 1f : -1f;
+                var chip = new GameObject("Щепка").transform;
+                chip.SetParent(transform, false);
+                chip.localPosition = right * side * Random.Range(.04f, .18f);
+                chip.localScale = new Vector3(Random.Range(.07f, .24f), .012f, Random.Range(.015f, .04f));
+                chip.rotation = Random.rotation;
+                chip.gameObject.AddComponent<MeshFilter>().sharedMesh = cube;
+                var renderer = chip.gameObject.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = wood;
+                renderer.SetPropertyBlock(props);
+                pieces.Add(new Piece {
+                    view = chip, spin = Random.insideUnitSphere * 640f,
+                    velocity = Vector3.ClampMagnitude(motion, 24f) * Random.Range(.15f, .42f)
+                        + right * side * Random.Range(1f, 4f) + Vector3.up * Random.Range(.3f, 1.8f)
+                });
+            }
+        }
+
         internal void ScatterScrap(Transform car, Vector3 inheritedVelocity)
         {
             var chipMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");

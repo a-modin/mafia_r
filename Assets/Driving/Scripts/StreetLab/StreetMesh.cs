@@ -16,7 +16,7 @@ namespace Driving.Streets
         int groundIndices;
         readonly List<Color> colours = new();
         readonly List<Vector4> details = new();
-        readonly List<Vector2> snow = new();
+        readonly List<Vector3> snow = new();
         readonly List<int> triangles = new();
         readonly List<(int x, int z, int w, int h)> leaves = new();
         readonly List<int> ring = new();
@@ -217,6 +217,7 @@ namespace Driving.Streets
         {
             // The open field already follows the coarse lattice. The smooth
             // outer slope needs less refinement than an eroded pavement edge.
+            if (Mathf.Abs(a.bootProfile - b.bootProfile) > .04f) return false;
             bool shaped = a.shapedSnow || b.shapedSnow;
             if (!shaped && a.fieldBlend == 1 && b.fieldBlend == 1) return true;
             float tolerance = a.fieldBlend > .18f && b.fieldBlend > .18f ? .03f :
@@ -285,8 +286,8 @@ namespace Driving.Streets
             vertexAt[i] = vertices.Count;
             vertices.Add(new Vector3(p.x, s.bed, p.y));
             contact.Add(new Vector3(p.x, s.drive, p.y));
-            // Undisturbed height and available depth on the render mesh only.
-            snow.Add(new Vector2(s.bed, Mathf.Max(0, s.bed - s.drive)));
+            // Undisturbed height, available depth and painted trail profile.
+            snow.Add(new Vector3(s.bed, Mathf.Max(0, s.bed - s.drive), s.bootProfile));
             // Negative blue encodes the loose bank depth. Negative alpha is the asphalt shoulder.
             colours.Add(new Color(s.asphalt, s.pavement, s.bank > 0 ? -s.bank : s.kerb, s.grass - s.shoulder));
             // Positive UV.y is road damage, negative is a sunken footway repair.

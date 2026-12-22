@@ -275,7 +275,10 @@ namespace Driving
             return false;
         }
 
-        void FixedUpdate() => StepDoorPhysics(Time.fixedDeltaTime);
+        void FixedUpdate()
+        {
+            if (!WorldAtmosphere.PhysicsOff) StepDoorPhysics(Time.fixedDeltaTime);
+        }
 
         internal void StepDoorPhysics(float dt)
         {

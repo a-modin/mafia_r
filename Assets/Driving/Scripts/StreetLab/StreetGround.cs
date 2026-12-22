@@ -71,14 +71,16 @@ namespace Driving.Streets
             public StreetSurface part;
             public bool detailed;
             public Mesh mesh, contact;
-            public Mesh relief;
+            public Mesh relief, trailDetail;
             public MeshFilter filter;
             public Rect disturbed;
             public bool pending;
             public List<(Rect bounds, float spacing)> patches;
             public float[] refinement;
             public MeshRenderer renderer;
-            public Texture2D marks, soot;
+            public Texture2D marks, soot, bootTrail;
+            public List<(Vector2 point, Vector2 axis, float depth)> steps;
+            public bool bakeTrail;
             public bool dirty;
             public MeshCollider collider;
             public string key;
@@ -144,11 +146,13 @@ namespace Driving.Streets
         {
             foreach (var tile in tiles)
             {
+                if (tile.bootTrail) Release(tile.bootTrail);
                 if (tile.renderer) Release(tile.renderer.gameObject);
                 if (tile.marks) Release(tile.marks);
                 if (tile.soot) Release(tile.soot);
                 Release(tile.mesh);
                 Release(tile.relief);
+                Release(tile.trailDetail);
                 Release(tile.contact);
             }
             foreach (var plume in steam) if (plume) Release(plume.gameObject);
@@ -220,6 +224,7 @@ namespace Driving.Streets
                 if (tile.key == key) continue;
                 changed = true;
                 tile.key = key;
+                tile.bakeTrail = true;
                 tile.detailed = detailed;
                 buffers[count++].tile = tile;
                 if (count < BatchSize) continue;
@@ -262,6 +267,81 @@ namespace Driving.Streets
             }
             material.SetTexture("_Footpaths", surface.PathPixels != null ? footpaths : Texture2D.blackTexture);
             ClearTracks();
+            BakeTrails(plan);
+        }
+
+        // Permanent steps use the live sole rasterizer, but survive track trimming.
+        void BakeTrails(StreetPlan plan)
+        {
+            foreach (var tile in tiles)
+            {
+                if (!tile.bakeTrail || !tile.bootTrail) continue;
+                tile.renderer.SetPropertyBlock(null);
+                Release(tile.bootTrail);
+                tile.bootTrail = null;
+                tile.steps = null;
+            }
+            if (HasSnow)
+                foreach (var street in plan.items)
+                    if (street.kind == Feature.BootTrail)
+                        foreach (var run in street.Runs()) WalkTrail(run);
+            trailTiles.Clear();
+            foreach (var tile in tiles)
+            {
+                if (tile.bootTrail) trailTiles.Add(tile);
+                if (!tile.bakeTrail) continue;
+                tile.bakeTrail = false;
+                if (!tile.bootTrail) continue;
+                tile.bootTrail.Apply(true, true);
+                BindTrail(tile);
+            }
+        }
+
+        void BindTrail(Tile tile)
+        {
+            block.Clear();
+            block.SetTexture("_BootTrail", tile.bootTrail);
+            block.SetVector("_TrackOrigin", new Vector4(tile.origin.x, tile.origin.y, 1f / Size, 1));
+            tile.renderer.SetPropertyBlock(block);
+        }
+
+        void WalkTrail(Street street)
+        {
+            // Short, overlapping strides in both directions break up the sole outlines.
+            var random = new System.Random(Mathf.RoundToInt(street.a.x * 173 + street.a.y * 593));
+            float Jitter() => (float)random.NextDouble() * 2 - 1;
+            float spread = Mathf.Clamp01((street.width - .12f) / .46f);
+            int passes = Mathf.Max(4, Mathf.RoundToInt(street.width * 16));
+            for (int pass = 0; pass < passes; pass++)
+            {
+                bool left = pass % 2 == 0;
+                float lane = (pass / (passes - 1f) - .5f) * Mathf.Max(0, street.width - .41f);
+                float drift = 0;
+                float next = .15f + .14f * Jitter();
+                bool stamped = false;
+                for (int i = 1; i < street.stroke.Length; i++)
+                {
+                    var start = street.stroke[i - 1];
+                    var delta = street.stroke[i] - start;
+                    float length = delta.magnitude;
+                    var axis = delta.normalized;
+                    var right = new Vector2(axis.y, -axis.x);
+                    while (next < length)
+                    {
+                        float sign = left ? -1 : 1;
+                        drift = Mathf.Clamp(.78f * drift + .065f * Jitter(), -.11f, .11f);
+                        var point = start + axis * next + right * (lane + spread * (drift + sign * .11f + .042f * Jitter()));
+                        var forward = (axis + right * (.12f * sign + .48f * Jitter())).normalized;
+                        if ((pass & 2) != 0) forward = -forward;
+                        Paint(point, true, forward, left, trailWidth: street.width);
+                        left = !left;
+                        stamped = true;
+                        next += SnowFootprints.StepDistance * (.53f + .21f * Jitter());
+                    }
+                    next -= length;
+                }
+                if (!stamped) Paint(street.a + Vector2.right * lane, true, Vector2.up, left, trailWidth: street.width);
+            }
         }
 
         public void Drive(bool enabled)
@@ -297,8 +377,9 @@ namespace Driving.Streets
             pendingRelief.RemoveAll(tile => !tile.pending);
         }
 
-        static void ClearTracks(Tile tile)
+        void ClearTracks(Tile tile)
         {
+            DropTrailDetail(tile);
             tile.pending = tile.dirty = false;
             tile.patches = null;
             tile.refinement = null;
@@ -308,7 +389,11 @@ namespace Driving.Streets
                 Release(tile.relief);
                 tile.relief = null;
             }
-            if (tile.marks || tile.soot) tile.renderer.SetPropertyBlock(null);
+            if (tile.marks || tile.soot)
+            {
+                if (tile.bootTrail) BindTrail(tile);
+                else tile.renderer.SetPropertyBlock(null);
+            }
             if (tile.marks) Release(tile.marks);
             if (tile.soot) Release(tile.soot);
             tile.marks = tile.soot = null;
@@ -386,10 +471,11 @@ namespace Driving.Streets
         // A footprint can straddle four tiles. Only upload touched tiles once
         // per frame. Red stores tyres and green stores boots and crates.
         void Paint(Vector2 point, bool boot, Vector2 axis, bool left, float length = 0, float travel = 0,
-            float skid = 0, Vector2 crate = default)
+            float skid = 0, Vector2 crate = default, float trailWidth = 0)
         {
+            bool authored = trailWidth > 0;
             bool box = crate.x > 0;
-            float reach = box ? crate.magnitude : boot ? .17f : .137f;
+            float reach = box ? crate.magnitude : authored ? .30f : boot ? .17f : .137f;
             int channel = boot || box ? 1 : 0;
             var end = point + axis * length;
             var low = Vector2.Min(point, end) - Vector2.one * reach;
@@ -399,17 +485,32 @@ namespace Driving.Streets
             for (int col = Cell(low.x); col <= Cell(high.x); col++)
             {
                 var tile = tiles[row * TileCount + col];
-                if (!tile.marks)
+                if (authored)
+                {
+                    if (!tile.bakeTrail) continue;
+                    // Store only the placements. A single scratch grid serves all close tiles.
+                    var steps = tile.steps ??= new();
+                    float press = (.031f + .056f * Mathf.PerlinNoise(point.x * 4.1f + 32, point.y * 4.1f + 17))
+                        * Mathf.Clamp01(trailWidth / Street.DefaultBootWidth);
+                    steps.Add((point - tile.origin, axis, press));
+                    if (!tile.bootTrail)
+                    {
+                        tile.bootTrail = new Texture2D(TrackSize, TrackSize, TextureFormat.R8, true, true)
+                            { name = "Тропинка", wrapMode = TextureWrapMode.Clamp };
+                        tile.bootTrail.GetPixelData<byte>(0).AsSpan().Clear();
+                    }
+                }
+                else if (!tile.marks)
                 {
                     tile.marks = new Texture2D(TrackSize, TrackSize, TextureFormat.RG16, false, true)
                         { wrapMode = TextureWrapMode.Clamp };
                     tile.marks.GetRawTextureData<byte>().AsSpan().Clear();
                     tile.renderer.GetPropertyBlock(block);
                     block.SetTexture("_Tracks", tile.marks);
-                    block.SetVector("_TrackOrigin", new Vector4(tile.origin.x, tile.origin.y, 1f / Size, 0));
+                    block.SetVector("_TrackOrigin", new Vector4(tile.origin.x, tile.origin.y, 1f / Size, tile.bootTrail ? 1 : 0));
                     tile.renderer.SetPropertyBlock(block);
                 }
-                var pixels = tile.marks.GetRawTextureData<byte>();
+                var pixels = authored ? tile.bootTrail.GetPixelData<byte>(0) : tile.marks.GetRawTextureData<byte>();
                 var p = (point - tile.origin) * Scale - Vector2.one * .5f;
                 var a = (low - tile.origin) * Scale;
                 var b = (high - tile.origin) * Scale;
@@ -428,7 +529,18 @@ namespace Driving.Streets
                         // Soft compression with a darker rim under the frame.
                         mask = Mathf.Clamp01(edge * 45f) * (.5f + .38f * Mathf.Clamp01(2f - edge * 24f));
                     }
-                    else if (boot) mask = DeformableSnow.SoleDepth(along, across, left) / .02f;
+                    else if (boot)
+                    {
+                        mask = DeformableSnow.SoleDepth(along, across, left) / .02f;
+                        if (authored)
+                        {
+                            // Shuffling through powder drags loose grains behind the heel.
+                            float drag = (along + .055f) / .225f;
+                            float side = across / .106f;
+                            float scuff = Mathf.Clamp01(1 - drag * drag - side * side);
+                            mask = .32f * mask + .42f * scuff;
+                        }
+                    }
                     else
                     {
                         float over = along - Mathf.Clamp(along, 0, length);
@@ -445,10 +557,13 @@ namespace Driving.Streets
                         mask = Mathf.Clamp01((reach * reach - r2) * 112) * (1 - .42f * tread);
                     }
                     if (mask <= 0) continue;
-                    int index = 2 * (x + y * TrackSize) + channel;
-                    pixels[index] = (byte)Mathf.Max(pixels[index], mask * 255);
+                    int index = x + y * TrackSize;
+                    if (!authored) index = 2 * index + channel;
+                    pixels[index] = authored
+                        ? (byte)(pixels[index] + (255 - pixels[index]) * mask)
+                        : (byte)Mathf.Max(pixels[index], mask * 255);
                 }
-                if (tile.dirty) continue;
+                if (authored || tile.dirty) continue;
                 tile.dirty = true;
                 changedTracks.Add(tile);
             }

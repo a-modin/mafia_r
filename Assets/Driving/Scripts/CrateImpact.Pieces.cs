@@ -11,6 +11,9 @@ namespace Driving
         static readonly LinkedList<CrateImpact> extras = new();
         LinkedListNode<CrateImpact> node;
         CrateImpact[] siblings;
+        static PhysicsMaterial slidingWood;
+        PhysicsMaterial originalMaterial;
+        float originalSeparationSpeed;
         Mesh mesh;
         GameObject visual;
         Vector3 fullSize, fullCenter;
@@ -26,13 +29,18 @@ namespace Driving
             originalMissing = crate.Missing;
         }
 
-        void Split(Vector3 travel, Vector3 incoming, int count)
+        void Split(Vector3 travel, int count)
         {
             var crate = GetComponent<MarketCrate>();
+            var center = body.worldCenterOfMass;
+            var velocity = body.linearVelocity;
+            var spin = body.angularVelocity;
             var forward = travel.normalized;
             var lateral = Vector3.Cross(Vector3.up, forward);
             var axis = transform.InverseTransformDirection(lateral);
             var meshes = crate.Fracture(count, Mathf.Abs(axis.x) >= Mathf.Abs(axis.z), out var wood);
+            originalMaterial = shape.sharedMaterial;
+            originalSeparationSpeed = body.maxDepenetrationVelocity;
             fullCenter = shape.center;
             fullSize = shape.size;
             siblings = new CrateImpact[count - 1];
@@ -48,19 +56,14 @@ namespace Driving
                     chunk = root.AddComponent<CrateImpact>();
                     chunk.node = extras.AddLast(chunk);
                     siblings[i - 1] = chunk;
-                    chunk.snow = snow;
-                    chunk.body.useGravity = true;
+                    chunk.body.collisionDetectionMode = body.collisionDetectionMode;
+                    chunk.Release(snow);
                 }
                 chunk.SetChunk(meshes[i], wood, count);
-                chunk.pushingCar = null;
                 chunk.printed = false;
-                var outward = body.rotation * (chunk.shape.center - fullCenter);
-                outward.y = 0;
-                int direction = Vector3.Dot(lateral, outward) >= 0 ? 1 : -1;
-                // Front pieces travel further; rear pieces fan wider, never backwards.
-                float spread = Vector3.Dot(forward, outward) > 0 ? .21f : .29f;
-                chunk.lastHit = Time.fixedTime;
-                chunk.Launch(travel, incoming, direction * spread);
+                // Inherit the velocity at each new centre of mass before further contacts.
+                chunk.body.linearVelocity = velocity + Vector3.Cross(spin, chunk.body.worldCenterOfMass - center);
+                chunk.body.angularVelocity = spin;
             }
         }
 
@@ -75,19 +78,66 @@ namespace Driving
             var props = new MaterialPropertyBlock();
             props.SetFloat("_Fragment", 1f);
             renderer.SetPropertyBlock(props);
+            if (!slidingWood)
+                slidingWood = new PhysicsMaterial("Broken crate wood")
+                {
+                    dynamicFriction = .22f, staticFriction = .28f,
+                    frictionCombine = PhysicsMaterialCombine.Minimum
+                };
+            shape.sharedMaterial = slidingWood;
             shape.center = mesh.bounds.center;
             // Keep the serrated cuts outside the contact boxes so freshly
             // separated halves cannot eject one another on the first step.
             var size = mesh.bounds.size;
-            shape.size = new Vector3(size.x * .82f, size.y * .94f, size.z * .82f);
+            shape.size = new Vector3(size.x * .82f, size.y * .84f, size.z * .82f);
+            // Limit overlap correction in a packed pile without limiting travel.
+            body.maxDepenetrationVelocity = Mathf.Min(body.maxDepenetrationVelocity, 3f);
             body.mass = 3.2f / count;
             body.ResetCenterOfMass();
             body.ResetInertiaTensor();
         }
 
+        GlassDebris splinters;
+
+        void ScatterSplinters(Vector3 center, Vector3 motion)
+        {
+            // Cosmetic chips share the existing ballistic debris simulation.
+            // Keep them independent of the tumbling chunk and out of PhysX.
+            var root = new GameObject("Щепки ящика");
+            root.transform.SetParent(transform.parent, false);
+            root.transform.position = center;
+            splinters = root.AddComponent<GlassDebris>();
+            splinters.EmitWood(visual.GetComponent<MeshRenderer>().sharedMaterial, motion);
+            StartCoroutine(FadeSplinters(root.transform));
+        }
+
+        static System.Collections.IEnumerator FadeSplinters(Transform root)
+        {
+            yield return new WaitForSeconds(3f);
+            if (!root) yield break;
+            var sizes = new Vector3[root.childCount];
+            for (int i = 0; i < sizes.Length; i++) sizes[i] = root.GetChild(i).localScale;
+            // Each chip shrinks around its own centre after landing.
+            for (float age = 0; root && age < 2f + .35f * sizes.Length; age += Time.deltaTime)
+            {
+                for (int i = 0; i < sizes.Length; i++)
+                    root.GetChild(i).localScale = sizes[i] * Mathf.SmoothStep(1f, 0f, (age - .35f * i) / 2f);
+                yield return null;
+            }
+            if (root) Destroy(root.gameObject);
+        }
+
+        void ClearSplinters()
+        {
+            if (!splinters) return;
+            splinters.gameObject.SetActive(false);
+            Destroy(splinters.gameObject);
+            splinters = null;
+        }
+
         void RestoreCrate()
         {
-            if (siblings != null)
+            if (siblings is { Length: > 0 })
             {
                 RetireSiblings();
                 visual.SetActive(false);
@@ -95,6 +145,8 @@ namespace Driving
                 Destroy(mesh);
                 mesh = null;
                 GetComponent<MarketCrate>().RestoreBoards();
+                shape.sharedMaterial = originalMaterial;
+                body.maxDepenetrationVelocity = originalSeparationSpeed;
                 shape.center = fullCenter;
                 shape.size = fullSize;
                 body.ResetCenterOfMass();
@@ -106,6 +158,7 @@ namespace Driving
 
         void RetireSiblings()
         {
+            ClearSplinters();
             if (siblings == null) return;
             foreach (var piece in siblings)
                 if (piece && piece.node != null) piece.Retire();

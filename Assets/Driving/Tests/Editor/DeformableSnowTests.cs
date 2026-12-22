@@ -774,6 +774,7 @@ namespace Driving.Tests
             world.snow=go.AddComponent<ParticleSystem>();
             try
             {
+                Assert.That(world.SnowfallRate, Is.EqualTo(1000f));
                 world.SetSnowfallRate(300); Assert.That(world.snow.emission.rateOverTime.constant,Is.EqualTo(300));
                 world.snow.Emit(10); Assert.That(world.snow.particleCount,Is.GreaterThan(0));
                 world.SetSnowfallRate(0); Assert.That(world.snow.particleCount,Is.Zero); Assert.That(world.snow.isStopped,Is.True);

@@ -15,6 +15,9 @@ namespace Driving
         Mesh mesh;
         MeshRenderer cover;
         float currentDepth;
+        internal float VisibleDepth => cover && cover.enabled ? currentDepth : 0f;
+        float skirtDepth;
+        bool pitchedRoof;
         bool surfaceDirty;
         internal bool ManagedByEditor { get; set; }
 
@@ -55,6 +58,11 @@ namespace Driving
             var welded = new Dictionary<Vector3Int, int>();
             var rim = new Dictionary<(int, int), (int from, int to, int uses)>();
             var kiosk = accumulationSurface ? GetComponentInParent<KioskSnowWear>() : null;
+            var garage = GetComponent<MetalGarage>();
+            var shell = GetComponent<ShellGarage>();
+            pitchedRoof = garage;
+            // Close the gap between the raised seams and the lower canopy rim.
+            skirtDepth = shell ? .072f : kiosk ? .042f : 0f;
             int Vertex(Vector3 p, float thickness = 1f)
             {
                 var key = Vector3Int.RoundToInt(p * 10000f);
@@ -62,7 +70,7 @@ namespace Driving
                 index = surface.Count;
                 welded.Add(key, index);
                 var point = origin + p;
-                accumulation.Add(kiosk ? kiosk.ShapeRoof(ref point) : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
+                accumulation.Add(kiosk || garage || shell ? thickness : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
                 surface.Add(toLocal.MultiplyPoint3x4(point));
                 return index;
             }
@@ -105,6 +113,8 @@ namespace Driving
 
             if (TryGetComponent<MarketCrate>(out var crate))
                 crate.BuildSnow(Vertex, Triangle);
+            else if (garage || shell) MetalGarageSnow.Build(transform, shell, !garage || garage.padlock.activeSelf, Vertex, Triangle);
+            else if (kiosk) kiosk.BuildRoof(origin, Vertex, Triangle);
             else foreach (var filter in accumulationSurface ? new[] { accumulationSurface } : GetComponentsInChildren<MeshFilter>())
             {
                 var source = filter.sharedMesh;
@@ -166,7 +176,23 @@ namespace Driving
                 cover = visual.AddComponent<MeshRenderer>();
                 cover.sharedMaterial = Resources.Load<Material>("Bench Snow");
                 cover.enabled = false;
+                if (accumulationSurface && accumulationSurface.GetComponentInParent<LODGroup>() is LODGroup group)
+                    MatchSurfaceLOD(group, accumulationSurface.GetComponent<MeshRenderer>());
             }
+        }
+
+        void MatchSurfaceLOD(LODGroup group, Renderer source)
+        {
+            var levels = group.GetLODs();
+            for (int i = 0; i < levels.Length; i++)
+            {
+                var renderers = levels[i].renderers;
+                if (System.Array.IndexOf(renderers, source) < 0) continue;
+                System.Array.Resize(ref renderers, renderers.Length + 1);
+                renderers[renderers.Length - 1] = cover;
+                levels[i].renderers = renderers;
+            }
+            group.SetLODs(levels);
         }
 
         internal void SetDepth(float depth)
@@ -178,8 +204,15 @@ namespace Driving
 
             vertices.Clear();
             for (int i = 0; i < surface.Count; i++)
-                vertices.Add(surface[i] + localUp * (.001f + depth * accumulation[i]));
-            vertices.AddRange(surface);
+            {
+                float lift = .001f + depth * accumulation[i];
+                if (pitchedRoof)
+                    lift -= MetalGarageSnow.RidgeSettle(surface[i], depth);
+                vertices.Add(surface[i] + localUp * lift);
+            }
+            if (skirtDepth > 0)
+                foreach (var point in surface) vertices.Add(point - localUp * skirtDepth);
+            else vertices.AddRange(surface);
 
             mesh.Clear();
             mesh.SetVertices(vertices);

@@ -25,8 +25,8 @@ namespace Driving.Tests
             if (EditorApplication.isPlaying) yield return new ExitPlayMode();
             if (!SessionState.GetBool(BackupActive, false)) yield break;
             if (SessionState.GetBool(BackupHadValue, false))
-                PlayerPrefs.SetString(CourtyardObjectEditor.YardKey, SessionState.GetString(BackupValue, ""));
-            else PlayerPrefs.DeleteKey(CourtyardObjectEditor.YardKey);
+                PlayerPrefs.SetString(TestYard.Key, SessionState.GetString(BackupValue, ""));
+            else PlayerPrefs.DeleteKey(TestYard.Key);
             PlayerPrefs.Save();
             SessionState.EraseBool(BackupActive);
             SessionState.EraseBool(BackupHadValue);
@@ -36,7 +36,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator PlaceMoveCopySaveBoardDriveAndResetBus()
         {
-            const string key = CourtyardObjectEditor.YardKey;
+            string key = TestYard.Key;
             // EnterPlayMode replays the iterator after reloading the domain.
             // SessionState preserves the original value across those replays.
             if (!SessionState.GetBool(BackupActive, false))
@@ -77,7 +77,7 @@ namespace Driving.Tests
                 var copy = Object.FindObjectsByType<ArticulatedBus>(FindObjectsSortMode.None).Single(b => b != bus);
                 Assert.That(copy.tractor.position.y, Is.GreaterThan(.8f));
                 Call(editor, "Save");
-                string saved = PlayerPrefs.GetString(key);
+                string saved = PlayerPrefs.GetString(TestYard.Key);
                 Assert.That(saved, Does.Contain(CourtyardObjectEditor.BusSource));
                 Object.FindFirstObjectByType<SceneModeSwitch>().RestartGame();
                 float until = Time.realtimeSinceStartup + 25;

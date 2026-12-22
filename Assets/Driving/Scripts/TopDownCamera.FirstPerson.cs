@@ -7,9 +7,13 @@ namespace Driving
     {
         public bool FirstPersonMode { get; private set; }
         internal VehicleInput Driver { get; set; }
-        // Keep entry/exit animations and a fallen player's ragdoll in the external view.
-        internal bool EyeView => FirstPersonMode && !FreeMode && target && !Boarding &&
-            (!Driver || (!Driver.IsTransitioning && (targetBody || !Driver.walker || Driver.walker.transform == target)));
+        // A fallen player's camera follows the ragdoll pelvis from outside.
+        internal bool EyeView => FirstPersonMode && !FreeMode && target &&
+            (targetBody || !Driver || !Driver.walker || Driver.walker.transform == target);
+
+        // Entry targets the car before the animated driver is parented to it.
+        WalkingPlayer EyePlayer => targetBody && Driver && Driver.walker
+            ? Driver.walker : eyeTarget.GetComponentInChildren<WalkingPlayer>(true);
 
         Transform eyeTarget, head;
         float eyeYaw, eyePitch;
@@ -37,7 +41,7 @@ namespace Driving
                 eyePitch = targetBody ? 5f : 0f;
                 velocity = Vector3.zero;
                 RestoreShadowDistance();
-                var player = target.GetComponentInChildren<WalkingPlayer>();
+                var player = EyePlayer;
                 if (player && player.visual) PrepareBody(player);
             }
 
@@ -116,7 +120,7 @@ namespace Driving
         internal void RefreshBodyDetail(CharacterMeshes catalog)
         {
             if (!eyeTarget || bodyMeshes.Count == 0) return;
-            var player = eyeTarget.GetComponentInChildren<WalkingPlayer>(true);
+            var player = EyePlayer;
             if (!player || !player.visual) return;
             var previous = eyeTarget;
             LeaveEyeView();

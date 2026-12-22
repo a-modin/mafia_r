@@ -9,6 +9,11 @@ namespace Driving
         // Build only the exposed footprints, in the crate's local XZ plane.
         internal void BuildSnow(Func<Vector3, float, int> vertex, Action<int, int, int> triangle)
         {
+            if (PileSnow && !IsPallet)
+            {
+                BuildPileSnow(vertex, triangle);
+                return;
+            }
             void Drift(Vector3 center, float width, float length, float thickness)
             {
                 if (width <= .003f || length <= .003f) return;
@@ -36,6 +41,21 @@ namespace Driving
                         strip[i] = top;
                     }
                 }
+            }
+
+            if (IsPallet)
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    var board = boards[i];
+                    if (!board.gameObject.activeSelf) continue;
+                    var b = board.sharedMesh.bounds;
+                    var size = Vector3.Scale(b.size, board.transform.localScale);
+                    var center = board.transform.localPosition + Vector3.Scale(b.center, board.transform.localScale);
+                    center.y = PalletHeight;
+                    Drift(center, size.x - .006f, size.z - .006f, 1f);
+                }
+                return;
             }
 
             foreach (var (post, _) in posts)

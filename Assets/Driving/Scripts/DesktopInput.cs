@@ -7,6 +7,7 @@ namespace Driving
     {
         public static bool Held(Key key) => Keyboard.current?[key].isPressed == true;
         public static bool Pressed(Key key) => Keyboard.current?[key].wasPressedThisFrame == true;
+        internal static bool CityEditorShortcut => Pressed(Key.B) && (Held(Key.LeftShift) || Held(Key.RightShift));
         public static bool AnyHeld => Keyboard.current?.anyKey.isPressed == true || LeftHeld || RightHeld || MiddleHeld;
 
         public static Vector3 Position => Mouse.current?.position.ReadValue() ?? Vector2.zero;

@@ -16,6 +16,28 @@ namespace Driving.Streets
         internal void Add(List<Vector2Int> tile) => cells.UnionWith(tile);
         internal bool Contains(Vector2 p) => cells.Contains(Cell(p));
 
+        // A shove or a fall may leave a walker outside the baked grid.
+        // Return a destination only. WalkingRoute still checks the way back.
+        internal bool NearestPavement(Vector2 position, out Vector2 point)
+        {
+            var centre = Cell(position);
+            const int range = 12;
+            float best = range * Step * range * Step;
+            point = default;
+            bool found = false;
+            for (int x = -range; x <= range; x++)
+            for (int y = -range; y <= range; y++)
+            {
+                var cell = centre + new Vector2Int(x, y);
+                float distance = (Point(cell) - position).sqrMagnitude;
+                if (distance > best || !cells.Contains(cell)) continue;
+                best = distance;
+                point = Point(cell);
+                found = true;
+            }
+            return found;
+        }
+
         internal void Nearby(Vector2 centre, List<Vector2> starts)
         {
             starts.Clear();

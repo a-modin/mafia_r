@@ -7,6 +7,229 @@ namespace Driving.Tests
 {
     public class PlayerAndTrafficTests
     {
+        static TrafficDriver StreetCar(Vector3 position, Vector3 forward, Vector3[] route)
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var root = Object.Instantiate(prefab, position + Vector3.up*.1f, Quaternion.LookRotation(forward));
+            root.GetComponent<ParkedVehicle>().enabled = false;
+            var ai = root.AddComponent<TrafficDriver>();
+            ai.vehicle = root.GetComponent<VehicleController>();
+            ai.vehicle.SetEngineRunning(true);
+            var widths = new float[route.Length];
+            System.Array.Fill(widths, 8f);
+            ai.FollowStreet(route, 30f, null, widths);
+            return ai;
+        }
+
+        [TestCase(1.05f, false)]
+        [TestCase(1.45f, false)]
+        [TestCase(1.2f, true)]
+        public void StreetTrafficKeepsRightWhenMeetingAtCloseRange(float separation, bool approaching)
+        {
+            // Either the cars drifted towards the centre or their routes overlap at a junction.
+            float lane = approaching ? separation*.5f : 2f;
+            float start = approaching ? 13f : 2.8f;
+            var a = StreetCar(new(separation*.5f,0,-start), Vector3.forward, new Vector3[]{new(lane,0,-15),new(lane,0,50)});
+            var b = StreetCar(new(-separation*.5f,0,start), Vector3.back, new Vector3[]{new(-lane,0,15),new(-lane,0,-50)});
+            Physics.SyncTransforms();
+            for (int i=0; i<600; i++)
+            {
+                if (i==50 && approaching)
+                {
+                    a.vehicle.body.linearVelocity = Vector3.forward*7;
+                    b.vehicle.body.linearVelocity = Vector3.back*7;
+                }
+                if (i>=50) { a.DriveStep(); b.DriveStep(); }
+                Tick.Invoke(a.vehicle,null);
+                Tick.Invoke(b.vehicle,null);
+                Physics.Simulate(.02f);
+                var p = a.transform.position;
+                var q = b.transform.position;
+                Assert.Less(Mathf.Max(Mathf.Abs(p.x),Mathf.Abs(q.x)),3.15f);
+                Assert.IsFalse(Physics.ComputePenetration(a.GetComponent<BoxCollider>(),p,a.transform.rotation,
+                    b.GetComponent<BoxCollider>(),q,b.transform.rotation,out _,out _), $"{p} {q}");
+                if (p.z>10 && q.z< -10) return;
+            }
+            Assert.Fail($"Cars still facing each other at {a.transform.position} and {b.transform.position}");
+        }
+
+        [Test]
+        public void StreetTrafficEdgesRightAndWaitsForNewObstruction()
+        {
+            var ai = StreetCar(Vector3.zero,Vector3.forward,new Vector3[]{new(0,0,-10),new(0,0,45)});
+            var other = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            other.transform.position = new Vector3(-1.22f,.8f,7);
+            other.transform.localScale = new Vector3(1.6f,1.5f,4);
+            var barrier = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            barrier.transform.position = new Vector3(1f,.8f,8);
+            barrier.transform.localScale = new Vector3(2.4f,1.5f,1);
+            barrier.SetActive(false);
+            Physics.SyncTransforms();
+            int blockedAt = -1;
+            for (int i=0; i<900; i++)
+            {
+                if (i>=50) ai.DriveStep();
+                Tick.Invoke(ai.vehicle,null);
+                Physics.Simulate(.02f);
+                var p = ai.transform.position;
+                if (blockedAt<0 && p.z>1)
+                {
+                    blockedAt = i;
+                    barrier.SetActive(true);
+                    Physics.SyncTransforms();
+                }
+                if (barrier.activeSelf)
+                {
+                    Assert.Less(p.z,5.4f,p.ToString());
+                    if (i == blockedAt+200)
+                    {
+                        Assert.Less(ai.vehicle.SpeedKph,1f);
+                        barrier.SetActive(false);
+                    }
+                }
+                Assert.Less(p.x,1.25f,p.ToString());
+                if (Mathf.Abs(p.z-7)<3.8f) Assert.Greater(p.x,.4f,p.ToString());
+                if (p.z>18) break;
+            }
+            Assert.GreaterOrEqual(blockedAt,0);
+            Assert.Greater(ai.transform.position.z,18f,ai.transform.position.ToString());
+            Assert.Less(Mathf.Abs(ai.transform.position.x),.3f);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StreetTrafficChecksTheActualTurnAtJunction(bool blocked)
+        {
+            var ai = StreetCar(Vector3.zero,Vector3.forward,new Vector3[]{
+                new(0,0,-10),new(0,0,1),new(.38f,0,2.91f),new(1.46f,0,4.54f),
+                new(3.09f,0,5.62f),new(5,0,6),new(45,0,6)});
+            var obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            obstacle.transform.position = new Vector3(0,.8f,9);
+            obstacle.transform.localScale = new Vector3(4,1.6f,1.7f);
+            if (blocked)
+            {
+                var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                wall.transform.position = new Vector3(4,.8f,5);
+                wall.transform.localScale = new Vector3(1,1.6f,8);
+            }
+            Physics.SyncTransforms();
+            for (int i=0; i<650; i++)
+            {
+                if (i>=50) ai.DriveStep();
+                Tick.Invoke(ai.vehicle,null);
+                Physics.Simulate(.02f);
+                var p = ai.transform.position;
+                Assert.Less(p.z,7.2f,p.ToString());
+                Assert.IsFalse(Physics.ComputePenetration(ai.GetComponent<BoxCollider>(),p,ai.transform.rotation,
+                    obstacle.GetComponent<BoxCollider>(),obstacle.transform.position,Quaternion.identity,out _,out _));
+                if (p.x>13) break;
+            }
+            if (blocked) Assert.Less(ai.transform.position.x,1f);
+            else Assert.Greater(ai.transform.position.x,13f,ai.transform.position.ToString());
+        }
+
+        [Test]
+        public void StreetTrafficPassesParkedCarInSequence()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var parked = Object.Instantiate(prefab, Vector3.up*.1f + Vector3.forward*24, Quaternion.identity);
+            parked.GetComponent<Rigidbody>().isKinematic = true;
+            var drivers = new TrafficDriver[3];
+            var route = new Vector3[51];
+            var widths = new float[route.Length];
+            for (int i=0; i<route.Length; i++)
+            {
+                route[i] = Vector3.forward*(i*3-30);
+                widths[i] = 8f;
+            }
+            for (int i=0; i<drivers.Length; i++)
+            {
+                var root = Object.Instantiate(prefab, Vector3.up*.1f - Vector3.forward*(i*10), Quaternion.identity);
+                root.GetComponent<ParkedVehicle>().enabled = false;
+                var ai = drivers[i] = root.AddComponent<TrafficDriver>();
+                ai.vehicle = root.GetComponent<VehicleController>();
+                ai.vehicle.SetEngineRunning(true);
+                ai.FollowStreet(route,40f,null,widths);
+            }
+            Physics.SyncTransforms();
+            for (int step=0; step<1800; step++)
+            {
+                foreach (var ai in drivers)
+                {
+                    if (step>=50) ai.DriveStep();
+                    Tick.Invoke(ai.vehicle,null);
+                    var p = ai.transform.position;
+                    if (Mathf.Abs(p.z-24)<3.8f) Assert.Less(p.x,-1.7f,p.ToString());
+                }
+                Physics.Simulate(.02f);
+                if (drivers[2].transform.position.z>42) break;
+            }
+            foreach (var ai in drivers)
+            {
+                var p = ai.transform.position;
+                Assert.Greater(p.z,42f,p.ToString());
+                Assert.Less(Mathf.Abs(p.x),.4f,p.ToString());
+            }
+        }
+
+        [TestCase(8f, false)]
+        [TestCase(3.5f, false)]
+        [TestCase(6f, false)]
+        [TestCase(8f, true)]
+        public void StreetTrafficUsesOnlyClearPassingSpace(float width, bool oncoming)
+        {
+            GameObject Box(Vector3 point, Vector3 size)
+            {
+                var obj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                obj.transform.position = point;
+                obj.transform.localScale = size;
+                return obj;
+            }
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var root = Object.Instantiate(prefab, Vector3.up*.1f, Quaternion.identity);
+            root.GetComponent<ParkedVehicle>().enabled = false;
+            var car = root.GetComponent<VehicleController>();
+            car.SetEngineRunning(true);
+            var ai = root.AddComponent<TrafficDriver>();
+            ai.vehicle = car;
+            ai.FollowStreet(new[]{Vector3.zero,Vector3.forward*90},36f,null,new[]{width,width});
+            Box(new Vector3(0,.7f,25), new Vector3(1.7f,1.4f,4));
+            var opposing = Box(new Vector3(-3,.8f,oncoming ? 100 : 21), new Vector3(3,1.4f,4));
+            if (oncoming)
+            {
+                var body = opposing.AddComponent<Rigidbody>();
+                body.useGravity = false;
+                body.linearVelocity = Vector3.back * 10;
+            }
+            Physics.SyncTransforms();
+            float maxShift = 0;
+            for (int i=0; i<1200; i++)
+            {
+                if (i==400)
+                {
+                    Assert.That(root.transform.position.z, Is.InRange(9f,18f), root.transform.position.ToString());
+                    Assert.Less(Mathf.Abs(root.transform.position.x), .3f);
+                    if (!oncoming) opposing.SetActive(false);
+                }
+                if (i>=50) ai.DriveStep();
+                Tick.Invoke(car,null);
+                Physics.Simulate(.02f);
+                var p = root.transform.position;
+                maxShift = Mathf.Max(maxShift, Mathf.Abs(p.x));
+                if (Mathf.Abs(p.z-25)<3.8f) Assert.Less(p.x,-1.7f,p.ToString());
+                if (p.z>42) break;
+            }
+            var finish = root.transform.position;
+            if (width < 4)
+            {
+                Assert.Less(maxShift,.3f);
+                Assert.Less(finish.z,18);
+                return;
+            }
+            Assert.Greater(finish.z,42f,finish.ToString());
+            Assert.Less(maxShift,width*.75f-.8f);
+            Assert.Less(Mathf.Abs(finish.x),.4f,finish.ToString());
+        }
         [TestCase(34, false)]
         [TestCase(24, true)]
         [TestCase(34, true)]

@@ -11,10 +11,10 @@ namespace Driving
         {
             public int rows, broken, missing, seed;
             public float wear, snowDepth;
-            public bool customSnow, hideSnow;
+            public bool customSnow, hideSnow, pallet;
 
             internal static CrateSettings Default => new() { rows = 4, wear = .5f, snowDepth = .03f };
-            internal float Height => MarketCrate.HeightForRows(rows);
+            internal float Height => pallet ? MarketCrate.PalletHeight : MarketCrate.HeightForRows(rows);
             internal float Depth(float worldSnow) => customSnow
                 ? (hideSnow ? 0f : Mathf.Clamp(snowDepth, 0, BenchSnow.MaxDepth))
                 : Mathf.Clamp01(worldSnow) * BenchSnow.MaxDepth;
@@ -29,9 +29,9 @@ namespace Driving
                 placed.snow = placed.root.GetComponent<CourtyardPropSnow>();
                 placed.snow.ManagedByEditor = true;
             }
-            if (settings.rows != crate.Rows || settings.seed != crate.LayoutSeed ||
+            if (settings.pallet != crate.IsPallet || settings.rows != crate.Rows || settings.seed != crate.LayoutSeed ||
                 settings.broken != crate.Broken || settings.missing != crate.Missing)
-                crate.SetLayout(settings.rows, settings.seed, settings.broken, settings.missing);
+                crate.SetLayout(settings.rows, settings.seed, settings.broken, settings.missing, settings.pallet);
             crate.SetWear(settings.wear);
             settings.rows = crate.Rows;
             settings.broken = crate.Broken;
@@ -42,7 +42,13 @@ namespace Driving
             if (!placed.crateBody)
             {
                 placed.crateBody = placed.root.AddComponent<CrateImpact>();
-                placed.crateBody.Initialize(velocity => ScatterStack(placed, velocity), open);
+                placed.crateBody.Initialize(() => ReleaseStack(placed), open || placed.item.noCollisions);
+            }
+            if (placed.item.pile)
+            {
+                crate.PileSnow = true;
+                if (placed.item.falling) BeginDrop(placed);
+                else MarkPile(placed.item.position);
             }
             ReflowStack(placed);
             ApplySnow(placed);
@@ -67,10 +73,14 @@ namespace Driving
         {
             var original = selected.item.crate;
             var next = original;
-            GUILayout.Label($"Досок по высоте · {next.rows}");
-            next.rows = Mathf.RoundToInt(GUILayout.HorizontalSlider(next.rows, 3, 5));
+            next.pallet = GUILayout.Toggle(next.pallet, "Палет");
+            if (!next.pallet)
+            {
+                GUILayout.Label($"Досок по высоте · {next.rows}");
+                next.rows = Mathf.RoundToInt(GUILayout.HorizontalSlider(next.rows, 3, 5));
+            }
             next.wear = Setting("Износ", next.wear);
-            int limit = next.rows * 2;
+            int limit = next.pallet ? MarketCrate.PalletDamageLimit : next.rows * 2;
             next.broken = Mathf.Min(next.broken, limit);
             next.missing = Mathf.Min(next.missing, limit - next.broken);
             GUILayout.Label($"Повреждено · {next.broken + next.missing} из {limit} возможных");

@@ -45,6 +45,7 @@ __pycache__/
 
 # Local history snapshots, test reports, renders and intermediate exports
 /Backups/
+CityBackups/
 /Assets/BeforeEffectsBackup.unity
 /Assets/BeforeEffectsBackup.unity.meta
 

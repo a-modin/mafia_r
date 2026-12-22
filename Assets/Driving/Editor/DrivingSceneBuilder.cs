@@ -655,8 +655,19 @@ namespace Driving.Editor
     [InitializeOnLoad]
     public static class DrivingFirstOpen
     {
+        static void SetStartScene()
+        {
+            var path = Application.isBatchMode ? SceneModeSwitch.StartupPath : SceneModeSwitch.LastScenePath;
+            EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
+        }
+
         static DrivingFirstOpen()
         {
+            EditorApplication.playModeStateChanged += state =>
+            {
+                if (state == PlayModeStateChange.EnteredEditMode && !Application.isBatchMode)
+                    SetStartScene();
+            };
             EditorApplication.delayCall+=()=>
             {
                 if (!File.Exists(DrivingSceneBuilder.ScenePath))
@@ -664,7 +675,7 @@ namespace Driving.Editor
                     if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     DrivingSceneBuilder.Build();
                 }
-                EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.StartupPath);
+                SetStartScene();
             };
         }
     }

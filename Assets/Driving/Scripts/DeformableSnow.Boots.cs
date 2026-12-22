@@ -8,7 +8,7 @@ namespace Driving
         // 480 samples across a 5 m tile. Only samples inside a sole are stored.
         const float BootStep=TileSize/480;
         const int BootBlocks=48; // Smaller marking cells keep fine triangles closer to the actual trail.
-        const float GrooveStep=TileSize/160;
+        internal const float GrooveStep=TileSize/160;
         internal int GrooveDetail { get; private set; }=0;
         readonly HashSet<Tile> pendingDetail=new();
         internal void SetGrooveDetail(int level)
@@ -160,6 +160,27 @@ namespace Driving
                     .5f*(widths[i-1]+widths[i]));
             }
         }
+        // A painted step uses the same boot cross-section, groove and rolled lip as a live step.
+        internal static float TrailPress(float along, float across, float depth)
+        {
+            float u = Mathf.Clamp01(along / .278f + .5f) * (widths.Length - 1);
+            int i = Mathf.Min((int)u, widths.Length - 2);
+            float radius = Mathf.Lerp(widths[i], widths[i+1], u-i);
+            float end = Mathf.Max(0, Mathf.Abs(along) - .139f);
+            return GrooveProfile(Mathf.Sqrt(end * end + across * across), radius, depth);
+        }
+
+        const float GrooveLip = .074f;
+        static float GrooveProfile(float distance, float radius, float depth)
+        {
+            float edge = radius + .022f;
+            if (distance < edge)
+                return depth * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(radius * .42f, edge, distance)));
+            float u = Mathf.Clamp01((distance - edge) / GrooveLip);
+            float profile = 4 * u * (1 - u);
+            return -Mathf.Min(.055f, depth * .22f) * profile * profile;
+        }
+
         internal float PressLegPath(Vector3 from,Vector3 to,float waist,float radius=.06f,
             float floorAboveGround=.027f,float minLayer=.05f,float contactClearance=.025f)
             => PressGroove(from,to,waist,radius,floorAboveGround,minLayer,contactClearance,false);
@@ -171,8 +192,7 @@ namespace Driving
             float length2=delta.sqrMagnitude;
             float edge=radius+.022f;
             // The signed field stores the channel below zero elevation and its shoulders above it.
-            const float bankWidth=.074f;
-            float reach=edge+bankWidth;
+            float reach=edge+GrooveLip;
             var lo=Vector2.Min(a,b)-Vector2.one*reach;var hi=Vector2.Max(a,b)+Vector2.one*reach;
             float displacedVolume=0f;
             int cellX=int.MinValue,cellZ=int.MinValue;
@@ -237,14 +257,12 @@ namespace Driving
                 {
                     // A compacted channel takes precedence over material pushed in from a later step.
                     if(old>0) continue;
-                    float u=(distance-edge)/bankWidth;
-                    float profile=4f*u*(1f-u);
-                    float bank=Mathf.Min(.055f,(surface-floor)*.22f)*profile*profile;
+                    float bank=-GrooveProfile(distance,radius,surface-floor);
                     if(bank<=-old+.0001f) continue;
                     walkingGrooves[key]=-bank;changed=true;
                     continue;
                 }
-                float depth=(surface-floor)*(1-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(radius*.42f,edge,distance)));
+                float depth=GrooveProfile(distance,radius,surface-floor);
                 if(depth<=old+.0001f) continue;
                 displacedVolume+=(depth-Mathf.Max(0,old))*GrooveStep*GrooveStep;
                 walkingGrooves[key]=depth;changed=true;

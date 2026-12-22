@@ -42,7 +42,8 @@ namespace Driving
                 GUILayout.Label($"Ширина дороги · {roadWidth:0.0} м");
                 roadWidth = GUILayout.HorizontalSlider(roadWidth, 3f, 20f);
                 roadBanks = GUILayout.Toggle(roadBanks, "Сугробы по бокам");
-                snapRoads = GUILayout.Toggle(snapRoads, "Привязка к существующим дорогам");
+                if (GridSnap) GUILayout.Label("По сетке · 0,5 м");
+                else snapRoads = GUILayout.Toggle(snapRoads, "Привязка к существующим дорогам");
                 bool curved = GUILayout.Toggle(curvedRoad, "Изогнутый участок");
                 if (curved != curvedRoad) { CancelTerrainAction(); curvedRoad = curved; }
                 GUILayout.Label(!hasRoadStart ? "ЛКМ · начало участка"
@@ -103,8 +104,9 @@ namespace Driving
                 return;
             }
 
+            point = SnapPoint(point);
             RoadJoin endJoin = null;
-            if (groundTool == GroundTool.Road && snapRoads && (!curvedRoad || !hasRoadStart || hasBend))
+            if (groundTool == GroundTool.Road && snapRoads && !GridSnap && (!curvedRoad || !hasRoadStart || hasBend))
             {
                 endJoin = snow.FindRoadJoin(point, out var snapped);
                 if (endJoin != null) point = snapped;
@@ -229,7 +231,7 @@ namespace Driving
             pendingStroke.Clear();
         }
 
-        void DrawTerrainPreview(DeformableSnow snow, Vector2 point)
+        void ShowBrushOutline(bool erase = false)
         {
             if (!terrainPreview)
             {
@@ -246,11 +248,17 @@ namespace Driving
                 terrainPreview.loop = true;
             }
             terrainPreview.enabled = true;
-            var colour = groundTool is GroundTool.EraseRoad or GroundTool.ClearSnow
-                ? new Color(1f, .65f, .35f) : new Color(.44f, .92f, .96f);
+            var colour = erase ? new Color(1f, .65f, .35f) : new Color(.44f, .92f, .96f);
             terrainPreview.startColor = terrainPreview.endColor = colour;
-            float radius = groundTool == GroundTool.Road ? roadWidth * .5f : ActiveBrushRadius;
-            var start = groundTool == GroundTool.Road && hasRoadStart ? roadStart : point;
+            terrainPreview.positionCount = previewPoints.Length;
+            terrainPreview.SetPositions(previewPoints);
+        }
+
+        void DrawTerrainPreview(DeformableSnow snow, Vector2 point)
+        {
+            bool road = groundTool == GroundTool.Road;
+            float radius = road ? roadWidth * .5f : ActiveBrushRadius;
+            var start = road && hasRoadStart ? roadStart : point;
             var delta = point - start;
             float heading = Mathf.Atan2(delta.y, delta.x);
             int half = previewPoints.Length / 2;
@@ -259,7 +267,7 @@ namespace Driving
                 bool end = i < half;
                 float angle = heading - Mathf.PI * .5f + (end ? 0f : Mathf.PI) + Mathf.PI * (i % half) / (half - 1f);
                 var p = (end ? point : start) + radius * new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-                if (groundTool == GroundTool.Road && hasBend)
+                if (road && hasBend)
                 {
                     float t = (i % half) / (half - 1f);
                     if (!end) t = 1f - t;
@@ -270,8 +278,7 @@ namespace Driving
                 float y = snow.VisualBaseHeight(p.x, p.y) + snow.UndisturbedDepthAt(p.x, p.y) + .06f;
                 previewPoints[i] = new Vector3(p.x, y, p.y);
             }
-            terrainPreview.positionCount = previewPoints.Length;
-            terrainPreview.SetPositions(previewPoints);
+            ShowBrushOutline(groundTool is GroundTool.EraseRoad or GroundTool.ClearSnow);
         }
 
         void CancelTerrainAction()

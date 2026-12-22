@@ -13,7 +13,7 @@ namespace Driving.Editor
     public static class NewCourtyardRecovery
     {
         const string Folder = "Artifacts/SpawnRecovery/";
-        const string Layout = "SavedLayouts/new-courtyard-recovered-2026-12-19.json";
+        const string Layout = "SavedLayouts/new-courtyard-recovered-2026-12-22.json";
         const string Pending = "Driving.NewCourtyardRecovery.Validate";
         static double inspectAt;
 
@@ -28,7 +28,7 @@ namespace Driving.Editor
 
         static void Poll()
         {
-            if (Application.isBatchMode || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
+            if (CourtyardObjectEditor.YardKey != CourtyardObjectEditor.LiveYardKey || Application.isBatchMode || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
             if (File.Exists(Folder + "restore-yard.request"))
             {
                 if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -54,6 +54,7 @@ namespace Driving.Editor
                     PlayerPrefs.Save();
                     EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(SceneModeSwitch.CourtyardPath);
                     EditorSceneManager.OpenScene(SceneModeSwitch.CourtyardPath);
+                    SessionState.SetString(Pending + ".path", path);
                     SessionState.SetBool(Pending, true);
                     EditorApplication.isPlaying = true;
                 }
@@ -72,8 +73,9 @@ namespace Driving.Editor
             var streets = UnityEngine.Object.FindFirstObjectByType<Streets.StreetWorkshop>();
             var driver = UnityEngine.Object.FindFirstObjectByType<VehicleInput>();
             int buses = UnityEngine.Object.FindObjectsByType<ArticulatedBus>(FindObjectsSortMode.None).Length;
+            string restoredPath = SessionState.GetString(Pending + ".path", Layout);
             string result = $"scene={SceneManager.GetActiveScene().path}\nroads={streets?.plan.items.Count}\n" +
-                $"buses={buses}\nplayer={driver?.walker.transform.position}\nlayout={Layout}\n";
+                $"buses={buses}\nplayer={driver?.walker.transform.position}\nlayout={restoredPath}\n";
             File.WriteAllText(Folder + "restore-yard-result.txt", result);
             Debug.Log("NEW_COURTYARD_RECOVERED " + result);
         }

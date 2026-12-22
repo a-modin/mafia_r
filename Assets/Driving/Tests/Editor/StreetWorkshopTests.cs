@@ -328,6 +328,231 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void NarrowBootTrailFollowsDiagonalAtCentimetreWidths()
+        {
+            var a = new Vector2(6.13f, 4.07f);
+            var b = a + new Vector2(8, 6);
+            var trail = new Street(Feature.BootTrail, a, b) { stroke = new[] { a, b } };
+            var plan = new StreetPlan { items = { trail }, cover = Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 };
+            Assert.AreEqual(.4f, trail.width);
+            foreach (float width in new[] { .2f, .37f, .5f })
+            {
+                trail.width = width;
+                var loaded = StreetPlan.Read(plan.Save());
+                Assert.AreEqual(width, loaded.items.Single().width);
+                var surface = new StreetSurface(loaded);
+                for (int i = 1; i < 50; i++)
+                {
+                    var p = Vector2.Lerp(a, b, i / 50f);
+                    var centre = surface.Sample(p);
+                    Assert.Greater(centre.trail, .9f);
+                    Assert.That(.45f - centre.bed, Is.InRange(.07f * width, .16f * width));
+                    foreach (float sign in new[] { -1f, 1f })
+                    {
+                        var side = new Vector2(-.6f, .8f) * sign;
+                        Assert.Less(surface.Sample(p + side * (.5f * width + .05f)).trail, .05f);
+                        Assert.AreEqual(.45f, surface.Sample(p + side * (.5f * width + .22f)).bed, .001f);
+                    }
+                }
+            }
+            trail.width = .19f;
+            Assert.IsFalse(trail.Valid());
+            trail.kind = Feature.Footpath;
+            trail.width = .4f;
+            Assert.IsFalse(trail.Valid());
+        }
+
+        [Test]
+        public void BootTrailPushesLooseSnowToBothSidesAndKeepsCrossingsOpen()
+        {
+            var a = new Vector2(1, 5);
+            var b = new Vector2(9, 5);
+            var line = new Street(Feature.BootTrail, a, b) { stroke = new[] { a, b } };
+            var plan = new StreetPlan { cover = Cover.Packed, groundSnowCm = 45, snowReliefCm = 0, items = { line } };
+            var surface = new StreetSurface(plan);
+            float level = surface.Sample(new(5, 7)).bed;
+            foreach (float z in new[] { 4.73f, 5.27f })
+            {
+                var rim = surface.Sample(new(5, z));
+                Assert.That(rim.bed - level, Is.InRange(.006f, .03f));
+                Assert.That(rim.drive, Is.EqualTo(surface.Sample(new(5, 7)).drive).Within(.001f));
+            }
+            var trough = Enumerable.Range(0, 60).Select(i => surface.Sample(new(2 + .1f * i, 5)).bed).ToArray();
+            Assert.That(level - trough.Max(), Is.InRange(.03f, .06f));
+            Assert.Greater(trough.Max() - trough.Min(), .004f);
+            plan.groundSnowCm = 10;
+            Assert.Less(new StreetSurface(plan).Sample(new(5, 4.73f)).bank, .025f);
+            plan.groundSnowCm = 45;
+            plan.items.Add(new Street(Feature.BootTrail, new(5, 1), new(5, 9))
+                { stroke = new Vector2[] { new(5, 1), new(5, 9) } });
+            var crossing = new StreetSurface(plan).Sample(new(5, 4.73f));
+            Assert.AreEqual(0, crossing.bank);
+            Assert.Less(crossing.bed, level - .03f);
+        }
+
+        [Test]
+        public void BootTrailRefinesNearCameraAndPreservesLiveFootprintsAtDistance()
+        {
+            var root = new GameObject("Trail distance");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var a = new Vector2(1, 5);
+                var b = new Vector2(13, 5);
+                var trail = new Street(Feature.BootTrail, a, b) { stroke = new[] { a, b } };
+                ground.Build(new StreetPlan { cover = Cover.Packed, snowReliefCm = 0, items = { trail } });
+                var snow = DeformableSnow.CreateStreetBanks(root.AddComponent<StreetWorkshop>(), ground, null, null);
+                var camera = new GameObject("Trail camera").AddComponent<Camera>();
+                camera.enabled = false;
+                camera.transform.SetParent(root.transform);
+                camera.transform.rotation = Quaternion.Euler(90, 0, 0);
+                var filter = root.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Покрытие 0 / 0");
+                var original = filter.sharedMesh;
+                Mesh At(float distance)
+                {
+                    camera.transform.position = new Vector3(5, distance, 5);
+                    ground.UpdateTrailDetail(camera, snow);
+                    return filter.sharedMesh;
+                }
+                Assert.AreSame(original, At(80));
+                var medium = At(28);
+                Assert.Greater(medium.vertexCount, original.vertexCount);
+                Assert.Less(medium.bounds.min.y, original.bounds.min.y - .03f);
+                At(28); // The next visible tile is processed on the following frame.
+                var neighbour = root.GetComponentsInChildren<MeshFilter>().Single(f => f.name == "Покрытие 10 / 0");
+                Vector3[] Seam(Mesh mesh) => mesh.vertices.Where(v => Mathf.Abs(v.x - 10) < .001f && Mathf.Abs(v.z - 5) < .2f)
+                    .OrderBy(v => v.z).ToArray();
+                var seam = Seam(medium);
+                var other = Seam(neighbour.sharedMesh);
+                Assert.Greater(seam.Length, 5);
+                Assert.AreEqual(seam.Length, other.Length);
+                for (int i = 0; i < seam.Length; i++)
+                    Assert.Less(Vector3.Distance(seam[i], other[i]), .0001f);
+                Assert.AreSame(medium, At(4));
+                Assert.AreSame(original, At(80));
+                camera.orthographic = true;
+                camera.orthographicSize = 9;
+                var close = At(80);
+                Assert.AreNotSame(original, close);
+                snow.PressPlantedBoot(new Vector3(5, .05f, 5), Vector3.right, 1);
+                ground.FlushRelief(snow);
+                Assert.AreSame(close, filter.sharedMesh);
+                Assert.Less(close.bounds.min.y, .15f);
+                int detailedCount = close.vertexCount;
+                camera.orthographicSize = 40;
+                var live = At(80);
+                Assert.Less(live.vertexCount, detailedCount);
+                Assert.Less(live.bounds.min.y, .15f);
+                ground.ClearTracks();
+                Assert.AreSame(original, filter.sharedMesh);
+                ground.Build(new StreetPlan { cover = Cover.Dry, items = { trail } });
+                Assert.IsFalse(ground.HasTrailTiles);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
+        public void TrailContinuesFromTipMiddleAndBranchWithoutDrawingChords()
+        {
+            var root = new GameObject("Trail branches");
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                workshop.view = root.AddComponent<Camera>();
+                workshop.surfaceShader = Shader.Find("Driving/Street Lab");
+                workshop.Initialize(new StreetPlan { cover = Cover.Packed });
+                workshop.SetTool((int)Feature.Footpath + 1);
+                void Draw(Vector2 a, Vector2 b)
+                {
+                    workshop.Paint(a);
+                    workshop.Paint(b);
+                    workshop.FinishStroke();
+                }
+                Draw(new(1,2), new(7,2));
+                workshop.Current.width = 1;
+                Draw(new(7.08f,2), new(9,2));
+                Draw(new(1,2), new(0,2));
+                Draw(new(4,2.1f), new(4,8));
+                Draw(new(4,8), new(4,9));
+                Draw(new(4,6), new(8,6));
+                var saved = StreetPlan.Read(workshop.plan.Save());
+                var trail = saved.items.Single();
+                Assert.AreEqual(Feature.BootTrail, trail.kind);
+                Assert.AreEqual(Street.DefaultBootWidth, trail.width);
+                CollectionAssert.AreEqual(new Vector2[] { new(0,2), new(1,2), new(7,2), new(9,2) }, trail.stroke);
+                Assert.AreEqual(new Vector2(0,2), trail.a);
+                Assert.AreEqual(new Vector2(9,2), trail.b);
+                Assert.AreEqual(2, trail.branches.Count);
+                CollectionAssert.AreEqual(new Vector2[] { new(4,2.1f), new(4,8), new(4,9) }, trail.branches[0].points);
+                Assert.That(trail.Closest(new(7,6), out _), Is.LessThan(.001f));
+                var field = new StreetSurface(saved);
+                Assert.Greater(field.Sample(new(8,2)).trail, .7f);
+                Assert.Greater(field.Sample(new(4,4)).trail, .7f);
+                Assert.Greater(field.Sample(new(7,6)).trail, .7f);
+                Assert.AreEqual(0, field.Sample(new(6,4)).trail);
+                Draw(new(2,8), new(2,1));
+                Assert.AreEqual(2, workshop.plan.items.Count);
+                workshop.UndoStroke();
+                workshop.UndoStroke();
+                Assert.Greater(workshop.plan.items.Single().Closest(new(7,6), out _), 2);
+                workshop.RedoStroke();
+                Assert.That(workshop.plan.items.Single().Closest(new(7,6), out _), Is.LessThan(.001f));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void BootTrailSurvivesTrackCleanupAndDisappearsOnUndo()
+        {
+            var root = new GameObject("Boot trail");
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                workshop.view = root.AddComponent<Camera>();
+                workshop.surfaceShader = Shader.Find("Driving/Street Lab");
+                workshop.Initialize(new StreetPlan { cover = Cover.Packed });
+                workshop.SetTool((int)Feature.BootTrail + 1);
+                workshop.Paint(new(2, 4));
+                workshop.Paint(new(12, 4));
+                workshop.Paint(new(12, 8));
+                workshop.FinishStroke();
+                var saved = StreetPlan.Read(workshop.plan.Save());
+                Assert.AreEqual(Feature.BootTrail, saved.items.Single().kind);
+                var field = new StreetSurface(saved);
+                Assert.Greater(field.Sample(new(12, 6)).trail, .7f);
+                Assert.AreEqual(0, field.Sample(new(7, 6)).trail);
+                var block = new MaterialPropertyBlock();
+                Texture Steps(int x)
+                {
+                    root.GetComponentsInChildren<MeshRenderer>().Single(r => r.name == $"Покрытие {x} / 0").GetPropertyBlock(block);
+                    return block.GetTexture("_BootTrail");
+                }
+                var prints = Steps(0);
+                Assert.IsTrue(prints);
+                Assert.IsTrue(Steps(10));
+                Assert.IsFalse(Steps(20));
+                var ground = (StreetGround)typeof(StreetWorkshop).GetField("ground",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(workshop);
+                ground.StampBoot(new(4, 0, 4), Vector3.forward, true);
+                ground.FlushTracks();
+                Assert.AreSame(prints, Steps(0));
+                Assert.IsTrue(block.GetTexture("_Tracks"));
+                ground.ClearTracks();
+                Assert.AreSame(prints, Steps(0));
+                Assert.IsFalse(block.GetTexture("_Tracks"));
+                workshop.UndoStroke();
+                Assert.IsFalse(Steps(0));
+                workshop.RedoStroke();
+                Assert.IsTrue(Steps(0));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void BrushFollowsThePaintedBendAcrossTilesAndPreservesTheRoad()
         {
             var stroke = new Street(Feature.Footpath, new(0,2), new(15,9))
@@ -990,6 +1215,59 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void VehicleSplashOccasionallyLeavesAFewDropsOnSnow()
+        {
+            var root = new GameObject("Street");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            var state = Random.state;
+            bool showBlood = FightSettings.ShowBlood;
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                ground.Build(new StreetPlan { cover = Cover.Packed, groundSnowCm = 30, snowReliefCm = 0 });
+                ground.Drive(true);
+                var actor = new GameObject("Pedestrian");
+                actor.transform.SetParent(root.transform);
+                actor.AddComponent<SnowFootprints>().StreetSnow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var car = new GameObject("Vehicle");
+                car.transform.SetParent(root.transform);
+                var marks = car.AddComponent<VehicleBloodMarks>();
+                var walker = actor.GetComponent<WalkingPlayer>();
+                Physics.SyncTransforms();
+                Random.InitState(53);
+                void Hit() => marks.TrySplash(walker, new Vector3(5, .85f, 5), Vector3.forward);
+                FightSettings.ShowBlood = false;
+                for (int i = 0; i < 50; i++) Hit();
+                Assert.IsNull(marks.Splash);
+                FightSettings.ShowBlood = true;
+                int bursts = 0;
+                for (int i = 0; i < 100; i++)
+                {
+                    Hit();
+                    var blood = marks.Splash;
+                    if (!blood || blood.Airborne == 0) continue;
+                    bursts++;
+                    int before = blood.Stains, drops = blood.Airborne;
+                    Assert.That(drops, Is.InRange(2, 4));
+                    for (int step = 0; step < 60; step++) blood.Advance(.025f);
+                    Assert.AreEqual(before + drops, blood.Stains);
+                }
+                Assert.That(bursts, Is.InRange(10, 40));
+                car.transform.position = Vector3.up * 10;
+                Assert.That(marks.Splash.GetComponent<MeshRenderer>().bounds.center.y, Is.EqualTo(.306f).Within(.01f));
+                marks.Clear();
+                Assert.IsNull(marks.Splash);
+            }
+            finally
+            {
+                FightSettings.ShowBlood = showBlood;
+                Random.state = state;
+                Object.DestroyImmediate(root);
+                ground.Dispose();
+            }
+        }
+
+        [Test]
         public void BloodLandsOnSnowButDoesNotStickToAPropCollider()
         {
             var root = new GameObject("Street");
@@ -1064,6 +1342,66 @@ namespace Driving.Tests
             plan.cover = Cover.Dry;
             new StreetSurface(plan).Tile(new(5,5), 7.08f, out _, out bool dryDense);
             Assert.IsFalse(dryDense);
+        }
+
+        [Test]
+        public void SnowBrushSurvivesToolChanges()
+        {
+            var root = new GameObject("Snow brush");
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                workshop.SetTool((int)Feature.Snow + 1);
+                var brush = workshop.Current;
+                brush.width = 6.5f;
+                brush.height = -.23f;
+                brush.hardness = .72f;
+                brush.roughness = .09f;
+                workshop.SetTool(0);
+                workshop.SetTool((int)Feature.Path + 1);
+                workshop.Current.width = 2;
+                workshop.SetTool((int)Feature.Snow + 1);
+                var next = workshop.Current;
+                Assert.AreEqual((6.5f, -.23f, .72f, .09f), (next.width, next.height, next.hardness, next.roughness));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void SnowHistoryKeepsCurrentBrushForTheNextStroke()
+        {
+            var root = new GameObject("Snow brush history");
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                workshop.view = root.AddComponent<Camera>();
+                workshop.surfaceShader = Shader.Find("Driving/Street Lab");
+                workshop.Initialize(new StreetPlan { cover = Cover.Packed });
+                workshop.SetTool((int)Feature.Snow + 1);
+                workshop.Paint(new Vector2(5, 5));
+                workshop.FinishStroke();
+
+                // Change settings after painting so restoring the last stroke's profile would fail.
+                var brush = workshop.Current;
+                brush.width = 6.5f;
+                brush.height = -.23f;
+                brush.hardness = .72f;
+                brush.roughness = .09f;
+                workshop.UndoStroke();
+                Assert.IsEmpty(workshop.plan.items);
+                Assert.AreSame(brush, workshop.Current);
+                workshop.RedoStroke();
+                Assert.Positive(workshop.plan.items.Single().height);
+                Assert.AreSame(brush, workshop.Current);
+                workshop.UndoStroke();
+                workshop.Paint(new Vector2(8, 8));
+                workshop.FinishStroke();
+                var next = workshop.plan.items.Single();
+                Assert.AreEqual(Feature.Snow, next.kind);
+                Assert.AreEqual((6.5f, -.23f, .72f, .09f), (next.width, next.height, next.hardness, next.roughness));
+                Assert.AreEqual(new Vector2(8, 8), next.stroke.Single());
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         [Test]

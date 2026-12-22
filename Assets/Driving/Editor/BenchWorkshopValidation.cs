@@ -21,11 +21,12 @@ namespace Driving.Editor
             string command = File.ReadAllText(request).Trim();
             File.Delete(request);
             if (command == "create") { BenchWorkshopEditor.CreateScene(); return; }
-            if (command == "test" || command == "all")
+            if (command == "test" || command == "all" || command == "bench")
             {
                 var api = ScriptableObject.CreateInstance<TestRunnerApi>();
                 api.Execute(new ExecutionSettings(new Filter { testMode = TestMode.EditMode,
-                    testNames = command == "all" ? null : new[] { "Driving.Tests.BenchWorkshopTests", "Driving.Tests.SceneModeSwitchTests" } }));
+                    testNames = command == "all" ? null : command == "bench" ? new[] { "Driving.Tests.BenchWorkshopTests" } :
+                        new[] { "Driving.Tests.BenchWorkshopTests", "Driving.Tests.SceneModeSwitchTests" } }));
             }
         }
         sealed class Results : ICallbacks

@@ -8,6 +8,208 @@ namespace Driving.Tests
 {
     public sealed class PedestrianPopulationTests
     {
+        [Test]
+        public void StreetGrandmotherResumesTheOriginalRouteAndIgnoresOccupiedBenches()
+        {
+            WithPavement((population, root) =>
+            {
+                var obj = Object.Instantiate(Resources.Load<GameObject>("WalkingGrandmother"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                var walker = new PedestrianPopulation.Walker(population, false);
+                population.Register(walker, actor, obj.AddComponent<BoxingOpponent>());
+                actor.SetWalking(true, new Vector3(-3.2f, 150.02f, 1));
+                var fixedSeat = Object.Instantiate(Resources.Load<GameObject>("Grandmother"),
+                    new Vector3(-2, 150, 0), Quaternion.identity, root);
+                Physics.SyncTransforms();
+                Assert.IsNull(BenchVisit.Find(actor, null, new Collider[96]));
+                fixedSeat.SetActive(false);
+
+                var bench = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                    "Assets/Driving/Models/Bench/Courtyard_Bench.prefab"), new Vector3(0, 150, 0),
+                    Quaternion.identity, root).GetComponent<BenchMetalWear>();
+                Physics.SyncTransforms();
+                var board = bench.Boards.First(BenchMetalWear.IsSeatBoard);
+                board.enabled = false;
+                Assert.IsNull(BenchVisit.Find(actor, null, new Collider[96]));
+                board.enabled = true;
+                walker.SetGrandmotherPace(actor);
+                walker.path.Add(new Vector2(8, 1));
+                Assert.IsTrue(walker.TryVisitBench());
+                Assert.AreSame(actor, bench.visitor);
+                for (int i = 0; i < 1100; i++)
+                {
+                    walker.Tick(.05f);
+                    if (walker.Visit == null && walker.Position.x > 4f)
+                    {
+                        Assert.IsNull(bench.visitor);
+                        Assert.AreEqual(new Vector2(8,1), walker.path[0]);
+                        return;
+                    }
+                }
+                Assert.Fail($"Route did not resume at {walker.Position}");
+            });
+        }
+
+        [Test]
+        public void BenchVisitIsExclusiveAndEndsBackOnPavement()
+        {
+            WithPavement((population, root) =>
+            {
+                var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                    "Assets/Driving/Models/Bench/Courtyard_Bench.prefab");
+                var bench = Object.Instantiate(prefab, new Vector3(0, 150, 0), Quaternion.identity, root)
+                    .GetComponent<BenchMetalWear>();
+                var obj = Object.Instantiate(Resources.Load<GameObject>("WalkingGrandmother"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                var walker = new PedestrianPopulation.Walker(population, false);
+                walker.SetGrandmotherPace(actor);
+                population.Register(walker, actor, obj.AddComponent<BoxingOpponent>());
+                actor.SetWalking(true, new Vector3(-2, 150.02f, 1.4f));
+                var other = Person(population, root, 2, 1.4f).actor;
+                Physics.SyncTransforms();
+                var nearby = new Collider[96];
+                var visit = BenchVisit.Find(actor, null, nearby);
+                Assert.IsNotNull(visit);
+                Assert.That(bench.visitor, Is.SameAs(actor));
+                Assert.IsNull(BenchVisit.Find(other, null, nearby));
+                var skin = obj.GetComponentInChildren<SkinnedMeshRenderer>();
+                actor.animator.Rebind();
+                float resting = 0;
+                for (int i = 0; i < 440 && visit.Tick(.1f); i++)
+                {
+                    actor.animator.Update(.1f);
+                    visit.Animate();
+                    if (skin.GetBlendShapeWeight(0) < 99) continue;
+                    resting += .1f;
+                    Assert.That(actor.transform.forward.z, Is.GreaterThan(.99f));
+                    var hips = actor.animator.GetBoneTransform(HumanBodyBones.Hips);
+                    Assert.That(hips.position.z, Is.InRange(.12f,.29f));
+                    Assert.That(hips.position.y - bench.transform.position.y, Is.InRange(.53f,.7f));
+                }
+                Assert.That(resting, Is.InRange(9f,20f));
+                Assert.That(skin.GetBlendShapeWeight(0), Is.Zero);
+                Assert.IsNull(bench.visitor);
+                Assert.That(Vector2.Distance(walker.Position, new Vector2(-2,1.4f)), Is.LessThan(.1f));
+                Assert.IsNotNull(BenchVisit.Find(other, null, nearby));
+            });
+        }
+
+        [Test]
+        public void GrandmotherStopsAndResumesHerRoute()
+        {
+            WithPavement((population, root) =>
+            {
+                var obj = Object.Instantiate(Resources.Load<GameObject>("WalkingGrandmother"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                Assert.That(actor.animator.isHuman);
+                Assert.IsNotNull(actor.animator.GetBoneTransform(HumanBodyBones.Head).Find("Eyes"));
+                Assert.IsNotNull(ColdBreath.Attach(actor));
+                GrandmotherOutfit.Apply(obj, GrandmotherOutfit.Choose(0));
+                var walker = new PedestrianPopulation.Walker(population, false);
+                walker.SetGrandmotherPace(actor);
+                Assert.That(actor.walkSpeed, Is.InRange(.52f, .72f));
+                population.Register(walker, actor, obj.AddComponent<BoxingOpponent>());
+                actor.SetWalking(true, new Vector3(-8, 150.02f, 0));
+                walker.path.Add(new Vector2(8, 0));
+                Physics.SyncTransforms();
+                float stopped = 0;
+                for (int i = 0; i < 1200; i++)
+                {
+                    float x = walker.Position.x;
+                    walker.Tick(.02f);
+                    if (Mathf.Abs(walker.Position.x - x) < .0001f) stopped += .02f;
+                    else if (stopped > 0)
+                    {
+                        Assert.That(stopped, Is.InRange(1.98f, 4.55f));
+                        Assert.That(x, Is.GreaterThan(-4f));
+                        return;
+                    }
+                }
+                Assert.Fail("Expected a rest and a return to the same route.");
+            });
+        }
+        [Test]
+        public void WalkersGetPastPostEvenWithAnotherPersonWaiting()
+        {
+            WithPavement((population, root) =>
+            {
+                var leader = Person(population,root,0,0);
+                var follower = Person(population,root,-.85f,0);
+                var post = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                post.transform.SetParent(root);
+                post.transform.position = new Vector3(.65f,151,0);
+                post.transform.localScale = new Vector3(.45f,2,.45f);
+                Physics.SyncTransforms();
+                for (int i=0; i<650; i++)
+                {
+                    leader.Tick(.02f);
+                    follower.Tick(.02f);
+                    if (leader.Position.x>3 && follower.Position.x>3) return;
+                }
+                Assert.Fail($"Blocked at {leader.Position} and {follower.Position}");
+            });
+        }
+
+        [Test]
+        public void DisplacedWalkerReturnsToPavementWithoutTeleporting()
+        {
+            WithPavement((population, root) =>
+            {
+                var walker = Person(population,root,0,3.2f);
+                walker.path.Clear();
+                for (int i=0; i<300; i++)
+                {
+                    var before = walker.Position;
+                    walker.Tick(.02f);
+                    Assert.Less(Vector2.Distance(before,walker.Position),.05f);
+                    if (walker.Position.y < 2.2f && Mathf.Abs(walker.Position.x)>1) return;
+                }
+                Assert.Fail($"Off pavement at {walker.Position}");
+            });
+        }
+
+        static PedestrianPopulation.Walker Person(PedestrianPopulation population, Transform root, float x, float z)
+        {
+            var obj = new GameObject("Test walker");
+            obj.transform.SetParent(root);
+            var controller = obj.AddComponent<CharacterController>();
+            controller.radius = .29f;
+            controller.height = 1.8f;
+            controller.center = Vector3.up*.9f;
+            var actor = obj.AddComponent<WalkingPlayer>();
+            actor.walkSpeed = 1.25f;
+            actor.SetWalking(true,new Vector3(x,150.02f,z));
+            var walker = new PedestrianPopulation.Walker(population,false);
+            population.Register(walker,actor,obj.AddComponent<BoxingOpponent>());
+            for (int i=16; i>0; i--) walker.path.Add(new Vector2(i*.5f,0));
+            return walker;
+        }
+
+        static void WithPavement(System.Action<PedestrianPopulation,Transform> test)
+        {
+            var random = Random.state;
+            var root = new GameObject("Pedestrian test");
+            try
+            {
+                var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                ground.transform.SetParent(root.transform);
+                ground.transform.position = Vector3.up*149.5f;
+                ground.transform.localScale = new Vector3(40,1,20);
+                Physics.SyncTransforms();
+                var cells = new List<Vector2Int>();
+                for (int x=-20; x<=20; x++)
+                for (int z=-4; z<=4; z++) cells.Add(new(x,z));
+                var map = new PedestrianMap();
+                map.Add(cells);
+                test(new PedestrianPopulation(map),root.transform);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Random.state = random;
+            }
+        }
+
         static PedestrianMap Bake(params Street[] streets)
         {
             var plan = new StreetPlan { cover = Cover.Dry };

@@ -182,6 +182,7 @@ namespace Driving
             usingCameraRelativeMovement=pad.Move.sqrMagnitude>.0001f || WalkingPlayer.KeyboardMovement.sqrMagnitude>0f;
             idleInput=(DesktopInput.AnyHeld && !(DesktopInput.LeftHeld && PointerOverControls())) || usingCameraRelativeMovement || pad.Look.sqrMagnitude>.001f ||
                 Mathf.Abs(pad.Throttle)>.02f || pad.Handbrake;
+            if (FreeMode && SceneModeSwitch.ChoosingView) return;
             if(DesktopInput.Pressed(Key.F)) SetFreeMode(!FreeMode);
             if(FreeMode) { UpdateFreeCamera(pad); return; }
             if(SceneModeSwitch.IsPaused) { ReleaseCursor(); return; }
@@ -319,11 +320,15 @@ namespace Driving
             UpdateProjection();
             Place();
         }
+        ViewportMotion viewportMotion;
+        float focusDistance;
+
         public void SetFreeMode(bool enabled)
         {
             if(FreeMode==enabled) return;
             if(!view) view=GetComponent<Camera>();
             ReleaseCursor();
+            focusDistance = 0;
             FreeMode=enabled; FreeCameraActive=enabled;
             if(enabled)
             {
@@ -366,13 +371,99 @@ namespace Driving
                 move += WalkingPlayer.KeyboardMovement;
                 height += (DesktopInput.Held(Key.E)?1f:0f)-(DesktopInput.Held(Key.Q)?1f:0f);
             }
-            Vector3 movement=rig.right*move.x+rig.forward*move.y+Vector3.up*height;
+            var camera = rig.GetComponent<Camera>();
+            bool topView = camera && camera.orthographic && rig.forward == Vector3.down;
+            var forward = topView ? Vector3.Cross(rig.right, Vector3.up) : rig.forward;
+            Vector3 movement=rig.right*move.x+forward*move.y+Vector3.up*height;
             const float speed = 12f;
             bool boost = pad.RunHeld || DesktopInput.Held(Key.LeftShift) || DesktopInput.Held(Key.RightShift);
             var step = Vector3.ClampMagnitude(movement, 1f) * (speed * (boost ? 5f : 1f)) * delta;
             if (BuildingBetween(rig.position, step, out var wall))
                 step = Vector3.ClampMagnitude(step, Mathf.Max(0f, wall.distance - .1f));
             rig.position += step;
+            if (step != Vector3.zero || look != Vector2.zero)
+            {
+                if (!topView && camera && camera.orthographic) camera.orthographic = false;
+                focusDistance = 0;
+            }
+            var gesture = viewportMotion.Read(ViewportGestures.Current, allowLook && !dragging && !DesktopInput.LeftHeld);
+            if (gesture.Active)
+                NavigateViewport(camera, gesture);
+        }
+
+        float ViewDistance(Camera camera)
+        {
+            if (camera.orthographic)
+                return camera.orthographicSize / Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            if (focusDistance > 0) return focusDistance;
+            var ray = new Ray(camera.transform.position, camera.transform.forward);
+            return Physics.Raycast(ray, out var hit, 250f, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore) ? Mathf.Max(.4f, hit.distance) : 12f;
+        }
+
+        internal void AlignViewport(Camera camera, CityView side)
+        {
+            var rig = camera.transform;
+            focusDistance = ViewDistance(camera);
+            var pivot = rig.position + rig.forward * focusDistance;
+            var rotation = side switch
+            {
+                CityView.Top => Quaternion.Euler(90, 0, 0),
+                CityView.Left => Quaternion.Euler(0, 90, 0),
+                _ => Quaternion.Euler(0, -90, 0)
+            };
+            viewportMotion = default;
+            camera.orthographic = true;
+            camera.orthographicSize = focusDistance * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            rig.SetPositionAndRotation(pivot - rotation * Vector3.forward * focusDistance, rotation);
+        }
+
+        internal void FrameViewport(Camera camera, System.Collections.Generic.List<Vector3> corners, Vector2 usable)
+        {
+            var bounds = new Bounds(corners[0], Vector3.zero);
+            foreach (var point in corners) bounds.Encapsulate(point);
+            var rig = camera.transform;
+            float slope = Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            float tanX = slope * camera.aspect * usable.x;
+            float tanY = slope * usable.y;
+            focusDistance = .4f;
+            // Each corner has its own depth, especially for oblique views of long objects.
+            foreach (var point in corners)
+            {
+                var offset = rig.InverseTransformDirection(point - bounds.center);
+                float depth = Mathf.Max(Mathf.Abs(offset.x) / tanX, Mathf.Abs(offset.y) / tanY);
+                float fit = camera.orthographic ? depth : depth - offset.z;
+                focusDistance = Mathf.Max(focusDistance, Mathf.Max(fit, camera.nearClipPlane + .05f - offset.z));
+            }
+            viewportMotion = default;
+            if (camera.orthographic) camera.orthographicSize = focusDistance * slope;
+            rig.position = bounds.center - rig.forward * focusDistance;
+        }
+
+        internal void NavigateViewport(Camera camera, ViewportGestures gesture)
+        {
+            var rig = camera.transform;
+            // Keep the pivot stable across successive gestures until free flight resumes.
+            focusDistance = ViewDistance(camera);
+            var pivot = rig.position + rig.forward * focusDistance + gesture.Pan(camera, focusDistance);
+            var rotation = rig.rotation;
+            if (gesture.orbit != Vector2.zero)
+            {
+                camera.orthographic = false;
+                var angles = rig.eulerAngles;
+                float pitch = Mathf.Clamp(Mathf.DeltaAngle(0, angles.x) - gesture.Look.y, -85f, 85f);
+                rotation = Quaternion.Euler(pitch, angles.y + gesture.Look.x, 0);
+            }
+            focusDistance = Mathf.Clamp(focusDistance * Mathf.Exp(-1.8f * gesture.pinch), .4f, Mathf.Max(250f, focusDistance));
+            if (camera.orthographic)
+                camera.orthographicSize = focusDistance * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            var step = pivot - rotation * Vector3.forward * focusDistance - rig.position;
+            if (BuildingBetween(rig.position, step, out var wall))
+            {
+                step = Vector3.ClampMagnitude(step, Mathf.Max(0, wall.distance - .1f));
+                focusDistance = 0;
+            }
+            rig.SetPositionAndRotation(rig.position + step, rotation);
         }
         public void SetTopDownPerspective(bool enabled)
         {
@@ -417,11 +508,14 @@ namespace Driving
             renderScaleActive=true; view.allowDynamicResolution=true;
             UpdateRenderScale();
         }
+        internal float ManualScale { get; set; }
+        internal float DisplayFPS => navigation ? navigation.DisplayFPS : 0f;
+
         void UpdateRenderScale()
         {
-            if (adaptiveRenderScale && !SceneModeSwitch.IsPaused && Application.isFocused)
+            if (ManualScale == 0 && adaptiveRenderScale && !SceneModeSwitch.IsPaused && Application.isFocused)
                 budget.Sample(Time.unscaledDeltaTime);
-            float scale = budget.Scale(Screen.width, Screen.height);
+            float scale = ManualScale > 0 ? ManualScale : budget.Scale(Screen.width, Screen.height);
             // Metal quantizes the scale (e.g. .67 becomes .70). Compare each
             // value to its own previous value, including changes by other views.
             float width = ScalableBufferManager.widthScaleFactor, height = ScalableBufferManager.heightScaleFactor;

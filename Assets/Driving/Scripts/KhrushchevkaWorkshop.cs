@@ -276,6 +276,7 @@ namespace Driving
         {
             if (!SceneModeSwitch.InterfaceVisible) return;
             if (placedInWorld || SceneManager.GetActiveScene() != gameObject.scene) return;
+            using var flatButtons = FlatButtons.Use();
             if (Event.current.type == EventType.MouseDown && !ControlsArea.Contains(Event.current.mousePosition))
                 GUI.FocusControl(null);
             GUILayout.BeginArea(ControlsArea, GUI.skin.box);

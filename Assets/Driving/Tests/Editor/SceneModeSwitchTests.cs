@@ -15,6 +15,85 @@ namespace Driving.Tests
     public sealed class SceneModeSwitchTests
     {
         [Test]
+        public void LastSceneRestoresOnlyAvailableGameTabs()
+        {
+            const string key = SceneModeSwitch.LastSceneKey;
+            bool existed = PlayerPrefs.HasKey(key);
+            string previous = PlayerPrefs.GetString(key);
+            try
+            {
+                PlayerPrefs.DeleteKey(key);
+                Assert.AreEqual(SceneModeSwitch.StartupPath, SceneModeSwitch.LastScenePath);
+                SceneModeSwitch.RememberScene(SceneModeSwitch.CourtyardPath);
+                Assert.AreEqual(SceneModeSwitch.CourtyardPath, SceneModeSwitch.LastScenePath);
+                SceneModeSwitch.RememberScene(SceneModeSwitch.ViewerPath);
+                SceneModeSwitch.RememberScene("Assets/Unrelated.unity");
+                Assert.AreEqual(SceneModeSwitch.ViewerPath, SceneModeSwitch.LastScenePath);
+                PlayerPrefs.SetString(key, SceneModeSwitch.GamePath);
+                Assert.AreEqual(SceneModeSwitch.StartupPath, SceneModeSwitch.LastScenePath);
+                PlayerPrefs.SetString(key, "Assets/Deleted.unity");
+                Assert.AreEqual(SceneModeSwitch.StartupPath, SceneModeSwitch.LastScenePath);
+            }
+            finally
+            {
+                if (existed) PlayerPrefs.SetString(key, previous);
+                else PlayerPrefs.DeleteKey(key);
+                PlayerPrefs.Save();
+            }
+        }
+
+        [Test]
+        public void CityCatalogHasTwentyThumbnailsAndButtonFillsAreSolid()
+        {
+            var atlas = Resources.Load<Texture2D>("CityCatalog");
+            Assert.IsNotNull(atlas);
+            Assert.AreEqual((5 * 288, 4 * 192), (atlas.width, atlas.height));
+            Assert.AreEqual(1, atlas.mipmapCount);
+            var fill = FlatButtons.Background(FlatButtons.Selected);
+            try
+            {
+                var middle = fill.GetPixel(6, 6);
+                for (int i = 0; i < fill.width; i++)
+                {
+                    Assert.AreEqual(middle, fill.GetPixel(6, i));
+                    Assert.AreEqual(middle, fill.GetPixel(i, 6));
+                }
+                Assert.Greater(middle.r, middle.b);
+            }
+            finally { Object.DestroyImmediate(fill); }
+        }
+
+        [Test]
+        public void CityScrollbarIsHalfWidthWithoutArrowButtons()
+        {
+            var skin = Object.Instantiate(UnityEditor.EditorGUIUtility.GetBuiltinSkin(UnityEditor.EditorSkin.Game));
+            var width = skin.verticalScrollbar.fixedWidth;
+            try
+            {
+                typeof(FlatButtons).GetMethod("StyleScrollBar", BindingFlags.Static | BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { skin, Texture2D.whiteTexture });
+                Assert.Greater(skin.verticalScrollbar.fixedWidth, 0);
+                Assert.AreEqual(Mathf.Round(width / 2), skin.verticalScrollbar.fixedWidth);
+                Assert.AreEqual(skin.verticalScrollbar.fixedWidth, skin.verticalScrollbarThumb.fixedWidth);
+                foreach (var arrow in new[] { skin.verticalScrollbarUpButton, skin.verticalScrollbarDownButton })
+                {
+                    Assert.AreEqual(0, arrow.fixedHeight);
+                    Assert.IsNull(arrow.normal.background);
+                }
+            }
+            finally { Object.DestroyImmediate(skin); }
+        }
+
+        [Test]
+        public void CityToolbarHasSevenNativeSizeIcons()
+        {
+            var icons = Resources.Load<Texture2D>("CityTools");
+            Assert.IsNotNull(icons);
+            Assert.AreEqual((168, 24), (icons.width, icons.height));
+            Assert.AreEqual(1, icons.mipmapCount);
+        }
+
+        [Test]
         public void ApartmentInteriorsEmitLightAtMiddayAndMidnight()
         {
             var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -110,6 +189,58 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator ShiftBOpensPlacementFromGameplay()
+        {
+            yield return EnterSparring();
+            var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
+            foreach (var path in new[] { SceneModeSwitch.GamePath, SceneModeSwitch.CourtyardPath })
+            {
+                switcher.SwitchTo(path);
+                yield return WaitFor(path);
+                yield return null;
+                var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
+                var camera = Camera.main.GetComponent<TopDownCamera>();
+                camera.SetFreeMode(false);
+                editor.HandlePlacementShortcut(true);
+                Assert.AreSame(editor, SceneModeSwitch.PlacementEditor, path);
+                editor.GridVisible = true;
+                var point = new Vector3(1.34f, .12f, -2.86f);
+                Assert.AreEqual(point, editor.SnapPoint(point));
+                yield return null;
+                Assert.IsTrue(Resources.Load<Shader>("CityGrid").isSupported);
+                editor.GridVisible = false;
+                editor.GridSnap = true;
+                Assert.AreEqual(new Vector3(1.5f, .12f, -3), editor.SnapPoint(point));
+                editor.GridSnap = false;
+                editor.HandlePlacementShortcut(true);
+                Assert.IsNull(SceneModeSwitch.PlacementEditor);
+                Assert.IsFalse(camera.FreeMode, path);
+                Assert.IsTrue(SceneModeSwitch.InterfaceVisible);
+                SceneModeSwitch.InterfaceVisible = false;
+                try
+                {
+                    editor.HandlePlacementShortcut(false);
+                    Assert.IsFalse(camera.FreeMode, path);
+                    editor.HandlePlacementShortcut(true);
+                    yield return null;
+                    Assert.AreSame(editor, SceneModeSwitch.PlacementEditor, path);
+                    if (path == SceneModeSwitch.CourtyardPath)
+                    {
+                        editor.EnterRoads();
+                        Assert.IsTrue(SceneModeSwitch.InterfaceVisible);
+                        editor.ExitRoads(true);
+                        Assert.AreSame(editor, SceneModeSwitch.PlacementEditor);
+                    }
+                    editor.HandlePlacementShortcut(true);
+                    Assert.IsFalse(camera.FreeMode, path);
+                    Assert.IsFalse(SceneModeSwitch.InterfaceVisible, path);
+                }
+                finally { SceneModeSwitch.InterfaceVisible = true; }
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator RoadAndPlacementEditorsShareFreeFlightAndFraming()
         {
             yield return EnterSparring();
@@ -122,11 +253,25 @@ namespace Driving.Tests
             var start = new Vector3(17, 41, -20);
             var rotation = Quaternion.Euler(33, 64, 0);
             camera.transform.SetPositionAndRotation(start, rotation);
+            var atmosphere = Object.FindFirstObjectByType<WorldAtmosphere>();
+            float initialHour = atmosphere.hour;
+            bool initialSnow = atmosphere.SnowfallActive;
             editor.SetPlacement(true);
+            Assert.AreEqual(12, atmosphere.hour);
+            Assert.IsFalse(atmosphere.SnowfallActive);
+            editor.SetEditorNight(true);
             var projection = camera.projectionMatrix;
             editor.EnterRoads();
             yield return null;
             Assert.AreSame(roads.view, Camera.main);
+            Assert.AreSame(roads, Streets.StreetWorkshop.ActiveYard);
+            Assert.IsTrue(atmosphere.isActiveAndEnabled);
+            Assert.IsFalse(atmosphere.SnowfallActive);
+            Assert.IsFalse(atmosphere.snow.isPlaying);
+            Assert.AreEqual(0, atmosphere.hour);
+            Assert.AreEqual(camera.clearFlags, roads.view.clearFlags);
+            Assert.AreSame(camera.GetComponent<CameraFinish>().finish, roads.view.GetComponent<CameraFinish>().finish);
+            editor.SetEditorNight(false);
             Assert.Less(Vector3.Distance(start, roads.view.transform.position), .001f);
             Assert.Less(Quaternion.Angle(rotation, roads.view.transform.rotation), .05f);
             Assert.AreEqual(camera.rect, roads.view.rect);
@@ -142,6 +287,132 @@ namespace Driving.Tests
             Assert.IsTrue(editor.MenuOpen);
             Assert.Less(Vector3.Distance(next, camera.transform.position), .001f);
             Assert.Less(Quaternion.Angle(Quaternion.Euler(33, 52, 0), camera.transform.rotation), .05f);
+            Assert.AreEqual(12, atmosphere.hour);
+            Assert.IsFalse(atmosphere.SnowfallActive);
+            editor.SetPlacement(false);
+            Assert.AreEqual(initialHour, atmosphere.hour);
+            Assert.AreEqual(initialSnow, atmosphere.SnowfallActive);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator GrandmotherKeepsHerSeatAfterReload()
+        {
+            yield return EnterSparring();
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            string key = TestYard.Key;
+            bool hadYard = PlayerPrefs.HasKey(key);
+            string previous = PlayerPrefs.GetString(key);
+            PlayerPrefs.DeleteKey(key);
+            try
+            {
+                modes.SwitchTo(SceneModeSwitch.CourtyardPath);
+                yield return WaitFor(SceneModeSwitch.CourtyardPath);
+                yield return null;
+                var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
+                editor.SetPlacement(true);
+                Assert.IsNotNull(Resources.Load<Texture2D>("GrandmotherPreview"));
+                editor.Place(CourtyardObjectEditor.Model.Grandmother, new Vector3(19, .02f, 12));
+                editor.SetSelectedYaw(90);
+                (Color coat, Color scarf, float weave) Outfit(Transform actor)
+                {
+                    var renderer = actor.GetComponentInChildren<SkinnedMeshRenderer>();
+                    var block = new MaterialPropertyBlock();
+                    renderer.GetPropertyBlock(block);
+                    return (block.GetColor("_Coat"), block.GetColor("_Scarf"), block.GetFloat("_Weave"));
+                }
+                var first = Object.FindFirstObjectByType<SeatedGrandmother>().transform;
+                var original = Outfit(first);
+                editor.ChangeGrandmotherOutfit();
+                var chosen = Outfit(first);
+                Assert.AreNotEqual(original.coat, chosen.coat);
+                Assert.That(chosen.weave, Is.InRange(1f, 4f));
+                editor.Place(CourtyardObjectEditor.Model.Grandmother, new Vector3(-19, .02f, 12));
+                var other = Object.FindObjectsByType<SeatedGrandmother>(FindObjectsSortMode.None)
+                    .Single(g => g.transform != first);
+                Assert.AreNotEqual(chosen.coat, Outfit(other.transform).coat);
+                Assert.AreEqual(chosen, Outfit(first));
+                editor.SetPlacement(false);
+                yield return null;
+                modes.RestartGame();
+                float deadline = Time.realtimeSinceStartup + 45;
+                while (editor && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(editor == null);
+                yield return null;
+                var playground = GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform;
+                var grandmother = playground.GetComponentsInChildren<SeatedGrandmother>()
+                    .Single(g => g.transform.position.x > 0).transform;
+                Assert.AreEqual(chosen, Outfit(grandmother));
+                Assert.IsNotNull(grandmother);
+                Assert.That(grandmother.eulerAngles.y, Is.EqualTo(90).Within(.01f));
+                Assert.That(grandmother.position.x, Is.EqualTo(19).Within(.01f));
+                Assert.IsNotNull(grandmother.GetComponentInChildren<BenchMetalWear>());
+                var seated = grandmother.GetComponentInChildren<SkinnedMeshRenderer>();
+                var posed = new Mesh();
+                seated.BakeMesh(posed, false);
+                var heights = posed.vertices.Select(v => (seated.transform.position + seated.transform.rotation * v).y).ToArray();
+                Object.Destroy(posed);
+                Assert.IsNotNull(seated.sharedMaterial.mainTexture);
+                Assert.That(heights.Max() - heights.Min(), Is.InRange(1.3f, 1.55f));
+                Assert.That(heights.Min(), Is.EqualTo(grandmother.position.y).Within(.025f));
+                var motion = grandmother.GetComponent<SeatedGrandmother>();
+                var left = seated.bones.Single(b => b.name == "Left_Hand");
+                var right = seated.bones.Single(b => b.name == "Right_Hand");
+                var head = seated.bones.Single(b => b.name == "Head");
+                motion.Pose(0, 0, 0, -1);
+                var idle = head.rotation;
+                var eyes = head.Find("Eyes");
+                Assert.IsNotNull(eyes);
+                Assert.That(eyes.GetComponent<MeshRenderer>().sharedMaterial.shader.isSupported);
+                var eyeMesh = eyes.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(eyeMesh.vertexCount, Is.GreaterThan(0));
+                var gaze = eyes.rotation;
+                var mist = head.GetComponentInChildren<ParticleSystem>();
+                Assert.IsNotNull(mist);
+                Assert.That(mist.main.simulationSpace, Is.EqualTo(ParticleSystemSimulationSpace.World));
+                var lips = mist.transform.position - head.position;
+                Assert.That(Vector3.Dot(lips, grandmother.forward), Is.InRange(.09f, .15f));
+                motion.Pose(0, 50, 0, -1);
+                Assert.That(Quaternion.Angle(gaze, eyes.rotation), Is.GreaterThan(20));
+                Assert.That(Vector3.Angle(lips, mist.transform.position - head.position), Is.GreaterThan(40));
+                mist.Simulate(mist.main.startDelay.constant + .5f);
+                Assert.That(mist.particleCount, Is.Positive);
+                mist.Play();
+                float lap = left.position.y;
+                motion.Pose(0, 0, 0, 1f);
+                Assert.That(left.position.y, Is.GreaterThan(lap + .12f));
+                Assert.That(Vector3.Distance(left.position, right.position), Is.LessThan(.16f));
+                var stroke = left.position - right.position;
+                motion.Pose(0, 0, 0, 1.22f);
+                Assert.That(Vector3.Distance(stroke, left.position - right.position), Is.GreaterThan(.06f));
+
+                var hero = Object.FindFirstObjectByType<VehicleInput>().walker;
+                float until = Time.time + .5f;
+                while (Time.time < until) yield return null;
+                hero.SetWalking(true, grandmother.TransformPoint(new Vector3(3, 0, 2)));
+                until = Time.time + 1.6f;
+                while (Time.time < until) yield return null;
+                Assert.That(Quaternion.Angle(idle, head.rotation), Is.GreaterThan(25));
+                hero.SetWalking(true, grandmother.TransformPoint(new Vector3(0, 0, -3)));
+                until = Time.time + 1.6f;
+                while (Time.time < until) yield return null;
+                Assert.That(Quaternion.Angle(idle, head.rotation), Is.LessThan(20));
+                editor = Camera.main.GetComponent<CourtyardObjectEditor>();
+                editor.SetPlacement(true);
+                editor.Place(CourtyardObjectEditor.Model.Woman, grandmother.TransformPoint(new Vector3(-3, 0, 2)));
+                editor.SetPlacement(false);
+                until = Time.time + 1.6f;
+                while (Time.time < until) yield return null;
+                Assert.That(Quaternion.Angle(idle, head.rotation), Is.GreaterThan(25));
+                modes.SwitchTo(SceneModeSwitch.SparringPath);
+                yield return WaitFor(SceneModeSwitch.SparringPath);
+            }
+            finally
+            {
+                if (hadYard) PlayerPrefs.SetString(key, previous);
+                else PlayerPrefs.DeleteKey(key);
+                PlayerPrefs.Save();
+            }
             yield return new ExitPlayMode();
         }
 
@@ -150,7 +421,7 @@ namespace Driving.Tests
         {
             yield return SceneModeSwitchTests.EnterSparring();
             var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
-            const string key = CourtyardObjectEditor.YardKey;
+            string key = TestYard.Key;
             const string gameKey = "DrivingPlayground.PlacedObjects.v1";
             string original = PlayerPrefs.GetString(gameKey);
             bool hadYard = PlayerPrefs.HasKey(key);
@@ -309,7 +580,7 @@ namespace Driving.Tests
                     .Single(h => h.placedInWorld);
                 Assert.That(restoredHouse.transform.eulerAngles.y, Is.EqualTo(1).Within(.01f));
                 Assert.That(restored.plan.items.Single(s => !s.Area && s.kind == Streets.Feature.Road).a, Is.EqualTo(road.a));
-                var trail = restored.plan.items.Single(s => s.kind == Streets.Feature.Footpath);
+                var trail = restored.plan.items.Single(s => s.kind == Streets.Feature.BootTrail);
                 Assert.That(trail.stroke[1], Is.EqualTo(new Vector2(-20,2)));
                 var playground = GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform;
                 Assert.That(playground.childCount, Is.EqualTo(7));

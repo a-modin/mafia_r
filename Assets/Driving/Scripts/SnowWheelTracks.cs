@@ -48,6 +48,7 @@ namespace Driving
         public void BreakTrails() { haveHull=false; for(int i=0;i<4;i++) connected[i]=false; }
         void FixedUpdate()
         {
+            if (WorldAtmosphere.PhysicsOff || WorldAtmosphere.SnowTracksOff) { BreakTrails(); return; }
             var snow=streetBanks ? streetBanks : DeformableSnow.Active;
             if(!snow || !vehicle || vehicle.wheels==null) return;
             if (streetBanks && (!streetBanks.HasStreetSnow || !vehicle.body || vehicle.body.isKinematic))

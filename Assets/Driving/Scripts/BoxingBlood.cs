@@ -4,11 +4,12 @@ using UnityEngine.Rendering;
 
 namespace Driving
 {
-    // One world-space mesh for the entire fight. Recycle the oldest stains on long sessions.
+    // One world-space mesh per emitter. Recycle the oldest stains on long sessions.
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     internal sealed class BoxingBlood : MonoBehaviour
     {
         const int MaxStains = 1024, BurstSize = 12, HeadKickBurstSize = 27;
+        enum Spray { Punch, HeadKick, Vehicle }
         struct Drop
         {
             public Vector3 point, velocity;
@@ -45,6 +46,12 @@ namespace Driving
         }
 
         internal void Emit(Vector3 point, Vector3 direction, bool headKick = false)
+            => EmitDrops(point, direction, headKick ? Spray.HeadKick : Spray.Punch);
+
+        internal void EmitVehicleSplash(Vector3 point, Vector3 direction)
+            => EmitDrops(point, direction, Spray.Vehicle);
+
+        void EmitDrops(Vector3 point, Vector3 direction, Spray kind)
         {
             if (!FightSettings.ShowBlood) return;
             if (!mesh)
@@ -57,16 +64,19 @@ namespace Driving
                 view.sharedMaterial = material;
                 view.shadowCastingMode = ShadowCastingMode.Off;
             }
+            bool vehicle = kind == Spray.Vehicle;
+            bool headKick = kind == Spray.HeadKick;
+            int count = vehicle ? Random.Range(2, 5) : headKick ? HeadKickBurstSize : BurstSize;
             var across = Vector3.Cross(Vector3.up, direction);
             var spray = headKick ? direction * 1.8f : direction * .8f + across * (Random.value < .5f ? -1f : 1f);
-            int count = headKick ? HeadKickBurstSize : BurstSize;
+            if (vehicle) spray *= 1.6f;
             for (int i = 0; i < count; i++)
             {
                 drops.Add(new Drop {
                     point = point,
                     velocity = spray * Random.Range(.6f, 1.65f) + Vector3.up * Random.Range(.15f, 1.4f)
                                + Random.insideUnitSphere * .7f,
-                    size = i == 0 ? .023f : Random.Range(.006f, .015f)
+                    size = vehicle ? Random.Range(.005f, .011f) : i == 0 ? .023f : Random.Range(.006f, .015f)
                 });
             }
         }

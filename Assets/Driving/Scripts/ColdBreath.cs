@@ -13,6 +13,11 @@ namespace Driving
             var head = walker.animator && walker.animator.isHuman
                 ? walker.animator.GetBoneTransform(HumanBodyBones.Head)
                 : System.Array.Find(walker.visual.GetComponentsInChildren<Transform>(true), t => t.name == "Head");
+            return Attach(head, walker.visual.lossyScale.y);
+        }
+
+        internal static ParticleSystem Attach(Transform head, float visualScale, float period = 3.1f, float? delay = null)
+        {
             if (!head) return null;
 
             // Playground crowds can be cloned from a walker that already woke up.
@@ -31,7 +36,7 @@ namespace Driving
                 var across = (right.position - left.position).normalized;
                 var forward = Quaternion.AngleAxis(43f, across) * (eyes - head.position).normalized;
                 var up = Vector3.Cross(forward, across);
-                var lips = eyes + (.029f * forward - .04f * up) * walker.visual.lossyScale.y;
+                var lips = eyes + (.029f * forward - .04f * up) * visualScale;
                 mouth.transform.SetPositionAndRotation(lips, Quaternion.LookRotation(forward + .04f * up, up));
             }
             else
@@ -46,8 +51,9 @@ namespace Driving
             main.scalingMode = ParticleSystemScalingMode.Local;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.maxParticles = 20;
-            main.duration = 3.1f;
-            main.startDelay = new ParticleSystem.MinMaxCurve(0f, 2.6f);
+            main.duration = period;
+            main.startDelay = delay.HasValue ? new ParticleSystem.MinMaxCurve(delay.Value)
+                : new ParticleSystem.MinMaxCurve(0f, 2.6f);
             main.startLifetime = new ParticleSystem.MinMaxCurve(.7f, 1.05f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(.55f, .85f);
             main.startSize = new ParticleSystem.MinMaxCurve(.126f, .196f);

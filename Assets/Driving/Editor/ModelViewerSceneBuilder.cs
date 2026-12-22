@@ -41,7 +41,14 @@ namespace Driving.Editor
             if (sandbox != null) sandbox.supportsSandboxDamage = true;
             var swing = Add(list,"Окружение","Качели-лодочка",CourtyardPlaygroundBuilder.SwingPath);
             if (swing != null) swing.supportsPropSnow = true;
+            var kiosk = Add(list,"Окружение","Ларёк Продукты","Assets/KioskModel/Refined/Продукты.prefab");
+            if (kiosk != null) kiosk.supportsPropSnow = true;
+            var garage = Add(list,"Окружение","Металлический гараж","Assets/Driving/Resources/MetalGarage.prefab");
+            if (garage != null) garage.supportsPropSnow = true;
+            var shell = Add(list,"Окружение","Гараж-ракушка","Assets/Driving/Resources/ShellGarage.prefab");
+            if (shell != null) shell.supportsPropSnow = true;
             for(int i=0;i<3;i++) Add(list,"Деревья","Зимняя берёза " + (i+1),"Assets/Driving/Models/WinterBirch/Winter Birch " + i + ".prefab");
+            Add(list,"Деревья","Зимняя сирень","Assets/Driving/Resources/WinterLilac.prefab");
             viewer.entries = list.ToArray();
             viewer.sedanColours = System.Array.ConvertAll(
                 AssetDatabase.FindAssets("t:Material", new[] { "Assets/Driving/Materials/Vehicles/Colours" }),

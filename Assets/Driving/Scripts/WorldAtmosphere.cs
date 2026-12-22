@@ -9,9 +9,10 @@ namespace Driving
         public static readonly Color HalogenColour=new Color(1f,0.72f,0.35f);
         public bool snowEnabled=true;
         public bool ClearWeather { get; private set; }
-        internal bool SnowfallActive => !ClearWeather && snowEnabled && currentSnowfallRate > 0f;
+        internal bool SnowfallActive => !snowfallOff && !ClearWeather && snowEnabled && currentSnowfallRate > 0f;
         public const float MaxSnowfallRate=10000f;
-        public const float DefaultSnowfallRate=2000f;
+        public const float DefaultSnowfallRate=1000f;
+        const float GlassSnowReferenceRate=2000f;
         // The slider belongs to the running session. Older scenes can contain a different saved rate.
         float currentSnowfallRate=DefaultSnowfallRate;
         int settingsTab;
@@ -20,7 +21,7 @@ namespace Driving
         MaterialPropertyBlock windowFinish;
         static readonly int GlassSnowClock = Shader.PropertyToID("_GlassSnowClock");
         float glassSnowClock;
-        static readonly string[] SettingsTabs={"Снег","Мир","Камера","Авто","Аудио","Графика","Бой"};
+        static readonly string[] SettingsTabs={"Снег","Мир","Камера","Авто","Аудио","Графика","Бой","Оптимизация"};
         GUIStyle tabStyle;
         CameraFinish cameraFinish;
         StreetLightShadows streetShadows;
@@ -258,7 +259,7 @@ namespace Driving
             }
             if (SnowfallActive)
             {
-                glassSnowClock += Time.deltaTime * currentSnowfallRate / DefaultSnowfallRate;
+                glassSnowClock += Time.deltaTime * currentSnowfallRate / GlassSnowReferenceRate;
                 Shader.SetGlobalFloat(GlassSnowClock, glassSnowClock);
             }
             if(runClock) hour=Mathf.Repeat(hour+Time.deltaTime*24f/600f,24f);
@@ -267,6 +268,7 @@ namespace Driving
         }
         void OnDisable()
         {
+            ResetOptimization();
 #if UNITY_EDITOR
             frameLog?.Dispose();
             frameLog = null;
@@ -329,7 +331,7 @@ namespace Driving
             reflectionId = reflections.RenderProbe();
         }
 
-        bool UseRealtimeReflections => SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null &&
+        bool UseRealtimeReflections => !reflectionsOff && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null &&
             (mirrorWindows || QualitySettings.realtimeReflectionProbes);
         public void RegisterVehicle(VehicleController car)
         {
@@ -617,7 +619,7 @@ namespace Driving
             emission.SetColor(EmissionColor, colour);
             lens.SetPropertyBlock(emission);
         }
-        internal static float SettingsScale => Mathf.Min(Mathf.Max(.6f,Screen.height/900f),Mathf.Min(Screen.width/356f,Screen.height/544f));
+        internal static float SettingsScale => Mathf.Min(Mathf.Max(.6f,Screen.height/900f),Mathf.Min(Screen.width/356f,Screen.height/572f));
 
         internal static Rect SettingsRect(float scale)
         {
@@ -626,14 +628,15 @@ namespace Driving
             float top=width<1060 ? 180 : 24;
             if ((width - 356) * scale < SceneModeSwitch.ToolbarArea.xMax)
                 top = Mathf.Max(top, (SceneModeSwitch.ControlsBottom + 6f) / scale);
-            return new Rect(Mathf.Max(0,width-356),top,340,352);
+            return new Rect(Mathf.Max(0,width-356),top,340,380);
         }
 
         void OnGUI()
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
             var editor = follow ? follow.GetComponent<CourtyardObjectEditor>() : null;
-            if (editor && editor.MenuOpen) return;
+            if (Streets.StreetWorkshop.ActiveYard || (editor && editor.MenuOpen)) return;
+            using var flatButtons = FlatButtons.Use();
             if ((!groundSnow || !houses[0]) && Event.current.type == EventType.Layout && gameObject.scene.path != SceneModeSwitch.CourtyardPath) BindSettings();
             float scale=SettingsScale;
             var previous=GUI.matrix;
@@ -641,8 +644,9 @@ namespace Driving
             GUI.BeginGroup(SettingsRect(scale),GUI.skin.box);
             var car = hud && hud.driver ? hud.driver.vehicle : null;
             if (!car) showHandling = false;
-            tabStyle ??= new GUIStyle(GUI.skin.button) { fontSize = 11, padding = new RectOffset(1,1,0,0) };
-            settingsTab=GUI.Toolbar(new Rect(10,10,320,30),settingsTab,SettingsTabs,tabStyle);
+            tabStyle ??= new GUIStyle(GUI.skin.button) { fontSize = 12, padding = new RectOffset(1,1,0,0) };
+            settingsTab=GUI.SelectionGrid(new Rect(10,8,320,54),settingsTab,SettingsTabs,4,tabStyle);
+            GUI.BeginGroup(new Rect(0,28,340,352));
             switch(settingsTab)
             {
                 case 0: DrawSnowSettings(); break;
@@ -672,7 +676,9 @@ namespace Driving
                 case 6:
                     FightSettings.Draw(new Rect(10,48,320,FightSettings.PanelHeight(320)));
                     break;
+                case 7: DrawOptimization(editor); break;
             }
+            GUI.EndGroup();
             GUI.EndGroup();
             GUI.matrix=previous;
         }
@@ -684,7 +690,13 @@ namespace Driving
             GUI.Label(new Rect(15,52,310,24),"Качество графики");
             int current=QualitySettings.GetQualityLevel();
             int selected=GUI.SelectionGrid(new Rect(15,74,310,60),current,QualitySettings.names,2);
-            if(selected!=current) QualitySettings.SetQualityLevel(selected,true);
+            if(selected!=current)
+            {
+                bool disabled = savedShadows.HasValue;
+                SetShadowsOff(false);
+                QualitySettings.SetQualityLevel(selected,true);
+                SetShadowsOff(disabled);
+            }
             int fire = EffectDetail(136, "Огонь", FireGraphicsQuality.Fire);
             int smoke = EffectDetail(159, "Дым", FireGraphicsQuality.Smoke);
             int explosion = EffectDetail(182, "Взрыв", FireGraphicsQuality.Explosion);
@@ -744,7 +756,7 @@ namespace Driving
             float amount=Mathf.Round(GUI.HorizontalSlider(new Rect(15,144,310,18),houseSnowAmount,0,1)*100)/100;
             if(!Mathf.Approximately(amount,houseSnowAmount)) SetHouseSnowAmount(amount);
             bool controlsEnabled = GUI.enabled;
-            GUI.enabled = controlsEnabled && !ClearWeather;
+            GUI.enabled = controlsEnabled && !ClearWeather && !snowfallOff;
             bool enabled=GUI.Toggle(new Rect(15,161,310,24),snowEnabled && !ClearWeather,
                 ClearWeather ? "Снегопад выключен · ясная погода" : "Снегопад");
             if(!ClearWeather && enabled!=snowEnabled) SetSnowEnabled(enabled);
@@ -796,6 +808,7 @@ namespace Driving
                     cameraFinish.WinterTwilight, "Зимние сумерки"));
             if(!traffic) return;
             bool controlsEnabled = GUI.enabled;
+            GUI.enabled = controlsEnabled && !trafficOff;
             traffic.SetTrafficPaused(GUI.Toggle(new Rect(15,296,310,24),
                 traffic.TrafficPaused, "Отключить дорожный трафик"));
             GUI.enabled = controlsEnabled && (traffic.SoloDriving ||

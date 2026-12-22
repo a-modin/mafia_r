@@ -37,6 +37,21 @@ namespace Driving
         }
 
         internal int Count => impacts;
+        internal BoxingBlood Splash { get; private set; }
+
+        internal void TrySplash(WalkingPlayer pedestrian, Vector3 point, Vector3 outward)
+        {
+            if (!FightSettings.ShowBlood || Random.value >= .25f) return;
+            if (!Splash)
+            {
+                // Keep landed drops fixed in world space as the car drives away.
+                var pool = new GameObject("Наезд · капли и пятна");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(pool, gameObject.scene);
+                Splash = pool.AddComponent<BoxingBlood>();
+            }
+            Splash.Footprints = pedestrian.GetComponent<SnowFootprints>();
+            Splash.EmitVehicleSplash(point, Vector3.ProjectOnPlane(outward, Vector3.up).normalized);
+        }
 
         internal void AddMark(WalkingPlayer pedestrian, Vector3 point, Vector3 outward, float maxLength)
         {
@@ -171,10 +186,20 @@ namespace Driving
             }
         }
 
-        internal void Clear() { impactsInContact.Clear(); batches.Clear(); impacts = 0; }
+        internal void Clear()
+        {
+            impactsInContact.Clear();
+            batches.Clear();
+            impacts = 0;
+            if (!Splash) return;
+            if (Application.isPlaying) Destroy(Splash.gameObject);
+            else DestroyImmediate(Splash.gameObject);
+            Splash = null;
+        }
 
         void OnDestroy()
         {
+            Clear();
             if (!material) return;
             if (Application.isPlaying) Destroy(material);
             else DestroyImmediate(material);

@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Driving.Streets
 {
     internal enum Cover { Dry, Fresh, Packed, Cleared }
-    internal enum Feature { Road, Kerb, Path, Ramp, Footpath, Snow }
+    internal enum Feature { Road, Kerb, Path, Ramp, Footpath, Snow, BootTrail }
     internal enum DrawMode { Line, Brush, Outline }
     internal enum Profile { Residential, Centre, Yard, Shoulder }
 
@@ -32,7 +32,14 @@ namespace Driving.Streets
         public Feature kind;
         public Vector2 a, control, b;
         public Vector2[] stroke;
+        // Keep separate runs so a fork never draws a line from the previous tip.
+        [Serializable]
+        public struct Branch { public Vector2[] points; }
+        public List<Branch> branches;
+
         public DrawMode mode;
+        internal const float MinBootWidth = .2f, DefaultBootWidth = .4f;
+        public bool IsTrail => kind is Feature.Footpath or Feature.BootTrail;
         public bool Area => mode != DrawMode.Line;
         public bool Outline => mode == DrawMode.Outline;
         public bool curved, symmetric = true;
@@ -69,6 +76,7 @@ namespace Driving.Streets
             width = kind switch
             {
                 Feature.Kerb => .2f, Feature.Path => 1.5f, Feature.Ramp => 3, Feature.Footpath => .8f,
+                Feature.BootTrail => DefaultBootWidth,
                 _ => profile == Profile.Yard ? 4 : profile == Profile.Shoulder ? 5 : 7
             };
         }
@@ -84,7 +92,7 @@ namespace Driving.Streets
 
         public Vector2 At(float t)
         {
-            if ((Area || kind == Feature.Footpath) && stroke is { Length: > 0 })
+            if ((Area || IsTrail) && stroke is { Length: > 0 })
             {
                 float u = Mathf.Clamp01(t) * (Outline ? stroke.Length : stroke.Length - 1);
                 int i = (int)u;
@@ -121,12 +129,86 @@ namespace Driving.Streets
             return tail;
         }
 
+        public void ExtendTrail(Vector2[] points)
+        {
+            if (points.Length < 2) return;
+            kind = Feature.BootTrail;
+            float best = Reach * Reach;
+            int tip = -1;
+            bool prepend = false;
+            // Run zero is the main line. A stroke from its interior starts a fork.
+            for (int i = 0; i <= (branches?.Count ?? 0); i++)
+            {
+                var line = i == 0 ? stroke : branches[i - 1].points;
+                float start = (points[0] - line[0]).sqrMagnitude;
+                float end = (points[0] - line[^1]).sqrMagnitude;
+                float distance = Mathf.Min(start, end);
+                if (distance > best || (tip >= 0 && distance == best)) continue;
+                best = distance;
+                tip = i;
+                prepend = start < end;
+            }
+            if (tip < 0)
+            {
+                branches ??= new();
+                branches.Add(new Branch { points = points });
+                return;
+            }
+
+            // Snap the first sample to the existing tip and keep that joint only once.
+            var original = tip == 0 ? stroke : branches[tip - 1].points;
+            var joined = new List<Vector2>(original.Length + points.Length - 1);
+            joined.AddRange(original);
+            if (prepend) joined.Reverse();
+            for (int i = 1; i < points.Length; i++)
+                if (points[i] != joined[^1]) joined.Add(points[i]);
+            if (prepend) joined.Reverse();
+
+            if (tip == 0)
+            {
+                stroke = joined.ToArray();
+                a = stroke[0];
+                b = stroke[^1];
+            }
+            else branches[tip - 1] = new Branch { points = joined.ToArray() };
+        }
+
+        public IEnumerable<Street> Runs()
+        {
+            if (branches == null || branches.Count == 0) { yield return this; yield break; }
+            yield return Run(stroke);
+            foreach (var branch in branches) yield return Run(branch.points);
+        }
+
+        Street Run(Vector2[] points)
+        {
+            var run = Copy();
+            run.branches = null;
+            run.stroke = points;
+            run.a = points[0];
+            run.b = points[^1];
+            return run;
+        }
+
         public float Closest(Vector2 p, out float t)
+        {
+            if (branches == null || branches.Count == 0) return ClosestRun(p, out t);
+            float best = float.MaxValue;
+            t = 0;
+            foreach (var run in Runs())
+            {
+                float distance = run.ClosestRun(p, out float at);
+                if (distance < best) { best = distance; t = at; }
+            }
+            return best;
+        }
+
+        float ClosestRun(Vector2 p, out float t)
         {
             float best = float.MaxValue;
             t = 0;
             if (Outline && Contains(p)) return 0;
-            int n = Outline ? stroke.Length : Area || kind == Feature.Footpath ? Mathf.Max(1, stroke.Length - 1) : curved ? 64 : 1;
+            int n = Outline ? stroke.Length : Area || IsTrail ? Mathf.Max(1, stroke.Length - 1) : curved ? 64 : 1;
             Vector2 start = a;
             for (int i = 0; i < n; i++)
             {
@@ -184,6 +266,9 @@ namespace Driving.Streets
 
         public bool Valid()
         {
+            if (branches is { Count: > 0 } && (kind != Feature.BootTrail ||
+                !branches.TrueForAll(branch => branch.points is { Length: > 0 } &&
+                    Array.TrueForAll(branch.points, StreetPlan.Inside)))) return false;
             if (manualIron && (kind != Feature.Road || Area || iron == null ||
                 !Array.TrueForAll(iron, a => a.Valid))) return false;
             if (kind == Feature.Snow)
@@ -197,9 +282,9 @@ namespace Driving.Streets
                     Array.TrueForAll(stroke, StreetPlan.Inside) && wear >= 0 && wear <= 1 &&
                     height >= 0 && height <= .3f && width >= .5f && width <= 20 &&
                     (mode == DrawMode.Brush || (Outline && SimpleOutline()));
-            if (kind == Feature.Footpath)
+            if (IsTrail)
                 return stroke is { Length: > 0 } && a == stroke[0] && b == stroke[^1] &&
-                    width >= GroundEdit.MinFootpathWidth && width <= 4 && Array.TrueForAll(stroke, StreetPlan.Inside);
+                    width >= (kind == Feature.BootTrail ? MinBootWidth : GroundEdit.MinFootpathWidth) && width <= 4 && Array.TrueForAll(stroke, StreetPlan.Inside);
             if ((uint)kind > (uint)Feature.Ramp || !(width >= .1f && width <= 20 && wear >= 0 && wear <= 1 &&
                 height >= 0 && height <= .3f && (a - b).sqrMagnitude >= .25f)) return false;
             for (int i = 0; i <= 32; i++)
@@ -222,6 +307,21 @@ namespace Driving.Streets
         public int groundSnowCm = DefaultSnowCm, snowReliefCm = DefaultReliefCm;
         public List<Street> items = new();
         public static bool Inside(Vector2 p) => Mathf.Abs(p.x) <= Limit - 1 && Mathf.Abs(p.y) <= Limit - 1;
+        public Street TrailAt(Vector2 point)
+        {
+            Street target = null;
+            float best = float.MaxValue;
+            foreach (var item in items)
+            {
+                if (!item.IsTrail) continue;
+                float distance = item.Closest(point, out _);
+                if (distance > item.Reach || distance >= best) continue;
+                target = item;
+                best = distance;
+            }
+            return target;
+        }
+
         public string Save() => JsonUtility.ToJson(this);
 
         public static StreetPlan Read(string json)
@@ -292,7 +392,7 @@ namespace Driving.Streets
             var hit = p;
             foreach (var s in items)
             {
-                if (s == ignore || s.Area || s.kind == Feature.Footpath) continue;
+                if (s == ignore || s.Area || s.IsTrail) continue;
                 float d = s.Closest(p, out float t);
                 if (d >= best) continue;
                 best = d;

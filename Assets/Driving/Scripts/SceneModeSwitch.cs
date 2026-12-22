@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using Key = UnityEngine.InputSystem.Key;
 using Unity.Profiling;
+using ObjectTool = Driving.CourtyardObjectEditor.Tool;
 using UnityEngine.SceneManagement;
 
 namespace Driving
@@ -12,6 +13,8 @@ namespace Driving
         public const string GamePath = "Assets/Driving/Scenes/DrivingPlayground.unity";
         public const string CourtyardPath = "Assets/Driving/Scenes/NewCourtyard.unity";
         public const string StartupPath = SparringPath;
+        internal const string LastSceneKey = "Driving.LastScene.v1";
+
         public const string ViewerPath = "Assets/Driving/Scenes/ModelViewer.unity";
         public const string WorkshopPath = "Assets/Driving/Scenes/KhrushchevkaWorkshop.unity";
 
@@ -25,11 +28,11 @@ namespace Driving
         public const string DamagePath = "Assets/Driving/Scenes/DamagePlayground.unity";
         public const string BusPath = "Assets/Driving/Scenes/BusPlayground.unity";
 
-        public static bool InterfaceVisible { get; private set; } = true;
+        public static bool InterfaceVisible { get; internal set; } = true;
         public static bool IsPaused { get; private set; }
         internal static event System.Action Resumed;
-        static readonly string[] Paths = { GamePath, CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath };
-        static readonly string[] Labels = { "Игра", "Новый двор", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг" };
+        static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath };
+        static readonly string[] Labels = { "Город", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -56,18 +59,49 @@ namespace Driving
         float defeatElapsed, settledElapsed, speedBeforeDefeat;
         bool defeated;
 
+        public static string LastScenePath
+        {
+            get
+            {
+                var path = PlayerPrefs.GetString(LastSceneKey, StartupPath);
+                return System.Array.IndexOf(Paths, path) >= 0 && Application.CanStreamedLevelBeLoaded(path)
+                    ? path : StartupPath;
+            }
+        }
+
+        internal static void RememberScene(string path)
+        {
+            if (System.Array.IndexOf(Paths, path) < 0 || PlayerPrefs.GetString(LastSceneKey) == path) return;
+            PlayerPrefs.SetString(LastSceneKey, path);
+            PlayerPrefs.Save();
+        }
+
+        static void OnActiveSceneChanged(Scene previous, Scene next) => RememberScene(next.path);
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
         {
-            if (System.Array.IndexOf(Paths, SceneManager.GetActiveScene().path) < 0) return;
+            var activePath = SceneManager.GetActiveScene().path;
+            if (activePath != GamePath && System.Array.IndexOf(Paths, activePath) < 0) return;
             var controls = new GameObject("Переключение режима");
             DontDestroyOnLoad(controls);
             controls.AddComponent<SceneModeSwitch>();
+            // Play mode selects its scene before launch. The player starts at build index zero.
+            if (!Application.isEditor && SceneManager.GetActiveScene().path == StartupPath)
+            {
+                var destination = LastScenePath;
+                if (destination != StartupPath)
+                {
+                    Suspend(SceneManager.GetActiveScene());
+                    SceneManager.LoadScene(destination, LoadSceneMode.Single);
+                }
+            }
         }
 
         void OnEnable()
         {
             SceneManager.sceneLoaded += OnSceneLoaded;
+            if (!Application.isBatchMode) SceneManager.activeSceneChanged += OnActiveSceneChanged;
             triangles = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
             tapeStyle = (VhsDropout.Style)Mathf.Clamp(PlayerPrefs.GetInt(TapeKey, 0), 0, TapeLabels.Length - 1);
         }
@@ -119,7 +153,9 @@ namespace Driving
 
         void OnDisable()
         {
+            ViewMenu.Close();
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.activeSceneChanged -= OnActiveSceneChanged;
             triangles.Dispose();
             CancelDefeat();
             SetPaused(false);
@@ -169,8 +205,107 @@ namespace Driving
             return ToolbarArea.Contains(pixel) || buttons.Contains(pixel) || (!showFPS && ShowFpsRect.Contains(pixel));
         }
 
+        internal struct CityToolbar
+        {
+            readonly Rect area;
+            readonly float step, iconWidth;
+            float x;
+
+            internal CityToolbar(int count, int icons)
+            {
+                area = ToolbarArea;
+                area.height = 46;
+                iconWidth = Mathf.Min(44, area.width / 20);
+                step = (area.width - 8 - icons * iconWidth) / count;
+                x = area.x + 6;
+                var color = GUI.color;
+                GUI.color = new Color(.09f, .12f, .16f, .96f);
+                GUI.DrawTexture(area, Texture2D.whiteTexture);
+                GUI.color = color;
+            }
+
+            // CityTools contains seven antialiased 24 px masks in this order.
+            enum Icon { Select, Move, Rotate, Grid, Snap, Sun, Moon }
+            static Texture2D icons;
+
+            internal void ObjectTools(CourtyardObjectEditor editor, ObjectTool? active)
+            {
+                if (IconButton(Icon.Select, "Выделить", active == ObjectTool.Select)) Activate(editor, ObjectTool.Select);
+                if (IconButton(Icon.Move, "Переместить", active == ObjectTool.Move)) Activate(editor, ObjectTool.Move);
+                if (IconButton(Icon.Rotate, "Вращать", active == ObjectTool.Rotate)) Activate(editor, ObjectTool.Rotate);
+            }
+
+            static void Activate(CourtyardObjectEditor editor, ObjectTool tool)
+            {
+                if (Streets.StreetWorkshop.ActiveYard) editor.ExitRoads(true);
+                editor.ChooseTool(tool);
+            }
+
+            internal void GridTools(CourtyardObjectEditor editor)
+            {
+                if (IconButton(Icon.Grid, "Сетка", editor.GridVisible)) editor.GridVisible = !editor.GridVisible;
+                if (IconButton(Icon.Snap, "Привязка", editor.GridSnap)) editor.GridSnap = !editor.GridSnap;
+            }
+
+            internal void Lighting(CourtyardObjectEditor editor)
+            {
+                if (IconButton(Icon.Sun, "День", !editor.EditorNight)) editor.SetEditorNight(false);
+                if (IconButton(Icon.Moon, "Ночь", editor.EditorNight)) editor.SetEditorNight(true);
+            }
+
+            bool IconButton(Icon icon, string hint, bool active)
+            {
+                var rect = new Rect(x, area.y + 6, iconWidth - 4, 34);
+                x += iconWidth;
+                bool hover = rect.Contains(Event.current.mousePosition);
+                bool hit = GUI.Button(rect, GUIContent.none, FlatButtons.Style(active));
+                if (Event.current.type != EventType.Repaint) return hit;
+                if (!icons) icons = Resources.Load<Texture2D>("CityTools");
+                var old = GUI.color;
+                GUI.color = active || (hover && GUIUtility.hotControl != 0) ? FlatButtons.Ink :
+                    hover ? Color.white : new Color(.87f, .91f, .96f);
+                float size = Mathf.Min(24, Mathf.Floor(rect.width - 2));
+                var target = new Rect(Mathf.Round(rect.center.x - size / 2), Mathf.Round(rect.center.y - size / 2), size, size);
+                GUI.DrawTextureWithTexCoords(target, icons, new Rect((int)icon / 7f, 0, 1f / 7, 1));
+                GUI.color = old;
+                if (hover) GUI.Label(new Rect(rect.center.x - 55, rect.yMax, 110, 20), hint, GUI.skin.box);
+                return hit;
+            }
+
+            internal bool Button(string label, bool primary = false)
+            {
+                var rect = new Rect(x, area.y + 6, step - 4, 34);
+                x += step;
+                return TextButton(rect, label, primary);
+            }
+
+            internal static bool TextButton(Rect rect, string label, bool primary)
+            {
+                return GUI.Button(rect, label, FlatButtons.Style(primary));
+            }
+        }
+
+        internal static CourtyardObjectEditor PlacementEditor =>
+            Camera.main && Camera.main.TryGetComponent(out CourtyardObjectEditor editor) && editor.MenuOpen ? editor : null;
+
+        static readonly CityViewMenu ViewMenu = new();
+        internal static bool ChoosingView => ViewMenu.Blocking;
+
         void OnGUI()
         {
+            if (ChoosingView)
+            {
+                GUI.depth = -1000;
+                var evt = Event.current;
+                if (evt.isMouse || evt.type == EventType.ScrollWheel || evt.isKey) evt.Use();
+            }
+            DrawInterface();
+            if (ChoosingView) ViewMenu.Draw();
+        }
+
+        void DrawInterface()
+        {
+            using var flatButtons = FlatButtons.Use();
             var camera = Camera.main;
             string current = SceneManager.GetActiveScene().path;
             // The street camera renders only to the right of its panel. Clear the
@@ -208,6 +343,17 @@ namespace Driving
             bool onPlayground = current == RagdollPath;
             if (loadingPath == null && GUI.Button(new Rect(toggleRect.xMax + 5, 72, 150, 28), onPlayground ? "Сбросить всех · F5" : "Начать заново · F5"))
                 RestartGame();
+            var roads = Streets.StreetWorkshop.ActiveYard;
+            var placement = PlacementEditor;
+            if (roads || placement)
+            {
+                bool wasEnabled = GUI.enabled;
+                GUI.enabled = wasEnabled && !IsPaused && loadingPath == null;
+                if (roads) roads.DrawToolbar();
+                else placement.DrawToolbar();
+                GUI.enabled = wasEnabled;
+                return;
+            }
             button ??= new GUIStyle(GUI.skin.button) { fontSize = 15, fontStyle = FontStyle.Bold };
             hint ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
             var toolbar = ToolbarArea;
@@ -216,9 +362,9 @@ namespace Driving
 
             for (int i = 0; i < Paths.Length; i++)
             {
-                GUI.enabled = enabled && loadingPath == null && Paths[i] != current;
+                GUI.enabled = enabled && loadingPath == null;
                 var rect = new Rect(toolbar.x + i * (width + 4), toolbar.y, width, 36);
-                if (GUI.Button(rect, loadingPath == Paths[i] ? "Загрузка…" : Labels[i], button))
+                if (GUI.Toggle(rect, Paths[i] == current, loadingPath == Paths[i] ? "Загрузка…" : Labels[i], button) && Paths[i] != current)
                     requestedPath = Paths[i];
             }
             GUI.enabled = enabled;
@@ -284,6 +430,8 @@ namespace Driving
                     ? $"Треуг.  {triangles.LastValue:#,0}".Replace(',', ' ') : "Треуг.  —";
                 frameSeconds=0; frameCount=0;
             }
+            if (loadingPath == null) ViewMenu.Update();
+            if (ChoosingView) return;
             if(DesktopInput.Pressed(Key.H)) InterfaceVisible=!InterfaceVisible;
             var pad = GamepadControls.Active;
             string destination = requestedPath;

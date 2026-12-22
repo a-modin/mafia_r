@@ -33,7 +33,7 @@ namespace Driving
         public void ResetStride() { leftBoot.sampled=rightBoot.sampled=false; connected=false; left=true; untilNext=StepDistance*0.5f; }
         void LateUpdate()
         {
-            if(!walker || !walker.IsWalking || !walker.controller || !walker.controller.enabled)
+            if(WorldAtmosphere.SnowTracksOff || !walker || !walker.IsWalking || !walker.controller || !walker.controller.enabled)
             { ResetStride(); return; }
             var snow=Ground;
             bool grounded=walker.controller.isGrounded && !walker.ControlsLocked && !walker.IsFallen;

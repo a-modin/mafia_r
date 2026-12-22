@@ -4,6 +4,7 @@ namespace Driving
 {
     internal sealed class OrbitCamera
     {
+        ViewportMotion viewportMotion;
         Vector3 target;
         float distance, baseDistance, yaw = 135f, pitch = 18f;
 
@@ -22,7 +23,10 @@ namespace Driving
         internal void ReadInput(Camera camera, bool mouseDrag, bool mouseZoom, float floor = float.NegativeInfinity)
         {
             var drag = mouseDrag ? DesktopInput.LookDelta : Vector2.zero;
-            float wheel = mouseZoom ? DesktopInput.Scroll : 0f;
+            var gesture = viewportMotion.Read(ViewportGestures.Current, mouseZoom);
+            drag += gesture.Look / 4f;
+            target += gesture.Pan(camera, distance);
+            float wheel = mouseZoom ? gesture.Wheel(DesktopInput.Scroll) : 0f;
             Move(camera, drag, GamepadControls.Current.Look, wheel, Time.unscaledDeltaTime, floor);
         }
 

@@ -56,6 +56,15 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void AutomaticGratesAppearTwicePerKerbOnAHundredMetreRoad()
+        {
+            var road = new Street(Feature.Road, new(0,-50), new(0,50));
+            var parts = new StreetSurface(new StreetPlan { items = { road } }).iron;
+            Assert.AreEqual(2, parts.Count(p => p.anchor.grate && p.anchor.side < 0));
+            Assert.AreEqual(2, parts.Count(p => p.anchor.grate && p.anchor.side > 0));
+        }
+
+        [Test]
         public void AutoLayoutFollowsKerbsAndSkipsJunctions()
         {
             var road = Road();
