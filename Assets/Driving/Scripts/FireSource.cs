@@ -10,6 +10,8 @@ namespace Driving
         internal virtual float Strength(float clock) => 1f;
         internal virtual float Level(float clock) => -1f;
         internal virtual float Smoke => 1f;
+        internal virtual float EmberSmoke => 0f;
+        internal virtual float Visibility => 1f;
         internal virtual float Dissipation => 0f;
         internal virtual bool Stationary => false;
         internal virtual bool LocalLight => true;

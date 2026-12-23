@@ -10,6 +10,7 @@ namespace Driving
         static Texture2D garagePreview;
         static Texture2D shellPreview;
         static Texture2D lilacPreview;
+        static Texture2D sprucePreview;
         [System.NonSerialized] GUIStyle tileCaption;
         bool listView;
 
@@ -19,6 +20,7 @@ namespace Driving
             (Model.House, null, "Дом", 0),
             (Model.Tree, null, "Дерево", 1),
             (Model.Lilac, null, "Сирень", -4),
+            (Model.Spruce, null, "Ель", -5),
             (Model.StreetLamp, null, "Фонарь", 2),
             (Model.Bench, null, "Скамейка", 3),
             (Model.Crate, null, "Ящик", 4),
@@ -118,7 +120,12 @@ namespace Driving
             var uv = new Rect((image % 5 * 288 + 144 - width) / (float)catalog.width,
                 ((3 - image / 5) * 192 + 96 - height) / (float)catalog.height,
                 width * 2f / catalog.width, height * 2f / catalog.height);
-            if (image == -4)
+            if (image == -5)
+            {
+                if (!sprucePreview) sprucePreview = Resources.Load<Texture2D>("WinterSprucePreview");
+                GUI.DrawTexture(preview, sprucePreview);
+            }
+            else if (image == -4)
             {
                 if (!lilacPreview) lilacPreview = Resources.Load<Texture2D>("WinterLilacPreview");
                 GUI.DrawTexture(preview, lilacPreview);

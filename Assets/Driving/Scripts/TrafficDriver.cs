@@ -171,10 +171,13 @@ namespace Driving
             bool canPlan = streetWidths != null && !yielding && closeRemaining <= 0 &&
                 (passOffset == 0 || speed < .5f);
             var origin = transform.position + Vector3.up * Mathf.Max(.35f,vehicle.centerOfMass.y+.55f);
+            // Keep piles of crates out of the limited hit buffer for mandatory braking.
+            var sensor = transform.position + Vector3.up * .8f;
+            var halfSize = new Vector3(.86f,.49f,.1f);
             int count = canPlan
-                ? world.BoxCast(transform.position + Vector3.up * .8f, new Vector3(.86f,.49f,.1f),
-                    transform.forward, obstacles, transform.rotation, Mathf.Max(17f,stopDistance), ~0, QueryTriggerInteraction.Ignore)
-                : world.SphereCast(origin,.48f,transform.forward,obstacles,stopDistance,~0,QueryTriggerInteraction.Ignore);
+                ? world.BoxCast(sensor, halfSize,
+                    transform.forward, obstacles, transform.rotation, Mathf.Max(17f,stopDistance), ~CrateImpact.CrateMask, QueryTriggerInteraction.Ignore)
+                : world.SphereCast(origin,.48f,transform.forward,obstacles,stopDistance,~CrateImpact.CrateMask,QueryTriggerInteraction.Ignore);
             float nearest = float.PositiveInfinity;
             Collider blocker = null;
             for (int i = 0; i < count; i++)
@@ -221,7 +224,23 @@ namespace Driving
                     }
                     if (passOffset != 0) buffer = 3f;
                 }
-                else waitingFor = null;
+                else
+                {
+                    waitingFor = null;
+                    if (passOffset == 0 && nearest > 17f)
+                    {
+                        retryDelay -= Time.fixedDeltaTime;
+                        if (retryDelay <= 0 && world.BoxCast(sensor, halfSize, transform.forward,
+                            out var crate, transform.rotation, 17f, CrateImpact.CrateMask, QueryTriggerInteraction.Ignore))
+                        {
+                            // A failed detour leaves the normal driving target intact.
+                            retryDelay = .3f;
+                            if (crate.distance >= 5.5f) TryPass(world, crate.collider, crate.distance);
+                            if (passOffset == 0 && speed < 2.5f && crate.distance < 11f)
+                                BeginClosePass(world, crate.distance, avoidCrates: true);
+                        }
+                    }
+                }
             }
             if (closeRemaining > 0)
             {

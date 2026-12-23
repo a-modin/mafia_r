@@ -9,6 +9,78 @@ namespace Driving.Streets
         readonly List<Tile> pendingRelief = new();
         readonly SnowBrush brush = new();
 
+        readonly HashSet<Tile> distantTiles = new();
+        internal bool HasSnowLod => distantTiles.Count != 0 || HasTrailTiles;
+
+        static readonly int TextureBlend = Shader.PropertyToID("_SnowTextureBlend");
+
+        static float TrackBlend(Camera camera, bool detailedSnow)
+        {
+            if (detailedSnow) return 0;
+            // The street datum is y=0. Orthographic zoom changes the visible span instead.
+            float height = camera.orthographic ? camera.orthographicSize * 2 : camera.transform.position.y;
+            const float start = TopDownCamera.VehicleHeightMetres;
+            return Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, start + 3, height));
+        }
+
+        static int TrackLod(float distance, int current)
+        {
+            if (distance > (current >= 3 ? 32 : 36)) return 3;
+            if (distance > (current >= 2 ? 14 : 17)) return 2;
+            return distance > (current >= 1 ? 7 : 9) ? 1 : 0;
+        }
+
+        internal void UpdateSnowLod(Camera camera, DeformableSnow snow, bool detailedSnow = false)
+        {
+            if (!camera) return;
+            float blend = TrackBlend(camera, detailedSnow);
+            material.SetFloat(TextureBlend, blend);
+            var eye = camera.transform.position;
+            float span = camera.orthographic ? camera.orthographicSize * 2 : 0;
+            GeometryUtility.CalculateFrustumPlanes(camera, trailPlanes);
+            Tile next = null;
+            int nextLod = 0;
+            float closest = float.PositiveInfinity;
+            foreach (var tile in distantTiles)
+            {
+                var bounds = tile.renderer.bounds;
+                if (!tile.melted && blend > 0 && tile.unmapped.width > 0 && snow && GeometryUtility.TestPlanesAABB(trailPlanes, bounds))
+                    UpdateDisplacement(tile, snow);
+                float distance = bounds.SqrDistance(eye);
+                float range = span > 0 ? span : Mathf.Sqrt(distance);
+                // Untouched terrain can switch earlier. A live groove needs displaced
+                // vertices until the height-based transition is complete.
+                bool distant = tile.relief ? !tile.melted && blend >= 1 : range > (tile.useDistant ? 14 : 17);
+                if (blend >= 1) DropTrailDetail(tile);
+                if (!tile.trailDetail && tile.useDistant != distant)
+                {
+                    tile.useDistant = distant;
+                    tile.filter.sharedMesh = distant ? (tile.distant ? tile.distant : tile.mesh)
+                        : (tile.relief ? tile.relief : tile.mesh);
+                }
+                if (!tile.relief || distant || !snow || distance >= closest) continue;
+                int lod = TrackLod(range, tile.reliefLod);
+                if (lod == tile.reliefLod || !GeometryUtility.TestPlanesAABB(trailPlanes, bounds)) continue;
+                next = tile;
+                nextLod = lod;
+                closest = distance;
+            }
+            // Rebuild at most one live tile per frame. The others keep their previous
+            // geometry while waiting, including after a jump in camera height.
+            if (next != null)
+            {
+                DropTrailDetail(next);
+                Release(next.relief);
+                next.reliefLod = nextLod;
+                next.relief = Object.Instantiate(nextLod >= 2 && next.distant ? next.distant : next.mesh);
+                next.relief.MarkDynamic();
+                brush.Apply(next, snow, next.relief, rebuild: true);
+                next.useDistant = false;
+                next.filter.sharedMesh = next.relief;
+            }
+            UpdateTrailDetail(camera, snow, blend >= 1);
+        }
+
         readonly List<Tile> trailTiles = new();
         internal bool HasTrailTiles => trailTiles.Count != 0;
         readonly Plane[] trailPlanes = new Plane[6];
@@ -21,15 +93,19 @@ namespace Driving.Streets
             tile.trailDetail = null;
         }
 
-        // Refine only visible trail tiles. The shader fades out the displacement
-        // before swapping back to the ordinary mesh. Keep a margin to avoid churn.
         internal void UpdateTrailDetail(Camera camera, DeformableSnow snow)
         {
             if (!camera || trailTiles.Count == 0) return;
             GeometryUtility.CalculateFrustumPlanes(camera, trailPlanes);
+            UpdateTrailDetail(camera, snow, TrackBlend(camera, false) >= 1);
+        }
+
+        void UpdateTrailDetail(Camera camera, DeformableSnow snow, bool textureOnly)
+        {
             Vector3 eye = camera.transform.position;
             float orthoSpan = camera.orthographic ? camera.orthographicSize * 2 : 0;
             Tile next = null;
+            int nextLod = 0;
             float closest = float.PositiveInfinity;
             foreach (var tile in trailTiles)
             {
@@ -37,26 +113,31 @@ namespace Driving.Streets
                 float distance = bounds.SqrDistance(eye);
                 float range = orthoSpan > 0 ? orthoSpan : Mathf.Sqrt(distance);
                 bounds.Expand(tile.trailDetail ? 8 : 2);
-                if (range > (tile.trailDetail ? 52 : 45) || !GeometryUtility.TestPlanesAABB(trailPlanes, bounds))
+                if (textureOnly || !GeometryUtility.TestPlanesAABB(trailPlanes, bounds))
                 {
                     DropTrailDetail(tile);
                     continue;
                 }
-                if (tile.trailDetail || distance >= closest) continue;
+                int lod = TrackLod(range, tile.trailDetail ? tile.trailLod : 0);
+                if ((tile.trailDetail && tile.trailLod == lod) || distance >= closest) continue;
+                nextLod = lod;
                 next = tile;
                 closest = distance;
             }
             // Bound the work on a camera jump. Start with the nearest visible tile.
             if (next == null) return;
-            next.trailDetail = Object.Instantiate(next.relief ? next.relief : next.mesh);
+            DropTrailDetail(next);
+            next.trailLod = nextLod;
+            next.trailDetail = Object.Instantiate(next.relief ? next.relief : nextLod >= 2 && next.distant ? next.distant : next.mesh);
             next.trailDetail.MarkDynamic();
             brush.Apply(next, snow, next.trailDetail, true);
+            next.useDistant = false;
             next.filter.sharedMesh = next.trailDetail;
         }
 
         // Both the wheel sweep and the legs can touch more than one tile.
         // Combine all changes before updating each visible mesh once per frame.
-        internal void Disturb(Vector2 min, Vector2 max, float spacing)
+        internal void Disturb(Vector2 min, Vector2 max, float spacing, bool melt = false)
         {
             int Cell(float v) => Mathf.Clamp(Mathf.FloorToInt((v + StreetPlan.Limit) / Size), 0, TileCount - 1);
             min -= Vector2.one * spacing;
@@ -65,6 +146,15 @@ namespace Driving.Streets
             for (int x = Cell(min.x); x <= Cell(max.x); x++)
             {
                 var tile = tiles[z * TileCount + x];
+                // Keep actual clearance for the boards, even when tracks elsewhere become textures.
+                // Distance-based triangle reduction still applies to the relief mesh.
+                if (melt && !tile.melted)
+                {
+                    tile.melted = true;
+                    tile.renderer.GetPropertyBlock(block);
+                    block.SetFloat(TextureBlend, 0f);
+                    tile.renderer.SetPropertyBlock(block);
+                }
                 if (!tile.pending)
                 {
                     pendingRelief.Add(tile);
@@ -80,15 +170,61 @@ namespace Driving.Streets
             }
         }
 
+        // A leg can cut a continuous trench between sole prints. Store the
+        // depression and the raised lip separately so mip filtering keeps both.
+        // Include one sample beyond each edge for a continuous slope across tiles.
+        void UpdateDisplacement(Tile tile, DeformableSnow snow)
+        {
+            const float pitch = DeformableSnow.GrooveStep;
+            const int grid = (int)(Size / pitch) + 3;
+            if (!tile.displacement)
+            {
+                tile.displacement = new Texture2D(grid, grid, TextureFormat.RG16, true, true)
+                {
+                    name = "Snow depressions and ridges",
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Trilinear
+                };
+                tile.displacement.GetPixelData<byte>(0).AsSpan().Clear();
+                tile.renderer.GetPropertyBlock(block);
+                block.SetTexture("_SnowRelief", tile.displacement);
+                block.SetVector("_ReliefMap", new Vector4(tile.origin.x, tile.origin.y, 1f/(grid*pitch), 1.5f/grid));
+                tile.renderer.SetPropertyBlock(block);
+            }
+            var pixels = tile.displacement.GetPixelData<byte>(0);
+            var origin = Vector2Int.RoundToInt(tile.origin / pitch) - Vector2Int.one;
+            var min = Vector2Int.FloorToInt(tile.unmapped.min / pitch) - origin;
+            var max = Vector2Int.CeilToInt(tile.unmapped.max / pitch) - origin;
+            for (int z = Mathf.Max(0,min.y); z <= Mathf.Min(grid-1,max.y); z++)
+            for (int x = Mathf.Max(0,min.x); x <= Mathf.Min(grid-1,max.x); x++)
+            {
+                float change = snow.StreetDisplacement(origin + new Vector2Int(x,z));
+                int k = (z*grid + x)*2;
+                pixels[k] = (byte)Mathf.Clamp(-change * (255f/.32f), 0, 255);
+                pixels[k+1] = (byte)Mathf.Clamp(change * (255f/.08f), 0, 255);
+            }
+            tile.displacement.Apply(true);
+            tile.unmapped = default;
+        }
+
         internal void FlushRelief(DeformableSnow snow)
         {
             foreach (var tile in pendingRelief)
             {
                 if (!tile.relief)
                 {
+                    distantTiles.Add(tile);
                     tile.relief = Object.Instantiate(tile.mesh);
                     tile.relief.MarkDynamic();
-                    if (!tile.trailDetail) tile.filter.sharedMesh = tile.relief;
+                    if (!tile.trailDetail && !tile.useDistant) tile.filter.sharedMesh = tile.relief;
+                }
+                // Keep just the dirty bounds while using geometry. A texture is
+                // only allocated and uploaded when a visible tile needs it.
+                if (tile.unmapped.width == 0) tile.unmapped = tile.disturbed;
+                else
+                {
+                    tile.unmapped.min = Vector2.Min(tile.unmapped.min, tile.disturbed.min);
+                    tile.unmapped.max = Vector2.Max(tile.unmapped.max, tile.disturbed.max);
                 }
                 brush.Apply(tile, snow, tile.relief);
                 if (tile.trailDetail) brush.Apply(tile, snow, tile.trailDetail);
@@ -189,20 +325,20 @@ namespace Driving.Streets
                     Mathf.Lerp(Packed(k+Grid), Packed(k+Grid+1), x-i), z-j);
             }
 
-            internal void Apply(Tile tile, DeformableSnow snow, Mesh mesh, bool buildTrail = false)
+            internal void Apply(Tile tile, DeformableSnow snow, Mesh mesh, bool buildTrail = false, bool rebuild = false)
             {
                 mesh.GetVertices(points);
                 mesh.GetUVs(1, layers);
                 int vertexCount = points.Count;
-                if (buildTrail || tile.patches.Count > 0)
+                if (buildTrail || rebuild || tile.patches.Count > 0)
                 {
                     mesh.GetTriangles(indices, 0);
                     midpoints.Clear();
-                    if (buildTrail)
-                        Refine(mesh, new Rect(tile.origin, Vector2.one * Size), .057f, vertexCount, true);
+                    if (buildTrail || rebuild)
+                        Refine(tile, mesh, new Rect(tile.origin, Vector2.one * Size), .057f, vertexCount, buildTrail, rebuild);
                     else
                         foreach (var patch in tile.patches)
-                            Refine(mesh, patch.bounds, patch.spacing, vertexCount);
+                            Refine(tile, mesh, patch.bounds, patch.spacing, vertexCount);
                 }
                 bool detailed = mesh == tile.trailDetail;
                 bool resampleLive = !buildTrail || tile.relief;
@@ -212,7 +348,7 @@ namespace Driving.Streets
                 for (int i = 0; i < points.Count; i++)
                 {
                     var p = points[i];
-                    if (!buildTrail && i < vertexCount && (p.x < min.x || p.x > max.x || p.z < min.y || p.z > max.y)) continue;
+                    if (!buildTrail && !rebuild && i < vertexCount && (p.x < min.x || p.x > max.x || p.z < min.y || p.z > max.y)) continue;
                     var layer = layers[i];
                     if (layer.y <= .001f) continue;
                     if (resampleLive && (!buildTrail || i >= vertexCount))
@@ -246,13 +382,31 @@ namespace Driving.Streets
                 mesh.RecalculateNormals();
             }
 
-            void Refine(Mesh mesh, Rect bounds, float spacing, int vertexCount, bool trail = false)
+            // Reuse the contact cells when changing density. No replay of individual
+            // wheel sweeps, and no refinement of the untouched part of the tile.
+            static float ContactSpacing(Tile tile, Vector3 u, Vector3 v)
+            {
+                int x0 = CellIndex(Mathf.Min(u.x,v.x) - tile.origin.x);
+                int x1 = CellIndex(Mathf.Max(u.x,v.x) - tile.origin.x);
+                int z0 = CellIndex(Mathf.Min(u.z,v.z) - tile.origin.y);
+                int z1 = CellIndex(Mathf.Max(u.z,v.z) - tile.origin.y);
+                float best = float.PositiveInfinity;
+                for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float step = tile.refinement[z * Cells + x];
+                    if (step > 0 && step < best) best = step;
+                }
+                return best;
+            }
+
+            void Refine(Tile tile, Mesh mesh, Rect bounds, float spacing, int vertexCount, bool trail = false, bool rebuild = false)
             {
                 left = bounds.xMin;
                 right = bounds.xMax;
                 bottom = bounds.yMin;
                 top = bounds.yMax;
-                float limit = spacing * spacing;
+                int lod = trail ? tile.trailLod : tile.reliefLod;
                 for (int i = 0; i < indices.Count; i += 3)
                 {
                     int a = indices[i], b = indices[i+1], c = indices[i+2];
@@ -262,9 +416,9 @@ namespace Driving.Streets
                     if (u.x < left && v.x < left && w.x < left || u.x > right && v.x > right && w.x > right ||
                         u.z < bottom && v.z < bottom && w.z < bottom || u.z > top && v.z > top && w.z > top) continue;
                     if (layers[a].y + layers[b].y + layers[c].y <= .001f) continue;
-                    float ab = Length(a,b,trail), bc = Length(b,c,trail), ca = Length(c,a,trail);
+                    float ab = Length(a,b), bc = Length(b,c), ca = Length(c,a);
                     float longest = Mathf.Max(ab, Mathf.Max(bc,ca));
-                    if (longest <= limit) continue;
+                    if (longest <= 0) continue;
                     // Far from the origin a rounded midpoint can reproduce a thin
                     // triangle indefinitely. Reject altitudes below 0.1 mm, over
                     // three float steps at this map's outermost coordinates.
@@ -286,18 +440,32 @@ namespace Driving.Streets
                     indices.Add(c);
                     i -= 3; // Also refine the first half, in place.
                 }
-            }
 
-            float Length(int a, int b, bool trail)
-            {
-                if (trail && layers[a].z <= .12f && layers[b].z <= .12f) return 0;
-                if (layers[a].y + layers[b].y <= .001f) return 0;
-                var u = points[a];
-                var v = points[b];
-                if (u.x < left && v.x < left || u.x > right && v.x > right ||
-                    u.z < bottom && v.z < bottom || u.z > top && v.z > top) return 0;
-                float x = u.x - v.x, z = u.z - v.z;
-                return x*x + z*z;
+                float Length(int a, int b)
+                {
+                    if (trail && layers[a].z <= .12f && layers[b].z <= .12f) return 0;
+                    if (layers[a].y + layers[b].y <= .001f) return 0;
+                    var u = points[a];
+                    var v = points[b];
+                    if (u.x < left && v.x < left || u.x > right && v.x > right ||
+                        u.z < bottom && v.z < bottom || u.z > top && v.z > top) return 0;
+                    float x = u.x - v.x, z = u.z - v.z;
+                    float length = x*x + z*z;
+                    if (length <= spacing * spacing) return 0;
+                    float step = rebuild ? ContactSpacing(tile, u, v) : spacing;
+                    // Adjacent tiles can have different LODs. Always split their
+                    // common edges at the original contact resolution.
+                    bool border = x == 0 && (u.x == tile.origin.x || u.x == tile.origin.x + Size) ||
+                                  z == 0 && (u.z == tile.origin.y || u.z == tile.origin.y + Size);
+                    if (!border && lod > 0)
+                    {
+                        bool narrow = step < .1f;
+                        float minimum = lod == 1 ? (narrow ? .085f : .16f)
+                            : lod == 2 ? (narrow ? .115f : .20f) : (narrow ? .155f : .25f);
+                        step = Mathf.Max(step, minimum);
+                    }
+                    return length > step * step ? length : 0;
+                }
             }
 
             int Midpoint(int a, int b)

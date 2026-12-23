@@ -7,6 +7,31 @@ namespace Driving.Tests
 {
     public class ModelViewerTests
     {
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator BurntCrateIsASeparateCollapsedModel()
+        {
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(SceneModeSwitch.ViewerPath);
+            yield return null;
+            var viewer = Object.FindFirstObjectByType<ModelViewer>();
+            int index = System.Array.FindIndex(viewer.entries, e => e.label == BurntCrate.Label);
+            Assert.Greater(index, 0);
+            Assert.AreEqual("Деревянный ящик", viewer.entries[index - 1].label);
+            viewer.Select(index);
+            yield return null;
+            var remains = Object.FindFirstObjectByType<BurntCrate>();
+            var renderer = remains.GetComponent<MeshRenderer>();
+            Assert.IsFalse(ShaderUtil.ShaderHasError(renderer.sharedMaterial.shader));
+            Assert.That(renderer.bounds.size.y, Is.InRange(.06f, .16f));
+            Assert.Greater(renderer.bounds.size.x, .55f);
+            Assert.IsNull(remains.GetComponent<CrateImpact>());
+            viewer.Select(index - 1);
+            yield return null;
+            Assert.IsTrue(Object.FindFirstObjectByType<MarketCrate>());
+            Assert.IsFalse(remains);
+            yield return new UnityEngine.TestTools.ExitPlayMode();
+        }
+
         [Test]
         public void SixMouldingsFollowEachPanel()
         {
@@ -213,6 +238,32 @@ namespace Driving.Tests
                 Assert.That(preview.Wear, Is.EqualTo(.6f).Within(.001f));
             }
             finally { preview.Release(); Object.DestroyImmediate(kiosk); }
+        }
+
+        [Test]
+        public void SubstationSnowFormsADriftWithLowEdges()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(Driving.Editor.SubstationInstaller.PrefabPath);
+            var station = Object.Instantiate(prefab);
+            try
+            {
+                var snow = station.GetComponent<CourtyardPropSnow>();
+                snow.SetDepth(.12f);
+                var cover = station.transform.Find("Снег на объекте").GetComponent<MeshRenderer>();
+                var mesh = cover.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(mesh.bounds.size.x, Is.EqualTo(6.13f).Within(.002f));
+                Assert.That(mesh.bounds.size.z, Is.EqualTo(4.13f).Within(.002f));
+                var top = mesh.vertices.Take(mesh.vertexCount / 2).ToArray();
+                var rim = top.Where(p => Mathf.Abs(p.x) > 3.06f || Mathf.Abs(p.z) > 2.06f);
+                var middle = top.Where(p => Mathf.Abs(p.x) < 1.5f && Mathf.Abs(p.z) < 1.5f);
+                var drift = top.Where(p => p.x > 2f && p.x < 2.65f && Mathf.Abs(p.z) < 1.5f);
+                Assert.That(middle.Average(p => p.y) - rim.Average(p => p.y), Is.GreaterThan(.05f));
+                Assert.That(drift.Average(p => p.y) - middle.Average(p => p.y), Is.GreaterThan(.025f));
+                Assert.That(middle.Max(p => p.y) - middle.Min(p => p.y), Is.GreaterThan(.05f));
+                snow.SetDepth(0);
+                Assert.IsFalse(cover.enabled);
+            }
+            finally { Object.DestroyImmediate(station); }
         }
 
         [Test]

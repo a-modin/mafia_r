@@ -20,6 +20,29 @@ namespace Driving.Tests
         [TearDown]
         public void TearDown() => Object.DestroyImmediate(garage.gameObject);
 
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void PressureOpensPastManualAngleAndCanReverseAtStop(int index)
+        {
+            var opening = index == 2 ? MetalGarage.Opening.Wicket : MetalGarage.Opening.Gates;
+            garage.Apply(new MetalGarage.Settings { opening = opening }, true);
+            var leaf = index == 0 ? garage.left : index == 1 ? garage.right : garage.wicket;
+            void Push(float impulse)
+            {
+                var point = leaf.position + leaf.right * (index == 0 ? -1 : 1);
+                garage.Push(leaf, point, leaf.forward * impulse);
+                for (int i = 0; i < 100; i++) garage.Coast(.02f);
+            }
+            Push(85);
+            Assert.That(Quaternion.Angle(leaf.localRotation, Quaternion.identity), Is.EqualTo(175).Within(.01f));
+            Push(-85);
+            Assert.That(Quaternion.Angle(leaf.localRotation, Quaternion.identity), Is.LessThan(70));
+            garage.Toggle(opening);
+            garage.Advance(180);
+            Assert.IsTrue(garage.padlock.activeSelf);
+        }
+
         [Test]
         public void ImpactMovesOnlyTheStruckLeafAndManualControlStillWorks()
         {
@@ -30,12 +53,12 @@ namespace Driving.Tests
                 for (int i = 0; i < 100; i++) garage.Coast(.02f);
                 garage.Advance(100);
             }
-            Close(garage.left, -1, 1200);
+            Close(garage.left, -1, 24);
             Assert.That(garage.left.localEulerAngles.y, Is.InRange(65f, 90f));
             Assert.That(Quaternion.Angle(garage.right.localRotation, Quaternion.identity), Is.EqualTo(100).Within(.01f));
-            Close(garage.left, -1, 5000);
+            Close(garage.left, -1, 85);
             Assert.IsFalse(garage.padlock.activeSelf);
-            Close(garage.right, 1, 5000);
+            Close(garage.right, 1, 85);
             Assert.IsTrue(garage.padlock.activeSelf);
             Assert.AreEqual(MetalGarage.Opening.Closed, garage.Current.opening);
             garage.Toggle(MetalGarage.Opening.Gates);
@@ -72,6 +95,63 @@ namespace Driving.Tests
             Assert.That(garage.padlock.activeSelf, Is.False);
             garage.Apply(default);
             Assert.That(garage.padlock.activeSelf, Is.True);
+        }
+
+        [TestCase("MetalGarage")]
+        [TestCase("ShellGarage")]
+        public void DistantSnowKeepsRoofExtentAndFollowsDepth(string prefab)
+        {
+            var root = Object.Instantiate(Resources.Load<GameObject>(prefab));
+            try
+            {
+                var snow = root.GetComponent<CourtyardPropSnow>();
+                snow.SetDepth(.045f);
+                var group = root.transform.Find("Снег на объекте").GetComponent<LODGroup>();
+                var levels = group.GetLODs();
+                var meshes = levels.Select(l => l.renderers.Single().GetComponent<MeshFilter>().sharedMesh).ToArray();
+                TestContext.WriteLine(prefab + " triangles " + string.Join(" -> ", meshes.Select(m => m.GetIndexCount(0)/3)));
+                Assert.AreEqual(3, meshes.Length);
+                Assert.Less(meshes[0].GetIndexCount(0)/3, 2100);
+                Assert.Less(meshes[1].GetIndexCount(0)/3, 250);
+                Assert.Less(meshes[2].GetIndexCount(0)/3, 115);
+                var material = levels[0].renderers.Single().sharedMaterial;
+                Assert.IsFalse(ShaderUtil.ShaderHasError(material.shader));
+                Assert.Greater(material.mainTexture.mipmapCount, 1);
+                Assert.IsTrue(levels.All(l => l.renderers.Single().sharedMaterial == material));
+                Assert.Less(meshes[2].GetIndexCount(0), meshes[1].GetIndexCount(0)/2);
+                foreach (var mesh in meshes)
+                {
+                    Assert.AreEqual(meshes[0].bounds.size.x, mesh.bounds.size.x, .001f);
+                    Assert.AreEqual(meshes[0].bounds.size.z, mesh.bounds.size.z, .001f);
+                }
+                float height = meshes[2].bounds.max.y;
+                snow.SetDepth(.1f);
+                Assert.Greater(meshes[2].bounds.max.y, height);
+                snow.SetDepth(0);
+                Assert.IsTrue(levels.All(l => !l.renderers.Single().enabled));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void WireViewDrawsOnlyOneSnowLevelAtEachZoom()
+        {
+            garage.GetComponent<CourtyardPropSnow>().SetDepth(.045f);
+            var group = garage.transform.Find("Снег на объекте").GetComponent<LODGroup>();
+            var levels = group.GetLODs();
+            var camera = new GameObject("Wire camera").AddComponent<Camera>();
+            camera.transform.SetParent(garage.transform);
+            camera.enabled = false;
+            camera.orthographic = true;
+            var wire = SceneMeshView.For(camera);
+            foreach (float span in new[] { 3f, 12f, 40f })
+            {
+                camera.orthographicSize = span * QualitySettings.lodBias * .5f;
+                wire.ScanLevels();
+                var visible = levels.Select(l => l.renderers.Single()).Single(r => wire.SelectedForCamera(r, camera));
+                int expected = Mathf.Max(QualitySettings.maximumLODLevel, span == 3 ? 0 : span == 12 ? 1 : 2);
+                Assert.AreSame(levels[Mathf.Min(2, expected)].renderers.Single(), visible);
+            }
         }
 
         [Test]
@@ -237,6 +317,62 @@ namespace Driving.Tests
                 TestContext.WriteLine($"Left gate {garage.left.localEulerAngles.y:F1} degrees");
                 Assert.That(garage.left.localEulerAngles.y, Is.LessThan(10f));
                 Assert.That(Quaternion.Angle(garage.right.localRotation, Quaternion.identity), Is.EqualTo(100).Within(.01f));
+            }
+            finally { SceneManager.UnloadSceneAsync(scene); }
+            yield return new ExitPlayMode();
+        }
+    }
+
+    public class MetalGarageCollisionTests
+    {
+        [UnityTest]
+        public System.Collections.IEnumerator MovingGateYieldsToChassisFromEitherSide()
+        {
+            yield return new EnterPlayMode();
+            var scene = SceneManager.CreateScene("Gate impact", new CreateSceneParameters(LocalPhysicsMode.Physics3D));
+            var physics = scene.GetPhysicsScene();
+            var garage = Object.Instantiate(Resources.Load<GameObject>("MetalGarage"),
+                Vector3.up * 100, Quaternion.identity).GetComponent<MetalGarage>();
+            var car = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            SceneManager.MoveGameObjectToScene(garage.gameObject, scene);
+            SceneManager.MoveGameObjectToScene(car, scene);
+            car.transform.localScale = Vector3.one * .3f;
+            var body = car.AddComponent<Rigidbody>();
+            body.mass = 1100;
+            body.useGravity = false;
+            car.AddComponent<VehicleController>();
+            try
+            {
+                foreach (float sign in new[] { -1f, 1f })
+                {
+                    garage.Apply(new MetalGarage.Settings { opening = MetalGarage.Opening.Gates }, true);
+                    var leaf = garage.left;
+                    var direction = leaf.forward * sign;
+                    body.position = leaf.position + Vector3.up - leaf.right * .95f - direction * .32f;
+                    body.rotation = Quaternion.identity;
+                    body.angularVelocity = Vector3.zero;
+                    body.linearVelocity = direction * 2f;
+                    Physics.SyncTransforms();
+                    for (int i = 0; i < 12; i++)
+                    {
+                        physics.Simulate(.02f);
+                        garage.Coast(.02f);
+                        Physics.SyncTransforms();
+                    }
+                    float angle = leaf.localEulerAngles.y;
+                    float speed = Vector3.Dot(body.linearVelocity, direction);
+                    Debug.Log($"Garage push {sign}: angle {angle}, speed {speed}");
+                    Assert.That((angle - 100) * sign, Is.GreaterThan(10));
+                    Assert.That(speed, Is.GreaterThan(1.6f));
+                }
+
+                garage.Apply(default, true);
+                body.position = garage.left.position + Vector3.up - Vector3.right * .95f + Vector3.forward * .32f;
+                body.linearVelocity = Vector3.back * 2f;
+                Physics.SyncTransforms();
+                for (int i = 0; i < 12; i++) physics.Simulate(.02f);
+                Assert.That(body.linearVelocity.z, Is.GreaterThan(-.2f));
+                Assert.IsTrue(garage.padlock.activeSelf);
             }
             finally { SceneManager.UnloadSceneAsync(scene); }
             yield return new ExitPlayMode();

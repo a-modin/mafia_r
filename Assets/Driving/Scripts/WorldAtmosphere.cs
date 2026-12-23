@@ -736,9 +736,24 @@ namespace Driving
             return GUI.HorizontalSlider(new Rect(15, y + 22, 310, 16), value, Mathf.Min(min, value), Mathf.Max(max, value));
         }
 
+        const string DetailedSnowKey = "Graphics.DetailedSnow";
+        internal static bool DetailedSnow { get; private set; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void LoadSnowQuality() => DetailedSnow = PlayerPrefs.GetInt(DetailedSnowKey, 0) != 0;
+
         static readonly string[] GrooveDetailNames={"низкая","средняя","высокая"};
         void DrawSnowSettings()
         {
+            bool detailed = GUI.Toggle(new Rect(15,296,310,24), DetailedSnow, "Детализированный снег");
+            if (detailed != DetailedSnow)
+            {
+                DetailedSnow = detailed;
+                PlayerPrefs.SetInt(DetailedSnowKey, detailed ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+            GUI.Label(new Rect(15,320,310,24), detailed
+                ? "Объёмные следы на любой высоте" : $"Объёмные следы до высоты {TopDownCamera.VehicleHeightMetres:0} м");
             if(groundSnow)
             {
                 int detail=groundSnow.GrooveDetail;

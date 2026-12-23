@@ -211,12 +211,11 @@ namespace Driving
                 };
                 if (!EngineFire.TryIgniteEngine(burner.transform,this))
                 {
-                    EngineFire.Create(burner.transform, Vector3.up * .4f, "Огонь машины", onVehicle: true);
                     fallbackSmoke = HoodSmoke.Create(burner.transform,Vector3.up*.75f,out smokeMaterial);
                     HoodSmoke.SetSeverity(fallbackSmoke,true,false);
                 }
             }
-            damage.SetPreviewFireLevel(Level, fallbackSmoke);
+            damage.SetPreviewFireLevel(Level);
             LateUpdate();
             if (!fallbackSmoke) return;
             fallbackSmoke.transform.localPosition = new Vector3(0,.75f,Mathf.Lerp(1.5f,-.1f,Spread));

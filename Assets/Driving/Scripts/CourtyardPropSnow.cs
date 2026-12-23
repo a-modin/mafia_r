@@ -18,6 +18,8 @@ namespace Driving
         internal float VisibleDepth => cover && cover.enabled ? currentDepth : 0f;
         float skirtDepth;
         bool pitchedRoof;
+        MetalGarageSnow.Level[] garageLevels;
+        LODGroup garageLod;
         bool surfaceDirty;
         internal bool ManagedByEditor { get; set; }
 
@@ -58,11 +60,39 @@ namespace Driving
             var welded = new Dictionary<Vector3Int, int>();
             var rim = new Dictionary<(int, int), (int from, int to, int uses)>();
             var kiosk = accumulationSurface ? GetComponentInParent<KioskSnowWear>() : null;
+            bool substation = accumulationSurface && GetComponentInChildren<SubstationApron>(true);
             var garage = GetComponent<MetalGarage>();
             var shell = GetComponent<ShellGarage>();
+            if (!cover)
+            {
+                var visual = new GameObject("Снег на объекте");
+                visual.transform.SetParent(transform, false);
+                mesh = new Mesh { name = "Снег на объекте площадки", indexFormat = IndexFormat.UInt32 };
+                mesh.MarkDynamic();
+                visual.AddComponent<MeshFilter>().sharedMesh = mesh;
+                cover = visual.AddComponent<MeshRenderer>();
+                cover.sharedMaterial = Resources.Load<Material>("Bench Snow");
+                cover.enabled = false;
+                if (accumulationSurface && accumulationSurface.GetComponentInParent<LODGroup>() is LODGroup group)
+                    MatchSurfaceLOD(group, accumulationSurface.GetComponent<MeshRenderer>());
+            }
             pitchedRoof = garage;
+            if ((garage || shell) && !garageLod)
+            {
+                cover.sharedMaterial = MetalGarageSnow.AcquireMaterial();
+                garageLevels = new[] {
+                    new MetalGarageSnow.Level(cover, shell ? 6 : 8, shell ? 14 : 8),
+                    new MetalGarageSnow.Level(cover, 4, shell ? 8 : 4)
+                };
+                garageLod = cover.gameObject.AddComponent<LODGroup>();
+                garageLod.SetLODs(new[] {
+                    new LOD(.58f, new Renderer[] { cover }),
+                    new LOD(.29f, new Renderer[] { garageLevels[0].renderer }),
+                    new LOD(0, new Renderer[] { garageLevels[1].renderer })
+                });
+            }
             // Close the gap between the raised seams and the lower canopy rim.
-            skirtDepth = shell ? .072f : kiosk ? .042f : 0f;
+            skirtDepth = shell ? .072f : kiosk ? .042f : substation ? .025f : 0f;
             int Vertex(Vector3 p, float thickness = 1f)
             {
                 var key = Vector3Int.RoundToInt(p * 10000f);
@@ -70,7 +100,7 @@ namespace Driving
                 index = surface.Count;
                 welded.Add(key, index);
                 var point = origin + p;
-                accumulation.Add(kiosk || garage || shell ? thickness : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
+                accumulation.Add(kiosk || substation || garage || shell ? thickness : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
                 surface.Add(toLocal.MultiplyPoint3x4(point));
                 return index;
             }
@@ -113,8 +143,8 @@ namespace Driving
 
             if (TryGetComponent<MarketCrate>(out var crate))
                 crate.BuildSnow(Vertex, Triangle);
-            else if (garage || shell) MetalGarageSnow.Build(transform, shell, !garage || garage.padlock.activeSelf, Vertex, Triangle);
-            else if (kiosk) kiosk.BuildRoof(origin, Vertex, Triangle);
+            else if (garage || shell) MetalGarageSnow.Build(transform, shell, !garage || garage.padlock.activeSelf, Vertex, Triangle, garageLevels);
+            else if (kiosk || substation) BuildRoof(kiosk ? kiosk.transform : transform, substation, origin, Vertex, Triangle);
             else foreach (var filter in accumulationSurface ? new[] { accumulationSurface } : GetComponentsInChildren<MeshFilter>())
             {
                 var source = filter.sharedMesh;
@@ -165,19 +195,54 @@ namespace Driving
                 triangles.Add(edge.from + count);
                 triangles.Add(edge.to + count);
             }
+        }
 
-            if (!cover)
+        // A regular grid lets the snow round over the trim independently of the metal mesh.
+        static void BuildRoof(Transform roof, bool substation, Vector3 origin, System.Func<Vector3, float, int> vertex,
+            System.Action<int, int, int> triangle)
+        {
+            // Substation dimensions match the felt surface in Tools/Substation/build.py.
+            int nx = substation ? 128 : 96, nz = substation ? 88 : 80;
+            float halfWidth = substation ? 3.065f : 1.6f;
+            float rear = substation ? -2.065f : -1.53f, front = substation ? 2.065f : 1.33f;
+            float scale = substation ? 1.7f : 1f;
+            var strip = new int[nx + 1];
+            var seed = roof.position;
+            float sx = 31f + seed.x * .73f, sz = 73f + seed.z * .57f;
+            for (int j = 0; j <= nz; j++)
             {
-                var visual = new GameObject("Снег на объекте");
-                visual.transform.SetParent(transform, false);
-                mesh = new Mesh { name = "Снег на объекте площадки", indexFormat = IndexFormat.UInt32 };
-                mesh.MarkDynamic();
-                visual.AddComponent<MeshFilter>().sharedMesh = mesh;
-                cover = visual.AddComponent<MeshRenderer>();
-                cover.sharedMaterial = Resources.Load<Material>("Bench Snow");
-                cover.enabled = false;
-                if (accumulationSurface && accumulationSurface.GetComponentInParent<LODGroup>() is LODGroup group)
-                    MatchSurfaceLOD(group, accumulationSurface.GetComponent<MeshRenderer>());
+                float z = Mathf.Lerp(rear, front, (float)j / nz);
+                float y = substation ? 2.979f : Mathf.Min(2.654f, 2.581f + .055f * z);
+                float end = Mathf.Min(z - rear, front - z);
+                int previous = 0;
+                for (int i = 0; i <= nx; i++)
+                {
+                    float x = Mathf.Lerp(-halfWidth, halfWidth, (float)i / nx);
+                    float u = sx + x / scale, v = sz + z / scale;
+                    float banks = Mathf.PerlinNoise(u * 1.3f, v * 1.6f);
+                    float lumps = Mathf.PerlinNoise(u * 4.7f, v * 5.2f);
+                    float grain = Mathf.PerlinNoise(u * 11f, v * 11f);
+                    float edge = Mathf.Min(halfWidth - Mathf.Abs(x), end) / scale;
+                    float rim = Mathf.SmoothStep(.35f, 1f, edge / (.11f + .13f * lumps));
+                    float ridge = ((x - halfWidth) / scale + .43f + .28f * (banks - .5f)) / .34f;
+                    float drift = Mathf.Exp(-ridge * ridge) * (.24f + .65f * banks);
+                    if (substation)
+                    {
+                        // A wider, wind-loaded shoulder stays visible from the overhead camera.
+                        float shoulder = (x - 1.65f + .55f * (banks - .5f)) / 1.1f;
+                        drift += Mathf.Exp(-shoulder * shoulder) * (.8f + .6f * banks);
+                    }
+                    float depth = rim * (.38f + .72f * banks + .28f * lumps + .14f * grain + drift);
+                    int top = vertex(roof.TransformPoint(new Vector3(x, y, z)) - origin, depth);
+                    int above = strip[i];
+                    if (i > 0 && j > 0)
+                    {
+                        triangle(previous, strip[i - 1], top);
+                        triangle(previous, top, above);
+                    }
+                    previous = above;
+                    strip[i] = top;
+                }
             }
         }
 
@@ -195,12 +260,21 @@ namespace Driving
             group.SetLODs(levels);
         }
 
+        bool burning;
+        internal void SetBurning(bool value)
+        {
+            burning = value;
+            if (cover) cover.enabled = !burning && currentDepth > 0 && triangles.Count > 0;
+        }
+
         internal void SetDepth(float depth)
         {
             currentDepth = depth;
             if (!cover || surfaceDirty) Rebuild();
-            cover.enabled = depth > 0f && triangles.Count > 0;
-            if (!cover.enabled) return;
+            cover.enabled = !burning && depth > 0f && triangles.Count > 0;
+            if (garageLevels != null)
+                foreach (var level in garageLevels) level.renderer.enabled = cover.enabled;
+            if (depth <= 0f || triangles.Count == 0) return;
 
             vertices.Clear();
             for (int i = 0; i < surface.Count; i++)
@@ -219,11 +293,24 @@ namespace Driving
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            if (garageLevels != null)
+            {
+                foreach (var level in garageLevels) level.Update(vertices);
+                garageLod.localReferencePoint = mesh.bounds.center;
+                garageLod.size = mesh.bounds.size.z;
+            }
         }
 
         void OnDestroy()
         {
             if (weather) weather.HouseSnowChanged -= ApplyWeather;
+            if (garageLevels != null)
+            {
+                MetalGarageSnow.ReleaseMaterial();
+                foreach (var level in garageLevels)
+                    if (Application.isPlaying) Destroy(level.mesh);
+                    else DestroyImmediate(level.mesh);
+            }
             if (!mesh) return;
             if (Application.isPlaying) Destroy(mesh);
             else DestroyImmediate(mesh);

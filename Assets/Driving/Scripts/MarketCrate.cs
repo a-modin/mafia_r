@@ -17,6 +17,11 @@ namespace Driving
         readonly List<(Transform nail, int slot)> nails = new();
         readonly List<(Transform post, Vector3 scale)> posts = new();
         Material wood, iron;
+        internal void CharWood(float amount)
+        {
+            if (wood) wood.SetFloat("_Char", amount);
+        }
+
         public int Rows { get; private set; } = 4;
         public float Wear { get; private set; } = .5f;
         public int Broken { get; private set; }
@@ -182,30 +187,13 @@ namespace Driving
         {
             Broken = Mathf.Clamp(broken, 0, DamageLimit);
             Missing = Mathf.Clamp(missing, 0, DamageLimit - Broken);
-            RefreshDamage(0, 0);
-        }
-
-        internal void DamageFromImpact()
-        {
-            // The editor reserves half the rails. Use the other half for additional
-            // impact damage, keeping every existing gap and fracture in place.
-            int target = Mathf.RoundToInt(DamageLimit * .6f);
-            int extraBroken = Mathf.Max(0, target - Broken);
-            int extraMissing = Mathf.Max(0, target - Missing);
-            RefreshDamage(extraBroken, extraMissing);
-            Broken += extraBroken;
-            Missing += extraMissing;
-        }
-
-        void RefreshDamage(int extraBroken, int extraMissing)
-        {
             for (int i = 0; i < (IsPallet ? boards.Length : rails.Length); i++)
             {
                 int rank = order.IndexOf(i);
-                bool visible = rank >= 0 && rank < order.Count - extraMissing &&
+                bool visible = rank >= 0 && rank < order.Count &&
                     (rank >= DamageLimit || rank < DamageLimit - Missing);
 
-                bool split = visible && (rank < Broken || rank >= DamageLimit && rank < DamageLimit + extraBroken);
+                bool split = visible && rank < Broken;
                 if (IsPallet)
                 {
                     UpdatePalletBoard(i, visible, split);
@@ -217,6 +205,7 @@ namespace Driving
                 rail.sharedMesh = split ? fragments[i] : intact[i];
             }
             if (!IsPallet) UpdateCrateNails();
+            if (lod) RefreshLod();
             if (TryGetComponent<CourtyardPropSnow>(out var snow)) snow.SurfaceChanged();
         }
 
@@ -280,6 +269,7 @@ namespace Driving
         {
             foreach (var mesh in fragments) Release(mesh);
             if (brokenBoards != null) foreach (var mesh in brokenBoards) Release(mesh);
+            Release(farMesh);
             Release(wood);
             Release(iron);
         }

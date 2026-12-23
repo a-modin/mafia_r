@@ -42,8 +42,10 @@ Shader "Driving/Ground Ash"
                 float2 p = i.world.xz;
                 float radius = length(2*i.proj.xy/i.proj.w-1);
                 float irregular = .32*(noise(p*1.2)-.5) + .12*(noise(p*4)-.5);
-                float edge = 1-smoothstep(.31, .94, radius + irregular);
-                float soot = edge * _Density * (.64+.33*noise(p*9)) * smoothstep(.48,.8,i.up);
+                float distance = radius * (1 + irregular);
+                float edge = 1-smoothstep(.08, .93, distance);
+                float grain = lerp(.96, .65+.33*noise(p*9), saturate(distance*1.6));
+                float soot = edge * _Density * grain * smoothstep(.48,.8,i.up);
                 return fixed4(1-soot*float3(.98,.985,1),1);
             }
             ENDCG

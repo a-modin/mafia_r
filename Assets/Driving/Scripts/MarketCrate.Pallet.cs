@@ -19,7 +19,7 @@ namespace Driving
         internal void PreparePallet()
         {
             if (pallet) return;
-            crateParts = System.Array.FindAll(GetComponentsInChildren<MeshRenderer>(true),
+            crateParts ??= System.Array.FindAll(GetComponentsInChildren<MeshRenderer>(true),
                 r => r.sharedMaterial == wood || r.sharedMaterial == iron);
             pallet = new GameObject("Палет");
             pallet.transform.SetParent(transform, false);

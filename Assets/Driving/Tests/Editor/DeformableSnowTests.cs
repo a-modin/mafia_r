@@ -7,6 +7,30 @@ namespace Driving.Tests
     public class DeformableSnowTests
     {
         [Test]
+        public void CrateMeltIsGradualAndDoesNotStackOrRefillExistingCuts()
+        {
+            var root = new GameObject("Crate melt");
+            try
+            {
+                var snow = root.AddComponent<DeformableSnow>();
+                snow.SetSnowHeight(.45f);
+                snow.Initialize();
+                var foot = Vector3.up * .45f;
+                Assert.IsFalse(snow.MeltUnderCrate(foot + Vector3.up, 1));
+                Assert.IsTrue(snow.MeltUnderCrate(foot, .5f));
+                float half = snow.SnowSurfaceY(Vector2.zero);
+                Assert.That(half, Is.InRange(.21f, .25f));
+                foot.y = half;
+                Assert.IsFalse(snow.MeltUnderCrate(foot, .5f));
+                Assert.IsFalse(snow.MeltUnderCrate(foot, .25f));
+                Assert.IsTrue(snow.MeltUnderCrate(foot, 1));
+                Assert.That(snow.SnowSurfaceY(Vector2.zero), Is.InRange(.004f, .012f));
+                Assert.AreEqual(.45f, snow.SnowSurfaceY(Vector2.right * 2), .001f);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void RestingCrateCompressesOnlyTheSnowBelowItsBase()
         {
             var root = new GameObject("Crate snow");
@@ -356,6 +380,43 @@ namespace Driving.Tests
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
         }
+        [Test]
+        public void ZoomRemeshesOldFootprintsWithoutChangingDepth()
+        {
+            var go = new GameObject("Snow zoom");
+            try
+            {
+                var snow = go.AddComponent<DeformableSnow>();
+                snow.Initialize();
+                snow.SetGrooveDetail(2);
+                var start = new Vector3(1,0,1);
+                snow.PressLegPath(start, start + Vector3.forward, 1);
+                snow.StampBoot(start, Vector3.forward, true);
+                snow.Flush();
+                var mesh = System.Array.Find(go.GetComponentsInChildren<MeshFilter>(),
+                    f => f.sharedMesh && f.sharedMesh.name == "Snow with boot impressions").sharedMesh;
+                float depth = snow.SnowSurfaceY(new Vector2(1,1.5f));
+                var camera = new GameObject("Zoom camera").AddComponent<Camera>();
+                camera.transform.SetParent(go.transform);
+                camera.enabled = false;
+                camera.transform.rotation = Quaternion.Euler(90,0,0);
+                uint At(float distance)
+                {
+                    camera.transform.position = new Vector3(2.5f,distance,2.5f);
+                    snow.FlushBootMeshes(camera);
+                    return mesh.GetIndexCount(0);
+                }
+                uint near = At(4), medium = At(20), far = At(60);
+                Assert.Less(medium, near);
+                Assert.Less(far, medium);
+                camera.orthographic = true;
+                camera.orthographicSize = 4;
+                Assert.AreEqual(near, At(60));
+                Assert.AreEqual(depth, snow.SnowSurfaceY(new Vector2(1,1.5f)));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         [Test] public void DetailSliderRemeshesExistingTrailAndPreservesDepth()
         {
             var go=new GameObject("Trail detail");

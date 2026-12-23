@@ -70,9 +70,10 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator AshProjectsOntoRaisedSnowSurface()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
             yield return new EnterPlayMode();
+            yield return SceneManager.LoadSceneAsync(SceneModeSwitch.GamePath);
             var snow=Object.FindFirstObjectByType<DeformableSnow>();
+            snow.SetSnowHeight(.65f);
             Vector2 bank=default;
             float height=0f;
             for(int x=-280;x<=280 && height<.5f;x+=8)
@@ -116,7 +117,7 @@ namespace Driving.Tests
                 FireGraphicsQuality.Apply(4, 4, 4);
                 Assert.That(GlassDebris.BlastScrapCount, Is.GreaterThan(10 * fewChips));
                 Assert.That(GlassDebris.BlastGlassCount, Is.GreaterThan(10 * fewShards));
-                foreach (string name in new[] { "ParkingPlumeVolume", "HoodSmoke", "EngineFlame" })
+                foreach (string name in new[] { "ParkingPlumeVolume", "HoodSmoke" })
                 {
                     var shader = Resources.Load<Shader>(name);
                     Assert.That(shader, Is.Not.Null, name);
@@ -648,7 +649,7 @@ namespace Driving.Tests
             var finish = new MaterialPropertyBlock();
             hood.GetPropertyBlock(finish);
             Assert.That(finish.GetFloat("_BodySoot"), Is.EqualTo(1f));
-            Assert.That(preview.GetComponentsInChildren<EngineFire>(), Is.Empty);
+            if (FireVolume.Supported) Assert.IsNotNull(preview.GetComponentInChildren<FireVolume>());
             Assert.That(preview.Level, Is.EqualTo(100f));
             Assert.That(damage.BrokenGlassCount, Is.Positive);
             int shards = Object.FindFirstObjectByType<GlassDebris>().FragmentCount;
@@ -786,18 +787,12 @@ namespace Driving.Tests
             var follow = camera.GetComponent<TopDownCamera>();
             Assert.That(follow.target, Is.EqualTo(input.walker.transform));
             Assert.That(follow.ThirdPersonMode, Is.False);
-            var particles = cube.GetComponentsInChildren<ParticleSystem>();
+            Assert.That(cube.GetComponentsInChildren<ParticleSystem>(), Is.Empty);
             if (FireVolume.Supported)
             {
                 Assert.That(cube.GetComponentInChildren<FireVolume>()?.Gas.IsCreated(), Is.True);
-                Assert.That(particles, Is.Empty);
+                Assert.That(cube.GetComponentInChildren<Light>().intensity, Is.GreaterThan(0f));
             }
-            else
-            {
-                Assert.That(particles.Length, Is.EqualTo(2));
-                foreach (var system in particles) Assert.That(system.isPlaying && system.particleCount > 0, system.name);
-            }
-            Assert.That(cube.GetComponentInChildren<Light>().intensity, Is.GreaterThan(0f));
             yield return new ExitPlayMode();
         }
     }

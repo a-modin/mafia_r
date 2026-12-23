@@ -111,11 +111,17 @@ namespace Driving.Streets
             border?.Join(this, detailed, surface);
             foreach (var cell in leaves) Stitch(cell.x, cell.z, cell.w, cell.h);
             groundIndices = triangles.Count;
+            FinishSurface(surface, detailed, false);
+        }
+
+        void FinishSurface(StreetSurface surface, bool detailed, bool distant)
+        {
             CutDrains(surface);
-            if (detailed) stones.Build(this, samples, start);
+            if (distant) stones.Distant();
+            else if (detailed) stones.Build(this, samples, origin);
             foreach (var part in surface.iron)
             {
-                Vector2 local = part.centre - start;
+                Vector2 local = part.centre - origin;
                 if (local.x >= 0 && local.y >= 0 && local.x < Size && local.y < Size)
                     Casting(part, surface.Sample(part.centre).bed + .008f);
             }
@@ -238,7 +244,7 @@ namespace Driving.Streets
                 Mathf.Abs(a.snow - b.snow) < .035f && Mathf.Abs(a.tracks - b.tracks) < .04f;
         }
 
-        void Divide(int x, int z, int w, int h)
+        void Divide(int x, int z, int w, int h, bool distant = false)
         {
             int a = z * Row + x;
             bool splitX = false, splitZ = false;
@@ -250,23 +256,55 @@ namespace Driving.Streets
                 if (w > 1 && !splitX && !Similar(sample, samples[a + j * Row])) splitX = true;
                 if (h > 1 && !splitZ && !Similar(sample, samples[a + i])) splitZ = true;
             }
+            // Follow the same split tree so the perimeter is a subset of the
+            // original grid. Keep a narrower band around abrupt changes of height.
+            if (distant && w <= 13 && h <= 13)
+            {
+                float low = samples[a].bed, high = low;
+                bool kerb = false, trail = false, alongX = true, alongZ = true;
+                for (int j = 0; j <= h; j++)
+                for (int i = 0; i <= w; i++)
+                {
+                    ref var point = ref samples[a + j * Row + i];
+                    kerb |= point.kerb > .01f;
+                    alongX &= Mathf.Abs(point.kerb - samples[a+j*Row].kerb) < .02f;
+                    alongZ &= Mathf.Abs(point.kerb - samples[a+i].kerb) < .02f;
+                    trail |= point.bootProfile > .02f;
+                    float y = point.bed;
+                    low = Mathf.Min(low, y);
+                    high = Mathf.Max(high, y);
+                }
+                // Transition to the exact border in a short strip. A long fan
+                // from the fine rim otherwise stretches dark ruts across the snow.
+                bool border = x == 0 || z == 0 || x+w == Steps || z+h == Steps;
+                // Don't interpolate a ramp through a vertical kerb or bridge a narrow trail.
+                int limit = trail ? 2 : (kerb || border) ? 3 : high-low < .065f ? 13 : 7;
+                if (kerb && !border && !trail && alongX != alongZ)
+                {
+                    // Follow a straight kerb with strips. Preserve the full step
+                    // across the street, without subdividing along each stone.
+                    if (alongX) splitX = false;
+                    if (alongZ) splitZ = false;
+                }
+                else if (w <= limit && h <= limit) splitX = splitZ = false;
+            }
             if (splitX && splitZ)
             {
                 int u = w / 2, v = h / 2;
-                Divide(x, z, u, v);
-                Divide(x + u, z, w - u, v);
-                Divide(x, z + v, u, h - v);
-                Divide(x + u, z + v, w - u, h - v);
+                Divide(x, z, u, v, distant);
+                Divide(x + u, z, w - u, v, distant);
+                Divide(x, z + v, u, h - v, distant);
+                Divide(x + u, z + v, w - u, h - v, distant);
             }
             else if (splitX)
             {
-                Divide(x, z, w / 2, h);
-                Divide(x + w / 2, z, w - w / 2, h);
+                Divide(x, z, w / 2, h, distant);
+                Divide(x + w / 2, z, w - w / 2, h, distant);
             }
             else if (splitZ)
             {
-                Divide(x, z, w, h / 2);
-                Divide(x, z + h / 2, w, h - h / 2);
+                Divide(x, z, w, h / 2, distant);
+                Divide(x, z + h / 2, w, h - h / 2, distant);
             }
             else
             {
@@ -374,6 +412,35 @@ namespace Driving.Streets
             mesh.Clear();
             mesh.SetVertices(contact);
             mesh.SetTriangles(uncut.Count == 0 ? triangles : uncut, 0, groundIndices, 0);
+        }
+
+        // Called last, after uploading the full surface and the wheel collider.
+        // Reuse the sampled field and exactly the same boundary vertices.
+        // Cut the drains again so open grates don't force a whole tile to LOD0.
+        internal bool PrepareDistantSnow(StreetSurface surface)
+        {
+            int original = triangles.Count;
+            if (original < 900) return false;
+            triangles.Clear();
+            vertices.Clear();
+            colours.Clear();
+            details.Clear();
+            snow.Clear();
+            contact.Clear();
+            leaves.Clear();
+            for (int i = 0; i < Count; i++)
+            {
+                if (vertexAt[i] < 0) continue;
+                vertexAt[i] = -1;
+                if (i < Row || i >= Count - Row || i % Row == 0 || i % Row == Steps) Vertex(i);
+            }
+            int span = surface.HasDrifts ? Steps / StreetSurface.SnowCells : Steps;
+            for (int z = 0; z < Steps; z += span)
+            for (int x = 0; x < Steps; x += span)
+                Divide(x, z, span, span, true);
+            foreach (var cell in leaves) Stitch(cell.x, cell.z, cell.w, cell.h);
+            FinishSurface(surface, true, true);
+            return triangles.Count < original * .8f;
         }
 
         internal void Upload(Mesh mesh)

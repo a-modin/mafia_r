@@ -34,6 +34,54 @@ namespace Driving
         bool expanded;
         readonly Leaf leftGate = new(), rightGate = new(), inset = new();
 
+        const float SwingLimit = 175f;
+        // The solver runs on worker threads. Publish only the opening direction
+        // at the stop, or zero when the leaf can swing both ways.
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<int, Vector3> swinging = new();
+        BoxCollider[] panels;
+
+        void OnEnable()
+        {
+            panels = GetComponentsInChildren<BoxCollider>(true);
+            UpdateContacts();
+        }
+
+        void OnDisable()
+        {
+            foreach (var panel in panels)
+                if (panel) swinging.TryRemove(panel.GetInstanceID(), out _);
+        }
+
+        void UpdateContacts()
+        {
+            if (panels == null || !isActiveAndEnabled) return;
+            foreach (var panel in panels)
+            {
+                var part = panel.transform;
+                var pivot = MovingPivot(part, out var leaf);
+                int id = panel.GetInstanceID();
+                if (!pivot || InViewer) swinging.TryRemove(id, out _);
+                else swinging[id] = leaf.angle >= SwingLimit ? pivot.forward : Vector3.zero;
+            }
+        }
+
+        internal static bool CanYield(int colliderId, Vector3 push) =>
+            swinging.TryGetValue(colliderId, out var stop) && Vector3.Dot(stop, push) <= 0f;
+
+        internal static void LimitContact(ModifiableContactPair pair, bool carFirst)
+        {
+            int id = carFirst ? pair.otherColliderInstanceID : pair.colliderInstanceID;
+            var velocity = carFirst ? pair.bodyVelocity : pair.otherBodyVelocity;
+            for (int i = 0; i < pair.contactCount; i++)
+            {
+                var push = carFirst ? -pair.GetNormal(i) : pair.GetNormal(i);
+                if (!CanYield(id, push)) continue;
+                // Share the impulse of a light panel across the contact patch.
+                float approach = Mathf.Clamp(Vector3.Dot(velocity, push), .25f, 3.2f);
+                pair.SetMaxImpulse(i, 32f * approach / pair.contactCount);
+            }
+        }
+
         sealed class Leaf
         {
             public float angle;
@@ -56,17 +104,18 @@ namespace Driving
 
             public void Push(float angularImpulse)
             {
-                if (Mathf.Abs(angularImpulse) < 3f || (angle == 100 && angularImpulse > 0)) return;
+                if (angularImpulse == 0 || (angle == SwingLimit && angularImpulse > 0)) return;
                 free = true;
                 // Effective hinge inertia in kg m². Limit the swing even in a fast crash.
-                speed = Mathf.Clamp(speed + angularImpulse / 850f * Mathf.Rad2Deg, -185f, 185f);
+                speed = Mathf.Clamp(speed + angularImpulse / 16f * Mathf.Rad2Deg, -295f, 295f);
             }
 
             public bool Coast(float dt)
             {
                 if (speed == 0) return false;
-                angle = Mathf.Clamp(angle + speed * dt, 0, 100);
-                speed = angle == 0 || angle == 100 ? 0 : Mathf.MoveTowards(speed, 0, 155f * dt);
+                angle = Mathf.Clamp(angle + speed * dt, 0, SwingLimit);
+                speed = angle == 0 || angle == SwingLimit ? 0 :
+                    Mathf.MoveTowards(speed, 0, 1.85f * Mathf.Rad2Deg * dt) * Mathf.Exp(-1.2f * dt);
                 return true;
             }
         }
@@ -151,19 +200,23 @@ namespace Driving
             Pose();
         }
 
+        Transform MovingPivot(Transform part, out Leaf leaf)
+        {
+            // A shut wicket transmits the load to the right leaf.
+            if (inset.angle > 0 && part.IsChildOf(wicket)) { leaf = inset; return wicket; }
+            if (leftGate.angle > 0 && part.IsChildOf(left)) { leaf = leftGate; return left; }
+            if (rightGate.angle > 0 && part.IsChildOf(right)) { leaf = rightGate; return right; }
+            leaf = null;
+            return null;
+        }
+
         internal void Push(Transform part, Vector3 point, Vector3 impulse)
         {
             if (InViewer) return;
-            // A shut wicket transmits the load to the right leaf.
-            if (part.IsChildOf(wicket) && inset.angle > 0) PushLeaf(inset, wicket, -1);
-            else if (part.IsChildOf(left) && leftGate.angle > 0) PushLeaf(leftGate, left, 1);
-            else if (part.IsChildOf(right) && rightGate.angle > 0) PushLeaf(rightGate, right, -1);
-
-            void PushLeaf(Leaf leaf, Transform pivot, float sign)
-            {
-                var torque = Vector3.Cross(point - pivot.position, impulse);
-                leaf.Push(sign * Vector3.Dot(torque, pivot.up));
-            }
+            var pivot = MovingPivot(part, out var leaf);
+            if (!pivot) return;
+            var torque = Vector3.Cross(point - pivot.position, impulse);
+            leaf.Push(Vector3.Dot(torque, pivot == left ? pivot.up : -pivot.up));
         }
 
         void FixedUpdate() => Coast(Time.fixedDeltaTime);
@@ -184,6 +237,7 @@ namespace Driving
             left.localRotation = Quaternion.Euler(0, leftGate.angle, 0);
             right.localRotation = Quaternion.Euler(0, -rightGate.angle, 0);
             wicket.localRotation = Quaternion.Euler(0, -inset.angle, 0);
+            UpdateContacts();
             bool show = !Current.withoutLock && Current.opening == Opening.Closed && GatesShut && inset.angle == 0;
             if (padlock.activeSelf == show) return;
             padlock.SetActive(show);

@@ -22,14 +22,41 @@ namespace Driving
         [Min(0f)] public float duration;
         [Min(.01f)] public float ignitionHeat = 1f;
         [Min(0f)] public float coolingPerSecond = .2f;
+        internal bool ashHandledByStack;
+        internal float emberSmoke;
+        float visibility = 1f;
+        Vector3 stackFrom, stackTo;
+        float stackStart, stackInterval;
+
+        // Group membership is sampled at 4 Hz. Keep the light and fuel continuous between samples.
+        internal void SetStackFire(float flame, float embers, float opacity, float interval)
+        {
+            stackTo = new Vector3(flame * flame, embers, opacity);
+            stackFrom = IsBurning ? new Vector3(intensity, emberSmoke, visibility) : stackTo;
+            stackStart = Time.time;
+            stackInterval = interval;
+            if (!IsBurning)
+            {
+                UpdateStackFire();
+                Ignite();
+            }
+        }
+
+        void UpdateStackFire()
+        {
+            var state = Vector3.Lerp(stackFrom, stackTo, (Time.time - stackStart) / stackInterval);
+            intensity = state.x;
+            emberSmoke = state.y;
+            visibility = state.z;
+        }
+
         public bool IsBurning => effect;
         public event System.Action<bool> BurningChanged;
 
         Transform effect;
         Light frontLight, backLight;
-        Material smokeMaterial;
         float heat, elapsed;
-        Vector3 Position => (anchor ? anchor : transform).TransformPoint(localOffset);
+        internal Vector3 Position => (anchor ? anchor : transform).TransformPoint(localOffset);
 
         public void AddHeat(float amount)
         {
@@ -47,8 +74,8 @@ namespace Driving
             SceneManager.MoveGameObjectToScene(effect.gameObject, gameObject.scene);
             effect.position = Position;
             var extent = Vector3.Max(size, Vector3.one * .15f);
-            if (!FireVolume.TryCreate(effect, new ObjectSource(this, extent), "Flames"))
-                CreateParticles(extent);
+            FireVolume.TryCreate(effect, new ObjectSource(this, extent), "Flames");
+            if (!ashHandledByStack) effect.gameObject.AddComponent<GroundAsh>().strength = intensity;
             if (surfaceLightOffset > 0f)
             {
                 var central = effect.GetComponentInChildren<Light>();
@@ -57,6 +84,7 @@ namespace Driving
                 backLight = CreateSurfaceLight();
                 UpdateLighting();
             }
+            if (TryGetComponent<WalkingPlayer>(out _)) CrateFire.Source(this, true);
             BurningChanged?.Invoke(true);
         }
 
@@ -81,20 +109,6 @@ namespace Driving
             backLight.intensity = intensity * (1.45f + .7f * Mathf.PerlinNoise(elapsed * 6f, 4.2f));
         }
 
-        void CreateParticles(Vector3 extent)
-        {
-            var flames = EngineFire.Create(effect, Vector3.zero, "Flames");
-            var shape = flames.shape;
-            shape.scale = extent;
-            var emission = flames.emission;
-            emission.rateOverTime = 12f * intensity;
-            if (smoke <= 0f) return;
-            var plume = HoodSmoke.Create(effect, Vector3.up * extent.y * .5f, out smokeMaterial);
-            HoodSmoke.SetSeverity(plume, true, false);
-            var smokeEmission = plume.emission;
-            smokeEmission.rateOverTime = 20f * smoke * intensity;
-        }
-
         void LateUpdate()
         {
             if (!effect)
@@ -102,6 +116,7 @@ namespace Driving
                 heat = Mathf.Max(0f, heat - coolingPerSecond * Time.deltaTime);
                 return;
             }
+            if (stackInterval > 0) UpdateStackFire();
             effect.position = Position;
             elapsed += Time.deltaTime;
             if (frontLight && backLight) UpdateLighting();
@@ -113,9 +128,8 @@ namespace Driving
         public void Extinguish()
         {
             heat = 0f;
-            if (smokeMaterial) Destroy(smokeMaterial);
-            smokeMaterial = null;
             if (!effect) return;
+            CrateFire.Source(this, false);
             effect.gameObject.SetActive(false);
             frontLight = backLight = null;
             Destroy(effect.gameObject);
@@ -126,7 +140,7 @@ namespace Driving
         sealed class ObjectSource : FireSource
         {
             readonly Burnable owner;
-            readonly Vector3 extent;
+            Vector3 extent;
             readonly float cell;
             internal ObjectSource(Burnable owner, Vector3 extent)
             {
@@ -141,6 +155,8 @@ namespace Driving
             internal override bool Ignore(Collider col) =>
                 !owner.collideWithOwner && col.transform.IsChildOf(owner.transform);
             internal override float Smoke => owner.smoke;
+            internal override float EmberSmoke => owner.emberSmoke;
+            internal override float Visibility => owner.visibility;
             internal override void Configure(ComputeShader solver) =>
                 solver.SetVector("EmitterHalfSize", Vector3.Max(extent * .5f, Vector3.one * Cell));
             internal override void Follow(Transform grid, Light glow, Vector3 size, float level)
@@ -148,7 +164,17 @@ namespace Driving
                 grid.SetPositionAndRotation(Source + Vector3.up * (size.y*.5f - extent.y*.5f - .25f), Quaternion.identity);
                 if (glow) glow.transform.position = Source + Vector3.up * .2f;
             }
-            internal override Vector3 Transport(ComputeShader solver, Vector3 shift, Vector3 size) => shift * .55f;
+            internal override Vector3 Transport(ComputeShader solver, Vector3 shift, Vector3 size)
+            {
+                // A burning stack can grow inside the same simulation grid.
+                var next = Vector3.Max(owner.size, Vector3.one * .15f);
+                if (next != extent)
+                {
+                    extent = next;
+                    Configure(solver);
+                }
+                return shift * .55f;
+            }
         }
     }
 }

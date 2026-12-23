@@ -299,22 +299,47 @@ namespace Driving
         }
         readonly Plane[] bootViewPlanes = new Plane[6];
         readonly List<Tile> rebuiltBootTiles = new();
-        void FlushBootMeshes()
+        void FlushBootMeshes() => FlushBootMeshes(Application.isPlaying ? Camera.main : null);
+
+        // A camera move must also update old prints. Limit the extra work to
+        // one visible tile per flush and use separate entry and exit distances.
+        internal void FlushBootMeshes(Camera camera)
         {
+            if (bootTiles.Count == 0 && dirtyBoots.Count == 0) return;
+            Vector3 eye = default;
+            float scale = 0, span = 0;
+            if (camera)
+            {
+                GeometryUtility.CalculateFrustumPlanes(camera, bootViewPlanes);
+                eye = camera.transform.position;
+                scale = 2 * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+                span = camera.orthographicSize * 2;
+                foreach (var tile in bootTiles)
+                {
+                    if (dirtyBoots.Contains(tile) || Level(tile) == tile.bootLod || !Visible(tile)) continue;
+                    dirtyBoots.Add(tile);
+                    break;
+                }
+            }
+
+            Vector3 Centre(Tile tile) => tile.filter.transform.TransformPoint(new Vector3(TileSize * .5f, 0, TileSize * .5f));
+            bool Visible(Tile tile) => GeometryUtility.TestPlanesAABB(bootViewPlanes,
+                new Bounds(Centre(tile), new Vector3(TileSize + 6, 10, TileSize + 6)));
+            int Level(Tile tile)
+            {
+                if (!camera) return 0;
+                float height = camera.orthographic ? span : Vector3.Distance(eye, Centre(tile)) * scale;
+                if (height > (tile.bootLod == 2 ? 28 : 32)) return 2;
+                return height > (tile.bootLod >= 1 ? 12 : 15) ? 1 : 0;
+            }
+
             // Spread older trail rebuilds over successive updates while fresh steps stay immediate.
             foreach(var tile in pendingDetail) { dirtyBoots.Add(tile);pendingDetail.Remove(tile);break; }
             if (dirtyBoots.Count == 0) return;
-            var camera = Application.isPlaying ? Camera.main : null;
-            if (camera) GeometryUtility.CalculateFrustumPlanes(camera, bootViewPlanes);
             foreach(var tile in dirtyBoots)
             {
-                if (camera)
-                {
-                    // A small margin prebuilds nearby footprints before they enter the view.
-                    var centre = tile.filter.transform.TransformPoint(new Vector3(TileSize * .5f, 0f, TileSize * .5f));
-                    var bounds = new Bounds(centre, new Vector3(TileSize + 6f, 10f, TileSize + 6f));
-                    if (!GeometryUtility.TestPlanesAABB(bootViewPlanes, bounds)) continue;
-                }
+                if (camera && !Visible(tile)) continue;
+                tile.bootLod = Level(tile);
                 BuildBootMesh(tile);
                 rebuiltBootTiles.Add(tile);
             }
@@ -337,21 +362,11 @@ namespace Driving
             }
             float trailMeshStep=GrooveDetail==0 ? .09f : GrooveDetail==2 ? .032f : .052f;
             float soleMeshStep=trailMeshStep*.35f;
-            var camera = Application.isPlaying ? Camera.main : null;
-            if (camera)
-            {
-                var centre = tile.filter.transform.TransformPoint(new Vector3(TileSize * .5f, 0f, TileSize * .5f));
-                float depth = Mathf.Max(camera.nearClipPlane, Vector3.Dot(centre - camera.transform.position, camera.transform.forward));
-                float viewHeight = camera.orthographic ? camera.orthographicSize * 2f
-                    : depth * 2f * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
-                // Sub-pixel sole triangles add rebuild cost without visible tread detail.
-                float screenStep = Mathf.Min(.16f, viewHeight * 2f / Mathf.Max(1, camera.pixelHeight));
-                soleMeshStep = Mathf.Max(soleMeshStep, screenStep);
-                trailMeshStep = Mathf.Max(trailMeshStep, screenStep);
-            }
+            float minStep = tile.bootLod == 2 ? .18f : tile.bootLod == 1 ? .08f : 0;
+            soleMeshStep = Mathf.Max(soleMeshStep, minStep);
+            trailMeshStep = Mathf.Max(trailMeshStep, minStep);
             var cache = tile.bootCache;
-            // Perspective depth changes with every small camera movement. Keep the same
-            // subdivision until the projected size changes appreciably.
+
             bool rebuild = cache == null || Mathf.Abs(cache.soleStep - soleMeshStep) > .1f * cache.soleStep
                 || Mathf.Abs(cache.trailStep - trailMeshStep) > .1f * cache.trailStep;
             if (cache == null)

@@ -108,21 +108,30 @@ namespace Driving
             streets.Disturb(centre - Vector2.one * CutStep, centre + Vector2.one * CutStep, .16f);
         }
 
+        // The distant shader needs the signed change, independent of the base
+        // mesh. Groove samples already sit on the texture lattice.
+        internal float StreetDisplacement(Vector2Int key)
+        {
+            walkingGrooves.TryGetValue(key, out float sink);
+            return BankShift(key.x * GrooveStep, key.y * GrooveStep) - sink;
+        }
+
+        float BankShift(float x, float z)
+        {
+            if (offsets.Count == 0) return 0;
+            float u = x / CutStep, v = z / CutStep;
+            int i = Mathf.FloorToInt(u), j = Mathf.FloorToInt(v);
+            offsets.TryGetValue(new Vector2Int(i,j), out float a);
+            offsets.TryGetValue(new Vector2Int(i+1,j), out float b);
+            offsets.TryGetValue(new Vector2Int(i,j+1), out float c);
+            offsets.TryGetValue(new Vector2Int(i+1,j+1), out float d);
+            return InterpolateSurface(new Vector4(a,b,c,d), u-i, v-j);
+        }
+
         internal float StreetSurfaceY(float x, float z, float top, float loose)
         {
-            if (offsets.Count > 0)
-            {
-                float u = x / CutStep, v = z / CutStep;
-                int i = Mathf.FloorToInt(u), j = Mathf.FloorToInt(v);
-                offsets.TryGetValue(new Vector2Int(i,j), out float a);
-                offsets.TryGetValue(new Vector2Int(i+1,j), out float b);
-                offsets.TryGetValue(new Vector2Int(i,j+1), out float c);
-                offsets.TryGetValue(new Vector2Int(i+1,j+1), out float d);
-                float shift = InterpolateSurface(new Vector4(a,b,c,d), u-i, v-j);
-                float surface = top + shift;
-                return Mathf.Max(top - loose, surface - GrooveSink(surface,x,z));
-            }
-            return top - Mathf.Min(loose, GrooveSink(top,x,z));
+            float surface = top + BankShift(x, z);
+            return Mathf.Max(top - loose, surface - GrooveSink(surface,x,z));
         }
     }
 }

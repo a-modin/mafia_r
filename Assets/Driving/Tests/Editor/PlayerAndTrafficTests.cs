@@ -172,6 +172,38 @@ namespace Driving.Tests
             }
         }
 
+        [TestCase(8f, true)]
+        [TestCase(3.5f, false)]
+        public void StreetTrafficPassesCrateOrPushesThrough(float width, bool canPass)
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 90 };
+            var ai = StreetCar(Vector3.zero, Vector3.forward, route);
+            ai.FollowStreet(route, 30f, null, new[] { width, width });
+            var box = new GameObject("Road crate");
+            box.transform.position = new Vector3(0, .35f, 20);
+            var crate = box.AddComponent<CrateImpact>();
+            typeof(CrateImpact).GetMethod("Awake", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(crate, null);
+            crate.Shape.size = new Vector3(.6f, .7f, .5f);
+            crate.Initialize(null, false);
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.transform.position = new Vector3(0, 1, 36);
+            wall.transform.localScale = new Vector3(12, 2, 1);
+            Physics.SyncTransforms();
+            for (int i = 0; i < 700; i++)
+            {
+                if (i >= 50) ai.DriveStep();
+                Tick.Invoke(ai.vehicle, null);
+                Physics.Simulate(.02f);
+                var p = ai.transform.position;
+                if (canPass && Mathf.Abs(p.z - 20) < 2)
+                    Assert.Greater(Mathf.Abs(p.x), 1.2f, p.ToString());
+                Assert.Less(p.z, 33.5f, "Must still brake for the wall");
+            }
+            Assert.Greater(ai.transform.position.z, 24f);
+            Assert.That(Vector3.Distance(box.transform.position, new Vector3(0, .35f, 20)) > .1f,
+                Is.EqualTo(!canPass));
+        }
+
         [TestCase(8f, false)]
         [TestCase(3.5f, false)]
         [TestCase(6f, false)]

@@ -10,6 +10,7 @@ namespace Driving
         BoxCollider hull;
         TrafficDriver traffic;
         const float TrafficSnowDetailDistance = 90f;
+        Plane[] viewPlanes;
         readonly MeshRenderer[] tyres = new MeshRenderer[4];
         readonly float[] treadSnow = new float[4];
         static readonly int TreadSnow = Shader.PropertyToID("_TreadSnow");
@@ -32,6 +33,25 @@ namespace Driving
         Vector2 lastCentre;
         const float BurstDuration = .12f;
         public long Samples { get; private set; }
+
+        internal void BindStreet(DeformableSnow banks)
+        {
+            streetBanks = banks;
+            // Street cars receive their driver after the prefab's Awake.
+            traffic = GetComponent<TrafficDriver>();
+        }
+
+        internal bool DrawDetail(Camera camera)
+        {
+            if (!traffic || !traffic.enabled || !camera) return true;
+            if ((camera.transform.position - transform.position).sqrMagnitude <=
+                TrafficSnowDetailDistance * TrafficSnowDetailDistance) return true;
+            // A high or oblique camera can still see the car beyond the local radius.
+            viewPlanes ??= new Plane[6];
+            GeometryUtility.CalculateFrustumPlanes(camera, viewPlanes);
+            return GeometryUtility.TestPlanesAABB(viewPlanes, new Bounds(transform.position, Vector3.one * 8));
+        }
+
         void Awake()
         {
             vehicle=GetComponent<VehicleController>();
@@ -57,8 +77,7 @@ namespace Driving
             // Distant AI still pushes banks and feels their resistance. Its tiny spray particles
             // would otherwise expand the shared particle renderer to the size of the district.
             var camera = traffic && traffic.enabled ? Camera.main : null;
-            bool drawDetail = !camera || (camera.transform.position - transform.position).sqrMagnitude
-                <= TrafficSnowDetailDistance * TrafficSnowDetailDistance;
+            bool drawDetail = DrawDetail(camera);
             bool grounded=false;
             for(int i=0;i<Mathf.Min(4,vehicle.wheels.Length);i++)
             {

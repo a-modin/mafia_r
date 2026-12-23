@@ -41,7 +41,8 @@ namespace Driving.Tests
             foreach (var crate in crates)
                 Assert.AreEqual(Mathf.Abs(crate.transform.position.x + 3f) < 1.8f,
                     crate.GetComponent<CrateImpact>().Loose, crate.name);
-            Assert.IsTrue(System.Array.Exists(crates, c => c.GetComponent<CrateImpact>().PieceCount > 1));
+            Assert.IsTrue(System.Array.Exists(crates, c => c.Broken + c.Missing > 0));
+            Assert.AreEqual(42, arena.GetComponentsInChildren<CrateImpact>().Length);
             yield return new ExitPlayMode();
         }
 
@@ -49,7 +50,7 @@ namespace Driving.Tests
         public IEnumerator PyramidStaysStackedUntilTheHatchbackHitsItsBase() => HitPyramid(0f);
 
         [UnityTest]
-        public IEnumerator PyramidGlancingHitDoesNotLaunchDebrisFromTheWheels() => HitPyramid(.65f);
+        public IEnumerator PyramidGlancingHitDoesNotLaunchCratesFromTheWheels() => HitPyramid(.65f);
 
         static IEnumerator HitPyramid(float offset)
         {
@@ -104,7 +105,8 @@ namespace Driving.Tests
             // Regression guard for the delayed impulse when the suspension reaches the pile.
             Assert.Less(peak, speed * 2f);
             Assert.IsTrue(System.Array.TrueForAll(boxes, b => b.Loose));
-            Assert.IsTrue(System.Array.Exists(boxes, b => b.PieceCount > 1));
+            Assert.IsTrue(System.Array.Exists(boxes, b => b.GetComponent<MarketCrate>().Broken > 0));
+            Assert.AreEqual(30, pile.GetComponentsInChildren<CrateImpact>().Length);
             Assert.Greater(Vector3.Distance(top.transform.position, topStart), height);
             Assert.Less(car.body.position.z, pile.position.z - 3);
             yield return new ExitPlayMode();

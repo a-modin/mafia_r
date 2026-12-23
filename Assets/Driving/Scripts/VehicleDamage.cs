@@ -83,12 +83,10 @@ namespace Driving
         readonly VehicleChainReaction chainReaction = new();
 
         FireVolume engineFlames;
-        ParticleSystem particleFlames;
         float previewFireLevel;
 
-        internal void SetPreviewFireLevel(float percent, bool particlesOnly = false)
+        internal void SetPreviewFireLevel(float percent)
         {
-            if (particlesOnly) percent = 0f;
             if (percent <= 0f && previewFireLevel > 0f && engineStage != EngineStage.Burning)
                 foreach (var window in glass) window.heat = 0f;
             previewFireLevel = percent;
@@ -101,7 +99,7 @@ namespace Driving
             {
                 if (engineFlames && engineFlames.isActiveAndEnabled)
                     return Mathf.Max(previewFireLevel, engineFlames.BurningPercent);
-                if (particleFlames && particleFlames.isPlaying && particleFlames.particleCount > 0)
+                if (engineStage == EngineStage.Burning && !HasExploded)
                     return Mathf.Max(previewFireLevel, 10f * EngineFire.Strength(Time.time - ignitionTime));
                 return previewFireLevel;
             }
@@ -121,9 +119,19 @@ namespace Driving
         static readonly HashSet<VehicleDamage> spreadingFires = new();
         BoxCollider chassis;
         float heatExposure;
+        bool heatingCrates;
+        internal BoxCollider FireBounds => chassis;
+
+        void HeatCrates(bool active)
+        {
+            if (heatingCrates == active) return;
+            heatingCrates = active;
+            CrateFire.Source(this, active);
+        }
 
         void OnDisable()
         {
+            HeatCrates(false);
             spreadingFires.Remove(this);
             heatExposure = 0f;
             chainReaction.Clear();
@@ -132,6 +140,7 @@ namespace Driving
         void UpdateNearbyFire()
         {
             float percent = BurningPercent;
+            HeatCrates(percent > 0 && chassis && chassis.enabled);
             if (percent >= SpreadThreshold) spreadingFires.Add(this);
             else spreadingFires.Remove(this);
 
@@ -556,7 +565,6 @@ namespace Driving
             {
                 hoodSmoke.Stop(false, ParticleSystemStopBehavior.StopEmitting);
                 if (engineFlames) engineFlames.FadeIntoBlast();
-                if (particleFlames) particleFlames.Stop(false, ParticleSystemStopBehavior.StopEmitting);
                 StartCoroutine(FinishEngineFire(hoodSmoke));
             }
             burningFinish = GetComponent<VehicleGrime>();
@@ -1486,8 +1494,6 @@ namespace Driving
             burningFinish = GetComponent<VehicleGrime>();
             EngineFire.Ignite(hoodSmoke);
             engineFlames = hoodSmoke.GetComponentInChildren<FireVolume>();
-            var particleFire = hoodSmoke.GetComponentInChildren<EngineFire>();
-            particleFlames = particleFire ? particleFire.GetComponent<ParticleSystem>() : null;
         }
 
         System.Collections.IEnumerator ClearSocket(Part part, Collider debrisShape)
@@ -1526,7 +1532,6 @@ namespace Driving
             spreadingFires.Remove(this);
             heatExposure = 0f;
             engineFlames = null;
-            particleFlames = null;
             previewFireLevel = 0f;
             bool wasExploded = HasExploded;
             HasExploded = false;

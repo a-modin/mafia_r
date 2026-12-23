@@ -63,6 +63,9 @@ namespace Driving
                 var catalog = new List<Entry>(entries ?? Array.Empty<Entry>());
                 if (!catalog.Exists(e => e.label == "Деревянный ящик"))
                     catalog.Add(new Entry { category = "Окружение", label = "Деревянный ящик", prefab = cratePrefab });
+                if (!catalog.Exists(e => e.label == BurntCrate.Label))
+                    catalog.Insert(catalog.FindIndex(e => e.label == "Деревянный ящик") + 1,
+                        new Entry { category = "Окружение", label = BurntCrate.Label });
                 entries = catalog.ToArray();
             }
             if (entries != null && entries.Length > 0) Select(0);
@@ -82,7 +85,7 @@ namespace Driving
             Frame();
         }
         void OnDestroy() { kioskPreview?.Release(); if (graph.IsValid()) graph.Destroy(); if (solidMaterial) Destroy(solidMaterial); }
-        void Select(int index, int layout = 0)
+        internal void Select(int index, int layout = 0)
         {
             if (graph.IsValid()) graph.Destroy();
             pendingPanelClick = false;
@@ -99,8 +102,9 @@ namespace Driving
             dents = null;
             controlsScroll = Vector2.zero;
             propSnow = null;
-            if (!entry.prefab) return;
-            current = Instantiate(entry.prefab);
+            if (entry.label == BurntCrate.Label) current = BurntCrate.Create();
+            else if (entry.prefab) current = Instantiate(entry.prefab);
+            else return;
             current.name = entry.label;
             current.transform.position = Vector3.zero;
             current.transform.rotation = Quaternion.identity;

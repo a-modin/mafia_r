@@ -6,9 +6,12 @@ namespace Driving
     // Deposit into stationary patches so driving away leaves the ash on the road.
     internal sealed class GroundAsh : MonoBehaviour
     {
-        readonly Queue<GroundAshPatch> patches = new Queue<GroundAshPatch>();
+        // All sources share a bounded set of stationary projectors.
+        const int MaxPatches = 32;
+        static readonly List<GroundAshPatch> patches = new(MaxPatches);
+        readonly HashSet<StreetLampImpact> coated = new();
+        Collider[] nearby = new Collider[32];
         readonly RaycastHit[] hits = new RaycastHit[16];
-        GroundAshPatch current;
         float nextDeposit;
         internal float strength;
         internal Vector3 localSource;
@@ -17,16 +20,25 @@ namespace Driving
         {
             if (strength <= 0 || Time.time < nextDeposit) return;
             nextDeposit = Time.time + .4f;
-            Vector3 source = transform.TransformPoint(localSource);
+            DepositAt(transform.TransformPoint(localSource), strength);
+        }
+
+        internal void DepositAt(Vector3 source, float amount)
+        {
+            var scene = gameObject.scene;
             // A post can have several colliders. Deposit once per post and tick.
             const float radius = 3.6f;
-            var coated = new HashSet<StreetLampImpact>();
-            foreach (var hit in Physics.OverlapSphere(source, radius, ~0, QueryTriggerInteraction.Ignore))
+            coated.Clear();
+            int found;
+            while ((found = Physics.OverlapSphereNonAlloc(source, radius, nearby, ~0, QueryTriggerInteraction.Ignore)) == nearby.Length)
+                System.Array.Resize(ref nearby, nearby.Length * 2);
+            for (int i = 0; i < found; i++)
             {
+                var hit = nearby[i];
                 if (!hit.attachedRigidbody || !hit.attachedRigidbody.TryGetComponent<StreetLampImpact>(out var post)
                     || !coated.Add(post)) continue;
                 float range = Vector3.Distance(source, post.transform.position);
-                post.DepositSoot(source, strength * Mathf.InverseLerp(radius, 2f, range));
+                post.DepositSoot(source, amount * Mathf.InverseLerp(radius, 2f, range));
             }
 
             // Cars and street tiles may share the workshop root. Exclude the
@@ -43,17 +55,40 @@ namespace Driving
                 floor = hit;
             }
             if (float.IsInfinity(distance)) return;
-            ScorchPaving(false);
-            Vector3 surface = SurfacePoint(floor.point);
-            if (!current || (current.centre - surface).sqrMagnitude > 2.25f)
+            if (strength > 0) ScorchPaving(false);
+            var snow = DeformableSnow.FireSurface(gameObject);
+            Vector3 surface = floor.point;
+            if (snow && snow.IsStreetGround) surface.y = Mathf.Max(surface.y, snow.StreetStainHeight(surface));
+            else surface = SurfacePoint(surface);
+            bool vehicle = GetComponentInParent<VehicleDamage>();
+            var normal = surface.y > floor.point.y + .03f ? Vector3.up : floor.normal;
+            for (int i = patches.Count - 1; i >= 0; i--)
             {
-                if (patches.Count >= 24) Destroy(patches.Dequeue().gameObject);
-                current = new GameObject("Осевшая зола").AddComponent<GroundAshPatch>();
-                current.Place(surface, surface.y > floor.point.y + .03f ? Vector3.up : floor.normal);
-                patches.Enqueue(current);
+                var patch = patches[i];
+                if (!patch || patch.gameObject.scene != scene) continue;
+                var delta = surface - patch.centre;
+                if (Mathf.Abs(delta.y) > .3f || delta.x * delta.x + delta.z * delta.z > .9f * .9f) continue;
+                // Keep one deposit as the snow under a stationary fire melts.
+                if (delta.y < -.01f && delta.x * delta.x + delta.z * delta.z < .09f)
+                    patch.Align(surface, normal);
+                patch.Deposit(amount, vehicle);
+                return;
             }
-            current.Deposit(strength);
+            if (patches.Count >= MaxPatches)
+            {
+                var oldest = patches[0];
+                patches.RemoveAt(0);
+                if (oldest) Destroy(oldest.gameObject);
+            }
+            var root = new GameObject("Осевшая зола");
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, scene);
+            var current = root.AddComponent<GroundAshPatch>();
+            current.Place(surface, normal);
+            patches.Add(current);
+            current.Deposit(amount, vehicle);
         }
+
+        internal static void Forget(GroundAshPatch patch) => patches.Remove(patch);
 
         internal void ScorchPaving(bool blast)
         {
@@ -92,29 +127,39 @@ namespace Driving
         internal Vector3 centre;
         Material ash;
         Projector projection;
-        float density;
+        float density, extent;
 
         internal void Place(Vector3 point, Vector3 normal)
         {
-            centre = point;
-            transform.SetPositionAndRotation(point + normal * 2f, Quaternion.LookRotation(-normal, Vector3.forward));
             projection = gameObject.AddComponent<Projector>();
             projection.orthographic = true;
             projection.aspectRatio = 1.1f;
             projection.nearClipPlane = 1.55f;
             projection.farClipPlane = 2.4f;
             ash = new Material(Resources.Load<Shader>("GroundAsh"));
-            ash.SetVector("_Plane", new Vector4(normal.x, normal.y, normal.z, -Vector3.Dot(normal, point)));
             projection.material = ash;
+            Align(point, normal);
         }
 
-        internal void Deposit(float amount)
+        internal void Align(Vector3 point, Vector3 normal)
         {
-            density = Mathf.Min(.62f, density + .022f * Mathf.Clamp01(amount));
-            projection.orthographicSize = Mathf.Lerp(.85f, 3.6f, Mathf.Sqrt(density));
+            centre = point;
+            transform.SetPositionAndRotation(point + normal * 2f, Quaternion.LookRotation(-normal, Vector3.forward));
+            ash.SetVector("_Plane", new Vector4(normal.x, normal.y, normal.z, -Vector3.Dot(normal, point)));
+        }
+
+        internal void Deposit(float amount, bool vehicle = false)
+        {
+            density = Mathf.Min(.92f, density + .034f * Mathf.Clamp01(amount));
+            extent = Mathf.Max(extent, Mathf.Lerp(.42f, vehicle ? 1.95f : 1.28f, Mathf.Sqrt(density / .92f)));
+            projection.orthographicSize = extent;
             ash.SetFloat("_Density", density);
         }
 
-        void OnDestroy() { if (ash) Destroy(ash); }
+        void OnDestroy()
+        {
+            GroundAsh.Forget(this);
+            if (ash) Destroy(ash);
+        }
     }
 }

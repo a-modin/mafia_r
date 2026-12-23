@@ -19,6 +19,7 @@ namespace Driving.Streets
         readonly Dictionary<int, int> ids = new();
         readonly List<Node> nodes = new();
         readonly List<Node> path = new();
+        readonly List<(Node a, Node b, int channel)> blocks = new();
         readonly int[] crossings = new int[4];
         readonly Vector3[] start = new Vector3[8], end = new Vector3[8];
         SurfacePoint[] samples;
@@ -28,6 +29,7 @@ namespace Driving.Streets
 
         public void Build(StreetMesh target, SurfacePoint[] field, Vector2 tileOrigin)
         {
+            blocks.Clear();
             mesh = target;
             samples = field;
             origin = tileOrigin;
@@ -125,6 +127,7 @@ namespace Driving.Streets
                 float bow = .014f + age * (.033f + .037f * Next());
                 int b = a + 1;
                 while (b + 1 < path.Count && Fits(a, b + 1, length, bow)) b++;
+                blocks.Add((path[a], path[b], channel));
                 Stone(path[a], path[b]);
                 a = b;
             }
@@ -194,6 +197,17 @@ namespace Driving.Streets
             v[2].y = Mathf.Lerp(v[1].y, v[3].y, .74f);
             v[5] = Vector3.Lerp(v[6], v[4], .24f);
             v[5].y = Mathf.Lerp(v[6].y, v[4].y, .74f);
+        }
+
+        // Replay the same seeded stones without tracing the street again.
+        // Separate face normals, chips and snow shoulders survive a ground LOD swap.
+        internal void Distant()
+        {
+            foreach (var block in blocks)
+            {
+                channel = block.channel;
+                Stone(block.a, block.b);
+            }
         }
 
         void Stone(Node a, Node b)

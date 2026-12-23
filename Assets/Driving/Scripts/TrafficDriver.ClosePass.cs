@@ -41,7 +41,7 @@ namespace Driving
             return width*(width >= 5.6f ? .25f : .5f) - 1f;
         }
 
-        bool CanFollowClose(PhysicsScene world, float offset, float metres)
+        bool CanFollowClose(PhysicsScene world, float offset, float metres, bool avoidCrates = false)
         {
             var position = transform.position;
             var forward = Vector3.ProjectOnPlane(transform.forward,Vector3.up).normalized;
@@ -59,7 +59,7 @@ namespace Driving
                 forward = next;
                 if (offset > RightRoom(end)) return false;
                 int hits = world.OverlapBox(position+Vector3.up*.8f,new Vector3(.98f,.5f,2.13f),
-                    clearance,Quaternion.LookRotation(forward),~0,QueryTriggerInteraction.Ignore);
+                    clearance,Quaternion.LookRotation(forward),avoidCrates ? ~0 : ~CrateImpact.CrateMask,QueryTriggerInteraction.Ignore);
                 if (hits == clearance.Length) return false;
                 for (int j = 0; j < hits; j++)
                     if (!clearance[j].transform.IsChildOf(transform)) return false;
@@ -88,7 +88,7 @@ namespace Driving
             closeRemaining -= Mathf.Max(0,vehicle.ForwardSpeed)*Time.fixedDeltaTime;
         }
 
-        bool BeginClosePass(PhysicsScene world, float distance)
+        bool BeginClosePass(PhysicsScene world, float distance, bool avoidCrates = false)
         {
             float room = RightRoom(waypoint);
             // Keep the intended turn if possible. Only then try edging right.
@@ -96,7 +96,7 @@ namespace Driving
             {
                 float offset = room*i*.5f;
                 if (i>0 && room<.2f) break;
-                if (!CanFollowClose(world,offset,distance+2f)) continue;
+                if (!CanFollowClose(world,offset,distance+2f,avoidCrates)) continue;
                 closeRemaining = distance+6f;
                 closeOffset = offset;
                 closeCheck = .15f;

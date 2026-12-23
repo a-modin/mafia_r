@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: 7e9eae8b5fcd44b6fab77b3897b1f58f
+guid: dd340626f13ad4a249d40bf60eec1072
 TextureImporter:
   internalIDToNameTable: []
   externalObjects: {}
@@ -93,19 +93,6 @@ TextureImporter:
     ignorePlatformSupport: 0
     androidETC2FallbackOverride: 0
     forceMaximumCompressionQuality_BC6H_BC7: 0
-  - serializedVersion: 4
-    buildTarget: WebGL
-    maxTextureSize: 2048
-    resizeAlgorithm: 0
-    textureFormat: -1
-    textureCompression: 1
-    compressionQuality: 50
-    crunchedCompression: 0
-    allowsAlphaSplitting: 0
-    overridden: 0
-    ignorePlatformSupport: 0
-    androidETC2FallbackOverride: 0
-    forceMaximumCompressionQuality_BC6H_BC7: 0
   spriteSheet:
     serializedVersion: 2
     sprites: []
@@ -125,6 +112,6 @@ TextureImporter:
     nameFileIdTable: {}
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
-  userData: "OpenAI ImageGen. Create a square 4 by 4 VFX flipbook texture atlas for a Unity engine-bay fire. Exactly sixteen equal square cells without borders or text. In each cell a single isolated free-burning flame photographed against perfectly pure black velvet, without anything else. Tight medium-short plume with torn amber and deep orange translucent tongues, pale luminous yellow inner core, dark pockets, subtle white hot flecks near root. All frames same scale, bottom-centered base inside each cell, generous pure black space around silhouette; adjacent frames across rows are successive instants of the SAME flame, tips curling, rising and shearing organically. Practical live action movie flame element, high shutter speed, rich fine detail, irregular and turbulent, no illustrative contours, no logs, ground, vehicle or smoke. Black background for additive compositing."
+  userData: 
   assetBundleName: 
   assetBundleVariant: 

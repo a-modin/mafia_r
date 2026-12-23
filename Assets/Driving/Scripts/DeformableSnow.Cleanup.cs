@@ -73,10 +73,10 @@ namespace Driving
                 if (region != null && region.Remove(Index(key))) Count--;
             }
 
-            public void Trim(Vector3 focus, Plane[] planes)
+            public void Trim(Vector3 focus, Plane[] planes, HashSet<Vector2Int> retained = null)
             {
                 foreach (var id in regions.Keys)
-                    if (!KeepRegion((Vector2)id * RegionSize, focus, planes)) expired.Add(id);
+                    if (retained?.Contains(id) != true && !KeepRegion((Vector2)id * RegionSize, focus, planes)) expired.Add(id);
                 foreach (var id in expired)
                 {
                     Count -= regions[id].Count;
@@ -98,7 +98,7 @@ namespace Driving
         internal void TrimTracks(Vector3 focus, Plane[] planes)
         {
             walkingGrooves.Trim(focus, planes);
-            offsets.Trim(focus, planes);
+            offsets.Trim(focus, planes, meltedRegions);
             if (streets != null)
             {
                 bankHeights.Trim(focus, planes);
@@ -113,7 +113,7 @@ namespace Driving
             {
                 if (!tile.hasTracks && tile.bootBlocks == null && !cutMeshes.ContainsKey(tile) && !dirtyCuts.Contains(tile)) continue;
                 var origin = new Vector2(Mathf.Floor(tile.x * TileSize / RegionSize), Mathf.Floor(tile.z * TileSize / RegionSize)) * RegionSize;
-                if (KeepRegion(origin, focus, planes)) continue;
+                if (meltedRegions.Contains(Vector2Int.RoundToInt(origin / RegionSize)) || KeepRegion(origin, focus, planes)) continue;
 
                 dirty.Remove(tile);
                 dirtyCuts.Remove(tile);

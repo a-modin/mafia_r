@@ -17,7 +17,7 @@ namespace Driving
             this.centre = centre;
             this.axis = axis.normalized;
             halfLength = Mathf.Max(0, halfSize.y - halfSize.x * .65f);
-            radius = halfSize.x + (blast ? 1.65f : .45f + strength);
+            radius = halfSize.x + (blast ? 1.05f : .25f + .62f * strength);
             exposure = blast ? ThinLayer : .022f * strength;
             var bounds = new Vector2(Mathf.Abs(this.axis.x), Mathf.Abs(this.axis.y)) * halfLength
                 + Vector2.one * (radius + .25f);
@@ -48,7 +48,7 @@ namespace Driving
                 float edge = radius - delta.magnitude;
                 if (edge < -.25f) continue;
                 edge += .48f * (Mathf.PerlinNoise(point.x * 1.6f + 32, point.y * 1.6f + 9) - .5f);
-                float weight = Mathf.SmoothStep(0, 1, edge / .74f);
+                float weight = Mathf.SmoothStep(0, 1, edge / (radius * .92f));
                 int limit = Mathf.RoundToInt(255 * weight);
                 if (limit <= old) continue;
                 float depth = depthAt(point);

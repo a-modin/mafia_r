@@ -21,7 +21,7 @@ float4 Windshield, RearGlass;
 float3 CarUp, CarForward;
 float RoofHalfWidth, SourceStrength, EngineHalfLength, PreviewLevel, CabinPulse, WheelFire, DamageFire;
 
-float SmokeProduction, SmokeBoundaryDissipation;
+float SmokeProduction, SmokeBoundaryDissipation, EmberSmoke;
 int WindowCount, OpenWindows;
 float4 WindowCentres[12], WindowNormals[12];
 
@@ -181,6 +181,8 @@ void Transport(uint3 id : SV_DispatchThreadID)
         float3 q = abs(pos) / max(EmitterHalfSize, .001);
         float mask = saturate(1 - dot(q*q, q*q));
         source = mask * tongues * sqrt(SourceStrength);
+        // Smouldering wood adds soot without feeding the fuel or heat channels.
+        gas.y += mask * tongues * EmberSmoke * 2.4 * Dt;
     }
     // In moving air the shorter exposed bed must still supply the burning engine's fuel flux.
     source *= lerp(1.0, min(3.0,.48/bedHalfLength),airflow);

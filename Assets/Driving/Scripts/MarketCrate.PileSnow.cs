@@ -61,7 +61,7 @@ namespace Driving
                 {
                     if (filter.name.StartsWith("Гвоздь") || filter.name == "Снег на объекте") continue;
                     var mesh = filter.sharedMesh;
-                    if (!mesh || !mesh.isReadable) continue;
+                    if (!mesh || !mesh.isReadable || mesh.name == LodMeshName) continue;
                     var points = mesh.vertices;
                     var faces = mesh.triangles;
                     var matrix = filter.transform.localToWorldMatrix;

@@ -214,6 +214,7 @@ namespace Driving
             solver.SetVector("GridMin", GridMin);
             volumeMaterial.SetFloat("_BlastSampling", pulseRemaining > 0 ? 1f : 0f);
             solver.SetFloat("SmokeProduction", emitter.Smoke);
+            solver.SetFloat("EmberSmoke", emitter.EmberSmoke);
             solver.SetFloat("SmokeBoundaryDissipation", emitter.Dissipation);
             if (pulseRemaining > 0) volumeMaterial.SetFloat("_BlastReduction", FireGraphicsQuality.ExplosionReduction);
             solver.SetFloat("CabinPulse", pulseRemaining / (float)PulseSteps);
@@ -249,17 +250,60 @@ namespace Driving
             volumeMaterial.SetFloat("_Clock", clock);
             volumeMaterial.SetVector("_SkyLight", RenderSettings.ambientSkyColor.linear);
             float visibility = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.25f, 1.2f, Time.time - handoffStarted));
+            visibility *= emitter.Visibility;
             volumeMaterial.SetFloat("_Visibility", visibility);
             glow.intensity = visibility * emitter.LightScale * strength * (2.9f + 1.25f*Mathf.PerlinNoise(clock*6.1f, 2.7f) + .22f*Mathf.Sin(clock*13f));
         }
 
         static Vector4 WithW(Vector3 xyz, float w) => new Vector4(xyz.x, xyz.y, xyz.z, w);
 
+        // Garage shells are concave meshes. Voxelize only their roof panels, leaving
+        // the interior hollow and the openings free. Reserve these slots before debris.
+        int GarageRoofs(int hits)
+        {
+            int count = 0;
+            for (int i = 0; i < hits && count < MaxObstacles; i++)
+            {
+                if (overlaps[i] is not MeshCollider mesh) continue;
+                var root = mesh.transform.parent;
+                if (!root) continue;
+                if (root.TryGetComponent<MetalGarage>(out _))
+                {
+                    var ridge = new Vector3(0, 2.716f, -.023f);
+                    for (int sign = -1; sign <= 1; sign += 2)
+                        Panel(root, ridge, ridge + new Vector3(sign * 1.713f, -1.713f * MetalGarageSnow.Pitch, 0), Vector3.forward * 2.59f);
+                }
+                else if (root.TryGetComponent<ShellGarage>(out _))
+                {
+                    Vector3 Point(float z) => new Vector3(0, ShellGarage.RoofHeight(z), z);
+                    Panel(root, Point(-2.36f), Point(-.59f), Vector3.right * 1.254f);
+                    Panel(root, Point(-.59f), Point(.4f), Vector3.right * 1.254f);
+                    Panel(root, Point(.4f), Point(1.3f), Vector3.right * 1.254f);
+                    Panel(root, Point(1.3f), Point(1.94f), Vector3.right * 1.254f);
+                }
+            }
+            return count;
+
+            void Panel(Transform root, Vector3 start, Vector3 end, Vector3 halfWidth)
+            {
+                if (count == MaxObstacles) return;
+                var along = root.TransformVector(end - start);
+                var across = root.TransformVector(halfWidth);
+                var normal = Vector3.Cross(along, across).normalized;
+                // Keep at least two solid cells even on the coarser vehicle grid.
+                centres[count] = WithW(root.TransformPoint((start + end) * .5f) - Source, 0);
+                axesA[count] = WithW(along.normalized, along.magnitude * .5f + Cell);
+                axesB[count] = WithW(normal, Cell * 1.25f);
+                axesC[count] = WithW(across.normalized, across.magnitude);
+                count++;
+            }
+        }
+
         void RefreshObstacles()
         {
             int hits = Physics.OverlapBoxNonAlloc(transform.position, Size*.5f, overlaps,
                 Quaternion.identity, Physics.AllLayers, QueryTriggerInteraction.Ignore);
-            int count = 0;
+            int count = GarageRoofs(hits);
             for (int i = 0; i < hits && count < MaxObstacles; ++i)
             {
                 var col = overlaps[i];

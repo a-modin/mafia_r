@@ -49,6 +49,8 @@ namespace Driving.Editor
             if (shell != null) shell.supportsPropSnow = true;
             for(int i=0;i<3;i++) Add(list,"Деревья","Зимняя берёза " + (i+1),"Assets/Driving/Models/WinterBirch/Winter Birch " + i + ".prefab");
             Add(list,"Деревья","Зимняя сирень","Assets/Driving/Resources/WinterLilac.prefab");
+            var spruce = Add(list,"Деревья","Ель","Assets/Driving/Resources/WinterSpruce.prefab");
+            if (spruce != null) spruce.supportsPropSnow = true;
             viewer.entries = list.ToArray();
             viewer.sedanColours = System.Array.ConvertAll(
                 AssetDatabase.FindAssets("t:Material", new[] { "Assets/Driving/Materials/Vehicles/Colours" }),

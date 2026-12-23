@@ -100,6 +100,48 @@ namespace Driving
             for(int z=bottom;z<=tz;z++) for(int x=left;x<=tx;x++)
                 if(tiles.TryGetValue(new Vector2Int(x,z),out var tile)) dirtyCuts.Add(tile);
         }
+        // Use the plough height field without pushing a ridge of displaced snow outwards.
+        // Overlapping sources use the deepest cut, so stacks melt at the same rate as a single crate.
+        readonly HashSet<Vector2Int> meltedRegions = new();
+        internal bool MeltUnderCrate(Vector3 foot, float progress)
+        {
+            if (progress <= 0 || !WithinSnowBounds(foot.x, foot.z)) return false;
+            var centre = new Vector2(foot.x, foot.z);
+            if (foot.y > VehicleSurfaceY(centre) + .25f) return false;
+            const float radius = 1.32f;
+            var span = Vector2.one * radius;
+            var min = Vector2Int.CeilToInt((centre - span) / CutStep);
+            var max = Vector2Int.FloorToInt((centre + span) / CutStep);
+            bool changed = false;
+            for (int z = min.y; z <= max.y; z++)
+            for (int x = min.x; x <= max.x; x++)
+            {
+                var key = new Vector2Int(x, z);
+                var point = (Vector2)key * CutStep;
+                float distance = (point - centre).magnitude;
+                if (distance >= radius) continue;
+                float original = OriginalLayer(key);
+                float support = streets != null ? original - BankProfile(key).y :
+                    network == null ? Residual : Residual + PackedSupport(MaximumDepth * network.SupportAt(point.x, point.y));
+                float weight = Mathf.SmoothStep(1, 0, Mathf.InverseLerp(.82f, radius, distance));
+                float target = -Mathf.Max(0, original - support - .004f) * progress * weight;
+                offsets.TryGetValue(key, out float previous);
+                if (previous <= target + .0005f) continue;
+                if (streets != null) offsets[key] = target;
+                else SetOffset(key, target);
+                changed = true;
+            }
+            if (!changed) return false;
+            span += Vector2.one * CutStep;
+            var low = Vector2Int.FloorToInt((centre - span) / RegionSize);
+            var high = Vector2Int.FloorToInt((centre + span) / RegionSize);
+            for (int z = low.y; z <= high.y; z++)
+            for (int x = low.x; x <= high.x; x++)
+                meltedRegions.Add(new Vector2Int(x, z));
+            streets?.Disturb(centre - span, centre + span, .16f, melt: true);
+            return true;
+        }
+
         float SurfaceAtVertex(int x,int z)
         {
             var key=new Vector2Int(x,z);
@@ -748,7 +790,7 @@ namespace Driving
                 Release(pair.Value);
             }
             InvalidateLayers();
-            cutMeshes.Clear(); dirtyCuts.Clear(); offsets.Clear(); walkingGrooves.Clear();
+            cutMeshes.Clear(); dirtyCuts.Clear(); offsets.Clear(); meltedRegions.Clear(); walkingGrooves.Clear();
         }
     }
 }

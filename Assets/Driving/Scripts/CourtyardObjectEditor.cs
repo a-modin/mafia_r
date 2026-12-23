@@ -9,7 +9,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor : MonoBehaviour
     {
         // Keep existing IDs stable in saved layouts.
-        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman, Crate, Grandmother, MetalGarage, ShellGarage, Lilac }
+        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman, Crate, Grandmother, MetalGarage, ShellGarage, Lilac, Spruce }
         internal enum Tool { Select, Place, StartPoint, Move, Rotate, Scatter }
 
         [Serializable]
@@ -116,7 +116,7 @@ namespace Driving
 
         const string KioskLampId = "lamp:kiosk";
         const string SaveKey = "DrivingPlayground.PlacedObjects.v1";
-        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина", "Деревянный ящик", "Бабушка на скамейке", "Металлический гараж", "Гараж-ракушка", "Зимняя сирень" };
+        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина", "Деревянный ящик", "Бабушка на скамейке", "Металлический гараж", "Гараж-ракушка", "Зимняя сирень", "Ель" };
         GameObject cratePrefab;
         [SerializeField] GameObject benchPrefab, domePrefab, sandboxPrefab, slidePrefab, swingPrefab, kioskPrefab, ruinedWallPrefab;
         [SerializeField] internal bool movableBenches;
@@ -128,6 +128,7 @@ namespace Driving
         GameObject metalGaragePrefab;
         GameObject shellGaragePrefab;
         GameObject lilacPrefab;
+        GameObject sprucePrefab;
         readonly BoxingOpponent.ResidentFight residents = new();
         [SerializeField] Material domeMaterial;
 
@@ -210,6 +211,7 @@ namespace Driving
             shellGaragePrefab = Resources.Load<GameObject>("ShellGarage");
             metalGaragePrefab = Resources.Load<GameObject>("MetalGarage");
             lilacPrefab = Resources.Load<GameObject>("WinterLilac");
+            sprucePrefab = Resources.Load<GameObject>("WinterSpruce");
             grandmotherPrefab = Resources.Load<GameObject>("Grandmother");
             womanPrefab = Resources.Load<GameObject>("BoxingGrandma");
             cratePrefab = Resources.Load<GameObject>("MarketCrate/Crate");
@@ -579,6 +581,7 @@ namespace Driving
             Model.House => houseTemplate ? houseTemplate.gameObject : null,
             Model.Tree => treeTemplate,
             Model.Lilac => lilacPrefab,
+            Model.Spruce => sprucePrefab,
             Model.StreetLamp => lampTemplate,
             Model.Bench => benchPrefab,
             Model.Crate => cratePrefab,

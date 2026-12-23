@@ -273,6 +273,7 @@ namespace Driving
                 bool first = ids.Contains(pair.bodyInstanceID);
                 bool second = ids.Contains(pair.otherBodyInstanceID);
                 if (!first && !second) continue;
+                if (first != second) MetalGarage.LimitContact(pair, first);
                 if (first != second && pedestrianShapes.TryGetValue(
                     first ? pair.otherColliderInstanceID : pair.colliderInstanceID, out bool standing))
                 {
@@ -343,7 +344,7 @@ namespace Driving
                     if (driver.vehicle == this && driver.isActiveAndEnabled)
                         driver.EjectDriver(velocityBeforePhysics);
             }
-            if (!impact.rigidbody && strongest >= 2f)
+            if (!impact.rigidbody && strongest >= 2f && !MetalGarage.CanYield(impact.collider.GetInstanceID(), -normal))
             {
                 // A bent hood, loose parts and suspension can push back on the next solver steps.
                 barrierNormal = normal;

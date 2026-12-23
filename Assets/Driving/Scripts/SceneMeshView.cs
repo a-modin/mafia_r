@@ -13,6 +13,9 @@ namespace Driving
         readonly HashSet<(int, int)> uniqueEdges = new();
         readonly Dictionary<SkinnedMeshRenderer,Mesh> poses = new();
         readonly Plane[] planes = new Plane[6];
+        readonly Dictionary<Renderer, (LODGroup group, int level)> membership = new();
+        readonly Dictionary<LODGroup, LOD[]> groups = new();
+        readonly Dictionary<LODGroup, int> selected = new();
         MeshFilter[] filters;
         SkinnedMeshRenderer[] skins;
         float nextScan;
@@ -57,7 +60,7 @@ namespace Driving
             {
                 if (result.vertexCount == source.vertexCount) return result;
                 edges.Remove(source);
-                Destroy(result);
+                DisposeResource(result);
             }
             if (!source.isReadable) return null;
             result = new Mesh { name = source.name + " edges", indexFormat = source.indexFormat };
@@ -90,20 +93,60 @@ namespace Driving
         bool Visible(Renderer r) => r && r.enabled && !r.forceRenderingOff && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly && r.gameObject.activeInHierarchy &&
             (view.cullingMask & (1 << r.gameObject.layer)) != 0 && GeometryUtility.TestPlanesAABB(planes, r.bounds);
 
+        // CommandBuffer.DrawMesh bypasses Unity's LOD culling. Cache membership
+        // with the scene scan, but select a level for this camera on every draw.
+        internal void ScanLevels()
+        {
+            membership.Clear();
+            selected.Clear();
+            groups.Clear();
+            foreach (var group in FindObjectsByType<LODGroup>(FindObjectsSortMode.None))
+            {
+                var levels = group.GetLODs();
+                groups.Add(group, levels);
+                for (int i = 0; i < levels.Length; i++)
+                    foreach (var renderer in levels[i].renderers)
+                        if (renderer is MeshRenderer) membership[renderer] = (group, i);
+            }
+        }
+
+        internal bool SelectedForCamera(Renderer renderer, Camera camera)
+        {
+            if (!membership.TryGetValue(renderer, out var item) || !item.group || !item.group.enabled) return true;
+            if (!selected.TryGetValue(item.group, out int index))
+            {
+                var group = item.group;
+                var levels = groups[group];
+                var t = group.transform;
+                var scale = t.lossyScale;
+                float size = group.size * Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+                float half = camera.orthographic ? camera.orthographicSize :
+                    Vector3.Distance(t.TransformPoint(group.localReferencePoint), camera.transform.position)
+                    * Mathf.Tan(camera.fieldOfView * Mathf.Deg2Rad * .5f);
+                float fraction = size * QualitySettings.lodBias / Mathf.Max(.001f, 2 * half);
+                index = Mathf.Min(QualitySettings.maximumLODLevel, levels.Length - 1);
+                while (index >= 0 && index < levels.Length && fraction < levels[index].screenRelativeTransitionHeight) index++;
+                selected.Add(group, index);
+            }
+            return item.level == index;
+        }
+
         void OnPreCull()
         {
             if (lines == null) return;
             if (filters == null || Time.unscaledTime >= nextScan)
             {
+                ScanLevels();
                 filters = FindObjectsByType<MeshFilter>(FindObjectsSortMode.None);
                 skins = FindObjectsByType<SkinnedMeshRenderer>(FindObjectsSortMode.None);
                 nextScan = Time.unscaledTime + .5f;
             }
+            selected.Clear();
             lines.Clear();
             GeometryUtility.CalculateFrustumPlanes(view, planes);
             foreach (var f in filters)
             {
-                if (!f || !f.sharedMesh || !f.TryGetComponent<MeshRenderer>(out var r) || !Visible(r)) continue;
+                if (!f || !f.sharedMesh || !f.TryGetComponent<MeshRenderer>(out var r) || !Visible(r) || !SelectedForCamera(r, view)) continue;
                 var mesh = Edges(f.sharedMesh);
                 if (mesh) lines.DrawMesh(mesh, f.transform.localToWorldMatrix, ink, 0, 0);
             }
@@ -127,6 +170,12 @@ namespace Driving
             return skin.transform.localToWorldMatrix;
         }
 
+        static void DisposeResource(Object asset)
+        {
+            if (Application.isPlaying) Destroy(asset);
+            else DestroyImmediate(asset);
+        }
+
         void OnDisable() => SetMode(Mode.Normal);
         void Release()
         {
@@ -134,12 +183,13 @@ namespace Driving
             VerticesChanged -= RefreshEdges;
             view.RemoveCommandBuffer(CameraEvent.AfterForwardAlpha, lines);
             lines.Release(); lines = null;
-            foreach (var mesh in edges.Values) Destroy(mesh);
-            foreach (var mesh in poses.Values) Destroy(mesh);
+            foreach (var mesh in edges.Values) DisposeResource(mesh);
+            foreach (var mesh in poses.Values) DisposeResource(mesh);
             edges.Clear(); poses.Clear(); filters = null;
+            membership.Clear(); groups.Clear(); selected.Clear();
             uniqueEdges.Clear();
             uniqueEdges.TrimExcess();
-            Destroy(ink);
+            DisposeResource(ink);
         }
     }
 }

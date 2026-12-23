@@ -83,6 +83,15 @@ namespace Driving
         }
         float Height(int x,int z) => VisualBaseHeight(x*Spacing,z*Spacing)-Depth(x,z);
         public static DeformableSnow Active { get; private set; }
+        // Street banks belong to the workshop and deliberately do not replace the legacy Active map.
+        static DeformableSnow streetBanks;
+        internal static DeformableSnow FireSurface(GameObject source)
+        {
+            var scene = source.scene;
+            if (streetBanks && streetBanks.gameObject.scene == scene)
+                return streetBanks.HasStreetSnow ? streetBanks : null;
+            return Active && Active.gameObject.scene == scene ? Active : null;
+        }
         readonly SnowSamples<float> depths = new(Spacing);
         readonly Dictionary<Vector2Int, Tile> tiles = new Dictionary<Vector2Int, Tile>();
         readonly SnowSamples<byte> skidMarks = new(Spacing);
@@ -108,6 +117,7 @@ namespace Driving
             if(!Application.isPlaying) return;
             if (streetOwner)
             {
+                streetBanks = this;
 #if UNITY_EDITOR
                 if (streets == null)
                 {
@@ -143,6 +153,7 @@ namespace Driving
         {
             cratePrints.Clear();
             if (Active == this) Active = null;
+            if (streetBanks == this) streetBanks = null;
 #if UNITY_EDITOR
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload-=BeforeScriptReload;
 #endif
@@ -353,10 +364,11 @@ namespace Driving
             if (cratePrints.Count > 0) FlushCratePrints();
             if (streets != null)
             {
-                streets.FlushTracks();
+                var view = streetOwner && streetOwner.view && streetOwner.view.isActiveAndEnabled ? streetOwner.view : Camera.main;
+                streets.FlushTracks(view);
                 streets.FlushRelief(this);
-                if (streetOwner && streets.HasTrailTiles)
-                    streets.UpdateTrailDetail(streetOwner.view && streetOwner.view.isActiveAndEnabled ? streetOwner.view : Camera.main, this);
+                if (streetOwner && streets.HasSnowLod)
+                    streets.UpdateSnowLod(view, this, WorldAtmosphere.DetailedSnow);
                 SettleVehicleClods(Time.deltaTime);
                 return;
             }
@@ -536,6 +548,7 @@ namespace Driving
             }
             public BootMeshCache bootCache;
             public Mesh bootMesh;
+            public int bootLod;
             public byte[,] bootBlocks;
             public Texture2D mask;
             public byte[] maskPixels;

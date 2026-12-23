@@ -13,6 +13,9 @@ Shader "Driving/Street Lab"
         _Traffic ("Earlier traffic", 2D) = "black" {}
         _BootTrail ("Painted boot prints", 2D) = "black" {}
         _Tracks ("Tyres and boots", 2D) = "black" {}
+        [HideInInspector] _SnowRelief ("Snow depressions and ridges", 2D) = "black" {}
+        [HideInInspector] _ReliefMap ("Relief coordinates", Vector) = (0,0,0,0)
+        [HideInInspector] _SnowTextureBlend ("Snow relief crossfade", Range(0,1)) = 0
         _TrackOrigin ("Tile coordinates", Vector) = (0,0,0,0)
         _Span ("Area", Float) = 120
     }
@@ -37,6 +40,9 @@ Shader "Driving/Street Lab"
         {
             return lerp(float3(.594,.64,.694), float3(.90,.92,.94), _ClearSunlight);
         }
+        sampler2D _SnowRelief;
+        float4 _ReliefMap;
+        float _SnowTextureBlend;
         sampler2D _VehicleSoot;
         float4 _SootMap;
         struct Input { float3 worldPos; float3 geoNormal; float4 layers; float4 detail; float bootProfile; };
@@ -61,14 +67,9 @@ Shader "Driving/Street Lab"
             o.layers = v.color;
             o.detail = v.texcoord;
             o.bootProfile = v.texcoord1.z;
-            // Fade only the authored geometry. Deeper live footprints keep their height.
-            float sink=v.texcoord1.w;
-            if (o.bootProfile>0 && abs(sink)>.00001 && abs(v.vertex.y+sink-v.texcoord1.x)<.0001)
-            {
-                float range=unity_OrthoParams.w>0 ? unity_OrthoParams.y :
-                    distance(_WorldSpaceCameraPos,mul(unity_ObjectToWorld,v.vertex).xyz);
-                v.vertex.y+=sink*smoothstep(32,44,range);
-            }
+            // All visible tiles transition together, including the far edge of the view.
+            if (v.texcoord1.y>.001)
+                v.vertex.y=lerp(v.vertex.y,v.texcoord1.x,_SnowTextureBlend);
             // Loose snow already has a physical rut. Add the shallow print only on packed surfaces.
             if (v.texcoord.w >= -.5 && v.texcoord.z > 0 && v.texcoord1.y <= .001)
             {
@@ -128,7 +129,7 @@ Shader "Driving/Street Lab"
             return smoothstep(.08,.98,heat)*saturate(.81+.32*(coarse-.5)+.19*(fine-.5));
         }
 
-        void surf(Input i, inout SurfaceOutputStandard o)
+        void streetSurface(Input i, inout SurfaceOutputStandard o)
         {
             o.Normal=float3(0,0,1);
             UNITY_BRANCH if (i.detail.w < -2.5)
@@ -596,6 +597,27 @@ Shader "Driving/Street Lab"
             o.Occlusion=1-(.26*apron+.24*pit)*(1-mask)-(.10*recess+.25*innerWall)*mask;
             o.Occlusion*=1-.65*soot*(1-mask);
             o.Occlusion*=1-snowRoad*(.12*max(print,traffic)+.21*innerWall+.12*lip);
+        }
+
+        void surf(Input i, inout SurfaceOutputStandard o)
+        {
+            streetSurface(i,o);
+            // Apply after the material branches, including the fast path for
+            // untouched powder. Leave ironwork and kerb faces alone.
+            UNITY_BRANCH if (_SnowTextureBlend > 0 && _ReliefMap.z > 0 && i.detail.w >= -.5 && i.detail.z > 0)
+            {
+                float2 p = i.worldPos.xz;
+                float2 uv = (p - _ReliefMap.xy) * _ReliefMap.z + _ReliefMap.w;
+                float2 imprint = tex2D(_SnowRelief,uv).rg;
+                float blend = _SnowTextureBlend * saturate(i.detail.z*3);
+                float height = dot(imprint, float2(-.32,.08));
+                float2 slope = surfaceSlope(p,height);
+                float cut = saturate(imprint.r * 1.3);
+                float ridge = saturate(imprint.g * 1.35);
+                o.Normal = normalize(float3(o.Normal.xy - slope * blend, o.Normal.z));
+                o.Albedo *= 1 + blend * (.11*ridge - .34*cut);
+                o.Occlusion *= 1 - .18 * blend * cut;
+            }
         }
         ENDCG
     }

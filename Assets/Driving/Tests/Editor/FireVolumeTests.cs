@@ -39,6 +39,69 @@ namespace Driving.Tests
         internal static float Soot(FireVolume volume, Vector3 lo, Vector3 hi) => MeanGas(volume, lo, hi).g;
 
         [UnityTest]
+        public IEnumerator BurningVehicleUnderGarageRoof()
+        {
+            if (!FireVolume.Supported || !SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires GPU volume readback");
+            yield return new EnterPlayMode();
+            yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(SceneModeSwitch.DamagePath);
+            var car = Object.FindFirstObjectByType<DamagePlayground>().driver.vehicle;
+            car.GetComponent<Rigidbody>().isKinematic = true;
+            var origin = new Vector3(100, 25, 100);
+            car.transform.SetPositionAndRotation(origin, Quaternion.identity);
+            var garage = Object.Instantiate(Resources.Load<GameObject>("MetalGarage"), origin, Quaternion.identity);
+            Physics.SyncTransforms();
+            var preview = car.gameObject.AddComponent<CarFirePreview>();
+            preview.SetLevel(100);
+            var volume = car.GetComponentInChildren<FireVolume>();
+            volume.enabled = false;
+            var lo = new Vector3(-.55f, 2.92f, 1.15f) + origin - volume.Source;
+            var hi = new Vector3(.55f, 3.32f, 1.8f) + origin - volume.Source;
+            for (int i = 0; i < 80; i++) volume.Step();
+            var covered = MeanGas(volume, lo, hi);
+            garage.SetActive(false);
+            Physics.SyncTransforms();
+            for (int i = 0; i < 80; i++) volume.Step();
+            var open = MeanGas(volume, lo, hi);
+            TestContext.WriteLine($"Vehicle covered {covered}, open {open}");
+            Assert.Greater(open.g, .01f);
+            Assert.Less(covered.g, open.g * .1f);
+            Assert.Less(covered.r, .01f);
+            Object.Destroy(garage);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator GarageStopsHotGasUntilRemoved()
+        {
+            if (!FireVolume.Supported || !SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires GPU volume readback");
+            yield return new EnterPlayMode();
+            var origin = new Vector3(100, 25, 100);
+            var garage = Object.Instantiate(Resources.Load<GameObject>("MetalGarage"), origin, Quaternion.Euler(0, 33, 0));
+            var source = new GameObject("Garage fire").AddComponent<Burnable>();
+            source.transform.position = origin + Vector3.up * 1.85f;
+            Physics.SyncTransforms();
+            source.Ignite();
+            var volume = GameObject.Find("Fire · Garage fire").GetComponentInChildren<FireVolume>();
+            volume.enabled = false;
+            var lo = new Vector3(-.25f, 1.02f, -.25f);
+            var hi = new Vector3(.25f, 1.3f, .25f);
+            for (int i = 0; i < 75; i++) volume.Step();
+            var covered = MeanGas(volume, lo, hi);
+            Assert.Greater(Soot(volume, new Vector3(-.2f,.3f,-.2f), new Vector3(.2f,.5f,.2f)), .01f);
+            garage.SetActive(false);
+            Physics.SyncTransforms();
+            for (int i = 0; i < 75; i++) volume.Step();
+            var open = MeanGas(volume, lo, hi);
+            TestContext.WriteLine($"Covered {covered}, open {open}");
+            Assert.Greater(open.g, .01f);
+            Assert.Less(covered.g, open.g * .05f);
+            Assert.Less(covered.r, .01f);
+            Object.Destroy(garage);
+            Object.Destroy(source.gameObject);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator PlateDivertsThePlumeAndRemovingItReopensTheFlow()
         {
             if (!FireVolume.Supported || !SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires GPU volume readback");

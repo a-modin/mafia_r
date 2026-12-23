@@ -75,19 +75,17 @@ namespace Driving.Tests
             Assert.That(Mathf.Abs(box.linearVelocity.x), Is.LessThan(.05f));
             Assert.Less(box.linearVelocity.y, .05f);
 
-            var center = box.worldCenterOfMass;
+            var wood = crate.GetComponent<MarketCrate>();
+            wood.SetDamage(1, 1);
             var velocity = box.linearVelocity;
-            var spin = box.angularVelocity = Vector3.up * 2;
-            crate.ApplyDamage(Vector3.forward * 16, 16);
-            var halves = Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None).Where(c => c.Loose).ToArray();
-            Assert.AreEqual(2, halves.Length);
-            foreach (var half in halves)
-            {
-                var piece = half.GetComponent<Rigidbody>();
-                var expected = velocity + Vector3.Cross(spin, piece.worldCenterOfMass - center);
-                Assert.Less(Vector3.Distance(piece.linearVelocity, expected), .001f);
-                Assert.Less(Vector3.Distance(piece.angularVelocity, spin), .001f);
-            }
+            crate.ApplyDamage(16);
+            Assert.AreEqual(5, wood.Broken + wood.Missing);
+            Assert.AreEqual(velocity, box.linearVelocity);
+            Assert.AreEqual(1, Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None).Count(c => c.Loose));
+            crate.ApplyDamage(24);
+            Assert.AreEqual(wood.DamageLimit, wood.Broken + wood.Missing);
+            crate.ApplyDamage(10);
+            Assert.AreEqual(wood.DamageLimit, wood.Broken + wood.Missing);
 
             var follow = Camera.main.GetComponent<TopDownCamera>();
             follow.enabled = false;
@@ -95,18 +93,12 @@ namespace Driving.Tests
             observer.position = Vector3.right * 200;
             follow.target = observer;
             follow.transform.SetPositionAndRotation(observer.position + Vector3.up * 10, Quaternion.Euler(90, 0, 0));
-            var other = halves[0] == crate ? halves[1] : halves[0];
-            other.GetComponent<Rigidbody>().position = observer.position;
-            InvokeLifecycle(crate, "CheckDistance");
-            Assert.IsTrue(crate.gameObject.activeSelf, "A nearby sibling must keep the group alive");
-            other.GetComponent<Rigidbody>().position = box.position;
             float cleanupAt = Time.time + 1.3f;
             while (Time.time < cleanupAt) yield return null;
             Assert.IsFalse(crate.gameObject.activeSelf);
-            Assert.IsTrue(!other);
             crate.ResetPose(Vector3.up, Quaternion.identity, true);
             Assert.IsTrue(crate.gameObject.activeSelf);
-            Assert.AreEqual(1, crate.PieceCount);
+            Assert.AreEqual((1,1), (wood.Broken, wood.Missing));
             Assert.IsFalse(crate.Loose);
             yield return new ExitPlayMode();
         }
@@ -146,7 +138,7 @@ namespace Driving.Tests
                 // Start within contact offset so even a fast car hits the vertical
                 // face before its underside can overlap the top of the crate.
                 float distance = chassis.size.z * .5f + crate.GetComponent<BoxCollider>().bounds.extents.z + .005f;
-                foreach (var (speed, x, count) in new[] { (2f, 0f, 1), (3f, 0f, 1), (-9f, .52f, 1), (16f, 0f, 2), (27f, -.7f, 4) })
+                foreach (var (speed, x, count) in new[] { (2f, 0f, 0), (3f, 0f, 0), (-9f, .52f, 3), (16f, 0f, 6), (27f, -.7f, 10) })
                 {
                     body.rotation = Quaternion.identity;
                     body.position = new Vector3(8 + x, .02f, 4 - Mathf.Sign(speed) * distance);
@@ -158,21 +150,12 @@ namespace Driving.Tests
                     until = Time.realtimeSinceStartup + 5;
                     while (!crate.Loose && Time.realtimeSinceStartup < until) yield return null;
                     Assert.IsTrue(crate.Loose, $"No hit at {speed} m/s");
-                    Assert.AreEqual(count, crate.PieceCount, $"Speed {speed}");
-                    if (Mathf.Abs(speed) <= 3) Assert.AreEqual((0,0), (wood.Broken, wood.Missing));
-                    if (speed == -9) Assert.AreEqual((6,6), (wood.Broken, wood.Missing));
-                    var pieces = Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None);
-                    Assert.AreEqual(count, pieces.Length);
-                    Assert.That(pieces.Sum(c => c.GetComponent<Rigidbody>().mass), Is.EqualTo(3.2f).Within(.001f));
-                    Assert.IsTrue(pieces.Any(c => c.GetComponent<Rigidbody>().linearVelocity.sqrMagnitude > .01f));
-                    if (speed == 27)
-                    {
-                        Assert.IsTrue(GameObject.Find("Щепки ящика"));
-                        Assert.Greater(pieces.Average(c => c.GetComponent<Rigidbody>().linearVelocity.x), 0f);
-                    }
-                    foreach (var piece in pieces)
-                        if (count > 1)
-                            Assert.Greater(piece.transform.Find("Сколотые доски").GetComponent<MeshFilter>().sharedMesh.vertexCount, 30);
+                    Assert.AreEqual(count, wood.Broken + wood.Missing, $"Speed {speed}");
+                    Assert.AreSame(crate, Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None).Single());
+                    var crateBody = crate.GetComponent<Rigidbody>();
+                    Assert.That(crateBody.mass, Is.EqualTo(3.2f).Within(.001f));
+                    Assert.Greater(crateBody.linearVelocity.sqrMagnitude, .01f);
+                    Assert.IsFalse(GameObject.Find("Щепки ящика"));
                     editor.SetPlacement(true);
                     Assert.IsFalse(GameObject.Find("Щепки ящика"));
                     Assert.AreEqual((0,0), (wood.Broken, wood.Missing));
@@ -182,8 +165,7 @@ namespace Driving.Tests
                     yield return null;
                 }
 
-                // More simultaneous breaks than the extra-body budget. The
-                // untouched crate and the editor layout must survive eviction.
+                // Simultaneous hits change the boards without spawning bodies.
                 body.linearVelocity = Vector3.zero;
                 body.position = new Vector3(28, .1f, 20);
                 for (int i = 0; i < 18; i++)
@@ -196,19 +178,18 @@ namespace Driving.Tests
                     if (target != crate)
                     {
                         target.Release(null);
-                        target.ApplyDamage(Vector3.forward * 24, 24);
+                        target.ApplyDamage(24);
                     }
                 watch.Stop();
                 Assert.IsFalse(crate.Loose);
-                Assert.AreEqual(19 + 48, Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None).Length);
-                Debug.Log($"18 crate fractures took {watch.Elapsed.TotalMilliseconds:F1} ms in the editor");
+                Assert.AreEqual(19, Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None).Length);
+                Debug.Log($"18 crate hits took {watch.Elapsed.TotalMilliseconds:F1} ms in the editor");
                 yield return null;
                 editor.SetPlacement(true);
                 Assert.AreEqual(19, Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None).Length);
-                Assert.IsTrue(placed.All(c => !c.Loose && c.PieceCount == 1));
+                Assert.IsTrue(placed.All(c => !c.Loose && c.GetComponent<MarketCrate>().Broken == 0));
 
-                // Recreate a dense patch of crates on a snowy street. Track the
-                // centres of mass, since a splinter's pivot is the old crate origin.
+                // Recreate a dense patch of crates on a snowy street.
                 var road = new Streets.Street(Streets.Feature.Road, new Vector2(8, -20), new Vector2(8, 60));
                 workshop.Replace(new Streets.StreetPlan { cover = Streets.Cover.Packed, items = { road } });
                 for (int column = -1; column <= 1; column++)
@@ -223,7 +204,7 @@ namespace Driving.Tests
                 // cannot pass between the first contact and the bumper check.
                 Time.maximumDeltaTime = Time.fixedDeltaTime * 2;
                 editor.SetPlacement(false);
-                // Keep oncoming traffic from hitting the pieces a second time.
+                // Keep oncoming traffic from hitting the crates a second time.
                 editor.enabled = false;
                 Physics.SyncTransforms();
                 until = Time.realtimeSinceStartup + 10;
@@ -235,7 +216,7 @@ namespace Driving.Tests
                 while (Time.time < impact + 1f && Time.realtimeSinceStartup < until)
                 {
                     var bumper = chassis.transform.TransformPoint(chassis.center + Vector3.forward * (chassis.size.z * .5f));
-                    // The rear row may fracture several simulation steps later.
+                    // The rear row may move several simulation steps later.
                     foreach (var part in Object.FindObjectsByType<CrateImpact>(FindObjectsSortMode.None))
                     {
                         if (!part.Loose) continue;
@@ -252,19 +233,11 @@ namespace Driving.Tests
                 }
                 Debug.Log($"Crate pile: last near bumper {lastNear:F2}s, peak height {peak:F2}m");
                 Assert.GreaterOrEqual(Time.time - impact, 1f);
-                Assert.IsTrue(left && right, "Debris should clear both sides of the car");
-                Assert.Less(lastNear, .8f, "Debris stayed on the bumper");
+                Assert.IsTrue(left && right, "Crates should clear both sides of the car");
+                Assert.Less(lastNear, .8f, "Crates stayed on the bumper");
                 Assert.Less(peak, 3f, "Excessive vertical launch");
-                var chips = GameObject.Find("Щепки ящика");
-                Assert.IsTrue(chips);
-                var first = chips.transform.GetChild(0);
-                float size = first.localScale.x;
-                Time.maximumDeltaTime = maxStep;
-                while (Time.time < impact + 4f) yield return null;
-                Assert.That(first.localScale.x, Is.InRange(.05f * size, .95f * size));
-                while (Time.time < impact + 7.5f) yield return null;
-                Assert.IsFalse(chips);
-                Assert.IsTrue(crate.gameObject.activeSelf, "Nearby main pieces should remain");
+                Assert.IsFalse(GameObject.Find("Щепки ящика"));
+                Assert.IsTrue(crate.gameObject.activeSelf);
                 editor.enabled = true;
                 editor.SetPlacement(true);
             }

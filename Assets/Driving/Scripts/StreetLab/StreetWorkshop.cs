@@ -644,7 +644,7 @@ namespace Driving.Streets
         internal void BindVehicle(VehicleController vehicle)
         {
             if (vehicle.TryGetComponent<TireMarks>(out var marks)) marks.enabled = plan.cover == Cover.Dry;
-            if (vehicle.TryGetComponent<SnowWheelTracks>(out var tracks)) tracks.streetBanks = Banks;
+            if (vehicle.TryGetComponent<SnowWheelTracks>(out var tracks)) tracks.BindStreet(Banks);
 
             // A long overhang can reach the crown before the axle climbs the
             // approach. Clear the underside of the chassis box on these cars

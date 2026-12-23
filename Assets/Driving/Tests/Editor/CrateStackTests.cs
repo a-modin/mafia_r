@@ -20,6 +20,48 @@ namespace Driving.Tests
         static bool Snow(CrateImpact box) => box.transform.Find("Снег на объекте").GetComponent<Renderer>().enabled;
 
         [Test]
+        public void DistantCrateTracksBoardLayoutWearAndPalletChanges()
+        {
+            var root = Object.Instantiate(Resources.Load<GameObject>("MarketCrate/Crate"));
+            try
+            {
+                var crate = root.AddComponent<MarketCrate>();
+                crate.Initialize();
+                crate.EnableLod();
+                var group = root.GetComponent<LODGroup>();
+                var levels = group.GetLODs();
+                Assert.AreEqual(2, levels.Length);
+                var far = levels[1].renderers.Single();
+                var mesh = far.GetComponent<MeshFilter>().sharedMesh;
+                Assert.IsFalse(levels[0].renderers.Contains(far));
+                Assert.IsFalse(levels[0].renderers.Any(r => r.name == "Снег на объекте"));
+                Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(far.sharedMaterial.shader));
+                crate.SetWear(.73f);
+                Assert.That(far.sharedMaterial.GetFloat("_Wear"), Is.EqualTo(.73f));
+                foreach (int rows in new[] { 3, 5, 4 })
+                {
+                    crate.SetLayout(rows, 42, 0, 0);
+                    var full = mesh.vertices;
+                    Assert.AreEqual((9 + 4 * rows) * 12, mesh.GetIndexCount(0) / 3);
+                    crate.SetDamage(2, 0);
+                    Assert.IsFalse(full.SequenceEqual(mesh.vertices));
+                    crate.SetDamage(2, 1);
+                    Assert.AreEqual(full.Length - 24, mesh.vertexCount);
+                    Assert.AreEqual(mesh.vertexCount, mesh.uv.Length);
+                    Assert.AreEqual(mesh.vertexCount, mesh.uv2.Length);
+                    Assert.AreEqual(mesh.vertexCount, mesh.uv3.Length);
+                    crate.SetDamage(0, 0);
+                    CollectionAssert.AreEqual(full, mesh.vertices);
+                }
+                crate.SetLayout(4, 0, 0, 0, true);
+                Assert.IsFalse(far.gameObject.activeSelf);
+                crate.SetLayout(4, 0, 0, 0);
+                Assert.IsTrue(far.gameObject.activeSelf && group.enabled);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void PalletUsesCrateWearDamageSnowAndRestoresBox()
         {
             var root = Object.Instantiate(Resources.Load<GameObject>("MarketCrate/Crate"));
@@ -253,6 +295,68 @@ namespace Driving.Tests
                         (crate.LayoutSeed, crate.Broken, crate.Missing));
                     Assert.AreEqual(before.snowy, Snow(box));
                 }
+            }
+            finally
+            {
+                if (hadYard) PlayerPrefs.SetString(key, original);
+                else PlayerPrefs.DeleteKey(key);
+                PlayerPrefs.Save();
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator FireLowersCrateAndLeavesBoardsAboveMeltedSnow()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            string key = TestYard.Key;
+            bool hadYard = PlayerPrefs.HasKey(key);
+            string original = PlayerPrefs.GetString(key);
+            PlayerPrefs.DeleteKey(key);
+            try
+            {
+                var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+                modes.SwitchTo(SceneModeSwitch.CourtyardPath);
+                float until = Time.realtimeSinceStartup + 25;
+                while (SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath && Time.realtimeSinceStartup < until)
+                    yield return null;
+                yield return null;
+                var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
+                editor.SetPlacement(true);
+                editor.ChooseModel(Model.Crate);
+                Physics.SyncTransforms();
+                editor.ClickMap(new Ray(new Vector3(8, 10, 4), Vector3.down), Vector2.zero, false);
+                editor.SetPlacement(false);
+                var box = Boxes().Single();
+                var snow = DeformableSnow.FireSurface(box.gameObject);
+                Assert.IsTrue(snow && snow.HasStreetSnow);
+                var centre = box.transform.position;
+                float initial = snow.StreetStainHeight(centre);
+                float outside = snow.StreetStainHeight(centre + Vector3.right * 2);
+                box.Ignite();
+                for (int i = 0; i < 36; i++) box.Burn(.25f);
+                for (float end = Time.time + .7f; Time.time < end;) yield return null;
+                float middle = snow.StreetStainHeight(centre);
+                float foot = box.Shape.bounds.min.y;
+                Assert.That(middle, Is.InRange(.1f, initial - .1f));
+                Assert.That(foot, Is.InRange(middle - .09f, middle + .02f));
+                for (int i = 0; i < 32; i++) box.Burn(.25f);
+                for (float end = Time.time + .7f; Time.time < end;) yield return null;
+                Assert.Less(box.Shape.bounds.min.y, foot - .05f);
+                Assert.IsNull(box.Remains);
+                box.Burn(1f);
+                Assert.IsTrue(box.Remains.activeSelf);
+                Assert.AreEqual(1f, box.Flame);
+                yield return null;
+                float final = snow.StreetStainHeight(centre);
+                var boards = box.Remains.transform.position;
+                TestContext.WriteLine($"Snow {initial:F3} -> {middle:F3} -> {final:F3}, boards {boards.y:F3}");
+                Assert.Less(final, middle - .05f);
+                Assert.That(boards.y, Is.InRange(final, final + .05f));
+                Assert.AreEqual(outside, snow.StreetStainHeight(centre + Vector3.right * 2), .001f);
+                var away = Matrix4x4.TRS(Vector3.one * 500, Quaternion.identity, Vector3.one).inverse;
+                snow.TrimTracks(Vector3.one * 500, GeometryUtility.CalculateFrustumPlanes(away));
+                Assert.AreEqual(final, snow.StreetStainHeight(centre), .001f);
             }
             finally
             {

@@ -238,6 +238,12 @@ MonoBehaviour:
     supportsSandboxDamage: 0
     supportsPropSnow: 0
     animations: []
+  - category: "Деревья"
+    label: "Ель"
+    prefab: {fileID: 7143483622076254815, guid: e6519908c5d664cb088c3c5e21bd5657, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 1
+    animations: []
   - category: "\u041E\u043A\u0440\u0443\u0436\u0435\u043D\u0438\u0435"
     label: "\u0420\u0430\u0437\u0440\u0443\u0448\u0435\u043D\u043D\u0430\u044F \u043A\u0438\u0440\u043F\u0438\u0447\u043D\u0430\u044F
       \u0441\u0442\u0435\u043D\u0430"
