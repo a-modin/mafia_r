@@ -472,7 +472,7 @@ namespace Driving
             GUI.DrawTexture(new Rect(p.x-7,p.y-1,14,2),Texture2D.whiteTexture);
             GUI.DrawTexture(new Rect(p.x-1,p.y-7,2,14),Texture2D.whiteTexture); GUI.color=old;
         }
-        AudioClip CreateShotSound()
+        internal static AudioClip CreateShotSound()
         {
             const int sampleRate=22050;
             var samples=new float[2205];

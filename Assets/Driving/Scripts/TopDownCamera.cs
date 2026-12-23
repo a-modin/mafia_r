@@ -189,7 +189,9 @@ namespace Driving
             if(SceneModeSwitch.IsPaused) { ReleaseCursor(); return; }
             if(pad.OrbitPressed) SetOrbitMode(!OrbitMode);
             if(!target) { ReleaseCursor(); return; }
-            RotateOrbit(pad.Look*(120f*Time.deltaTime/Mathf.Max(.01f,orbitSensitivity)));
+            var arena = Driver && Driver.walker ? Driver.walker.Arena : null;
+            if (!arena || !arena.AimingPistol)
+                RotateOrbit(pad.Look*(120f*Time.deltaTime/Mathf.Max(.01f,orbitSensitivity)));
             if (DesktopInput.Pressed(Key.Escape)) ToggleCursorMode();
             // Unity can release the pointer independently when the Game view loses focus.
             if (captured && Cursor.lockState != CursorLockMode.Locked) ReleaseCursor();
@@ -808,9 +810,25 @@ namespace Driving
             return ((!objectEditor || !objectEditor.MenuOpen) && WorldAtmosphere.SettingsRect(scale).Contains(pointer)) ||
                 (objectEditor && objectEditor.PointerOverMenu(pixel));
         }
+        bool hiddenForAim;
+        internal void HidePointerForAim(bool hide)
+        {
+            if (hide && Cursor.visible)
+            {
+                Cursor.visible = false;
+                hiddenForAim = true;
+            }
+            else if (!hide && hiddenForAim)
+            {
+                Cursor.visible = true;
+                hiddenForAim = false;
+            }
+        }
+
         void CaptureCursor()
         {
             if (captured) return;
+            HidePointerForAim(false);
             previousCursorLock = Cursor.lockState;
             previousCursorVisible = Cursor.visible;
             captured = true;

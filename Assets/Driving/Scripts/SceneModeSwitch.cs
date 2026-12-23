@@ -40,7 +40,7 @@ namespace Driving
         float frameSeconds;
         int frameCount;
         internal float DisplayFPS { get; private set; }
-        bool showFPS = true;
+        bool showFPS;
         bool detailRequested;
         static readonly string[] CarLabels = { "Машины · Авто F11", "Машины · Макс F11", "Машины · Низк F11" };
         static readonly string[] DetailLabels = { "NPC · Авто  F9", "NPC · Макс.  F9", "NPC · Низк.  F9" };
@@ -86,16 +86,6 @@ namespace Driving
             var controls = new GameObject("Переключение режима");
             DontDestroyOnLoad(controls);
             controls.AddComponent<SceneModeSwitch>();
-            // Play mode selects its scene before launch. The player starts at build index zero.
-            if (!Application.isEditor && SceneManager.GetActiveScene().path == StartupPath)
-            {
-                var destination = LastScenePath;
-                if (destination != StartupPath)
-                {
-                    Suspend(SceneManager.GetActiveScene());
-                    SceneManager.LoadScene(destination, LoadSceneMode.Single);
-                }
-            }
         }
 
         void OnEnable()

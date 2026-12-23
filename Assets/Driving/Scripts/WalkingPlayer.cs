@@ -449,6 +449,11 @@ namespace Driving
                 // Walking with WASD must not replace the stick used to aim a gamepad attack.
                 if (pad.RunHeld) pad.Move = input;
             }
+            if (Arena && Arena.AimingPistol)
+            {
+                MoveWithStick(keyboard ? input : pad.Move, camera.transform.rotation, Time.deltaTime, pad.RunHeld, true);
+                return;
+            }
             bool gameplay = follow && follow.GameplayMouse;
             bool punchClick = gameplay && DesktopInput.LeftPressed;
             bool blockClick = gameplay && DesktopInput.RightPressed;

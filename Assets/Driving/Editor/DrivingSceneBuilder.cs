@@ -657,7 +657,7 @@ namespace Driving.Editor
     {
         static void SetStartScene()
         {
-            var path = Application.isBatchMode ? SceneModeSwitch.StartupPath : SceneModeSwitch.LastScenePath;
+            var path = SceneModeSwitch.StartupPath;
             EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
         }
 

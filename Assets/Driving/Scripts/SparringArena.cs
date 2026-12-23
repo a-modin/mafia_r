@@ -10,6 +10,18 @@ namespace Driving
         public GameObject heroPrefab;
         public RuntimeAnimatorController heroController;
         WalkingPlayer hero;
+        internal PistolAim Pistol { get; private set; }
+        internal PistolShots Shots { get; private set; }
+        bool pistolSelected = true, drawReticle;
+        internal bool AimingPistol => pistolSelected && hero && hero.IsWalking && !hero.ControlsLocked &&
+            !hero.IsFallen && !hero.InGuard && !hero.FacingOpponent && !FocusCar && follow.OverheadView;
+
+        internal void SelectPistol(bool selected)
+        {
+            pistolSelected = selected;
+            if (selected) hero.ExitGuard();
+        }
+
         VehicleInput driver;
         TopDownCamera follow;
         DrivingHUD drivingHud;
@@ -96,6 +108,8 @@ namespace Driving
         {
             if (DesktopInput.Pressed(Key.F3)) ToggleFloor();
             if (FocusCar) return;
+            if (!SceneModeSwitch.IsPaused && follow.OverheadView && DesktopInput.Pressed(Key.G))
+                SelectPistol(!pistolSelected);
             if (DesktopInput.Pressed(Key.F4)) ToggleOpponent();
             if (DesktopInput.Pressed(Key.F6)) ToggleGroup();
             if (SceneModeSwitch.IsPaused) return;
@@ -154,6 +168,7 @@ namespace Driving
         {
             bool spawn = !rivals[0] || Group != null;
             ClearRivals();
+            if (spawn) SelectPistol(false);
             if (spawn) rivals[0] = BoxingOpponent.SpawnInArena(hero, gopnikPrefab, endlessWaves);
         }
 
@@ -236,6 +251,12 @@ namespace Driving
             hero.animator.runtimeAnimatorController = heroController;
             hero.animator.applyRootMotion = false;
             hero.SetWalking(true, Vector3.up * .02f);
+            var steel = new Material(trim) { color = new Color(.36f,.4f,.44f) };
+            materials.Add(steel);
+            Pistol = new PistolAim(hero, trim, steel);
+            var tracer = new Material(Shader.Find("Sprites/Default"));
+            materials.Add(tracer);
+            Shots = new PistolShots(transform, Pistol, tracer);
 
             // SceneModeSwitch keeps other modes loaded. Only use cars on this arena.
             var cars = new List<VehicleController>();
@@ -375,6 +396,22 @@ namespace Driving
 
         void LateUpdate()
         {
+            if (!SceneModeSwitch.IsPaused) Shots.Advance(Time.deltaTime);
+            bool active = AimingPistol;
+            Pistol.Weapon.gameObject.SetActive(active);
+            drawReticle = active && !SceneModeSwitch.IsPaused && !follow.CursorMode && Application.isFocused;
+            if (active && !SceneModeSwitch.IsPaused)
+            {
+                bool mouse = follow.GameplayMouse;
+                var pad = GamepadControls.Current;
+                bool click = mouse && DesktopInput.LeftPressed;
+                Pistol.Aim(view, click ? Vector2.zero : pad.Look, DesktopInput.Position,
+                    click || DesktopInput.LookDelta != Vector2.zero, mouse, Time.deltaTime);
+                Pistol.Pose();
+                drawReticle &= Pistol.ShowReticle(mouse);
+                if (drawReticle && (click || pad.FirePressed)) Shots.Fire();
+            }
+            follow.HidePointerForAim(drawReticle && follow.GameplayMouse);
             var car = FocusCar;
             drivingHud.enabled = car;
             floorReflection.first = car ? car.transform : hero.transform;
@@ -384,6 +421,7 @@ namespace Driving
 
         void OnGUI()
         {
+            if (drawReticle) Pistol.Draw();
             using var flatButtons = FlatButtons.Use();
             if (SceneModeSwitch.InterfaceVisible)
             {
@@ -404,6 +442,7 @@ namespace Driving
                 GUI.Box(panel, GUIContent.none);
                 float buttonWidth = Mathf.Min(178, panel.width * .32f);
                 GUI.Label(new Rect(panel.x + 14, panel.y + 5, panel.width - buttonWidth - 24, 26),
+                    AimingPistol ? "Мышь или правый стик — прицел · G — убрать пистолет" :
                     GamepadControls.Connected ? "Правый стик — обзор · R3 — режим" :
                     follow.OverheadView ? TopDownCamera.OverheadHint : "Мышь — обзор · Alt — курсор");
                 float half = (buttonWidth - 4) * .5f;
@@ -421,10 +460,12 @@ namespace Driving
                     showFightSettings ? "Бой   ▾" : "Бой   ▴")) showFightSettings = !showFightSettings;
                 if (showFightSettings) FightSettings.Draw(FightPanel);
                 GUI.Label(new Rect(panel.x + 14 + settingsWidth, panel.y + 34, panel.width - buttonWidth - settingsWidth - 24, 23),
-                    follow.CursorMode ? "Esc — вернуться к управлению" : Group != null ? "ЛКМ — цель по курсору · ПКМ — блок" :
+                    follow.CursorMode ? "Esc — вернуться к управлению" : AimingPistol ? "WASD или левый стик — движение" : Group != null ? "ЛКМ — цель по курсору · ПКМ — блок" :
                     hero.FacingOpponent ? "Shift + WASD — убежать" : "ЛКМ — удар по курсору · ПКМ — блок");
                 var nearby = driver.NearestVehicle();
                 string hint = $"ЛКМ — удар · ПКМ — блок {FightSettings.BlockWindow:0.00} с · Пробел — рывок · Alt — меню";
+                if (AimingPistol) hint = "ЛКМ или правый триггер — выстрел";
+                else if (!rivals[0] && follow.OverheadView) hint = "G — достать пистолет · Пробел — рывок";
                 if (nearby)
                     hint = nearby.TryGetComponent<VehicleInteractions>(out var doors) && doors.AccessDoor(hero.transform.position) != 0
                         ? "Подойди к левой передней двери и нажми E" : "E — сесть за руль";
@@ -434,10 +475,15 @@ namespace Driving
             }
         }
 
-        void OnDisable() => FightSettings.Save();
+        void OnDisable()
+        {
+            if (follow) follow.HidePointerForAim(false);
+            FightSettings.Save();
+        }
 
         void OnDestroy()
         {
+            Shots?.Dispose();
             foreach (var material in materials) Destroy(material);
         }
     }

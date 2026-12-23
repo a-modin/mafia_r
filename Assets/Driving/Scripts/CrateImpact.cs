@@ -169,6 +169,12 @@ namespace Driving
 
         internal void Rebind(Action onHit) => release = onHit;
 
+        internal void HitByBullet()
+        {
+            if (!Loose) TriggerRelease();
+            ApplyDamage(8f);
+        }
+
         void TriggerRelease()
         {
             // Delegates are lost during a Play Mode script reload. A detached

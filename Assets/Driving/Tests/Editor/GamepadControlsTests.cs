@@ -52,6 +52,9 @@ namespace Driving.Tests
             var frame=GamepadControls.Read(pad);
             Assert.That(frame.Move.x,Is.LessThan(0));
             Assert.That(frame.FireHeld,Is.True);
+            Assert.IsTrue(frame.FirePressed);
+            InputSystem.Update();
+            Assert.IsFalse(GamepadControls.Read(pad).FirePressed);
             float scale=Mathf.Sin(60*Mathf.Deg2Rad);
             var aim=CombatSandbox.StickDirection(frame.Look,Vector3.forward,scale);
             Assert.That(aim.x,Is.GreaterThan(0));

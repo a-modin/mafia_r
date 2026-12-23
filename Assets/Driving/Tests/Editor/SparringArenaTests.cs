@@ -8,6 +8,107 @@ namespace Driving.Tests
     public class SparringArenaTests
     {
         [UnityTest]
+        public IEnumerator PistolRoundTravelsFromMuzzleToReticleAndStopsAtCover()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var aim = arena.Pistol;
+            var view = Camera.main;
+            var hero = arena.GetComponent<VehicleInput>().walker.transform;
+            var point = hero.position + view.transform.right * 5f;
+            aim.Aim(view, Vector2.zero, view.WorldToScreenPoint(point), true, true, .02f);
+            aim.Pose();
+            var origin = aim.Muzzle;
+            var target = aim.Target;
+            Assert.That(target.y, Is.EqualTo(0f).Within(.01f));
+            arena.Shots.Fire();
+            var trail = arena.transform.Find("Пуля").GetComponent<LineRenderer>();
+            Assert.Less(Vector3.Distance(origin, trail.GetPosition(0)), .001f);
+            arena.Shots.Advance(.01f);
+            Assert.That(Vector3.Distance(origin, trail.GetPosition(1)), Is.InRange(.1f, 1f));
+            hero.Rotate(0, 90, 0);
+            arena.Shots.Advance(.2f);
+            Assert.Less(Vector3.Distance(target, trail.GetPosition(1)), .01f);
+            arena.Shots.Advance(.1f);
+            Assert.IsFalse(trail.enabled);
+
+            var cover = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cover.transform.position = (origin + target) * .5f;
+            cover.transform.localScale = new Vector3(.06f, 1f, .06f);
+            Physics.SyncTransforms();
+            aim.Aim(view, Vector2.zero, view.WorldToScreenPoint(point), true, true, .02f);
+            aim.Pose();
+            arena.Shots.Fire();
+            arena.Shots.Advance(.2f);
+            Assert.Less(Vector3.Distance(cover.transform.position, trail.GetPosition(1)), .08f);
+            cover.SetActive(false);
+            Object.Destroy(cover);
+
+            arena.Shots.Advance(.1f);
+            var crate = arena.GetComponentInChildren<CrateImpact>();
+            var box = crate.GetComponent<BoxCollider>();
+            crate.transform.position += point - box.bounds.center + Vector3.up * box.bounds.extents.y;
+            Physics.SyncTransforms();
+            aim.Aim(view, Vector2.zero, view.WorldToScreenPoint(box.bounds.center), true, true, .02f);
+            aim.Pose();
+            Assert.IsFalse(crate.Loose);
+            arena.Shots.Fire();
+            arena.Shots.Advance(.2f);
+            Assert.IsTrue(crate.Loose);
+            var boards = crate.GetComponent<MarketCrate>();
+            Assert.Greater(boards.Broken + boards.Missing, 0);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator PistolTracksPointerAndStickWhileWalkingBackwards()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponent<VehicleInput>().walker;
+            var view = Camera.main;
+            var aim = arena.Pistol;
+            Assert.IsTrue(arena.AimingPistol);
+            Assert.IsTrue(aim.Weapon.gameObject.activeInHierarchy);
+            Assert.IsNull(aim.Weapon.GetComponentInChildren<Collider>());
+            var pivot = hero.transform.position + Vector3.up * 1.4f;
+            Vector2 origin = view.WorldToScreenPoint(pivot);
+            Vector2 mouse = origin + Vector2.left * 90f;
+            aim.Aim(view, Vector2.zero, mouse, true, true, .02f);
+            aim.Pose();
+            Assert.AreEqual(mouse, aim.Reticle);
+            Assert.Greater(Vector3.Dot(aim.Weapon.forward, (aim.Target - aim.Muzzle).normalized), .999f);
+            Assert.Less(Vector2.Distance(mouse, view.WorldToScreenPoint(aim.Target)), .1f);
+            Assert.Less(Vector3.Distance(aim.Weapon.position,
+                hero.animator.GetBoneTransform(HumanBodyBones.RightHand).position), .15f);
+
+            aim.Aim(view, Vector2.right, mouse, false, true, .02f);
+            var first = aim.Reticle;
+            Assert.Greater(first.x, mouse.x);
+            Assert.AreEqual(mouse.y, first.y);
+            aim.Aim(view, Vector2.right, mouse, false, true, .02f);
+            Assert.Greater(aim.Reticle.x, first.x);
+            aim.Aim(view, Vector2.right, mouse, false, true, 2f);
+            var edge = aim.Reticle;
+            Assert.AreEqual(view.pixelRect.xMax - 1f, edge.x);
+            hero.MoveWithStick(Vector2.left, view.transform.rotation, .04f, false, true);
+            aim.Aim(view, Vector2.zero, mouse, false, true, .02f);
+            Assert.AreEqual(edge, aim.Reticle);
+            Assert.Greater(Vector3.Dot(hero.transform.forward, view.transform.right), .9f);
+            Assert.Less(Vector3.Dot(hero.GroundVelocity, hero.transform.forward), -.1f);
+            aim.Aim(view, Vector2.zero, mouse, true, true, .02f);
+            Assert.AreEqual(mouse, aim.Reticle);
+            arena.SelectPistol(false);
+            yield return null;
+            Assert.IsFalse(aim.Weapon.gameObject.activeSelf);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator EveryParkingLaneHasCratesAndOnlyTheHitStackFalls()
         {
             yield return SceneModeSwitchTests.EnterSparring();
