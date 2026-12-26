@@ -316,10 +316,7 @@ namespace Driving
                 engineOutput = loadedEngine.GetComponent<EngineAudioOutput>();
                 if (!engineOutput) engineOutput = loadedEngine.gameObject.AddComponent<EngineAudioOutput>();
                 engineOutput.mixer = mixer;
-                var carrier = new float[1024];
-                System.Array.Fill(carrier, 1f);
-                engineStream = AudioClip.Create("Engine RPM and load", carrier.Length, 1, mixer.outputRate, false);
-                engineStream.SetData(carrier, 0);
+                engineStream = EngineAudioOutput.CreateCarrier(mixer.outputRate);
                 loadedEngine.clip = engineStream;
                 loadedEngine.loop = true;
                 loadedEngine.pitch = 1f;

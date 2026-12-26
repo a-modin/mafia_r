@@ -662,6 +662,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 51b766e1942844a88d010e53897d426b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Driving.Runtime::Driving.ArticulatedBus
+  engineBank: {fileID: 11400000, guid: 5eea849d4ca15c799af3fea25077e092, type: 2}
+  starter: {fileID: 8300000, guid: 24bc086640b75f7793c14fca1ec87cca, type: 3}
+  puff: {fileID: 8300000, guid: 0b3f4f0a82524f90b936a2f6c145ff39, type: 3}
+  release: {fileID: 8300000, guid: ebb858447bbb4666bc77c7f09542b0ee, type: 3}
   tractor: {fileID: 3541109089973479549}
   trailer: {fileID: 4263240950968494270}
   wheels:

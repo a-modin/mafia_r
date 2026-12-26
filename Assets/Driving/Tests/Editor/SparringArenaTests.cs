@@ -1423,11 +1423,14 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var driver = arena.GetComponent<VehicleInput>();
             var hero = driver.walker;
-            Assert.AreEqual(8, driver.vehicles.Length);
+            Assert.AreEqual(9, driver.vehicles.Length);
+            Assert.IsTrue(System.Array.Exists(driver.vehicles, c => c.TryGetComponent<ArticulatedBus>(out _)));
             Assert.IsTrue(System.Array.Exists(driver.vehicles, c => c.name == "GAZ3102 Parked"));
             foreach (var car in driver.vehicles)
             {
-                var door = car.transform.TransformPoint(-1.35f, 0f, .3f);
+                var door = car.TryGetComponent<ArticulatedBus>(out _)
+                    ? car.transform.TransformPoint(-1.8f, 0f, 5f)
+                    : car.transform.TransformPoint(-1.35f, 0f, .3f);
                 door.y = .02f;
                 hero.SetWalking(true, door);
                 yield return null;
@@ -2809,7 +2812,7 @@ namespace Driving.Tests
             var mirror = Camera.main.GetComponent<ArenaFloorReflection>();
             Assert.IsFalse(arena.Gopniks);
             Assert.IsTrue(arena.CarsVisible && spectator.gameObject.activeInHierarchy);
-            Assert.AreEqual(8, driver.vehicles.Length);
+            Assert.AreEqual(9, driver.vehicles.Length);
             arena.SetSnow(0);
             Assert.Zero(arena.SnowCm);
             Assert.IsNull(arena.GetComponentInChildren<DeformableSnow>());

@@ -3757,6 +3757,7 @@ MonoBehaviour:
   - {fileID: 1805376043146840806}
   frontWheelDrive: 0
   rearWheelTorque: 1420
+  idleRpm: 650
   maxSpeedKph: 170
   reverseMaxKph: 25
   brakeTorque: 2800
@@ -3936,8 +3937,8 @@ MonoBehaviour:
   vehicle: {fileID: 1204923224647704355}
   idleEngine: {fileID: 1282804039122131659}
   loadedEngine: {fileID: 2185660762339714496}
-  engineBank: {fileID: 11400000, guid: db1ba3fc38005056a040978a7ae6ef60, type: 2}
-  ignitionClip: {fileID: 8300000, guid: 280b18c9842e43d6835e98bbb32c5306, type: 3}
+  engineBank: {fileID: 11400000, guid: 1608cee864415f1eae1efcfda77cc59e, type: 2}
+  ignitionClip: {fileID: 8300000, guid: b12abd6f7fe65934a606a0e82217cc8e, type: 3}
   useSharedImpactSounds: 1
   tireSlip: {fileID: 405487382604213926}
   brakeFriction: {fileID: 54227174830122387}

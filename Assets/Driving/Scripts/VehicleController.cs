@@ -12,6 +12,7 @@ namespace Driving
         [Header("Engine & brakes")]
         public bool frontWheelDrive;
         [Min(0)] public float rearWheelTorque = 1250f;
+        [SerializeField, Min(1)] float idleRpm = DefaultIdleRpm;
         [Min(1)] public float maxSpeedKph = 120f;
         [Min(1)] public float reverseMaxKph = 25f;
         [Min(0)] public float brakeTorque = 2800f;
@@ -34,11 +35,11 @@ namespace Driving
         public float SpeedKph => body ? body.linearVelocity.magnitude * 3.6f : 0f;
         public float DrivenWheelSpeedKph { get; private set; }
         static readonly float[] ForwardRatios = { 4.05f, 2.55f, 1.75f, 1.28f, 1f };
-        const float FinalDrive = 4.1f, ReverseRatio = 3.65f, IdleRpm = 900f;
+        const float FinalDrive = 4.1f, ReverseRatio = 3.65f, DefaultIdleRpm = 900f;
         const float ShiftDuration = .22f;
         float shiftTime;
         public int Gear { get; private set; } = 1;
-        public float EngineRpm { get; private set; } = IdleRpm;
+        public float EngineRpm { get; private set; } = DefaultIdleRpm;
         public float ClutchEngagement => 1f - Mathf.SmoothStep(0f, 1f, shiftTime / ShiftDuration);
         public bool HandbrakeApplied => handbrake;
         internal bool BrakeBurnout { get; private set; }
@@ -52,7 +53,8 @@ namespace Driving
         internal void BeginIgnition()
         {
             if (EngineRunning || EngineStarting || EquipmentDisabled) return;
-            float delay = TryGetComponent<VehicleAudio>(out var audio) ? audio.PlayEngineStart() : 0f;
+            float delay = articulatedBus ? articulatedBus.PlayStarter() :
+                TryGetComponent<VehicleAudio>(out var audio) ? audio.PlayEngineStart() : 0f;
             ignitionRemaining = delay;
             if (delay <= 0f) SetEngineRunning(true);
         }
@@ -68,6 +70,7 @@ namespace Driving
             bool wasStarting = EngineStarting;
             ignitionRemaining = 0f;
             engineRunning = running;
+            if (!running && articulatedBus) articulatedBus.StopStarter();
             ResetMisfire();
             ResetTransmission();
             if (TryGetComponent<VehicleAudio>(out var audio))
@@ -80,6 +83,7 @@ namespace Driving
         {
             if (EquipmentDisabled)
             {
+                if (articulatedBus && ignitionRemaining > 0f) articulatedBus.StopStarter();
                 ignitionRemaining = 0f;
                 return;
             }
@@ -90,7 +94,7 @@ namespace Driving
         void ResetTransmission()
         {
             Gear = EngineRunning ? 1 : 0;
-            EngineRpm = EngineRunning ? IdleRpm : 0f;
+            EngineRpm = EngineRunning ? idleRpm : 0f;
             shiftTime = 0f;
         }
 
@@ -136,9 +140,9 @@ namespace Driving
                     shiftTime = ShiftDuration;
                 }
             }
-            float coupledRpm = Mathf.Clamp(shaftRpm * ratio, IdleRpm, 6000f);
+            float coupledRpm = Mathf.Clamp(shaftRpm * ratio, idleRpm, 6000f);
             EngineRpm = Mathf.Lerp(EngineRpm, coupledRpm, 1f - Mathf.Exp(-10f * dt));
-            float torqueCurve = Mathf.Lerp(.82f, 1f, Mathf.InverseLerp(IdleRpm, 2600f, EngineRpm));
+            float torqueCurve = Mathf.Lerp(.82f, 1f, Mathf.InverseLerp(DefaultIdleRpm, 2600f, EngineRpm));
             float revLimiter = 1f - Mathf.InverseLerp(5100f, 5800f, shaftRpm * ratio);
             // The tuning slider specifies peak wheel torque in first gear.
             return drive * rearWheelTorque * (ratio / ForwardRatios[0]) * torqueCurve * revLimiter * ClutchEngagement;

@@ -4,6 +4,25 @@ using UnityEngine;
 
 namespace Driving.Tests
 {
+    public sealed class BusBrakeSoundTests
+    {
+        [Test]
+        public void PressureReleasesOnceAndReflectsBrakeDuration()
+        {
+            float pressure = 0;
+            float Step(float brake) => ArticulatedBus.Vent(ref pressure, brake, .02f);
+            Assert.Zero(Step(0));
+            for (int i = 0; i < 4; i++) Assert.Zero(Step(1));
+            Assert.That(Step(0), Is.InRange(.2f, .3f));
+            Assert.Zero(Step(0));
+            for (int i = 0; i < 60; i++) Assert.Zero(Step(1));
+            Assert.AreEqual(1f, Step(0));
+            Assert.Zero(Step(0));
+            for (int i = 0; i < 60; i++) Assert.Zero(Step(.35f));
+            Assert.AreEqual(.35f, Step(0));
+        }
+    }
+
     public sealed class ArticulatedBusTests
     {
         ArticulatedBus bus;

@@ -67,6 +67,7 @@ namespace Driving.Tests
             const float dt = 1f / 60;
             foreach (var car in driver.vehicles)
             {
+                if (car.TryGetComponent<ArticulatedBus>(out _)) continue; // Instant boarding, no door animation.
                 var panels = car.GetComponent<VehicleInteractions>();
                 var door = panels.panels[0];
                 float Angle() => Quaternion.Angle(panels.ClosedPanelRotation(0), door.localRotation);
@@ -129,7 +130,7 @@ namespace Driving.Tests
             var driver = Object.FindFirstObjectByType<VehicleInput>();
             var view = Camera.main;
             var follow = view.GetComponent<TopDownCamera>();
-            var car = driver.vehicles.Single(c => c.GetComponent<VehicleInteractions>().IsPanelOpen(0));
+            var car = driver.vehicles.Single(c => c.TryGetComponent<VehicleInteractions>(out var doors) && doors.IsPanelOpen(0));
             driver.walker.SetWalking(true, car.transform.TransformPoint(-1.35f, .02f, -.15f));
             follow.ApplyMouseLook(Vector2.right * 8, 3f, wheelDrag: true);
             for (int i = 0; i < 80; i++) follow.FollowStep(.02f);
@@ -167,7 +168,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var driver = Object.FindFirstObjectByType<VehicleInput>();
-            var car = driver.vehicles.Single(c => c.GetComponent<VehicleInteractions>().IsPanelOpen(0));
+            var car = driver.vehicles.Single(c => c.TryGetComponent<VehicleInteractions>(out var doors) && doors.IsPanelOpen(0));
             Assert.That(car.name, Does.Contain("2107"));
             var panels = car.GetComponent<VehicleInteractions>();
             var door = panels.panels[0];
@@ -217,7 +218,10 @@ namespace Driving.Tests
 
             var driver = Object.FindFirstObjectByType<VehicleInput>();
             var camera = Camera.main.GetComponent<TopDownCamera>();
-            Assert.That(driver.vehicles, Has.Length.EqualTo(8));
+            Assert.That(driver.vehicles, Has.Length.EqualTo(9));
+            var bus = driver.vehicles.Single(c => c.TryGetComponent<ArticulatedBus>(out _));
+            Assert.IsTrue(bus.HandbrakeApplied);
+            Assert.IsFalse(bus.EngineRunning);
             Assert.That(camera.isActiveAndEnabled, Is.True);
             Assert.That(camera.target, Is.SameAs(driver.walker.transform));
             Assert.That(camera.Driver, Is.SameAs(driver));

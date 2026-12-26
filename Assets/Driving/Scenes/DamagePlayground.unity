@@ -42065,8 +42065,8 @@ MonoBehaviour:
   vehicle: {fileID: 1104173383266565261}
   idleEngine: {fileID: 5499385762311135046}
   loadedEngine: {fileID: 2813531393203666105}
-  engineBank: {fileID: 11400000, guid: db1ba3fc38005056a040978a7ae6ef60, type: 2}
-  ignitionClip: {fileID: 0}
+  engineBank: {fileID: 11400000, guid: 212eee3a1e6754b1986504a2918d094c, type: 2}
+  ignitionClip: {fileID: 8300000, guid: c81427b9639750fc916a8b786c8f9bc3, type: 3}
   useSharedImpactSounds: 0
   tireSlip: {fileID: 6616850122651773579}
   brakeFriction: {fileID: 2979128158529460768}

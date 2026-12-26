@@ -209,19 +209,107 @@ namespace Driving.Tests
             return real * real + imaginary * imaginary;
         }
 
+        [Test]
+        public void IkarusUsesSixCylinderBankAndSeparateAirValves()
+        {
+            var bus = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Ikarus/Ikarus 280.prefab");
+            var settings = new SerializedObject(bus.GetComponent<ArticulatedBus>());
+            string PathOf(string field) => AssetDatabase.GetAssetPath(settings.FindProperty(field).objectReferenceValue);
+            Assert.AreEqual("Assets/Driving/Audio/Ikarus/Puff.wav", PathOf("puff"));
+            Assert.AreEqual("Assets/Driving/Audio/Ikarus/Release.wav", PathOf("release"));
+            Assert.AreEqual("Assets/Driving/Audio/Ikarus/IkarusStarter.wav", PathOf("starter"));
+            Assert.AreEqual("Assets/Driving/Audio/Ikarus/Ikarus Engine.asset", PathOf("engineBank"));
+            var bank = (EngineSoundBank)settings.FindProperty("engineBank").objectReferenceValue;
+            var grid = new SerializedObject(bank);
+            var rpm = grid.FindProperty("rpms");
+            Assert.AreEqual(700f, rpm.GetArrayElementAtIndex(0).floatValue);
+            Assert.AreEqual(2100f, rpm.GetArrayElementAtIndex(rpm.arraySize - 1).floatValue);
+            AssertAudibleLoops(bank, new[] { 700f, 900f, 1250f, 1650f, 2100f, 850f });
+        }
+
+        [UnityTest]
+        public IEnumerator IkarusWaitsForStarterBeforeDriving()
+        {
+            yield return new EnterPlayMode();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Ikarus/Ikarus 280.prefab");
+            var car = UnityEngine.Object.Instantiate(prefab, Vector3.up * 5, Quaternion.identity).GetComponent<VehicleController>();
+            car.SetEngineRunning(false);
+            car.BeginIgnition();
+            car.SetInput(1f, 0f, false);
+            yield return new WaitForFixedUpdate();
+            Assert.IsTrue(car.EngineStarting);
+            Assert.IsFalse(car.EngineRunning);
+            Assert.Zero(car.wheels[2].motorTorque);
+            car.SetEngineRunning(false);
+            Assert.IsFalse(car.EngineStarting);
+            car.BeginIgnition();
+            car.AdvanceIgnition(.95f);
+            Assert.IsTrue(car.EngineStarting);
+            car.AdvanceIgnition(.12f);
+            Assert.IsTrue(car.EngineRunning);
+            UnityEngine.Object.Destroy(car.gameObject);
+            yield return new ExitPlayMode();
+        }
+
+        [TestCase("VAZ2106/VAZ2106 Parked")]
         [TestCase("VAZ2107/VAZ2107 Parked")]
+        [TestCase("VAZ2109/VAZ2109 Parked")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
         [TestCase("MercedesW140/MercedesW140 Parked")]
+        [TestCase("GAZ3102/GAZ3102 Parked")]
+        [TestCase("GAZ3102/GAZ3102 Taxi")]
         public void CarRendersAudibleLoopsAcrossTheDrivableRange(string prefab)
         {
             var car = AssetDatabase.LoadAssetAtPath<GameObject>(
                 $"Assets/Driving/Models/{prefab}.prefab");
             var bank = car.GetComponent<VehicleAudio>().engineBank;
             Assert.That(bank, Is.Not.Null);
-            Assert.That(new SerializedObject(bank).FindProperty("loops").arraySize, Is.EqualTo(48));
+            if (prefab.StartsWith("VAZ2109/"))
+            {
+                Assert.That(AssetDatabase.GetAssetPath(bank), Is.EqualTo("Assets/Driving/Audio/VAZ2109/VAZ2109 Engine.asset"));
+                Assert.That(AssetDatabase.GetAssetPath(car.GetComponent<VehicleAudio>().ignitionClip),
+                    Is.EqualTo("Assets/Driving/Audio/VAZ2109/VAZ21083Start.wav"));
+            }
+            else if (prefab.StartsWith("VAZ"))
+                Assert.That(AssetDatabase.GetAssetPath(bank), Is.EqualTo("Assets/Driving/Audio/Zhiguli/Zhiguli Engine.asset"));
+            if (prefab.StartsWith("GAZ3102/"))
+            {
+                Assert.That(AssetDatabase.GetAssetPath(bank), Is.EqualTo("Assets/Driving/Audio/GAZ3102/GAZ3102 Engine.asset"));
+                Assert.That(new SerializedObject(car.GetComponent<VehicleController>()).FindProperty("idleRpm").floatValue,
+                    Is.EqualTo(650f));
+            }
+            AssertAudibleLoops(bank, new[] { 650f, 900f, 1750f, 3600f, 4500f, 6000f, 2400f });
+        }
+
+        [TestCase("BMW_E34", "M50B25", 750, 6000)]
+        [TestCase("UAZ31512", "UMZ4178", 700, 4000)]
+        [TestCase("LC80", "1HDFT", 700, 4100)]
+        [TestCase("ZAZ968M", "MeMZ968", 800, 4200)]
+        public void StandaloneBankHasStarterAndAudibleLoops(string folder, string prefix, int idle, int top)
+        {
+            string root = $"Assets/Driving/Audio/{folder}";
+            var bank = AssetDatabase.LoadAssetAtPath<EngineSoundBank>($"{root}/{folder} Engine.asset");
+            var starter = AssetDatabase.LoadAssetAtPath<AudioClip>($"{root}/{prefix}Start.wav");
+            Assert.That(bank, Is.Not.Null);
+            Assert.That(starter, Is.Not.Null);
+            Assert.That(starter.samples, Is.GreaterThan(0));
+            AssertAudibleLoops(bank, new[] { (float)idle, (idle + top) * .5f, top, idle });
+        }
+
+        static void AssertAudibleLoops(EngineSoundBank bank, float[] speeds)
+        {
+            var loops = new SerializedObject(bank).FindProperty("loops");
+            Assert.That(loops.arraySize, Is.EqualTo(48));
+            var unique = new System.Collections.Generic.HashSet<AudioClip>();
+            for (int i = 0; i < loops.arraySize; i++)
+            {
+                var clip = loops.GetArrayElementAtIndex(i).objectReferenceValue as AudioClip;
+                Assert.That(clip, Is.Not.Null, $"Missing loop {i}");
+                Assert.That(unique.Add(clip), Is.True, $"Repeated loop {clip.name}");
+            }
             var mixer = bank.CreateMixer();
             var samples = new float[1024];
-            foreach (float rpm in new[] { 900f, 1750f, 3600f, 6000f, 2400f })
+            foreach (float rpm in speeds)
             foreach (float load in new[] { 1f, 0f, .4f })
             {
                 mixer.SetControls(rpm, load);

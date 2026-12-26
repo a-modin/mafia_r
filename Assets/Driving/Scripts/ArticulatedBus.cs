@@ -6,6 +6,15 @@ namespace Driving
     public sealed class ArticulatedBus : MonoBehaviour
     {
         public Rigidbody tractor, trailer;
+        [SerializeField] EngineSoundBank engineBank;
+        [SerializeField] AudioClip starter, puff, release;
+        AudioSource starterSource;
+        EngineLoopMixer mixer;
+        AudioClip engineStream;
+        float audioRpm = 700f;
+        AudioSource motor, valve;
+        VehicleController controller;
+        float pressure, cooldown;
         public WheelCollider[] wheels; // left/right pairs, front to back
         public const float Wheelbase = 5.4f, Track = 2.12f, Radius = .51f;
         public const float PivotOffset = 1.7f, Drawbar = 6.2f - PivotOffset;
@@ -40,6 +49,7 @@ namespace Driving
 
         internal void SetEditing(bool editing)
         {
+            if (editing) Silence();
             if (editing)
             {
                 tractorKinematic = tractor.isKinematic;
@@ -55,6 +65,7 @@ namespace Driving
 
         internal void SetPose(Vector3 position, Quaternion rotation)
         {
+            Silence();
             tractor.position = trailer.position = position;
             tractor.rotation = trailer.rotation = rotation;
             tractor.transform.SetPositionAndRotation(position, rotation);
@@ -68,6 +79,104 @@ namespace Driving
 
         float steer, drive;
         void OnEnable() => ConfigureSuspension();
+
+        void Awake() => controller = GetComponent<VehicleController>();
+        void OnDisable() => Silence();
+
+        void OnDestroy()
+        {
+            if (engineStream) Destroy(engineStream);
+        }
+
+        void Silence()
+        {
+            StopStarter();
+            if (motor) motor.Stop();
+            audioRpm = 700f;
+            if (valve) valve.Stop();
+            pressure = cooldown = 0;
+        }
+
+        internal float PlayStarter()
+        {
+            if (!Application.isPlaying || !isActiveAndEnabled || !starter) return 0f;
+            if (!starterSource) starterSource = Source("Ikarus starter", 4f);
+            starterSource.clip = starter;
+            starterSource.volume = .32f;
+            starterSource.Play();
+            // The recorded engine catches just under one second into the clip.
+            return 1.05f;
+        }
+
+        internal void StopStarter()
+        {
+            if (starterSource) starterSource.Stop();
+        }
+
+        AudioSource Source(string label, float offset)
+        {
+            var emitter = new GameObject(label);
+            emitter.transform.SetParent(tractor.transform, false);
+            emitter.transform.localPosition = Vector3.forward * offset;
+            var source = emitter.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.dopplerLevel = 0;
+            VehicleAudio.SetPerspective(source, null, false);
+            GameAudio.Route(source, SoundGroup.Engine);
+            return source;
+        }
+
+        internal static float Vent(ref float pressure, float brake, float dt)
+        {
+            if (brake > .05f)
+            {
+                pressure = Mathf.Max(pressure, Mathf.Min(brake, pressure + dt * 3f));
+                return 0;
+            }
+            float amount = pressure;
+            pressure = 0;
+            return amount;
+        }
+
+        void Sound(float speed, float brake, float load, float dt)
+        {
+            if (!Application.isPlaying || tractor.isKinematic || !isActiveAndEnabled) return;
+            if (controller && !controller.EngineRunning) { if (motor && motor.isPlaying) Silence(); return; }
+            if (!motor)
+            {
+                motor = Source("Ikarus diesel", 4f);
+                if (engineBank)
+                {
+                    mixer = engineBank.CreateMixer();
+                    motor.gameObject.AddComponent<EngineAudioOutput>().mixer = mixer;
+                    engineStream = EngineAudioOutput.CreateCarrier(AudioSettings.outputSampleRate);
+                    motor.clip = engineStream;
+                    motor.loop = true;
+                }
+                valve = Source("Air valve", PivotOffset);
+            }
+            if (mixer != null)
+            {
+                float rpm = Mathf.Lerp(700, 2100, Mathf.Repeat(Mathf.Abs(speed) * 3.6f, 13f) / 13f);
+                audioRpm = Mathf.MoveTowards(audioRpm, rpm, dt * 3360f);
+                mixer.outputRate = AudioSettings.outputSampleRate;
+                mixer.SetControls(audioRpm, load);
+                if (!motor.isPlaying)
+                {
+                    motor.volume = 0;
+                    motor.Play();
+                }
+                motor.volume = Mathf.MoveTowards(motor.volume, .48f, dt * 1.8f);
+            }
+            cooldown -= dt;
+            float air = Vent(ref pressure, brake, dt);
+            if (air < .09f || cooldown > 0) return;
+            valve.clip = air < .6f ? puff : release;
+            valve.volume = .23f + .48f * air;
+            valve.pitch = 1.12f - .16f * air;
+            if (valve.clip) valve.Play();
+            cooldown = .3f;
+        }
 
         internal void ConfigureSuspension()
         {
@@ -105,6 +214,7 @@ namespace Driving
             VehiclePedals.Resolve(pedal, speed, out float demand, out float service);
             service = Mathf.Max(service, brake);
             drive = Mathf.MoveTowards(drive, demand, dt * 2f);
+            Sound(speed, parking ? 1f : service, parking || service > 0 ? 0 : Mathf.Abs(drive), dt);
             float limit = Mathf.Lerp(43f, 7f, Mathf.InverseLerp(4f, 17f, Mathf.Abs(speed)));
             steer = Mathf.MoveTowards(steer, turn * limit, dt * 42f);
 

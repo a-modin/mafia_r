@@ -8,6 +8,7 @@ namespace Driving
     public sealed class SparringArena : MonoBehaviour
     {
         public GameObject heroPrefab;
+        [SerializeField] ArticulatedBus ikarusPrefab;
         [SerializeField] GameObject pistolPrefab;
         [SerializeField] AudioClip pistolShot, magazineSound, releaseSound;
         [SerializeField, Min(0)] int spareMagazines = 24;
@@ -359,6 +360,17 @@ namespace Driving
             foreach (var root in gameObject.scene.GetRootGameObjects())
                 foreach (var parked in root.GetComponentsInChildren<ParkedVehicle>())
                     cars.Add(parked.GetComponent<VehicleController>());
+            if (ikarusPrefab)
+            {
+                // The bus origin is at the joint. Align its nose with the parking row.
+                var bus = Instantiate(ikarusPrefab, new Vector3(7f, ArticulatedBus.GroundOffset + .08f, 16.7f),
+                    Quaternion.Euler(0, 180, 0), transform);
+                bus.name = "Икарус-280";
+                var vehicle = bus.GetComponent<VehicleController>();
+                vehicle.ParkWithCurrentSteering();
+                vehicle.SetEngineRunning(false);
+                cars.Add(vehicle);
+            }
             foreach (var car in cars)
             {
                 if (!car.GetComponentInChildren<VehicleLightbar>(true)) continue;

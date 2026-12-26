@@ -148,6 +148,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b1f5d456d2d74a80a322764875683345, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Driving.Runtime::Driving.SparringArena
+  ikarusPrefab: {fileID: 28741089840026159, guid: 34956b2c9ccea4347ac9b1616209f086, type: 3}
   snowMaterial: {fileID: 2100000, guid: 5dea7e54cf62447ceae3794223931b89, type: 2}
   gopnikPrefab: {fileID: 2280036029605102901, guid: 37c624c08846a4358b52d3051bb0d1c6, type: 3}
   heroPrefab: {fileID: 919132149155446097, guid: 847b75f38aeaa48cb95ac491c6dc7e8a, type: 3}

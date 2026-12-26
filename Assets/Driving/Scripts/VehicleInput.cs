@@ -143,6 +143,7 @@ namespace Driving
             if (pressedDrivePedal && !vehicle.EngineRunning)
             {
                 if (panels) panels.StartEngineWithHeadlights();
+                else if (vehicle.TryGetComponent<ArticulatedBus>(out _)) vehicle.BeginIgnition();
                 else vehicle.SetEngineRunning(true);
             }
             if(panels)
