@@ -32,6 +32,7 @@ namespace Driving
             SceneManager.MoveGameObjectToScene(loose, chassis.gameObject.scene);
             loose.transform.localScale = source.lossyScale;
             source.gameObject.SetActive(false);
+            loose.AddComponent<PhysicalLid>();
             shape = loose.AddComponent<BoxCollider>();
             shape.center = bounds.center;
             shape.size = bounds.size;

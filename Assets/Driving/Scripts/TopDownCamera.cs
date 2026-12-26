@@ -66,10 +66,11 @@ namespace Driving
         bool captured;
         internal bool CursorMode { get; private set; }
         internal void ToggleCursorMode() => CursorMode = !CursorMode;
-        internal System.Func<Vector2, bool> PointerOverExtraControls;
+        internal System.Func<Vector2, bool> PointerOverSceneControls;
         SceneModeSwitch navigation;
         PlaygroundPopulation population;
         internal const string OverheadHint = "Зажми колесо — обзор · Прокрутка — зум";
+        internal const string ArmedHint = "Колесо — оружие · Ctrl + колесо — зум";
         static bool CursorRequested => DesktopInput.Held(Key.LeftAlt) || DesktopInput.Held(Key.RightAlt);
         bool PointerInWorld => view && view.pixelRect.Contains(DesktopInput.Position) && !PointerOverControls();
         internal bool GameplayMouse => !FreeMode && !SceneModeSwitch.IsPaused && Application.isFocused &&
@@ -189,9 +190,9 @@ namespace Driving
             if(SceneModeSwitch.IsPaused) { ReleaseCursor(); return; }
             if(pad.OrbitPressed) SetOrbitMode(!OrbitMode);
             if(!target) { ReleaseCursor(); return; }
-            var arena = Driver && Driver.walker ? Driver.walker.Arena : null;
-            if (!arena || !arena.AimingPistol)
-                RotateOrbit(pad.Look*(120f*Time.deltaTime/Mathf.Max(.01f,orbitSensitivity)));
+            var gun = Driver && Driver.walker ? Driver.walker.Gun : null;
+            var cameraLook = pad.CameraLook(gun && gun.HoldingPistol && OverheadView);
+            RotateOrbit(cameraLook * (120f * Time.deltaTime / Mathf.Max(.01f, orbitSensitivity)));
             if (DesktopInput.Pressed(Key.Escape)) ToggleCursorMode();
             // Unity can release the pointer independently when the Game view loses focus.
             if (captured && Cursor.lockState != CursorLockMode.Locked) ReleaseCursor();
@@ -212,7 +213,7 @@ namespace Driving
                         dragging = true;
                     }
                     // Ignore the pointer warp on capture and allow zoom without dragging.
-                    ApplyMouseLook(Vector2.zero, DesktopInput.Scroll);
+                    ApplyMouseLook(Vector2.zero, gun && gun.UsesWeaponWheel ? 0f : DesktopInput.Scroll);
                     return;
                 }
             }
@@ -560,6 +561,15 @@ namespace Driving
             orbitYaw=Mathf.Repeat(orbitYaw+mouseDelta.x*orbitSensitivity,360);
             orbitPitch=Mathf.Clamp(orbitPitch-mouseDelta.y*orbitSensitivity,10,75);
         }
+        internal static Vector3 AimLead(Rect pixels, Vector2 reticle, float halfHeight, float yaw)
+        {
+            // Use screen displacement, not the world hit that moves with the camera.
+            if (pixels.height <= 0f) return Vector3.zero;
+            var delta = (reticle - pixels.center) * (2f / pixels.height);
+            var offset = Vector2.ClampMagnitude(delta * .32f, .5f) * halfHeight;
+            return Quaternion.Euler(0f, yaw, 0f) * new Vector3(offset.x, 0f, offset.y);
+        }
+
         public void FollowStep(float deltaTime)
         {
             if(!target || !view || FreeMode) { LeaveEyeView(); return; }
@@ -636,6 +646,8 @@ namespace Driving
             fightCamera.Step(walker, topDownPitch, 0f, heightDistance * walkingHeightScale,
                 dragging, deltaTime, ref yaw);
             var desired = target.position + (walker ? fightCamera.Offset : Vector3.zero);
+            if (walker && walker.Gun && walker.Gun.CameraReticle is Vector2 reticle)
+                desired += AimLead(view.pixelRect, reticle, view.orthographicSize, yaw);
             if(Vector3.Distance(focus,desired)>35f) { focus=desired; velocity=Vector3.zero; }
             focus=Vector3.SmoothDamp(focus,desired,ref velocity,smoothTime,Mathf.Infinity,deltaTime);
             if (DrivingTopDown)
@@ -802,7 +814,7 @@ namespace Driving
             var pixel = new Vector2(DesktopInput.Position.x, Screen.height - DesktopInput.Position.y);
             if (navigation && navigation.PointerOverControls(pixel)) return true;
             if(!SceneModeSwitch.InterfaceVisible) return false;
-            if (PointerOverExtraControls?.Invoke(pixel) == true) return true;
+            if (PointerOverSceneControls != null) return PointerOverSceneControls(pixel);
             if (population && population.isActiveAndEnabled && population.PointerOverPanel(pixel)) return true;
             float scale=WorldAtmosphere.SettingsScale;
             var pointer=pixel/scale;
@@ -911,7 +923,8 @@ namespace Driving
             if(GUI.Button(new Rect(panel.x+175,panel.y+77,150,30),PerspectiveTopDown?"Перспектива":"Ортография"))
                 SetTopDownPerspective(!PerspectiveTopDown);
             GUI.enabled=oldEnabled;
-            GUI.Label(new Rect(panel.x+15,panel.y+113,310,24),GamepadControls.Connected ? "Правый стик — обзор · R3 — режим" : OverheadView ? OverheadHint : "Мышь — обзор · Alt — курсор");
+            bool onFoot = Driver && !Driver.vehicle && Driver.walker && Driver.walker.Gun;
+            GUI.Label(new Rect(panel.x+15,panel.y+113,310,24),GamepadControls.Connected ? "Правый стик — обзор · R3 — режим" : OverheadView ? (onFoot ? ArmedHint : OverheadHint) : "Мышь — обзор · Alt — курсор");
             GUI.enabled=cameraControlsEnabled;
             var freePanel=new Rect(5,185,320,FreeMode?98:44);
             GUI.enabled=cameraControlsEnabled && !FreeMode;

@@ -87,6 +87,70 @@ namespace Driving.Tests
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
+        [Test]
+        public void GroundBloodKeepsOnlyNearbyOrVisibleStainsAndPreservesFlyingDrops()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene);
+            var root = new GameObject("Ground cleanup");
+            bool show = FightSettings.ShowBlood;
+            int entry = FightSettings.EntryDrops.Value;
+            var state = Random.state;
+            try
+            {
+                Random.InitState(42);
+                FightSettings.ShowBlood = true;
+                FightSettings.EntryDrops.Value = 8;
+                var view = root.AddComponent<Camera>();
+                view.orthographic = true;
+                view.orthographicSize = 15;
+                var blood = new GameObject("Blood").AddComponent<BoxingBlood>();
+                blood.transform.SetParent(root.transform);
+                var floor = new GameObject("Floor").AddComponent<BoxCollider>();
+                floor.transform.SetParent(root.transform);
+                floor.center = Vector3.down * .5f;
+                floor.size = new Vector3(500, 1, 100);
+                Physics.SyncTransforms();
+                var far = Vector3.right * 200;
+                blood.EmitVehicleSplash(far + Vector3.up, Vector3.forward);
+                blood.Advance(2f);
+                int distant = blood.Stains;
+                Assert.Positive(distant);
+                blood.EmitShot(Vector3.up, Vector3.down, Vector3.up, 1f, false);
+                blood.Advance(2f);
+                Assert.AreEqual(distant + 8, blood.Stains);
+                void Trim(Vector3 focus, Vector3 eye)
+                {
+                    view.transform.SetPositionAndRotation(eye, Quaternion.Euler(90, 0, 0));
+                    blood.TrimGroundStains(focus, eye, GeometryUtility.CalculateFrustumPlanes(view));
+                }
+                Trim(Vector3.zero, far + Vector3.up * 100);
+                Assert.AreEqual(distant + 8, blood.Stains, "Distant but still visible");
+                Trim(Vector3.zero, far + Vector3.up * 20 + Vector3.forward * 40);
+                Assert.AreEqual(distant + 8, blood.Stains, "Off screen but close to camera");
+                blood.Emit(Vector3.up, Vector3.forward);
+                int flying = blood.Airborne;
+                Trim(Vector3.zero, Vector3.up * 30);
+                Assert.AreEqual(8, blood.Stains);
+                Assert.AreEqual(flying, blood.Airborne);
+                blood.RefreshStains();
+                var mesh = blood.GetComponent<MeshFilter>().sharedMesh;
+                Assert.AreEqual(8 * 4 + flying * 8, mesh.vertexCount);
+                Assert.Less(mesh.bounds.max.x, 10f);
+                blood.Advance(2f);
+                Assert.AreEqual(8 + flying, blood.Stains);
+                Trim(far, far + Vector3.up * 30);
+                Assert.Zero(blood.Stains);
+                Assert.Zero(mesh.vertexCount);
+            }
+            finally
+            {
+                FightSettings.ShowBlood = show;
+                FightSettings.EntryDrops.Value = entry;
+                Random.state = state;
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [Test] public void MovingCarKeepsSimulatingOutsideTheView()
         {
             var root = new GameObject("Distance suspension test");

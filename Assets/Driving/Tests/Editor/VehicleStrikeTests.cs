@@ -137,15 +137,19 @@ namespace Driving.Tests
         {
             yield return SceneModeSwitchTests.EnterSparring();
             for (int i = 0; i < 20; i++) yield return null;
-            var player = Object.FindFirstObjectByType<WalkingPlayer>();
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SelectPistol(false);
+            var player = arena.GetComponent<VehicleInput>().walker;
             var cars = Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None);
-            Assert.AreEqual(4, cars.Length);
+            Assert.AreEqual(8, cars.Length);
             Assert.That(cars.Any(car => car.name == "VAZ2109 Parked"), Is.True);
             Assert.That(cars.Any(car => car.name == "VAZ2106 Parked"), Is.True);
             foreach (var parked in cars)
             {
                 var vehicle = parked.GetComponent<VehicleDamage>();
                 var t = parked.transform;
+                // One of the two sedans starts with its driver door open.
+                parked.GetComponent<VehicleInteractions>().RestoreParkedPanels(0);
                 // Approach the front door near the centre pillar until the controller stops.
                 var start = t.position - t.right * 1.7f + t.forward * .27f;
                 start.y = .015f;
@@ -197,12 +201,21 @@ namespace Driving.Tests
             Strike(Part("Door_FL"), true);
             Strike(Part("Headlight"), false, true);
             Strike(Part("Glass_FL_Main"), false);
-            foreach (var name in new[] { "Car body impact audio", "Headlight break audio", "Windshield audio" })
+            foreach (var name in new[] { "Car body impact audio", "Headlight break audio", "Window strike audio" })
             {
                 var source = car.GetComponentsInChildren<AudioSource>().Single(s => s.name == name);
                 Assert.IsNotNull(source.clip);
                 Assert.AreEqual(1f, source.spatialBlend);
             }
+            var strike = car.transform.Find("Window strike audio").GetComponent<AudioSource>();
+            Assert.IsNull(car.transform.Find("Windshield audio"));
+            Assert.AreSame(Resources.Load<AudioClip>("WindowStrike"), strike.clip);
+            Assert.That(strike.clip.length, Is.EqualTo(1.5f).Within(.002f));
+            Assert.IsTrue(strike.isPlaying);
+            yield return new WaitForSecondsRealtime(1f);
+            Assert.IsTrue(strike.isPlaying, "The tail should still be playing");
+            yield return new WaitForSecondsRealtime(.8f);
+            Assert.IsFalse(strike.isPlaying);
             Object.Destroy(hero.gameObject);
             Object.Destroy(car);
             yield return new ExitPlayMode();

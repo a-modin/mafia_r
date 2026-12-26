@@ -139,6 +139,9 @@ namespace Driving
         // At this noise threshold the continuous coat has become isolated patches.
         // Calibrated from the area of each pane under the procedural snow mask.
         [SerializeField] bool continuousRearSnow;
+        [SerializeField, InspectorName("Снег с заднего стекла сходит вместе с кузовом")]
+        bool rearFilmFollowsBody;
+        int rearFilm = -1;
         [SerializeField] Vector3 glassThresholds = new(.555f, .557f, .51f); // windscreen, rear, side
         const float GlassClearSeconds = 12f;
         const float GlassFilmWearStart = .25f;
@@ -153,10 +156,13 @@ namespace Driving
 
         float MeltFor(int i) => Mathf.Clamp01((heatTime - heatDelay[i]) / MeltSeconds);
 
+        // The film stays on the curved pane, even when it shares the roof's erosion mask.
+        bool ShedsWithBody(int i) => layers[i] == Layer.Body || (rearFilmFollowsBody && i == rearFilm);
+
         float LossFor(int i)
         {
             float melt = MeltFor(i);
-            if (layers[i] == Layer.Body)
+            if (ShedsWithBody(i))
                 return Mathf.Max(melt, Mathf.InverseLerp(ThinLayerAt, 1f, lost));
             if (layers[i] == Layer.GlassDrift) return melt;
 
@@ -193,6 +199,8 @@ namespace Driving
             body = GetComponent<Rigidbody>();
             finish ??= new MaterialPropertyBlock();
             var patternRandom = new System.Random(GetInstanceID());
+            int rearDrift = -1;
+            rearFilm = -1;
             float rearSnowSeed = 1f + Mathf.Repeat(GetInstanceID() * .137f, 61f);
             for (int i = 0; i < caps.Length; i++)
             {
@@ -206,6 +214,7 @@ namespace Driving
                 layers[i] = cap.name.StartsWith("Contact snow ", System.StringComparison.Ordinal) ? Layer.GlassFilm
                     : endGlass ? Layer.GlassDrift
                     : panelName.StartsWith("Glass_", System.StringComparison.Ordinal) ? Layer.SideGlass : Layer.Body;
+                if (panelName == "Glass_Rear" && layers[i] == Layer.GlassFilm) rearFilm = i;
                 patchThreshold[i] = layers[i] == Layer.GlassDrift ? 1f : panelName switch
                 {
                     "Glass_Windshield" => glassThresholds.x,
@@ -216,7 +225,7 @@ namespace Driving
                 cap.GetPropertyBlock(finish);
                 // Shift the erosion field once per car, keeping adjacent panels
                 // continuous and leaving the calibrated glass patterns untouched.
-                if (layers[i] == Layer.Body)
+                if (ShedsWithBody(i))
                     finish.SetVector("_BodySnowOffset", new Vector4(rearSnowSeed, rearSnowSeed * .43f, rearSnowSeed * .79f, 0));
                 else if (patchThreshold[i] < 1f && glassPatterns != null)
                 {
@@ -235,11 +244,12 @@ namespace Driving
                     }
                 }
                 // Keep more of the rear pane covered for every calibrated pattern.
-                if (layers[i] == Layer.GlassFilm && panelName == "Glass_Rear")
+                if (i == rearFilm && !rearFilmFollowsBody)
                     patchThreshold[i] = Mathf.Max(0f, patchThreshold[i] - .04f);
                 if (layers[i] == Layer.SideGlass) finish.SetFloat(SideSnowRemaining, 1f - sideSnowLost[i]);
                 if (panelName == "Glass_Rear")
                 {
+                    if (layers[i] == Layer.GlassDrift) rearDrift = i;
                     finish.SetFloat("_RearSnowSeed", continuousRearSnow ? 0f : rearSnowSeed);
                     // Keep the film against the curved pane as the thicker cap sinks through it.
                     if (continuousRearSnow && layers[i] == Layer.GlassFilm) rearUnderlay = cap;
@@ -260,6 +270,9 @@ namespace Driving
                 if (Application.isPlaying && cap == windshieldFilm && panels[i] && wiperContactMap)
                     BindGlassWipeTimes(panels[i]);
             }
+            // Some cars have just the drift. Project fresh snow on the real pane even without a contact film.
+            if (rearDrift >= 0 && rearFilm < 0 && panels[rearDrift])
+                BindGlassPowder(panels[rearDrift], false, rearDrift);
             UpdateVisibility();
         }
 
@@ -539,7 +552,7 @@ namespace Driving
             for (int i = 0; i < caps.Length; i++)
             {
                 var cap = caps[i];
-                if (!cap || (layers[i] == Layer.Body ? !sheddingBody : glassWear <= 0f)) continue;
+                if (!cap || (ShedsWithBody(i) ? !sheddingBody : glassWear <= 0f)) continue;
                 cap.GetPropertyBlock(finish);
                 finish.SetFloat(SnowLost, LossFor(i));
                 if (cap == windshieldFilm) SetWipeProperties(cap);

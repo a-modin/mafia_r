@@ -31,13 +31,78 @@ namespace Driving
             PauseSpread = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Spread", .65f), 0f, 1.5f);
             MissRecovery = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "MissRecovery", .3f), 0f, 1.5f);
             BlockHesitation = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Hesitation", .3f), 0f, 1.5f);
+            foreach (var control in BloodControls) control.Load();
             dirty = false;
+        }
+
+        internal sealed class BloodSlider
+        {
+            readonly string key, label;
+            readonly int min, max;
+            readonly bool percent;
+            internal readonly int Default;
+            internal int Value;
+            internal float Factor => Value * .01f;
+            internal float MaxFactor => max * .01f;
+
+            internal BloodSlider(string name, string label, int initial, int min, int max, bool percent = true)
+            {
+                key = Prefix + "Shot." + name;
+                this.label = label;
+                Default = Value = initial;
+                this.min = min;
+                this.max = max;
+                this.percent = percent;
+            }
+
+            internal void Load() => Value = Mathf.Clamp(PlayerPrefs.GetInt(key, Default), min, max);
+
+            internal void Set(int next)
+            {
+                if (next == Value) return;
+                Value = next;
+                PlayerPrefs.SetInt(key, next);
+                dirty = true;
+            }
+
+            internal void Draw(int row)
+            {
+                int y = 77 + row * 29;
+                GUI.Label(new Rect(13, y, 132, 23), label);
+                Set(Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(145, y + 5, 131, 18), Value, min, max)));
+                GUI.Label(new Rect(283, y, 52, 23), percent ? $"{Value}%" : $"до {Value}");
+            }
+        }
+
+        internal static readonly BloodSlider EntryDrops = new("Entry", "Капли на входе", 14, 0, 100, false);
+        internal static readonly BloodSlider ExitDrops = new("Exit", "Капли на выходе", 32, 0, 200, false);
+        internal static readonly BloodSlider FineDrops = new("Fine", "Доля мелких", 20, 0, 100);
+        internal static readonly BloodSlider DropSize = new("Size", "Размер капель", 100, 25, 200);
+        internal static readonly BloodSlider DropSpeed = new("Speed", "Скорость вылета", 100, 10, 200);
+        internal static readonly BloodSlider DropSpread = new("Spread", "Разброс", 100, 0, 200);
+        internal static readonly BloodSlider BlotSize = new("Blot", "Размер клякс", 100, 25, 250);
+        internal static readonly BloodSlider BlotTail = new("Tail", "Длина следа", 100, 0, 200);
+        internal static readonly BloodSlider[] BloodControls = {
+            EntryDrops, ExitDrops, FineDrops, DropSize, DropSpeed, DropSpread, BlotSize, BlotTail
+        };
+
+        internal static void DrawShotBlood(BoxingBlood spray)
+        {
+            Toggle(new Rect(13, 49, 314, 24), "Показывать кровь", "ShowBlood", ref ShowBlood);
+            int size = BlotSize.Value, tail = BlotTail.Value;
+            for (int i = 0; i < BloodControls.Length; i++) BloodControls[i].Draw(i);
+            GUI.Label(new Rect(13, 305, 316, 24), "Размер и длина видны сразу на полу");
+            if (GUI.Button(new Rect(12, 335, 152, 30), "Очистить пол") && spray) spray.ClearStains();
+            if (GUI.Button(new Rect(174, 335, 154, 30), "По умолчанию"))
+                foreach (var control in BloodControls) control.Set(control.Default);
+            if (spray && (size != BlotSize.Value || tail != BlotTail.Value)) spray.RefreshStains();
+            if (GUIUtility.hotControl == 0) Save();
         }
 
         const float CompactWidth = 450f;
         internal static float PanelHeight(float width) => width < CompactWidth ? 308f : 227f;
 
-        internal static void Draw(Rect area)
+        internal static void Draw(Rect area, PistolController gun = null)
         {
             GUI.BeginGroup(area, GUI.skin.box);
             Slider(area.width, 0, "Замах соперника", "Draw", ref DrawTime, .2f, 1.5f);
@@ -55,7 +120,16 @@ namespace Driving
             float half = area.width * .5f;
             Toggle(new Rect(10, area.height - 58, half - 10, 24), "Автокамера в бою", "AutoCamera", ref AutoCamera);
             Toggle(new Rect(half, area.height - 58, half - 6, 24), "Полоски здоровья", "ShowHealth", ref ShowHealth);
-            Toggle(new Rect(10, area.height - 30, area.width - 20, 24), "Кровь", "ShowBlood", ref ShowBlood);
+            Toggle(new Rect(10, area.height - 30, half - 10, 24), "Кровь", "ShowBlood", ref ShowBlood);
+            if (gun)
+            {
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && !SceneModeSwitch.IsPaused && (gun.Selected || gun.CanEquip);
+                if (GUI.Button(new Rect(half, area.height - 31, half - 8, 25),
+                    gun.Selected ? "Убрать ТТ · G" : "Режим стрельбы · G", FlatButtons.Style(gun.Selected)))
+                    gun.ToggleShooting();
+                GUI.enabled = enabled;
+            }
             GUI.EndGroup();
             if (GUIUtility.hotControl == 0) Save();
         }

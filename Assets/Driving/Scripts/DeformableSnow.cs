@@ -15,6 +15,8 @@ namespace Driving
         [Tooltip("Clear this material to restore the original courtyard snow on the next Play.")]
         public Material courtyardRoadSnow;
         public bool extendRoads = true;
+        // A smaller, flat test area can use the same deformation and tracks as the city.
+        [SerializeField, HideInInspector] internal float squareSide;
         SnowRoadNetwork network;
         Material networkMaterial;
         bool restoreRoadAppearance;
@@ -190,6 +192,7 @@ namespace Driving
             flat.triangles=new[]{0,1,2,2,1,3};
             int columns=Mathf.RoundToInt(SnowRoadNetwork.HalfWidth/TileSize);
             int rows=Mathf.RoundToInt(SnowRoadNetwork.HalfHeight/TileSize);
+            if (squareSide > 0) columns = rows = Mathf.CeilToInt(squareSide / (2f * TileSize));
             for(int z=-rows;z<rows;z++) for(int x=-columns;x<columns;x++)
             {
                 var go=new GameObject("Snow "+x+","+z); go.transform.SetParent(transform,false);

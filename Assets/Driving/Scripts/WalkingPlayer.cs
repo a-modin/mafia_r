@@ -34,7 +34,7 @@ namespace Driving
         [Tooltip("Minimum vehicle speed into the pedestrian (m/s).")]
         [Min(.1f)] public float vehicleKnockdownSpeed = 4.2f;
         const float SevereVehicleStrikeSpeed = 30f / 3.6f;
-        [Tooltip("Clean hits before a knockdown. Zero uses the default health pool.")]
+        [Tooltip("HP before a knockdown. Zero uses the default health pool.")]
         [Min(0)] public int boxingKnockdownHits;
         public bool IsDead { get; private set; }
         public bool IsFallen => ragdoll != null;
@@ -51,9 +51,11 @@ namespace Driving
             punch.BeginFinish(IsRunning);
             finishingPose = punch;
             ApproachTarget = null;
+            PracticeTarget = null;
             punch = null;
         }
 
+        readonly HeroPunch.StrikeHistory strikeHistory = new();
         internal int PlayerKickPercent = FightSettings.DefaultKickPercent;
         internal static int MaxStamina => FightSettings.StaminaCapacity;
         const float StaminaRefillSeconds = 3f;
@@ -84,12 +86,15 @@ namespace Driving
         static AudioClip[] punchWhooshes;
         int lastPunchWhoosh = -1;
         internal SparringArena Arena { get; set; }
+        internal PistolController Gun { get; set; }
         internal bool InGuard => punch != null && !punch.RecoveryOnly;
+        internal bool HandsBusy => punch != null || finishingPose != null || FacingOpponent || (Gun && Gun.HoldingPistol);
         internal BoxingOpponent Opponent { get; set; }
         internal BoxingOpponent ApproachTarget { get; private set; }
+        internal ShotReaction PracticeTarget { get; private set; }
         float approachStride;
         internal bool PointerGuard { get; private set; }
-        internal bool FacingOpponent => Opponent && Opponent.Fighting(this);
+        internal bool FacingOpponent => !(Gun && Gun.HoldingPistol) && Opponent && Opponent.Fighting(this);
 
         void FaceOpponent(float dt = 0f)
         {
@@ -116,9 +121,11 @@ namespace Driving
         internal float WindupRemaining => punch?.WindupRemaining ?? 0f;
         internal Transform ContactBone => punch?.ContactBone;
         internal bool IsKicking => punch != null && punch.IsKick;
+        internal int StrikeDamage => IsKicking ? 2 : 1;
         internal void AimStrike(Vector3 head, Vector3 chest, bool blocked) => punch?.AimAt(head, chest, blocked);
         internal int HitsTaken { get; private set; }
-        internal int MaxHealth => boxingKnockdownHits > 0 ? boxingKnockdownHits : 10;
+        internal const int DefaultHealth = 10;
+        internal int MaxHealth => boxingKnockdownHits > 0 ? boxingKnockdownHits : DefaultHealth;
         internal float HealthFraction => IsFallen || getUp != null ? 0f : Mathf.Clamp01(1f - (float)HitsTaken / MaxHealth);
         bool recoverOnPlayground, playerFall;
         float settledTime;
@@ -150,6 +157,8 @@ namespace Driving
         public float MovementAmount {get;private set;}
         internal Vector3 GroundVelocity {get;private set;}
         public bool IsRunning {get;private set;}
+        // Sprint input starts the restriction immediately. Ground speed covers the last braking stride.
+        internal bool RunningWithPistol => IsRunning || GroundVelocity.magnitude > walkSpeed + .02f;
         [Min(.1f)] public float runAccelerationTime=1.2f;
         [Min(.05f)] public float runDecelerationTime=.3f;
         float runProgress;
@@ -237,6 +246,7 @@ namespace Driving
                 if (!entry)
                 {
                     animator.enabled = true;
+                    if (Gun) Gun.Pistol?.ReleasePose();
                     animator.Play("Idle", 0, 0f);
                     animator.Update(0f);
                     // Switching directly to a car should give the same pose as entering through the door.
@@ -277,7 +287,9 @@ namespace Driving
         public void SetWalking(bool walking,Vector3 position)
         {
             passer?.LeaveBench();
+            if (TryGetComponent<ShotReaction>(out var reaction)) reaction.ResetPose();
             punch = finishingPose = null;
+            strikeHistory.Reset();
             HitsTaken = 0;
             if (!walking && bodyFire) bodyFire.Extinguish();
             if(!controller) controller=GetComponent<CharacterController>();
@@ -291,6 +303,7 @@ namespace Driving
                 if (IsDead)
                 {
                     IsDead = false;
+                    if (TryGetComponent<OpponentPistol>(out var pistol)) pistol.Attach();
                     if (breath) breath.gameObject.SetActive(true);
                 }
                 if (defeatModes) defeatModes.CancelDefeat();
@@ -332,6 +345,7 @@ namespace Driving
         void MarkDead()
         {
             IsDead = true;
+            if (TryGetComponent<OpponentPistol>(out var pistol)) pistol.Drop();
             if (breath)
             {
                 breath.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -369,27 +383,48 @@ namespace Driving
         internal void TakePunch(WalkingPlayer attacker, Vector3 point, bool jab = false)
         {
             if (!IsWalking || ControlsLocked) return;
-            HitsTaken++;
+            HitsTaken += attacker.StrikeDamage;
             var direction = Vector3.ProjectOnPlane(transform.position - attacker.transform.position, Vector3.up).normalized;
             if (HitsTaken < MaxHealth)
             {
                 // The AI pauses steering during hit recovery. Turn before sampling that pose.
-                if (direction != Vector3.zero && TryGetComponent<BoxingOpponent>(out _))
+                bool isOpponent = TryGetComponent<BoxingOpponent>(out _);
+                if (direction != Vector3.zero && isOpponent)
                     transform.rotation = Quaternion.LookRotation(-direction);
-                punch ??= new HeroPunch(animator, opening: null);
-                punch.Interrupt(direction, point, jab);
+                punch ??= new HeroPunch(animator, null, strikeHistory);
+                punch.Interrupt(direction, point, jab, kicked: isOpponent && attacker.IsKicking);
+                if (Gun && (Gun.Selected || Gun.SwitchingWeapon)) punch.RecoveryOnly = true;
                 return;
             }
             Fall(direction * 2.1f, point, 0f, recover: false);
             if (TryGetComponent<BoxingOpponent>(out var npc)) npc.Defeated(attacker);
         }
 
-        internal void FallFromShot(Vector3 direction)
+        internal void TakeShot(WalkingPlayer shooter, int damage, Vector3 point, Vector3 direction)
         {
-            Fall(direction * 2f, controller.bounds.center, 0f, recover: false, combatHero: true);
+            if (IsDead || !IsWalking) return;
+            HitsTaken = Mathf.Min(MaxHealth, HitsTaken + damage);
+            if (HitsTaken < MaxHealth && !IsFallen) return;
+            if (!IsFallen)
+                Fall(GroundVelocity + direction * .65f, point, 0f, recover: false, cause: FallCause.Shot);
+            if (!IsDead) MarkDead();
+            HitsTaken = MaxHealth;
+            ragdoll.ShotImpulse(point, direction);
+            if (TryGetComponent<BoxingOpponent>(out var opponent))
+            {
+                if (shooter && shooter.Opponent == opponent) opponent.Defeated(shooter);
+                else opponent.Retaliating = false;
+            }
         }
 
-        void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover, bool combatHero = false, bool severeStrike = false)
+        internal void FallFromShot(Vector3 direction)
+        {
+            Fall(direction * 2f, controller.bounds.center, 0f, recover: false, cause: FallCause.PlayerShot);
+        }
+
+        enum FallCause { Other, Shot, PlayerShot }
+
+        void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover, FallCause cause = FallCause.Other, bool severeStrike = false)
         {
             passer?.LeaveBench();
             getUp = null;
@@ -400,8 +435,9 @@ namespace Driving
             GroundVelocity = Vector3.zero;
             controller.enabled = false;
             if (animator) animator.enabled = false;
-            playerFall = combatHero || FindFirstObjectByType<VehicleInput>()?.walker == this;
-            ragdoll = new WalkerRagdoll(this, velocity, contact, rollover, severeStrike && !playerFall);
+            playerFall = cause == FallCause.PlayerShot || FindFirstObjectByType<VehicleInput>()?.walker == this;
+            ragdoll = new WalkerRagdoll(this, animator, velocity, contact, rollover, severeStrike && !playerFall,
+                supportFeet: cause == FallCause.Shot || cause == FallCause.PlayerShot);
             fallCamera = Object.FindFirstObjectByType<TopDownCamera>();
             if (fallCamera && fallCamera.target == transform) fallCamera.target = ragdoll.Pelvis;
             // Only a player defeat triggers the camera effect.
@@ -437,7 +473,11 @@ namespace Driving
             dodgeCooldown = Mathf.Max(0f, dodgeCooldown - Time.deltaTime);
             var pad=GamepadControls.Current;
             if(ControlsLocked && !IsFallen) return;
-            if(DesktopInput.Pressed(Key.R)||pad.ResetPressed) { ReturnToSafeGround(); return; }
+            if (pad.ResetPressed || (DesktopInput.Pressed(Key.R) && !(Gun && Gun.HoldingPistol)))
+            {
+                ReturnToSafeGround();
+                return;
+            }
             if(IsFallen) return;
             var camera = Camera.main;
             var follow = camera ? camera.GetComponent<TopDownCamera>() : null;
@@ -449,9 +489,11 @@ namespace Driving
                 // Walking with WASD must not replace the stick used to aim a gamepad attack.
                 if (pad.RunHeld) pad.Move = input;
             }
-            if (Arena && Arena.AimingPistol)
+            if (Gun && Gun.HoldingPistol)
             {
-                MoveWithStick(keyboard ? input : pad.Move, camera.transform.rotation, Time.deltaTime, pad.RunHeld, true);
+                bool aimStrafe = Gun.CanAimPistol && !pad.RunHeld;
+                MoveWithStick(keyboard ? input : pad.Move, camera.transform.rotation, Time.deltaTime,
+                    pad.RunHeld, aimStrafe || (follow && follow.EyeView && follow.target == transform));
                 return;
             }
             bool gameplay = follow && follow.GameplayMouse;
@@ -545,7 +587,7 @@ namespace Driving
                         if (!punch.Redirect(kind)) return;
                         if (!paid) SpendStamina(1);
                         Opponent = target;
-                        ApproachTarget = BoxingOpponent.StrikeTarget(this, out approachStride);
+                        SelectStrikeTarget();
                         return;
                     }
                     Opponent = target;
@@ -581,7 +623,7 @@ namespace Driving
 
         void StartGuard(StrikeKind? opening)
         {
-            punch = new HeroPunch(animator, opening);
+            punch = new HeroPunch(animator, opening, strikeHistory);
             if (finishingPose == null) return;
             // A fresh click during the victory transition starts from the visible pose.
             punch.BlendInFromCurrentPose();
@@ -620,6 +662,12 @@ namespace Driving
         internal Vector3 GuardPoint => punch.GuardPoint;
         internal void RecoilFromBlock(Vector3 point) => punch?.RecoilFromBlock(point);
 
+        void SelectStrikeTarget()
+        {
+            ApproachTarget = BoxingOpponent.StrikeTarget(this, out approachStride, out var practice);
+            PracticeTarget = practice;
+        }
+
         internal void Strike(StrikeKind kind = StrikeKind.Punch, bool opponentAttack = false, Quaternion? facing = null)
         {
             if (!IsWalking || ControlsLocked || !animator || !animator.isHuman || !animator.isActiveAndEnabled) return;
@@ -633,7 +681,7 @@ namespace Driving
                 if (!opponentAttack)
                 {
                     SpendStamina(1);
-                    ApproachTarget = BoxingOpponent.StrikeTarget(this, out approachStride);
+                    SelectStrikeTarget();
                 }
             }
             else if (!opponentAttack) punch.Strike(kind, facing);
@@ -693,32 +741,51 @@ namespace Driving
             if(!IsWalking||ControlsLocked||!controller||!controller.enabled) return;
             if(transform.position.y < -8f) { ReturnToSafeGround(); return; }
             var movement = CameraRelative(Vector2.ClampMagnitude(input, 1f), cameraRotation);
-            if (strafe || (!runHeld && (FacingOpponent || InGuard)) || movement.sqrMagnitude <= .0001f)
-                angularSpeed = 0f;
+            if (strafe && Gun && Gun.CanAimPistol && !Gun.Selected)
+            {
+                // Start facing the unarmed target while the hands put the pistol away.
+                // Use input, not velocity, so a wall or a braking step cannot steer the turn.
+                var heading = Opponent && Opponent.Fighting(this)
+                    ? Vector3.ProjectOnPlane(Opponent.transform.position - transform.position, Vector3.up)
+                    : movement;
+                if (heading.sqrMagnitude > .0001f) TurnForWeapon(heading, deltaTime);
+                else angularSpeed = 0f;
+            }
+            else if (strafe || (!runHeld && (FacingOpponent || InGuard)) || movement.sqrMagnitude <= .0001f)
+            {
+                // The sight advances the same turn in LateUpdate after the camera moves.
+                if (!(Gun && Gun.CanAimPistol && Gun.Pistol.TurningToAim)) angularSpeed = 0f;
+            }
             else if (stationaryPedestrian || HasPatrol)
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(movement), 540f * deltaTime);
             else
-                movement *= TurnTowardMovement(movement, deltaTime);
+            {
+                float remaining = TurnToward(movement, deltaTime, playerTurnSpeed);
+                // Keep input aligned with the screen, shortening the stride during a reversal.
+                movement *= Mathf.SmoothStep(1f, .15f, Mathf.InverseLerp(45f, 145f, remaining));
+            }
             ApplyMovement(movement,deltaTime,runHeld, finishStep: true);
         }
 
-        float TurnTowardMovement(Vector3 movement, float dt)
+        // A half-turn including acceleration and braking fits inside the shorter .42 s holster.
+        internal float TurnForWeapon(Vector3 direction, float dt) => TurnToward(direction, dt, 560f);
+
+        float TurnToward(Vector3 movement, float dt, float maxSpeed)
         {
             float yaw = transform.eulerAngles.y;
             float targetYaw = Mathf.Atan2(movement.x, movement.z) * Mathf.Rad2Deg;
             float delta = Mathf.DeltaAngle(yaw, targetYaw);
             float angle = Mathf.Abs(delta);
-            float acceleration = playerTurnSpeed / TurnRampTime;
+            float acceleration = maxSpeed / TurnRampTime;
             // Brake within the remaining angle, and never carry momentum into an opposite turn.
             if (angularSpeed * delta < 0f) angularSpeed = 0f;
-            float limit = Mathf.Min(playerTurnSpeed, Mathf.Sqrt(2f * acceleration * angle));
+            float limit = Mathf.Min(maxSpeed, Mathf.Sqrt(2f * acceleration * angle));
             angularSpeed = Mathf.MoveTowards(angularSpeed, Mathf.Sign(delta) * limit, acceleration * dt);
             float step = Mathf.Min(angle, Mathf.Abs(angularSpeed) * dt);
             transform.rotation = Quaternion.Euler(0f, yaw + Mathf.Sign(delta) * step, 0f);
             if (step >= angle) angularSpeed = 0f;
 
-            // Keep input aligned with the screen, shortening the stride during a reversal.
-            return Mathf.SmoothStep(1f, .15f, Mathf.InverseLerp(45f, 145f, angle - step));
+            return angle - step;
         }
         Vector3 FinishStep(float dt)
         {
@@ -748,7 +815,7 @@ namespace Driving
             bool braking = !moving && stopTime > 0f;
             float gait = braking ? strideRun : runProgress;
             float speed = Mathf.Lerp(passer?.Pace ?? walkSpeed, runSpeed, gait);
-            if (!freeStride) walkStop?.Cancel();
+            if (!freeStride || (Gun && Gun.AimingPistol)) walkStop?.Cancel();
             else if (moving) walkStop?.Resume();
             else if (braking && stopTime >= .14f && walkStop?.Active != true &&
                      animator && animator.isActiveAndEnabled && animator.isInitialized && animator.isHuman)
@@ -1007,7 +1074,15 @@ namespace Driving
             // Keep the target selected, but let the sprint own the heading until it ends.
             bool tracking = !IsRunning && FacingOpponent;
             var step = punch?.Retreat(dt) ?? Vector3.zero;
-            if (step.sqrMagnitude > 0f) MoveBoxingStep(step);
+            if (step.sqrMagnitude > 0f)
+            {
+                var before = transform.position;
+                MoveBoxingStep(step);
+                // Use actual movement so both vehicle clearance and solid colliders stop the backstep.
+                if (controller && step.magnitude > controller.minMoveDistance &&
+                    Vector3.Dot(transform.position - before, step) < step.sqrMagnitude * .8f)
+                    punch.StopKickRetreat();
+            }
             if (tracking) FaceOpponent(dt);
             if (punch == null) return;
             if (!stationaryPedestrian && !HasPatrol && !FacingOpponent && punch.GuardExpiresAfterStrike(dt))
@@ -1023,12 +1098,20 @@ namespace Driving
             int started = queued - punch.QueuedPlayerStrikes;
             if (started > 0) SpendStamina(started);
             if (!tracking && punch.FollowUpFacing.HasValue) transform.rotation = punch.FollowUpFacing.Value;
-            if (started > 0) ApproachTarget = BoxingOpponent.StrikeTarget(this, out approachStride);
-            if (ApproachTarget && (!tracking || Opponent == ApproachTarget) && punch.ApproachFraction > 0f && dodgeTime <= 0f && !punch.SteppingBack &&
+            if (started > 0) SelectStrikeTarget();
+            if ((!tracking || Opponent == ApproachTarget) && punch.ApproachFraction > 0f && dodgeTime <= 0f && !punch.SteppingBack &&
                 !TopDownCamera.FreeCameraActive && !IsFallen && !ControlsLocked)
-                MoveBoxingStep(ApproachTarget.PlayerApproach(this, punch.ApproachFraction, approachStride));
+            {
+                if (ApproachTarget)
+                    MoveBoxingStep(ApproachTarget.PlayerApproach(this, punch.ApproachFraction, approachStride));
+                else if (PracticeTarget && !PracticeTarget.Dead && PracticeTarget.gameObject.activeInHierarchy)
+                    MoveBoxingStep(BoxingOpponent.Approach(this, PracticeTarget.transform, punch.ApproachFraction, approachStride));
+            }
             if (!stationaryPedestrian && !tracking && !ApproachTarget && !ControlsLocked)
-                punch.AimAtVehicle(transform);
+            {
+                if (PracticeTarget && Arena) Arena.TryStrikeTarget(PracticeTarget);
+                else punch.AimAtVehicle(transform);
+            }
             if (punch.StrikeSwing) PlayPunchWhoosh();
             if (finished) punch = null;
         }
@@ -1120,7 +1203,7 @@ namespace Driving
         internal void AdvancePose(float dt)
         {
             AdvancePunch(dt);
-            if (IsWalking && !ControlsLocked && !IsFallen && punch == null && animator &&
+            if (IsWalking && !ControlsLocked && !IsFallen && punch == null && !(Gun && Gun.HoldingPistol) && animator &&
                 animator.isActiveAndEnabled && animator.isHuman)
             {
                 if (passer?.Elderly == true && dt > 0f && !InGuard && !passer.fighter.Retaliating)

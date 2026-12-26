@@ -148,13 +148,17 @@ namespace Driving
                 for(int i=0;i<slots.Length;i++)
                 {
                     var glass=slots[i];
-                    if(!glass || (glass.name!="Tinted Glass" && glass.name!="Smoked Glass")) continue;
+                    if (!glass) continue;
+                    bool sharedTint = glass.name is "Tinted Glass" or "Smoked Glass";
+                    if (!sharedTint && !glass.HasProperty(VehicleGrime.WindowAmount)) continue;
                     string part=pane.name;
                     bool rear=part=="Glass_Rear" || part.StartsWith("Glass_RL_") || part.StartsWith("Glass_RR_")
                         || part.StartsWith("Glass_SideRear_") || part.StartsWith("Glass_SideQuarter_")
                         || part=="Sloped hatch glass";
                     pane.GetPropertyBlock(windowFinish,i);
-                    windowFinish.SetColor("_Color",mirrorWindows ? Color.white : rear ? new Color(.035f,.045f,.05f,.8f) : new Color(.92f,.96f,1f,0f));
+                    var tint = !sharedTint ? glass.color :
+                        rear ? new Color(.035f,.045f,.05f,.8f) : new Color(.92f,.96f,1f,0f);
+                    windowFinish.SetColor("_Color", mirrorWindows ? Color.white : tint);
                     windowFinish.SetFloat("_Metallic",mirrorWindows ? 1f : glass.GetFloat("_Metallic"));
                     windowFinish.SetFloat("_Glossiness",mirrorWindows ? 1f : glass.GetFloat("_Glossiness"));
                     windowFinish.SetFloat(VehicleGrime.WindowAmount, grime && grime.isActiveAndEnabled ? grime.Percent * .01f : 0f);
@@ -674,7 +678,8 @@ namespace Driving
                     DrawQualitySettings();
                     break;
                 case 6:
-                    FightSettings.Draw(new Rect(10,48,320,FightSettings.PanelHeight(320)));
+                    var gun = hud && hud.driver && hud.driver.walker ? hud.driver.walker.Gun : null;
+                    FightSettings.Draw(new Rect(10,42,320,FightSettings.PanelHeight(320)), gun);
                     break;
                 case 7: DrawOptimization(editor); break;
             }
@@ -804,7 +809,11 @@ namespace Driving
             if(GUI.Button(new Rect(15,86,95,25),"День")) { hour=12; ApplyLighting(); }
             if(GUI.Button(new Rect(122,86,95,25),"Вечер")) { hour=17.5f; ApplyLighting(); }
             if(GUI.Button(new Rect(229,86,95,25),"Ночь")) { hour=0; ApplyLighting(); }
-            runClock=GUI.Toggle(new Rect(15,112,310,24),runClock,"Автоматическая смена суток");
+            var holiday = hud && hud.driver ? hud.driver.Holiday : null;
+            runClock = GUI.Toggle(new Rect(15,112,holiday ? 180 : 310,24), runClock,
+                holiday ? "Автосмена суток" : "Автоматическая смена суток");
+            if (holiday)
+                holiday.enabled = GUI.Toggle(new Rect(200,112,125,24), holiday.enabled, "Рождество");
             if (houses[0])
             {
                 GUI.Label(new Rect(15,141,310,24),"Хрущёвки · "+houseCount);

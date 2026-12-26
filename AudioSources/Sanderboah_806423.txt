@@ -1,0 +1,10 @@
+Car windshield crack — Sanderboah
+https://freesound.org/people/Sanderboah/sounds/806423/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+https://cdn.freesound.org/previews/806/806423_13017680-hq.mp3
+
+First 1.5 seconds of the HQ preview, mono 44.1 kHz PCM 16-bit WAV, with a 120 ms fade-out.
+Used when a character breaks a vehicle window with a melee strike.
+
+BulletGlass.wav uses 0–135 ms (+2 dB) and 505–745 ms (+11 dB) from the same
+recording, with a 25 ms crossfade and an 80 ms fade-out. Duration 350 ms.

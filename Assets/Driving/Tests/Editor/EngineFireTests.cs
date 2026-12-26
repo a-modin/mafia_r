@@ -8,6 +8,68 @@ namespace Driving.Tests
 {
     public class EngineFireTests
     {
+        [UnityTest]
+        public IEnumerator BulletsSmokeThenIgniteEngineOrInstantlyExplodeTank()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var driver = Object.FindFirstObjectByType<SparringArena>().GetComponent<VehicleInput>();
+            var car = driver.vehicles[0].transform;
+            var damage = car.GetComponent<VehicleDamage>();
+            var trace = new BulletTrace();
+            var marks = new BulletMarks(trace);
+            void Shoot(Vector3 origin, Vector3 direction)
+            {
+                var ray = new Ray(car.TransformPoint(origin), car.TransformDirection(direction));
+                var hits = trace.Sweep(ray, 3f, driver.walker.transform);
+                Assert.IsNotEmpty(hits);
+                var contact = hits[0];
+                Assert.AreEqual(car, contact.body.transform);
+                marks.Place(contact.hit, ray.direction, 0f, contact.part);
+            }
+            void Hood() => Shoot(new Vector3(0f, 2f, 1.5f), Vector3.down);
+            const string smoke = "Smoke from damaged hood";
+            try
+            {
+                for (int i = 0; i < 8; i++) Shoot(new Vector3(2f, .65f, 0f), Vector3.left);
+                Hood();
+                Hood();
+                Assert.IsNull(car.Find(smoke));
+                damage.Restore();
+                Hood();
+                Hood();
+                Assert.IsFalse(car.Find(smoke));
+                Hood();
+                Assert.IsTrue(car.Find(smoke).GetComponent<ParticleSystem>().isEmitting);
+                for (int i = 3; i < 7; i++) Hood();
+                Assert.IsTrue(damage.CanStartFire);
+                Hood();
+                Assert.IsFalse(damage.CanStartFire);
+                Assert.IsFalse(damage.HasExploded);
+                for (float until = Time.time + 5f; Time.time < until && damage.BurningPercent <= 0f;)
+                {
+                    Hood();
+                    yield return null;
+                }
+                Assert.Positive(damage.BurningPercent);
+                Assert.IsFalse(damage.HasExploded);
+                for (float until = Time.time + 35f; Time.time < until && !damage.HasExploded;)
+                    yield return null;
+                Assert.IsTrue(damage.HasExploded);
+                damage.Restore();
+                yield return null;
+                Assert.IsFalse(damage.HasExploded);
+                Shoot(new Vector3(2f, .72f, -1.87f), Vector3.left);
+                Assert.IsTrue(damage.HasExploded);
+            }
+            finally
+            {
+                marks.Dispose();
+                trace.Dispose();
+            }
+            yield return new ExitPlayMode();
+        }
+
         [Test]
         public void HoodSmokeClearsWindshieldAndRoofWithoutPullingHigherSmokeDown()
         {

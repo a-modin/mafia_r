@@ -30,9 +30,9 @@ namespace Driving
 
         public static bool InterfaceVisible { get; internal set; } = true;
         public static bool IsPaused { get; private set; }
-        internal static event System.Action Resumed;
+        internal static event System.Action Paused, Resumed;
         static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath };
-        static readonly string[] Labels = { "Город", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Полигон", "Краш-тест", "Спарринг" };
+        static readonly string[] Labels = { "Город", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -53,6 +53,9 @@ namespace Driving
         VhsDropout.Style tapeStyle;
         bool ownsPause, previousAudioPause;
         float previousTimeScale;
+        bool slowMotion;
+        int slowPercent = 25;
+        float normalSpeed, normalFixedStep;
         VhsDropout defeatTape;
         const float AfterFallSeconds = 2f, MaxFallSeconds = 6f;
         WalkingPlayer fallenHero;
@@ -148,7 +151,31 @@ namespace Driving
             SceneManager.activeSceneChanged -= OnActiveSceneChanged;
             triangles.Dispose();
             CancelDefeat();
+            SetSlowMotion(false, slowPercent);
             SetPaused(false);
+        }
+
+        internal void SetSlowMotion(bool enabled, int percent)
+        {
+            slowPercent = Mathf.Clamp(percent, 5, 100);
+            if (!enabled && !slowMotion) return;
+            if (!slowMotion)
+            {
+                normalSpeed = defeated ? speedBeforeDefeat : ownsPause ? previousTimeScale : Time.timeScale;
+                normalFixedStep = Time.fixedDeltaTime;
+            }
+            slowMotion = enabled;
+            float factor = enabled ? slowPercent / 100f : 1f;
+            // Keep the physics update frequency stable in real time.
+            Time.fixedDeltaTime = normalFixedStep * factor;
+            float speed = normalSpeed * factor;
+            if (defeated)
+            {
+                speedBeforeDefeat = speed;
+                speed *= .5f;
+            }
+            if (ownsPause) previousTimeScale = speed;
+            else Time.timeScale = speed;
         }
 
         public void SetPaused(bool paused)
@@ -167,7 +194,8 @@ namespace Driving
                 AudioListener.pause = previousAudioPause;
             }
             ownsPause = IsPaused = paused;
-            if (!paused) Resumed?.Invoke();
+            if (paused) Paused?.Invoke();
+            else Resumed?.Invoke();
         }
 
         internal static Rect ToolbarArea
@@ -181,18 +209,38 @@ namespace Driving
 
         static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-170), 138,158);
         static Rect ShowFpsRect => ToolbarArea.x >= 96 ? new Rect(12,12,80,28) : new Rect(12,48,80,22);
-        internal static float ControlsBottom => ToggleRect.yMax;
+        internal static float ControlsBottom => Mathf.Max(ToggleRect.yMax, SlowRect.yMax);
         internal bool ShowFPS => showFPS;
-        static Rect ToggleRect => new Rect((Screen.width - 160f) / 2f, 72f, 160f, 28f);
+        static bool StackSpeed => Screen.width < 780;
+        static Rect ToggleRect => new Rect((Screen.width - 160f) / 2f + (StackSpeed ? 0 : 150), 72f, 160f, 28f);
+        internal static Rect SlowRect => new Rect(Screen.width * .5f - (StackSpeed ? 147.5f : 385f),
+            StackSpeed ? 104f : 72f, 295f, 28f);
+
+        void DrawSlowMotion()
+        {
+            var area = SlowRect;
+            if (GUI.Button(new Rect(area.x, area.y, 126, 28), "Слоу-мо · T", FlatButtons.Style(slowMotion)))
+                SetSlowMotion(!slowMotion, slowPercent);
+            GUI.Box(new Rect(area.x + 130, area.y, 165, 28), GUIContent.none);
+            float value = GUI.HorizontalSlider(new Rect(area.x + 138, area.y + 6, 106, 18), slowPercent, 5, 100);
+            int next = Mathf.RoundToInt(value / 5f) * 5;
+            if (next != slowPercent) SetSlowMotion(true, next);
+            GUI.Label(new Rect(area.x + 250, area.y + 3, 45, 22), $"{slowPercent}%");
+        }
+
+        internal static bool OverTimeControls(Vector2 pixel)
+        {
+            var buttons = ToggleRect;
+            buttons.xMin -= 155f;
+            buttons.xMax += 155f;
+            return SlowRect.Contains(pixel) || buttons.Contains(pixel);
+        }
 
         internal bool PointerOverControls(Vector2 pixel)
         {
             if (showFPS && FpsRect.Contains(pixel)) return true;
             if (!InterfaceVisible) return false;
-            var buttons = ToggleRect;
-            buttons.xMin -= 155f;
-            buttons.xMax += 155f;
-            return ToolbarArea.Contains(pixel) || buttons.Contains(pixel) || (!showFPS && ShowFpsRect.Contains(pixel));
+            return ToolbarArea.Contains(pixel) || OverTimeControls(pixel) || (!showFPS && ShowFpsRect.Contains(pixel));
         }
 
         internal struct CityToolbar
@@ -322,6 +370,7 @@ namespace Driving
             }
             if (!InterfaceVisible) return;
             if (!showFPS && GUI.Button(ShowFpsRect,"FPS")) showFPS = true;
+            if (loadingPath == null) DrawSlowMotion();
             var toggleRect = ToggleRect;
             if (loadingPath == null && GUI.Button(new Rect(toggleRect.x - 155, 72, 150, 28), IsPaused ? "Продолжить · P" : "Пауза · P"))
                 SetPaused(!IsPaused);
@@ -361,7 +410,7 @@ namespace Driving
             if (camera && (current==WorkshopPath || current==BenchWorkshopPath))
             {
                 var inspect=SceneMeshView.For(camera);
-                int choice=GUI.Toolbar(new Rect(toolbar.x,106,toolbar.width,27),(int)inspect.Current,MeshModes);
+                int choice=GUI.Toolbar(new Rect(toolbar.x,ControlsBottom + 6,toolbar.width,27),(int)inspect.Current,MeshModes);
                 if (choice!=(int)inspect.Current) inspect.SetMode((SceneMeshView.Mode)choice);
             }
             float hintWidth = Mathf.Clamp(toolbar.width - 258, 0, 206);
@@ -428,6 +477,7 @@ namespace Driving
             requestedPath = null;
             if (loadingPath != null) return;
             if (DesktopInput.Pressed(Key.P)) SetPaused(!IsPaused);
+            if (DesktopInput.Pressed(Key.T)) SetSlowMotion(!slowMotion, slowPercent);
             if (DesktopInput.Pressed(Key.F5)) { RestartGame(); return; }
             if (DesktopInput.Pressed(Key.F8)) NextDropout();
             else if (DesktopInput.Pressed(Key.F7)) PlayDropout();

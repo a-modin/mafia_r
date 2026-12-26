@@ -642,6 +642,35 @@ namespace Driving
 
         const float PowderGravity = .46f, ClodGravity = .64f;
 
+        internal bool ThrowBulletSnow(Vector3 point, Vector3 normal, Vector3 along)
+        {
+            if (!EnsureSnowPowder(ref impactSnow, "Vehicle snow powder", 3200)) return false;
+            if (!impactClods) impactClods = CreateClods("Bumper snow clods", 480, ClodGravity);
+            EmitBulletSnow(impactSnow, impactClods, point, normal, along);
+            return true;
+        }
+
+        internal static void EmitBulletSnow(ParticleSystem powder, ParticleSystem clods,
+            Vector3 point, Vector3 normal, Vector3 along)
+        {
+            var side = Vector3.Cross(normal, along);
+            for (int i = 0; i < 22; i++)
+            {
+                bool clod = clods && i >= 18;
+                float rise = Random.Range(.65f, 1.65f);
+                float spread = Random.Range(.35f, 1.4f) * (i % 2 == 0 ? 1f : -1f);
+                var particle = new ParticleSystem.EmitParams {
+                    position = point + normal * .018f,
+                    velocity = normal * rise + side * spread + along * Random.Range(-.45f, .95f),
+                    startSize = clod ? Random.Range(.022f, .046f) : Random.Range(.045f, .105f),
+                    startColor = Color.white,
+                    startLifetime = 2f * rise / (9.81f * (clod ? ClodGravity : PowderGravity))
+                };
+                if (clod) particle.angularVelocity3D = Random.insideUnitSphere * 500f;
+                (clod ? clods : powder).Emit(particle, 1);
+            }
+        }
+
         internal void ThrowImpactSnow(Vector3 contact, Vector2 normal, float speed, float depth,
             float segmentWidth, bool entering)
         {

@@ -385,7 +385,7 @@ namespace Driving.Tests
             Physics.SyncTransforms();
             hero.Strike(kick ? StrikeKind.Kick : StrikeKind.Punch);
             for (int i = 0; i < 150 && hero.HitsTaken == 0; i++) Frame();
-            Assert.That(fighter.HitsTaken, Is.EqualTo(1), "A single opening strike must land on the downloaded rig.");
+            Assert.That(fighter.HitsTaken, Is.EqualTo(kick ? 2 : 1), "A single opening strike must land on the downloaded rig.");
             Assert.IsTrue(opponent.Retaliating);
             Assert.That(hero.HitsTaken, Is.GreaterThanOrEqualTo(1), "Resident must retaliate using the shared combat animations.");
         }
@@ -631,7 +631,7 @@ namespace Driving.Tests
             Physics.SyncTransforms();
             hero.Strike(kick ? StrikeKind.Kick : StrikeKind.Punch);
             for (int i = 0; i < 45 && fighter.HitsTaken == 0; i++) Frame();
-            Assert.That(fighter.HitsTaken, Is.EqualTo(1));
+            Assert.That(fighter.HitsTaken, Is.EqualTo(kick ? 2 : 1));
             var blood = opponent.Blood;
             Assert.IsNotNull(blood);
             Assert.That(blood.Airborne, Is.EqualTo(count));
@@ -821,7 +821,7 @@ namespace Driving.Tests
                 hero.MoveWithStick(stick, camera, Dt);
                 Frame();
             }
-            Assert.AreEqual(1, fighter.HitsTaken);
+            Assert.AreEqual(kickPercent == 100 ? 2 : 1, fighter.HitsTaken);
             Assert.IsTrue(hero.FacingOpponent);
         }
 
@@ -931,7 +931,7 @@ namespace Driving.Tests
                     if (i == 0) Assert.Less(Vector3.Distance(start, hero.transform.position), .04f);
                 }
                 Assert.That(Vector3.Distance(hero.transform.position, target.transform.position), Is.EqualTo(.84f).Within(.02f));
-                Assert.AreEqual(1, target.HitsTaken);
+                Assert.AreEqual(kick ? 2 : 1, target.HitsTaken);
                 Assert.AreEqual(0, fighter.HitsTaken);
                 Assert.AreSame(grandma, hero.Opponent);
             }

@@ -12929,6 +12929,7 @@ MonoBehaviour:
   lowerStrikeOffset: 0
   useW140Panels: 0
   preservePanelCreases: 0
+  crackReach: 0.175
   dentRadius: 1.55
   maximumDent: 0.3
   detachSpeed: 9
@@ -13091,6 +13092,7 @@ MonoBehaviour:
   lowerStrikeOffset: 0
   useW140Panels: 0
   preservePanelCreases: 0
+  crackReach: 0.175
   dentRadius: 1.55
   maximumDent: 0.3
   detachSpeed: 9
@@ -15033,6 +15035,7 @@ MonoBehaviour:
   lowerStrikeOffset: -0.1
   useW140Panels: 0
   preservePanelCreases: 1
+  crackReach: 0.175
   dentRadius: 1.55
   maximumDent: 0.3
   detachSpeed: 9
@@ -16134,6 +16137,7 @@ MonoBehaviour:
   lowerStrikeOffset: 0
   useW140Panels: 0
   preservePanelCreases: 0
+  crackReach: 0.175
   dentRadius: 1.55
   maximumDent: 0.3
   detachSpeed: 9

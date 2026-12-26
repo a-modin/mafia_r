@@ -168,6 +168,18 @@ MonoBehaviour:
     supportsPropSnow: 0
     animations: []
   - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: ГАЗ-3102 Волга · 1997
+    prefab: {fileID: 2325122285778192723, guid: cf07ac5f988ac468bac6e0b570d248c8, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: ГАЗ-3102 Волга · такси
+    prefab: {fileID: 6768190436731900522, guid: 6c1a10c4b9562454e9e2408978583ab4, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
     label: "\u0412\u0410\u0417-2107"
     prefab: {fileID: 3641322965416499633, guid: 540b787cbdb65443fb68f9803ccc544d, type: 3}
     supportsSandboxDamage: 0
@@ -275,6 +287,12 @@ MonoBehaviour:
     prefab: {fileID: 914616715870676215, guid: 011b7a13bb0fb49f9ad3c2720c7d3eab, type: 3}
     supportsSandboxDamage: 0
     supportsPropSnow: 1
+    animations: []
+  - category: Оружие
+    label: Пистолет ТТ
+    prefab: {fileID: 1864420869018385995, guid: 75cef7b31fb964234b9660724aff93a0, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
     animations: []
   heroMaterial: {fileID: 2100000, guid: d442471071115423d9c336402cdf1555, type: 2}
   wireShader: {fileID: 4800000, guid: 57e384d3f93f1478a915be66f228342d, type: 3}

@@ -38,6 +38,44 @@ namespace Driving.Tests
 
         float AtFrame(float frame) => entry.GripTime + (frame - 30f) * duration / 164f;
 
+        [TestCase("VAZ2107", false)]
+        [TestCase("VAZ2107", true)]
+        [TestCase("VAZ2109", true)]
+        [TestCase("MercedesW140", false)]
+        [TestCase("MercedesW140", true)]
+        public void WalkingCancelsOnlyBeforeTheRightFootEnters(string model, bool footInside)
+        {
+            Create(model, new Vector3(-1.35f, -.04f, -.15f), enter: false);
+            var driver = root.AddComponent<VehicleInput>();
+            driver.walker = walker;
+            driver.vehicles = new[] { car.GetComponent<VehicleController>() };
+            Assert.IsTrue(driver.BeginEnterNearestVehicle());
+            var motion = walker.animator.GetComponent<MixamoCarEntry>();
+            float Depth(HumanBodyBones bone) => Vector3.Dot(car.transform.right,
+                walker.animator.GetBoneTransform(bone).position - panels.panels[0].position);
+            const float dt = 1f / 60f;
+            for (int tick = 0; tick < 240; tick++)
+            {
+                driver.AdvanceDoorTransition(dt);
+                motion.ApplyEntryPose();
+                if (panels.IsPanelOpen(0) && (!footInside || Depth(HumanBodyBones.RightFoot) > 0f))
+                    break;
+            }
+            Assert.IsTrue(panels.IsPanelOpen(0));
+            Assert.That(Depth(HumanBodyBones.RightFoot) > 0f, Is.EqualTo(footInside));
+            Assert.That(Depth(HumanBodyBones.Hips), Is.LessThan(0f));
+
+            for (int tick = 0; tick < 360 && driver.IsTransitioning; tick++)
+            {
+                driver.AdvanceDoorTransition(dt, wantsToWalk: true);
+                if (driver.IsTransitioning) motion.ApplyEntryPose();
+            }
+            Assert.IsFalse(driver.IsTransitioning);
+            Assert.That(driver.vehicle, Is.SameAs(footInside ? driver.vehicles[0] : null));
+            Assert.That(walker.IsWalking, Is.EqualTo(!footInside));
+            Assert.That(panels.IsPanelOpen(0), Is.EqualTo(!footInside));
+        }
+
         [TestCase("VAZ2107")]
         [TestCase("MercedesW140")]
         public void MissingDoorSkipsThePullAndBlendsIntoDrivingPose(string model)
@@ -375,6 +413,40 @@ namespace Driving.Tests
                 Assert.That(toe.y, Is.GreaterThan(floor + .035f), "toe above floor");
                 Assert.That(knee.y, Is.GreaterThan(ankle.y + .12f), "knee bent");
             }
+        }
+
+        [Test]
+        public void VolgaDriverSitsOnCushionWithBothHandsAtRim()
+        {
+            Create("GAZ3102");
+            entry.Sample(AtFrame(164f) + .001f);
+            walker.SitIn(car.GetComponent<VehicleController>(), null, entry);
+            Vector3 Bone(HumanBodyBones bone) =>
+                car.transform.InverseTransformPoint(walker.animator.GetBoneTransform(bone).position);
+            var hip = Bone(HumanBodyBones.Hips);
+            // The seat surface at the driver's hip is 0.533 m above the car origin.
+            Assert.That(hip.y, Is.InRange(.53f, .56f));
+            var hub = car.transform.InverseTransformPoint(panels.driverWheel.position);
+            Assert.That(hip.x, Is.EqualTo(hub.x).Within(.015f));
+            foreach (var hand in new[] { HumanBodyBones.LeftMiddleProximal, HumanBodyBones.RightMiddleProximal })
+            {
+                var grip = Bone(hand) - hub;
+                Assert.That(grip.magnitude, Is.EqualTo(.182f).Within(.035f), hand.ToString());
+                Assert.That(grip.z, Is.EqualTo(grip.y * .51f).Within(.035f), hand.ToString());
+            }
+            var skinMesh = new Mesh();
+            try
+            {
+                float top = 0;
+                foreach (var skin in walker.visual.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    skin.BakeMesh(skinMesh);
+                    top = Mathf.Max(top, skinMesh.vertices.Max(v => car.transform.InverseTransformPoint(
+                        skin.transform.position + skin.transform.rotation * v).y));
+                }
+                Assert.That(1.424f - top, Is.InRange(.05f, .10f), "clearance to the roof lining");
+            }
+            finally { Object.DestroyImmediate(skinMesh); }
         }
 
         [TestCase("VAZ2107", 1.347f)]

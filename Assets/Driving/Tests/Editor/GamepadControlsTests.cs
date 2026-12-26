@@ -46,6 +46,16 @@ namespace Driving.Tests
             Assert.AreSame(other, GamepadControls.Active);
         }
 
+        [Test] public void RightShoulderChangesWeaponOncePerPressOnFoot()
+        {
+            State(new GamepadState().WithButton(GamepadButton.RightShoulder));
+            var frame = GamepadControls.Read(pad);
+            Assert.IsTrue(frame.NextWeaponPressed && frame.NextCarPressed);
+            Assert.IsFalse(frame.EnterPressed || frame.FirePressed || frame.AttackPressed);
+            InputSystem.Update();
+            Assert.IsFalse(GamepadControls.Read(pad).NextWeaponPressed);
+        }
+
         [Test] public void CombatAimIsIndependentOfRunningAndPersistsAtRest()
         {
             State(new GamepadState{leftStick=Vector2.left,rightStick=new Vector2(.6f,.6f),rightTrigger=1});
@@ -112,12 +122,29 @@ namespace Driving.Tests
             State(square);
             Assert.That(GamepadControls.Read(pad).AttackPressed, Is.True);
         }
+        [Test] public void LeftShoulderRoutesRightStickToCameraOnlyWhileHeld()
+        {
+            var stick = new GamepadState { rightStick = Vector2.right };
+            foreach (bool held in new[] { false, true, true, false })
+            {
+                State(stick.WithButton(GamepadButton.LeftShoulder, held));
+                var frame = GamepadControls.Read(pad);
+                Assert.AreEqual(Vector2.right, frame.CameraLook(false));
+                Assert.AreEqual(held ? Vector2.right : Vector2.zero, frame.CameraLook(true));
+                Assert.AreEqual(held ? Vector2.zero : Vector2.right, frame.PistolLook);
+            }
+        }
         [Test] public void LeftShoulderDoesNotAttack()
         {
             var shoulder = new GamepadState().WithButton(GamepadButton.LeftShoulder);
             State(shoulder);
             var frame = GamepadControls.Read(pad);
+            Assert.IsTrue(frame.PreviousWeaponPressed && frame.CameraLookHeld);
             Assert.IsFalse(frame.EnterPressed || frame.AttackPressed || frame.BlockHeld || frame.NextCarPressed);
+            State(default);
+            Assert.IsTrue(GamepadControls.Read(pad).PreviousWeaponReleased);
+            InputSystem.Update();
+            Assert.IsFalse(GamepadControls.Read(pad).PreviousWeaponReleased);
         }
         [Test] public void TriangleIsOnePressAndCrossIsHeldHandbrake()
         {

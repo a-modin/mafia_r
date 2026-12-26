@@ -217,7 +217,7 @@ namespace Driving.Tests
 
             var driver = Object.FindFirstObjectByType<VehicleInput>();
             var camera = Camera.main.GetComponent<TopDownCamera>();
-            Assert.That(driver.vehicles, Has.Length.EqualTo(5));
+            Assert.That(driver.vehicles, Has.Length.EqualTo(8));
             Assert.That(camera.isActiveAndEnabled, Is.True);
             Assert.That(camera.target, Is.SameAs(driver.walker.transform));
             Assert.That(camera.Driver, Is.SameAs(driver));

@@ -9,7 +9,7 @@ namespace Driving
         sealed class Plate : Part
         {
             public MeshFilter filter;
-            public Mesh original, bent;
+            public Mesh original, bent, frame;
             public bool front;
             public int secondMount;
             public float fold;
@@ -20,7 +20,13 @@ namespace Driving
         void RegisterPlate(MeshFilter filter, bool front)
         {
             var view = filter.transform;
+            // A framed plate is a single rigid part. Keep the printed quad in
+            // the frame's local space throughout impact, detachment and repair.
+            var frame = view.parent && view.parent.name == (front ? "Plate_Frame_Front" : "Plate_Frame_Rear")
+                ? view.parent.GetComponent<MeshFilter>() : null;
+            if (frame) view = frame.transform;
             plates.Add(new Plate {
+                frame = frame ? frame.sharedMesh : null,
                 front = front, filter = filter, original = filter.sharedMesh,
                 view = view, parent = view.parent, position = view.localPosition,
                 rotation = view.localRotation, scale = view.localScale
@@ -34,7 +40,8 @@ namespace Driving
             // Bind once, on the first collision. Both bolts follow cumulative mesh damage.
             if (plate.support == null)
             {
-                plate.support = panelState.panels.Find(p => p.filter.transform == plate.parent)
+                plate.support = (!plate.front && plate.frame ? panelState.panels.Find(p => p.filter.name == "Light_Panel_Rear") : null)
+                    ?? panelState.panels.Find(p => p.filter.transform == plate.parent)
                     ?? (useW140Panels ? panelState.panels.Find(p =>
                         p.filter.name == (plate.front ? "Bumper_Front" : "Bumper_Rear")) : null)
                     ?? panelState.frontSupport
@@ -43,8 +50,9 @@ namespace Driving
                     ?? panelState.panels.Find(p => p.filter.name == "Body");
                 if (plate.support != null)
                 {
-                    plate.mountVertex = ClosestVertex(plate.support, view.TransformPoint(-.375f, 0, 0));
-                    plate.secondMount = ClosestVertex(plate.support, view.TransformPoint(.375f, 0, 0));
+                    var sheet = plate.filter.transform;
+                    plate.mountVertex = ClosestVertex(plate.support, sheet.TransformPoint(-.375f, 0, 0));
+                    plate.secondMount = ClosestVertex(plate.support, sheet.TransformPoint(.375f, 0, 0));
                 }
             }
             var panel = plate.support;
@@ -66,8 +74,17 @@ namespace Driving
 
             if (travel < .0001f && load <= 0 && !plate.bent) return;
             view.position = origin + (left + right) * .5f;
-            plate.fold = Mathf.Min(.055f, plate.fold + .005f * (speed - 2.5f) * load);
-            BendPlate(plate, view.InverseTransformVector(right - left));
+            if (plate.frame)
+            {
+                view.localRotation = plate.rotation;
+                var span = plate.filter.transform.TransformVector(.75f, 0, 0);
+                view.rotation = Quaternion.FromToRotation(span, span + right - left) * view.rotation;
+            }
+            else
+            {
+                plate.fold = Mathf.Min(.055f, plate.fold + .005f * (speed - 2.5f) * load);
+                BendPlate(plate, view.InverseTransformVector(right - left));
+            }
             if (speed * load >= detachSpeed || travel >= .11f || (right - left).magnitude >= .08f)
                 DropPlate(plate);
         }
@@ -109,19 +126,20 @@ namespace Driving
         void DropPlate(Plate plate)
         {
             if (!Application.isPlaying) return;
-            if (!plate.bent) BendPlate(plate, Vector3.zero);
+            if (!plate.frame && !plate.bent) BendPlate(plate, Vector3.zero);
             plate.detached = true;
             var view = plate.view;
             view.SetParent(null, true);
             var shape = view.gameObject.AddComponent<BoxCollider>();
-            shape.center = plate.bent.bounds.center;
-            shape.size = plate.bent.bounds.size + Vector3.forward * .01f;
+            var bounds = plate.frame ? plate.frame.bounds : plate.bent.bounds;
+            shape.center = bounds.center;
+            shape.size = bounds.size + (plate.frame ? Vector3.zero : Vector3.forward * .01f);
             var rigid = view.gameObject.AddComponent<Rigidbody>();
             rigid.mass = .32f;
             rigid.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             rigid.linearVelocity = (body ? body.GetPointVelocity(view.position) : Vector3.zero)
-                - view.forward * 1.1f;
-            rigid.angularVelocity = view.right * 6f + view.up * 2f;
+                - plate.filter.transform.forward * 1.1f;
+            rigid.angularVelocity = plate.filter.transform.right * 6f + plate.filter.transform.up * 2f;
             StartCoroutine(ClearSocket(plate, shape));
         }
 

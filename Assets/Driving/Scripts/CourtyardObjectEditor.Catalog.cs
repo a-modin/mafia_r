@@ -6,11 +6,12 @@ namespace Driving
     {
         const string CatalogViewKey = "Driving.CityCatalog.List";
         static Texture2D catalog;
-        static Texture2D grandmotherPreview;
+        static Texture2D grandmotherPreview, youngWomanPreview;
         static Texture2D garagePreview;
         static Texture2D shellPreview;
         static Texture2D lilacPreview;
         static Texture2D sprucePreview;
+        static Texture2D volgaPreview, taxiPreview;
         [System.NonSerialized] GUIStyle tileCaption;
         bool listView;
 
@@ -35,12 +36,15 @@ namespace Driving
             (Model.Substation, null, "Подстанция", 11),
             (Model.Dumpster, null, "Контейнер", 12),
             (Model.Gopnik, null, "Гопник", 13),
+            (Model.YoungWoman, null, "Девушка", -7),
             (Model.Woman, null, "Женщина", 14),
             (Model.Grandmother, null, "Бабушка", -1),
             (Model.Car, VazSource, "ВАЗ-2107", 15),
             (Model.Car, Vaz2106Source, "ВАЗ-2106", 16),
             (Model.Car, Vaz2109Source, "ВАЗ-2109", 17),
             (Model.Car, MercedesSource, "Mercedes W140", 18),
+            (Model.Car, VolgaSource, "ГАЗ-3102 Волга", -6),
+            (Model.Car, TaxiSource, "Волга · такси", -8),
             (Model.Car, BusSource, "Икарус-280", 19)
         };
 
@@ -79,7 +83,7 @@ namespace Driving
                 var tab = item.type switch
                 {
                     Model.Car => EditorTab.Cars,
-                    Model.Gopnik or Model.Woman or Model.Grandmother => EditorTab.Npc,
+                    Model.Gopnik or Model.Woman or Model.YoungWoman or Model.Grandmother => EditorTab.Npc,
                     _ => EditorTab.Objects
                 };
                 if (activeTab != tab) continue;
@@ -120,7 +124,22 @@ namespace Driving
             var uv = new Rect((image % 5 * 288 + 144 - width) / (float)catalog.width,
                 ((3 - image / 5) * 192 + 96 - height) / (float)catalog.height,
                 width * 2f / catalog.width, height * 2f / catalog.height);
-            if (image == -5)
+            if (image == -8)
+            {
+                if (!taxiPreview) taxiPreview = Resources.Load<Texture2D>("GAZ3102TaxiPreview");
+                GUI.DrawTexture(preview, taxiPreview);
+            }
+            else if (image == -7)
+            {
+                if (!youngWomanPreview) youngWomanPreview = Resources.Load<Texture2D>("YoungWomanPreview");
+                GUI.DrawTexture(preview, youngWomanPreview);
+            }
+            else if (image == -6)
+            {
+                if (!volgaPreview) volgaPreview = Resources.Load<Texture2D>("GAZ3102Preview");
+                GUI.DrawTexture(preview, volgaPreview);
+            }
+            else if (image == -5)
             {
                 if (!sprucePreview) sprucePreview = Resources.Load<Texture2D>("WinterSprucePreview");
                 GUI.DrawTexture(preview, sprucePreview);

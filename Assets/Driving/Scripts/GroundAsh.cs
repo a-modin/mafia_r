@@ -151,7 +151,9 @@ namespace Driving
         internal void Deposit(float amount, bool vehicle = false)
         {
             density = Mathf.Min(.92f, density + .034f * Mathf.Clamp01(amount));
-            extent = Mathf.Max(extent, Mathf.Lerp(.42f, vehicle ? 1.95f : 1.28f, Mathf.Sqrt(density / .92f)));
+            // A smaller fire can add to an existing wreck stain without changing its profile.
+            if (vehicle) ash.SetFloat("_Vehicle", 1f);
+            extent = Mathf.Max(extent, Mathf.Lerp(.42f, vehicle ? 4.1f : 1.28f, Mathf.Sqrt(density / .92f)));
             projection.orthographicSize = extent;
             ash.SetFloat("_Density", density);
         }

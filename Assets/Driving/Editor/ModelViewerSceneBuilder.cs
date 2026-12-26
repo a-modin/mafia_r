@@ -30,6 +30,8 @@ namespace Driving.Editor
             Add(list,"Автомобили","Mercedes W140 · пять спиц","Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab");
             Add(list,"Автомобили","Mercedes W140","Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab");
             Add(list,"Автомобили","Mercedes W140 · новый кузов","Assets/Driving/Models/MercedesW140/MercedesW140 Clean.prefab");
+            Add(list,"Автомобили","ГАЗ-3102 Волга · 1997","Assets/Driving/Models/GAZ3102/GAZ3102 Parked.prefab");
+            Add(list,"Автомобили","ГАЗ-3102 Волга · такси","Assets/Driving/Models/GAZ3102/GAZ3102 Taxi.prefab");
             Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
             Add(list,"Автомобили","ВАЗ-2106","Assets/Driving/Models/VAZ2106/VAZ2106 Parked.prefab");
             Add(list,"Автомобили","ВАЗ-2109","Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
@@ -51,6 +53,7 @@ namespace Driving.Editor
             Add(list,"Деревья","Зимняя сирень","Assets/Driving/Resources/WinterLilac.prefab");
             var spruce = Add(list,"Деревья","Ель","Assets/Driving/Resources/WinterSpruce.prefab");
             if (spruce != null) spruce.supportsPropSnow = true;
+            Add(list,"Оружие","Пистолет ТТ","Assets/Driving/Models/TT/TT.prefab");
             viewer.entries = list.ToArray();
             viewer.sedanColours = System.Array.ConvertAll(
                 AssetDatabase.FindAssets("t:Material", new[] { "Assets/Driving/Materials/Vehicles/Colours" }),

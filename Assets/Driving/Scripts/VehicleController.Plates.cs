@@ -32,7 +32,14 @@ namespace Driving
 
             bool luxury = chassis.size.z > 4.8f;
             bool imported = chassis.center.y > .4f;
-            if (imported && luxury)
+            // The Volga already has both plate meshes mounted in its fixed fascia.
+            var volga = transform.Find("GAZ3102");
+            if (volga)
+            {
+                Mount(true, .451f, 2.385f, volga, volga.Find("Plate_Frame_Front"));
+                Mount(false, .627f, 2.415f, volga, volga.Find("Plate_Frame_Rear"));
+            }
+            else if (imported && luxury)
             {
                 Mount(true, .425f, 2.616f);
                 var panels = GetComponent<VehicleInteractions>()?.panels;
@@ -61,12 +68,13 @@ namespace Driving
             }
         }
 
-        void Mount(bool front, float y, float distance, Transform parent = null)
+        void Mount(bool front, float y, float distance, Transform parent = null, Transform frame = null)
         {
             if (!parent) parent = transform;
             string label = front ? "Front registration" : "Rear registration";
             // A car copied by the courtyard editor already contains both meshes.
             var copy = parent.Find(label);
+            if (!copy && frame) copy = frame.Find(label);
             var plate = copy ? copy.gameObject : new GameObject(label, typeof(MeshFilter), typeof(MeshRenderer));
             plate.GetComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
             var renderer = plate.GetComponent<MeshRenderer>();
@@ -74,8 +82,11 @@ namespace Driving
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             plate.transform.SetParent(transform, false);
             plate.transform.localPosition = new Vector3(0, y, front ? distance : -distance);
-            plate.transform.localRotation = Quaternion.Euler(0, front ? 180 : 0, 0);
+            // Follow the rake of the Volga's rear surround (128 mm per metre).
+            float rake = frame && !front ? -Mathf.Atan(.128f) * Mathf.Rad2Deg : 0f;
+            plate.transform.localRotation = Quaternion.Euler(rake, front ? 180 : 0, 0);
             plate.transform.localScale = new Vector3(.52f,.112f,1);
+            if (frame) parent = frame;
             if (parent != transform) plate.transform.SetParent(parent, true);
         }
 

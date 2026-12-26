@@ -9,7 +9,10 @@ namespace Driving
         [SerializeField] VehicleLightbar lightbar;
         public VehicleLightbar Lightbar => lightbar && lightbar.gameObject.activeSelf ? lightbar : null;
 
-        internal void ApplyLightbarPaint() => Apply(System.Array.IndexOf(palette, lightbarPaint));
+        internal void ApplyLightbarPaint()
+        {
+            if (lightbarPaint) Apply(System.Array.IndexOf(palette, lightbarPaint));
+        }
 
         public string ColourName => palette is { Length: > 0 } ? ColourNameAt(colourIndex % palette.Length) : "";
         internal string ColourNameAt(int index) =>
@@ -18,9 +21,10 @@ namespace Driving
         {
             if(palette==null||palette.Length==0) return;
             colourIndex=((index%palette.Length)+palette.Length)%palette.Length;
-            if (lightbar)
+            // A standalone beacon stays mounted across all body colours.
+            if (lightbar && lightbarPaint)
             {
-                bool fitted = lightbarPaint && palette[colourIndex] == lightbarPaint;
+                bool fitted = palette[colourIndex] == lightbarPaint;
                 if (!fitted) lightbar.SetFlashing(false);
                 lightbar.gameObject.SetActive(fitted);
             }

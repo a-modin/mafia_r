@@ -7,6 +7,63 @@ namespace Driving
         public Transform[] visuals;
         public bool preserveImportedOrientation;
         Quaternion[] rotationOffsets;
+        PuncturedTyre[] punctures;
+
+        internal PuncturedTyre PunctureAt(int index) => punctures?[index];
+
+        internal void StopRimSounds()
+        {
+            if (punctures == null) return;
+            foreach (var tyre in punctures) tyre?.StopScrape();
+        }
+
+        internal bool TryPuncture(MeshRenderer part, int slot, Vector3 point)
+        {
+            if (wheels == null || visuals == null) return false;
+            for (int i = 0; i < Mathf.Min(wheels.Length, visuals.Length); i++)
+            {
+                var pivot = visuals[i];
+                var wheel = wheels[i];
+                if (!pivot || !wheel || !wheel.enabled ||
+                    (part.transform != pivot && !(part.transform.parent == pivot && part.name == "Tire"))) continue;
+
+                float distance = Vector3.ProjectOnPlane(point - pivot.position, pivot.right).magnitude;
+                if (punctures?[i] != null) return punctures[i].IsRubber(slot, distance);
+                var filter = part.GetComponent<MeshFilter>();
+                var lod = GetComponent<VehicleLod>();
+                var source = lod ? lod.FullMesh(filter) : filter.sharedMesh;
+                var tyre = PuncturedTyre.Create(wheel, pivot, filter, source, slot, distance);
+                if (tyre == null) return false;
+                punctures ??= new PuncturedTyre[wheels.Length];
+                punctures[i] = tyre;
+                return true;
+            }
+            return false;
+        }
+
+        void FixedUpdate()
+        {
+            if (punctures == null || WorldAtmosphere.PhysicsOff) return;
+            foreach (var tyre in punctures) tyre?.Advance(Time.fixedDeltaTime);
+        }
+
+        internal void UnloadTyre(WheelCollider wheel)
+        {
+            if (punctures == null) return;
+            for (int i = 0; i < wheels.Length; i++)
+                if (wheels[i] == wheel) punctures[i]?.Unload();
+        }
+
+        internal void RestoreTyres()
+        {
+            if (punctures == null) return;
+            var lod = GetComponent<VehicleLod>();
+            foreach (var tyre in punctures) tyre?.Restore(lod);
+            punctures = null;
+        }
+
+        void OnDestroy() => RestoreTyres();
+
         void Awake()
         {
             if (!preserveImportedOrientation || wheels == null || visuals == null) return;
@@ -17,10 +74,16 @@ namespace Driving
         }
         void LateUpdate()
         {
-            if(wheels==null||visuals==null) return;
-            for(int i=0;i<Mathf.Min(wheels.Length,visuals.Length);i++)
-                if(wheels[i] && wheels[i].enabled && visuals[i])
-                { wheels[i].GetWorldPose(out Vector3 position,out Quaternion rotation); visuals[i].SetPositionAndRotation(position,rotationOffsets == null || i >= rotationOffsets.Length ? rotation : rotation * rotationOffsets[i]); }
+            if (wheels == null || visuals == null) return;
+            for (int i = 0; i < Mathf.Min(wheels.Length, visuals.Length); i++)
+            {
+                var wheel = wheels[i];
+                if (!wheel || !wheel.enabled || !visuals[i]) continue;
+                wheel.GetWorldPose(out Vector3 position, out Quaternion rotation);
+                if (rotationOffsets != null && i < rotationOffsets.Length) rotation *= rotationOffsets[i];
+                visuals[i].SetPositionAndRotation(position, rotation);
+                punctures?[i]?.Deform();
+            }
         }
     }
 }

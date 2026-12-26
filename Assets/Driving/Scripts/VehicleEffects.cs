@@ -5,12 +5,16 @@ namespace Driving
     {
         public VehicleController vehicle;
         public Renderer[] runningLenses;
+        public Renderer taxiSign;
+        public bool TaxiSignOn { get; set; } = true;
         public Renderer[] brakeLenses;
         public Light[] brakeLights;
         public Renderer[] reverseLenses;
         public Light[] reverseLights;
         [Range(0,1)] public float nightAmount;
         public ParticleSystem exhaust;
+        [SerializeField] Color brakeLensTint = new Color(.28f, .012f, .008f);
+        [SerializeField] Color reverseLensTint = new Color(.48f, .50f, .52f);
         [ColorUsage(false,true)] public Color brakeEmission=new Color(5f,0.025f,0.01f);
         MaterialPropertyBlock block;
         float glow;
@@ -30,6 +34,14 @@ namespace Driving
             if(!damage) damage=GetComponent<VehicleDamage>();
             var controls=GetComponent<VehicleInteractions>();
             float running=controls?(controls.ResolveHeadlights(nightAmount>.5f)?1:0):Mathf.Clamp01(nightAmount);
+            if (taxiSign)
+            {
+                taxiSign.GetPropertyBlock(block);
+                block.SetColor(Emission, TaxiSignOn && !vehicle.EquipmentDisabled
+                    ? new Color(2.4f, 1.65f, .8f) : Color.black);
+                taxiSign.SetPropertyBlock(block);
+                block.Clear();
+            }
             bool separateRunningLamps = runningLenses != null && runningLenses.Length > 0;
             if (separateRunningLamps)
             {
@@ -43,13 +55,13 @@ namespace Driving
             float brakeRunning = separateRunningLamps ? 0f : running;
             EnsureEmission(brakeLenses); EnsureEmission(reverseLenses);
             block.SetColor(Emission,Color.Lerp(new Color(2.3f,0.018f,0.007f)*brakeRunning,brakeEmission,glow));
-            block.SetColor(Tint,Color.Lerp(new Color(0.28f,0.012f,0.008f),new Color(1f,0.055f,0.025f),glow));
+            block.SetColor(Tint,Color.Lerp(brakeLensTint,new Color(1f,0.055f,0.025f),glow));
             if(brakeLenses!=null) foreach(var lens in brakeLenses) if(lens) { if(damage&&damage.IsLampBroken(lens)) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
             if(brakeLights!=null) for(int i=0;i<brakeLights.Length;i++) if(brakeLights[i])
                 brakeLights[i].intensity=(damage&&brakeLenses!=null&&i<brakeLenses.Length&&damage.IsLampBroken(brakeLenses[i]))?0f:Mathf.Lerp(running*0.48f,2.8f,glow);
             float reverse=!vehicle.EquipmentDisabled && vehicle.ForwardSpeed < -0.15f ? 1f : 0f;
             block.SetColor(Emission,Color.white*reverse*.85f);
-            block.SetColor(Tint,Color.Lerp(new Color(0.48f,0.5f,0.52f),Color.white,reverse));
+            block.SetColor(Tint,Color.Lerp(reverseLensTint,Color.white,reverse));
             if(reverseLenses!=null) foreach(var lens in reverseLenses) if(lens)
             { if(damage&&damage.IsLampBroken(lens)) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
             if(reverseLights!=null) for(int i=0;i<reverseLights.Length;i++) if(reverseLights[i])

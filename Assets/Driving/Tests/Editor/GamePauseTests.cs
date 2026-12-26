@@ -15,6 +15,45 @@ namespace Driving.Tests
             method.Invoke(controls, new object[] { paused });
         }
 
+        [UnityTest]
+        public IEnumerator SlowMotionAdjustsPhysicsAndCanBeChangedWhilePaused()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            float speed = Time.timeScale, step = Time.fixedDeltaTime;
+            var controls = Object.FindFirstObjectByType<SceneModeSwitch>();
+            try
+            {
+                Assert.IsTrue(SceneModeSwitch.OverTimeControls(SceneModeSwitch.SlowRect.center));
+                controls.SetSlowMotion(true, 25);
+                Assert.That(Time.timeScale, Is.EqualTo(speed * .25f).Within(.00001f));
+                Assert.That(Time.fixedDeltaTime, Is.EqualTo(step * .25f).Within(.00001f));
+                controls.SetPaused(true);
+                controls.SetSlowMotion(true, 5);
+                Assert.IsTrue(SceneModeSwitch.IsPaused);
+                Assert.AreEqual(0f, Time.timeScale);
+                controls.SetPaused(false);
+                Assert.That(Time.timeScale, Is.EqualTo(speed * .05f).Within(.00001f));
+                controls.SetSlowMotion(false, 5);
+                Assert.AreEqual(speed, Time.timeScale);
+                Assert.That(Time.fixedDeltaTime, Is.EqualTo(step).Within(.000001f));
+                controls.SetSlowMotion(true, 40);
+                controls.SetPaused(true);
+                controls.enabled = false;
+                Assert.AreEqual(speed, Time.timeScale);
+                Assert.That(Time.fixedDeltaTime, Is.EqualTo(step).Within(.000001f));
+            }
+            finally
+            {
+                controls.SetPaused(false);
+                controls.SetSlowMotion(false, 25);
+                controls.enabled = true;
+                Time.timeScale = speed;
+                Time.fixedDeltaTime = step;
+            }
+            yield return new ExitPlayMode();
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void ResumeRestoresPreviousSpeedAndAudioState(bool alreadyMuted)
@@ -68,6 +107,65 @@ namespace Driving.Tests
                 Time.timeScale = originalSpeed;
                 AudioListener.pause = originalAudio;
             }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator PausedFreeCameraPreservesPistolAndReloadPose()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SelectPistol(true);
+            yield return SparringArenaTests.WaitForWeapon(arena);
+            var controls = Object.FindFirstObjectByType<SceneModeSwitch>();
+            var camera = Camera.main.GetComponent<TopDownCamera>();
+            var rig = arena.GetComponent<VehicleInput>().walker.animator;
+            rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            var weapon = arena.Pistol.Weapon;
+            var left = rig.GetBoneTransform(HumanBodyBones.LeftHand);
+            var right = rig.GetBoneTransform(HumanBodyBones.RightHand);
+            var ammo = arena.Shots.Ammo;
+            Assert.IsTrue(arena.AimingPistol);
+            Assert.IsTrue(ammo.BeginReload());
+            arena.Shots.Advance(.94f);
+            yield return null;
+            var spare = weapon.Find("Запасной магазин");
+            var leftStart = left.position;
+            var rightStart = right.position;
+            var gunStart = weapon.rotation;
+            float time = ammo.ReloadTime;
+            controls.SetPaused(true);
+            try
+            {
+                yield return null;
+                camera.SetFreeMode(true);
+                var start = camera.transform.position;
+                for (int i = 0; i < 5; i++)
+                {
+                    camera.MoveFreeCamera(camera.transform, new GamepadControls.Frame
+                        { Move = Vector2.up, Look = Vector2.right }, .03f, true);
+                    yield return null;
+                    Assert.IsTrue(spare.gameObject.activeInHierarchy);
+                    Assert.AreEqual(time, ammo.ReloadTime);
+                    Assert.Less(Vector3.Distance(leftStart, left.position), .001f);
+                    Assert.Less(Vector3.Distance(rightStart, right.position), .001f);
+                    Assert.Less(Quaternion.Angle(gunStart, weapon.rotation), .1f);
+                }
+                Assert.Greater(Vector3.Distance(start, camera.transform.position), .01f);
+                camera.SetFreeMode(false);
+                yield return null;
+                Assert.IsTrue(spare.gameObject.activeInHierarchy);
+                Assert.AreEqual(time, ammo.ReloadTime);
+            }
+            finally
+            {
+                camera.SetFreeMode(false);
+                controls.SetPaused(false);
+            }
+            yield return null;
+            yield return null;
+            Assert.Greater(ammo.ReloadTime, time);
             yield return new ExitPlayMode();
         }
 

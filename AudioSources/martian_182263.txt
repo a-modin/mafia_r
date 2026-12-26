@@ -1,0 +1,15 @@
+Foley bullet hit metal 02.wav — martian
+https://freesound.org/people/martian/sounds/182263/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+Source file martian_182263-hq.mp3 (Freesound HQ preview, 44100 Hz mono)
+https://cdn.freesound.org/previews/182/182263_84709-hq.mp3
+
+Assets/Driving/Audio/Resources/BulletMetal
+PCM 16-bit excerpts with level matching and short fades, in seconds
+Impact01  0.100–0.397
+Impact02  4.455–4.873
+Impact03  7.279–7.691
+Impact04 10.556–11.021
+Impact05 12.406–12.803
+Impact06 14.369–14.831
+Impact07 17.517–18.140

@@ -405,7 +405,7 @@ namespace Driving
             }
             if (grime)
             {
-                if (paint && GUILayout.Button("Цвет: " + paint.ColourName + "  ›", button))
+                if (paint && paint.palette?.Length > 1 && GUILayout.Button("Цвет: " + paint.ColourName + "  ›", button))
                 {
                     displayMode = DisplayMode.Textured;
                     ApplyDisplayMode();
@@ -418,6 +418,8 @@ namespace Driving
                     var bar = paint.Lightbar;
                     bar.SetFlashing(GUILayout.Toggle(bar.Flashing, "Мигалки"));
                 }
+                else if (current.TryGetComponent<VehicleEffects>(out var effects) && effects.taxiSign)
+                    effects.TaxiSignOn = GUILayout.Toggle(effects.TaxiSignOn, "Шашка");
                 GUILayout.Label($"Грязь {grime.Percent}%", small);
                 grime.Percent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.Percent, 0, 100));
                 GUILayout.Label($"Копоть {grime.SootPercent}%", small);

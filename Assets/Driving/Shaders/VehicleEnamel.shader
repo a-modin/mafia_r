@@ -5,9 +5,12 @@ Shader "Driving/Vehicle enamel"
         [HideInInspector] _BodySoot ("Body soot", Range(0,1)) = 0
         _WetMudColor ("Wet road mud", Color) = (.285,.19,.132,1)
         _DryMudColor ("Dry road dust", Color) = (.465,.335,.24,1)
+        _TopGrime ("Dust patches on upper panels", Range(0,1)) = 0
+        [Toggle(_PANEL_OCCLUSION)] _VertexOcclusion ("Baked panel shadows", Float) = 0
         _Color ("Enamel colour", Color) = (.8,.8,.8,1)
         [Toggle(_SIDE_LIVERY)] _SideLivery ("Side livery", Float) = 0
         [NoScaleOffset] _SideMask ("Side mask (left below, right above)", 2D) = "black" {}
+        _SideSpan ("Side mask length (m)", Float) = 4
         [ToggleUI] _WrapStripe ("Straight stripe around trunk", Float) = 0
         _StripeColor ("Stripe colour", Color) = (.24,.41,.68,1)
         _Pearl ("Metallic paint", Range(0,1)) = 0
@@ -18,22 +21,28 @@ Shader "Driving/Vehicle enamel"
         CGPROGRAM
         #pragma surface surf StandardSpecular fullforwardshadows vertex:vert
         #pragma target 3.0
-        #pragma shader_feature_local _SIDE_LIVERY
+        #pragma shader_feature_local _ _SIDE_LIVERY
+        #pragma shader_feature_local _ _PANEL_OCCLUSION
         #ifdef _SIDE_LIVERY
         sampler2D _SideMask;
         fixed4 _StripeColor;
-        half _WrapStripe, _IsTrunk;
+        half _WrapStripe, _IsTrunk, _SideSpan;
         #endif
         fixed4 _Color;
         half _Glossiness, _Pearl;
         float4x4 _GrimePanelToCar;
-        half _RoadGrime, _BodySoot;
+        half _RoadGrime, _BodySoot, _TopGrime;
         fixed4 _WetMudColor, _DryMudColor;
         struct Input { float3 car; float3 panel; float upward; float finishMask; };
         void vert(inout appdata_full v, out Input o) {
             UNITY_INITIALIZE_OUTPUT(Input,o);
+            // Share one interpolator with the trim mask on cars that bake shadow into alpha.
+            #ifdef _PANEL_OCCLUSION
+            o.finishMask = v.color.a;
+            #else
             // Green marks the ribbed pillar trim. Blue marks sheltered cabin-side paint.
             o.finishMask=v.color.g-v.color.b;
+            #endif
             o.car=mul(_GrimePanelToCar,v.vertex).xyz;
             o.panel=v.vertex.xyz * float3(length(unity_ObjectToWorld._m00_m10_m20),
                 length(unity_ObjectToWorld._m01_m11_m21),length(unity_ObjectToWorld._m02_m12_m22));
@@ -52,15 +61,22 @@ Shader "Driving/Vehicle enamel"
             return lerp(lerp(h.x,h.y,u.x),lerp(h.z,h.w,u.x),u.y);
         }
         void surf(Input IN,inout SurfaceOutputStandardSpecular o) {
+            #ifdef _PANEL_OCCLUSION
+            half finishMask = 0;
+            o.Occlusion = lerp(IN.finishMask, 1, .2);
+            #else
+            half finishMask = IN.finishMask;
+            o.Occlusion = 1;
+            #endif
             float2 p=IN.panel.xz+IN.panel.y*float2(.37,.81);
             float film=enamelGrain(p*2.8+11)*.7+enamelGrain(p*10)*.3;
             float salt=(1-smoothstep(.15,.9,IN.upward))*smoothstep(.34,.85,film);
             fixed3 enamel = _Color.rgb;
             #ifdef _SIDE_LIVERY
             // Project both sides in closed-panel space, under the dust and soot.
-            // Each half of the mask spans 4 m along the car and 0.5–1 m in height.
+            // Each half of the mask spans _SideSpan metres along the car and 0.5–1 m in height.
             float side = sign(IN.car.x);
-            float2 uv = float2(.5 + side * IN.car.z * .25, clamp(IN.car.y - .5, 0, .5) + .5 * step(0, side));
+            float2 uv = float2(.5 + side * IN.car.z / max(_SideSpan, .01), clamp(IN.car.y - .5, 0, .5) + .5 * step(0, side));
             // Extend the straight section of the shared lettering mask to both ends.
             if (_WrapStripe > .5) {
                 // Keep the lettering above the door crease and clear of the handle.
@@ -70,7 +86,7 @@ Shader "Driving/Vehicle enamel"
             half mask = tex2D(_SideMask, uv).r;
             bool rear = _WrapStripe > .5 && (_IsTrunk > .5 || (IN.car.z < -1.84 && IN.car.y > .81));
             if (rear) mask = 1;
-            if ((abs(IN.car.x) > .72 || rear) && IN.finishMask > -.5)
+            if ((abs(IN.car.x) > .72 || rear) && finishMask > -.5)
                 enamel = lerp(enamel, _StripeColor.rgb, mask);
             #endif
             o.Albedo=lerp(enamel*.94,float3(.29,.27,.24),salt*.19);
@@ -82,12 +98,12 @@ Shader "Driving/Vehicle enamel"
                 o.Specular += _Pearl * (.035 + _Color.rgb * .08);
             }
             // The FBX marks the complete insert, including its bevels, per polygon.
-            if (IN.finishMask > .5) {
+            if (finishMask > .5) {
                 float ribs = smoothstep(.15,.55,frac((IN.panel.y-.955)*52));
                 o.Albedo = lerp(float3(.023,.024,.026),float3(.075,.077,.079),ribs);
                 o.Smoothness = .24;
             }
-            if (_RoadGrime > 0 && IN.finishMask > -.5) {
+            if (_RoadGrime > 0 && finishMask > -.5) {
                 float3 car = IN.car;
                 // A thin dusty film dulls exposed paint even above the road spray.
                 float2 surface = car.xz + car.y * float2(.37,.81);
@@ -117,8 +133,16 @@ Shader "Driving/Vehicle enamel"
                                * (1 - smoothstep(top - .015, top + .025, car.y));
                 fade = lerp(fade, spatter, edgeBand * .65);
                 float coverage = fade * lerp(.77, 1.0, deposit) * _RoadGrime;
-                // Horizontal paint catches sparse splashes near the leading edge.
-                if (deck) coverage *= .09 + .38 * smoothstep(.68, .92, drops);
+                if (deck) {
+                    coverage *= .09 + .38 * smoothstep(.68, .92, drops);
+                    // Settled dust sits above the wheel spray height. Keep broad
+                    // patches visible from overhead, with finer specks up close.
+                    float patches = smoothstep(.39, .75, .76 * deposit + .24 * rub);
+                    float specks = smoothstep(.72 - softness, .72 + softness, drops);
+                    float settled = _TopGrime * _RoadGrime * smoothstep(.8, .97, IN.upward)
+                                  * (.48 * patches + .19 * specks);
+                    coverage += (1 - coverage) * settled;
+                }
                 float3 mud = lerp(_WetMudColor.rgb, _DryMudColor.rgb, deposit);
                 o.Albedo = lerp(o.Albedo,mud,coverage);
                 o.Smoothness = lerp(o.Smoothness,.18,coverage);
@@ -135,7 +159,7 @@ Shader "Driving/Vehicle enamel"
                 o.Specular = lerp(o.Specular,.014,coverage);
                 o.Smoothness = lerp(o.Smoothness,.12,coverage);
             }
-            o.Occlusion=1; o.Alpha=1;
+            o.Alpha=1;
         }
         ENDCG
     }

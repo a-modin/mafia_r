@@ -296,6 +296,50 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator YoungWomanKeepsHerPlacementAfterReload()
+        {
+            yield return EnterSparring();
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            string key = TestYard.Key;
+            bool hadYard = PlayerPrefs.HasKey(key);
+            string previous = PlayerPrefs.GetString(key);
+            PlayerPrefs.DeleteKey(key);
+            try
+            {
+                modes.SwitchTo(SceneModeSwitch.CourtyardPath);
+                yield return WaitFor(SceneModeSwitch.CourtyardPath);
+                yield return null;
+                var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
+                editor.SetPlacement(true);
+                editor.Place(CourtyardObjectEditor.Model.YoungWoman, new Vector3(18, .02f, 12));
+                editor.SetSelectedYaw(92);
+                editor.SetPlacement(false);
+                yield return null;
+                modes.RestartGame();
+                float deadline = Time.realtimeSinceStartup + 45;
+                while (editor && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(editor == null);
+                yield return null;
+                var yard = GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform;
+                var girl = yard.Find("Девушка").GetComponent<WalkingPlayer>();
+                Assert.IsTrue(girl.stationaryPedestrian);
+                Assert.IsEmpty(girl.patrolWaypoints);
+                Assert.That(girl.transform.position.x, Is.EqualTo(18).Within(.01f));
+                Assert.That(girl.transform.position.z, Is.EqualTo(12).Within(.01f));
+                Assert.That(girl.transform.eulerAngles.y, Is.EqualTo(92).Within(.01f));
+                modes.SwitchTo(SceneModeSwitch.SparringPath);
+                yield return WaitFor(SceneModeSwitch.SparringPath);
+            }
+            finally
+            {
+                if (hadYard) PlayerPrefs.SetString(key, previous);
+                else PlayerPrefs.DeleteKey(key);
+                PlayerPrefs.Save();
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator GrandmotherKeepsHerSeatAfterReload()
         {
             yield return EnterSparring();

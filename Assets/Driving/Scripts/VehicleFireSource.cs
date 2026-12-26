@@ -26,8 +26,9 @@ namespace Driving
         internal override float Smoke => preview ? preview.BlastSmokeProduction : 1f;
         internal override float Dissipation => preview ? 12f : 0f;
         internal override float Strength(float clock) => preview ? Mathf.Clamp01(preview.Level / 10f) : EngineFire.Strength(clock);
-        internal override float Level(float clock) => preview ? preview.Level :
-            Mathf.Min(100f, 10f * Strength(clock) + 5f * Mathf.Max(0f, clock - 8f));
+        internal override float Level(float clock) => preview ? preview.Level : EngineLevel(clock);
+        internal static float EngineLevel(float clock) =>
+            Mathf.Min(100f, 10f * EngineFire.Strength(clock) + 5f * Mathf.Max(0f, clock - 8f));
 
         internal override void Configure(ComputeShader solver)
         {

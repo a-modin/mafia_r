@@ -26,13 +26,13 @@ namespace Driving
             return layer.y > 0 ? StreetSurfaceY(contact.x, contact.z, layer.x, layer.y) : contact.y;
         }
 
-        internal float StampStreetTyre(Vector3 from, Vector3 to, float travel = 0, float skid = 0)
+        internal float StampStreetTyre(Vector3 from, Vector3 to, float travel = 0, float skid = 0, bool onRim = false)
         {
             var start = new Vector2(from.x, from.z);
             var end = new Vector2(to.x, to.z);
-            float next = streets.StampTyre(start, end, travel, skid);
+            float next = streets.StampTyre(start, end, travel, skid, onRim);
             if (VehicleSurfaceY(end) > to.y + .02f || VehicleSurfaceY(start) > from.y + .02f)
-                PressGroove(from, to, waist: 1.5f, radius: .105f, floorAboveGround: .01f,
+                PressGroove(from, to, waist: 1.5f, radius: onRim ? .055f : .105f, floorAboveGround: .01f,
                     minLayer: .045f, contactClearance: .004f, tyre: true);
             return next;
         }

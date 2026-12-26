@@ -10,6 +10,34 @@ namespace Driving.Tests
     {
         [TearDown] public void Cleanup()=>EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
         [Test]
+        public void SingleBlueBeaconRotatesAndSwitchesOffWithoutACar()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/BlueBeacon/Blue Beacon.prefab");
+            var bar = Object.Instantiate(prefab).GetComponent<VehicleLightbar>();
+            Assert.IsNull(bar.redLight);
+            Assert.IsFalse(bar.blueLight.enabled);
+            Assert.IsFalse(new UnityEditor.SerializedObject(bar).FindProperty("playSiren").boolValue);
+            Assert.That(Vector3.Distance(bar.blueLens.bounds.center, bar.blueLight.transform.position),
+                Is.LessThan(.002f));
+            bar.SetFlashing(true);
+            var glare = bar.blueLight.GetComponentInChildren<MeshRenderer>();
+            Assert.IsTrue(glare.enabled && bar.blueLight.enabled);
+            var beam = bar.blueLight.cookie;
+            bar.Advance(.3125f);
+            Assert.AreNotSame(beam, bar.blueLight.cookie);
+            var block = new MaterialPropertyBlock();
+            bar.blueLens.GetPropertyBlock(block);
+            Assert.That(block.GetVector("_RotorAxis").z, Is.EqualTo(1f).Within(.001f));
+            Assert.AreEqual(1f, block.GetFloat("_Pulse"));
+            bar.SetFlashing(false);
+            bar.blueLens.GetPropertyBlock(block);
+            Assert.AreEqual(0f, block.GetFloat("_Pulse"));
+            Assert.IsFalse(glare.enabled || bar.blueLight.enabled);
+        }
+
+        [Test]
         public void LilacBranchesFollowSharedSnowAtEveryLOD()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -346,12 +374,14 @@ namespace Driving.Tests
             Assert.That(block.GetVector("_WipeProgress").z, Is.GreaterThan(.98f));
         }
 
-        [TestCase("Glass_Windshield")]
-        [TestCase("Glass_Rear")]
-        public void FiveSpokeContactFilmFollowsItsOwnGlass(string pane)
+        [TestCase("MercedesW140/MercedesW140 FiveSpoke", "Glass_Windshield")]
+        [TestCase("MercedesW140/MercedesW140 FiveSpoke", "Glass_Rear")]
+        [TestCase("GAZ3102/GAZ3102 Parked", "Glass_Windshield")]
+        [TestCase("GAZ3102/GAZ3102 Parked", "Glass_Rear")]
+        public void ContactFilmFollowsItsOwnGlass(string model, string pane)
         {
             var car = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab");
+                "Assets/Driving/Models/" + model + ".prefab");
             var meshes = car.GetComponentsInChildren<MeshFilter>(true);
             var glass = meshes.Single(m => m.name == pane);
             var film = meshes.Single(m => m.name == "Contact snow " + pane);
@@ -374,6 +404,7 @@ namespace Driving.Tests
         [TestCase("VAZ2109/VAZ2109 Parked")]
         [TestCase("MercedesW140/MercedesW140 Parked")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
+        [TestCase("GAZ3102/GAZ3102 Parked")]
         public void DrivingClearsGlassAfterBody(string model)
         {
             var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -406,9 +437,10 @@ namespace Driving.Tests
             var backDrift = glass.Single(r => r.name.EndsWith("· Glass_Rear"));
             late.Invoke(cover, null);
             Assert.IsTrue(drift.enabled && backDrift.enabled && !front.enabled);
-            bool mercedes = model.StartsWith("MercedesW140/");
-            Assert.AreEqual(mercedes, rear.enabled);
-            if (mercedes)
+            bool rearFollowsRoof = model.StartsWith("GAZ3102/");
+            bool continuousRear = model.StartsWith("MercedesW140/") || rearFollowsRoof;
+            Assert.AreEqual(continuousRear, rear.enabled);
+            if (continuousRear)
                 foreach (var layer in new[] { backDrift, rear })
                 {
                     layer.GetPropertyBlock(block);
@@ -419,7 +451,7 @@ namespace Driving.Tests
                 cap => cap.GetComponent<MeshFilter>().sharedMesh.vertices);
             cover.WipeWindshield(0, .6f);
             Drive(1.6f);
-            Assert.AreEqual(mercedes, rear.enabled);
+            Assert.AreEqual(continuousRear, rear.enabled);
             foreach (var cap in new[] { drift, backDrift })
             {
                 Assert.IsTrue(cap.enabled);
@@ -432,18 +464,34 @@ namespace Driving.Tests
                     Assert.That(Vector3.Distance(half[i], Vector3.Lerp(start[cap][i], surface[i], .5f)), Is.LessThan(.0001f));
             }
             Drive(1.7f);
-            Assert.AreEqual(0f, Loss(rear));
+            Assert.AreEqual(rearFollowsRoof ? Loss(roof) : 0f, Loss(rear));
             Assert.IsFalse(drift.enabled || backDrift.enabled, "No floating caps once the roof has settled");
             Assert.IsTrue(front.enabled && rear.enabled);
             front.GetPropertyBlock(block);
             Assert.That(block.GetVector("_WipeProgress").w, Is.Zero, "Show film outside the swept area");
-            Drive(16.7f);
+            Drive(8.7f);
+            if (rearFollowsRoof)
+            {
+                Assert.That(Loss(rear), Is.InRange(.4f, .5f));
+                Assert.AreEqual(Loss(roof), Loss(rear));
+                roof.GetPropertyBlock(block);
+                var offset = block.GetVector("_BodySnowOffset");
+                rear.GetPropertyBlock(block);
+                Assert.Greater(offset.x, 0f);
+                Assert.AreEqual(offset, block.GetVector("_BodySnowOffset"));
+                float parked = Loss(rear);
+                Drive(30f, 0f);
+                Assert.AreEqual(parked, Loss(rear));
+            }
+            Drive(8f);
             Assert.That(Loss(roof), Is.InRange(.5f,.99f));
             Assert.That(front.enabled && rear.enabled && side.enabled);
             Assert.That(Loss(side), Is.Zero);
             Drive(3f);
             Assert.IsFalse(roof.enabled);
-            Assert.IsTrue(front.enabled && rear.enabled);
+            Assert.IsTrue(front.enabled);
+            Assert.AreEqual(!rearFollowsRoof, rear.enabled);
+            if (rearFollowsRoof) Assert.AreEqual(1f, Loss(rear));
             Assert.That(Loss(front), Is.Zero);
             float before = Loss(side);
             Drive(60f, 0f);
@@ -452,6 +500,11 @@ namespace Driving.Tests
             Assert.IsFalse(drift.enabled);
             foreach (var cap in new[] { front, rear, side })
             {
+                if (cap == rear && rearFollowsRoof)
+                {
+                    Assert.IsFalse(cap.enabled);
+                    continue;
+                }
                 Assert.IsTrue(cap.enabled);
                 Assert.That(Loss(cap), Is.InRange(.01f, .99f));
             }

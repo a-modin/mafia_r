@@ -1,6 +1,10 @@
 Shader "Driving/Ground Ash"
 {
-    Properties { _Density ("Coverage", Range(0,1)) = 0 }
+    Properties
+    {
+        _Density ("Coverage", Range(0,1)) = 0
+        _Vehicle ("Vehicle ash", Float) = 0
+    }
     SubShader
     {
         Tags { "Queue"="Transparent-10" }
@@ -15,7 +19,7 @@ Shader "Driving/Ground Ash"
             #pragma fragment frag
             #include "UnityCG.cginc"
             float4x4 unity_Projector;
-            float _Density;
+            float _Density, _Vehicle;
             float4 _Plane;
             struct v2f { float4 pos : SV_POSITION; float4 proj : TEXCOORD0; float3 world : TEXCOORD1; float up : TEXCOORD2; };
             v2f vert(appdata_base v)
@@ -42,10 +46,12 @@ Shader "Driving/Ground Ash"
                 float2 p = i.world.xz;
                 float radius = length(2*i.proj.xy/i.proj.w-1);
                 float irregular = .32*(noise(p*1.2)-.5) + .12*(noise(p*4)-.5);
+                // Keep a dense core under the wreck and fade out before the projector bounds.
+                irregular *= 1 - _Vehicle * smoothstep(.72, 1, radius);
                 float distance = radius * (1 + irregular);
-                float edge = 1-smoothstep(.08, .93, distance);
-                float grain = lerp(.96, .65+.33*noise(p*9), saturate(distance*1.6));
-                float soot = edge * _Density * grain * smoothstep(.48,.8,i.up);
+                float edge = 1-smoothstep(.08 + .15*_Vehicle, .93 + .07*_Vehicle, distance);
+                float grain = lerp(.96 + .04*_Vehicle, .65+.33*noise(p*9), saturate(distance*(1.6 - .6*_Vehicle)));
+                float soot = edge * _Density * (1 + .08*_Vehicle) * grain * smoothstep(.48,.8,i.up);
                 return fixed4(1-soot*float3(.98,.985,1),1);
             }
             ENDCG

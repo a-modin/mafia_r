@@ -96,7 +96,7 @@ namespace Driving
             return false;
         }
 
-        void EmitScrapeSpark(Vector3 point, Vector3 normal, Vector3 slide)
+        void EmitScrapeSpark(Vector3 point, Vector3 normal, Vector3 slide, Vector3 rimOutward = default)
         {
             if (!scrapeSparks)
             {
@@ -109,7 +109,7 @@ namespace Driving
                 var main = scrapeSparks.main;
                 main.playOnAwake = false;
                 main.simulationSpace = ParticleSystemSimulationSpace.World;
-                main.maxParticles = 32;
+                main.maxParticles = 256;
                 main.gravityModifier = 1.25f;
                 var emission = scrapeSparks.emission;
                 emission.enabled = false;
@@ -123,6 +123,24 @@ namespace Driving
                 renderer.lengthScale = 1.4f;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 scrapeSparks.Play();
+            }
+
+            if (rimOutward != Vector3.zero)
+            {
+                var back = -slide.normalized;
+                for (int i = 0; i < 7; i++)
+                {
+                    scrapeSparks.Emit(new ParticleSystem.EmitParams
+                    {
+                        position = point + normal * .025f + rimOutward * UnityEngine.Random.Range(.03f, .11f),
+                        velocity = back * UnityEngine.Random.Range(.6f, 4.3f) + normal * UnityEngine.Random.Range(.7f, 2.2f)
+                            + rimOutward * UnityEngine.Random.Range(-.45f, 3.2f),
+                        startLifetime = UnityEngine.Random.Range(.12f, .29f),
+                        startSize = UnityEngine.Random.Range(.011f, .027f),
+                        startColor = new Color(1f, UnityEngine.Random.Range(.25f, .68f), .055f)
+                    }, 1);
+                }
+                return;
             }
 
             scrapeSparks.Emit(new ParticleSystem.EmitParams

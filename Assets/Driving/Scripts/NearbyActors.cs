@@ -47,6 +47,10 @@ namespace Driving
             if (!scan) return;
             var focus = driver.vehicle ? driver.vehicle.transform.position : driver.walker.transform.position;
             TireMarks.TrimTracks(gameObject.scene, focus, planes);
+            var eye = view.transform.position;
+            foreach (var blood in FindObjectsByType<BoxingBlood>(FindObjectsSortMode.None))
+                if (blood.gameObject.scene == gameObject.scene)
+                    blood.TrimGroundStains(focus, eye, planes);
             if (!snow) snow = FindFirstObjectByType<DeformableSnow>();
             if (snow && snow.gameObject.scene == gameObject.scene)
                 snow.TrimTracks(focus, planes);
@@ -120,9 +124,15 @@ namespace Driving
             // A collision can throw the body far from the walker's disabled capsule.
             Vector3 position = actor.TryGetComponent<WalkingPlayer>(out var walker) && walker.IsFallen
                 ? walker.CurrentRagdoll.Pelvis.position : actor.transform.position;
+            return CloseOrVisible(position, focus, view.transform.position, planes, distance);
+        }
+
+        internal static bool CloseOrVisible(Vector3 position, Vector3 focus, Vector3 eye, Plane[] planes,
+            float distance = SleepDistance)
+        {
             // Keep a margin around the view, including airborne bodies and vehicle roofs.
             return (position - focus).sqrMagnitude <= distance * distance ||
-                (position - view.transform.position).sqrMagnitude <= distance * distance ||
+                (position - eye).sqrMagnitude <= distance * distance ||
                 GeometryUtility.TestPlanesAABB(planes, new Bounds(position + Vector3.up * 2f, Vector3.one * 12f));
         }
 

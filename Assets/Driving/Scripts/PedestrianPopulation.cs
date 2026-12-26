@@ -10,7 +10,7 @@ namespace Driving
         readonly StreetWorkshop streets;
         readonly VehicleInput driver;
         readonly BoxingOpponent.ResidentFight residents;
-        readonly GameObject man, woman, grandmother;
+        readonly GameObject man, woman, youngWoman, grandmother;
         readonly PedestrianMap map;
         readonly List<Walker> walkers = new();
         readonly Plane[] viewPlanes = new Plane[6];
@@ -22,13 +22,14 @@ namespace Driving
         bool indexed;
 
         internal PedestrianPopulation(StreetWorkshop streets, VehicleInput driver,
-            BoxingOpponent.ResidentFight residents, GameObject man, GameObject woman) : this(streets.WalkingMap())
+            BoxingOpponent.ResidentFight residents, GameObject man, GameObject woman, GameObject youngWoman) : this(streets.WalkingMap())
         {
             this.streets = streets;
             this.driver = driver;
             this.residents = residents;
             this.man = man;
             this.woman = woman;
+            this.youngWoman = youngWoman;
             grandmother = Resources.Load<GameObject>("WalkingGrandmother");
         }
 
@@ -87,7 +88,9 @@ namespace Driving
                 if (Physics.CheckCapsule(spawn + Vector3.up * .39f, spawn + Vector3.up * 1.45f,
                     .32f, ~0, QueryTriggerInteraction.Ignore)) continue;
                 float roll = Random.value;
-                var prefab = roll < .4f ? man : roll < .8f || !grandmother ? woman : grandmother;
+                var prefab = roll < .4f ? man :
+                    roll < .6f && youngWoman ? youngWoman :
+                    roll < .8f || !grandmother ? woman : grandmother;
                 var walker = new Walker(this, prefab == man);
                 if (!map.Route(p, walker.path)) continue;
                 var heading = walker.path[^1] - p;
@@ -101,6 +104,7 @@ namespace Driving
                     GrandmotherOutfit.Apply(root, GrandmotherOutfit.Choose(0));
                     walker.SetGrandmotherPace(actor);
                 }
+                else if (prefab == youngWoman) actor.walkSpeed = Random.Range(1.2f, 1.45f);
                 else actor.walkSpeed = prefab == woman ? Random.Range(.9f, 1.1f) : Random.Range(1.15f, 1.65f);
                 root.GetComponent<SnowFootprints>().StreetSnow = streets.Banks;
                 if (!root.TryGetComponent<BoxingOpponent>(out var fighter)) fighter = root.AddComponent<BoxingOpponent>();

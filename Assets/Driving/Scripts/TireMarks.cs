@@ -48,7 +48,7 @@ namespace Driving
             for(int i=0;i<4;i++)
             {
                 var wheel=vehicle.wheels[i];
-                if(!wheel || !wheel.enabled || !wheel.GetGroundHit(out WheelHit hit)) { connected[i]=false; continue; }
+                if(!wheel || !wheel.enabled || vehicle.OnRim(i) || !wheel.GetGroundHit(out WheelHit hit)) { connected[i]=false; continue; }
                 float slip=Mathf.Max(Mathf.Abs(hit.sidewaysSlip),Mathf.Abs(hit.forwardSlip));
                 if(!ShouldMark(vehicle.SpeedKph,slip,vehicle.BrakeAmount)) { connected[i]=false; continue; }
                 if(DeformableSnow.Active && DeformableSnow.Covers(hit.point)) { connected[i]=false; continue; }

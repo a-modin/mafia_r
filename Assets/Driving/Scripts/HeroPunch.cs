@@ -9,6 +9,22 @@ namespace Driving
     // First strike enters the fight. Subsequent strikes blend over the looping guard.
     internal sealed class HeroPunch
     {
+        // Guard animations can be recreated between strikes. Only started attacks count.
+        internal sealed class StrikeHistory
+        {
+            bool lastWasKick;
+
+            internal bool Begin(StrikeKind kind)
+            {
+                lastWasKick = kind == StrikeKind.Kick && !lastWasKick;
+                return lastWasKick;
+            }
+
+            internal void Reset() => lastWasKick = false;
+        }
+
+        readonly StrikeHistory history;
+
         const float OpeningDuration = 1.08f;
         const float FollowUpDuration = .48f;
         const float ReleaseTime = .14f;
@@ -20,7 +36,7 @@ namespace Driving
         const float KickStart = 3f / 30f, KickSpeed = 1.5f;
         const float KickDuration = (40f / 30f - KickStart) / KickSpeed;
         const float KickContact = (19f / 30f - KickStart) / KickSpeed;
-        readonly AnimationClip left, right, kick, bounce, headHit, bodyHit;
+        readonly AnimationClip left, right, kick, bounce, headHit, bodyHit, kickReaction;
         readonly AnimationClip[] steps;
         const float StepsPerSecond = 2.1f;
         readonly float strideScale;
@@ -86,6 +102,10 @@ namespace Driving
         float blockRecoil, headDepthAtBlock;
         internal bool RecoilingFromBlock => blockRecoil > 0f;
         const float RecoveryTime = .38f;
+        // Approximate the clip's RootT.z travel in humanoid units, before the final reset to guard.
+        const float KickRetreatTime = 1f, KickRetreatDistance = 1.03f;
+        float kickStoppedAt;
+        bool PlayingKickReaction => kickReaction && reaction == kickReaction;
         float recovery;
         Quaternion[] interruptedPose;
         Vector3 interruptedHips;
@@ -93,7 +113,7 @@ namespace Driving
         internal bool SteppingBack => retreatProgress < 1f;
         internal bool RecoveryOnly { get; set; }
 
-        public HeroPunch(Animator rig, StrikeKind? opening = StrikeKind.Punch)
+        public HeroPunch(Animator rig, StrikeKind? opening = StrikeKind.Punch, StrikeHistory history = null)
         {
             left = Resources.Load<AnimationClip>("Boxing");
             right = Resources.Load<AnimationClip>("BoxingRight");
@@ -108,8 +128,10 @@ namespace Driving
             };
             headHit = Resources.Load<AnimationClip>("BoxingHeadHit");
             bodyHit = Resources.Load<AnimationClip>("BoxingBodyHit");
+            kickReaction = Resources.Load<AnimationClip>("BoxingKickReaction");
             strikeNumber = opening.HasValue ? 1 : 0;
-            IsKick = opening == StrikeKind.Kick;
+            this.history = history ?? new StrikeHistory();
+            IsKick = opening.HasValue && this.history.Begin(opening.Value);
             root = rig.transform;
             for (int i = 0; i < bones.Length; i++)
                 bones[i] = rig.GetBoneTransform((HumanBodyBones)i);
@@ -183,7 +205,7 @@ namespace Driving
             vehicleHit = default;
             coverRemaining = blockRecoil = 0f;
             contactTarget = null;
-            IsKick = kind == StrikeKind.Kick;
+            IsKick = history.Begin(kind);
             strikeNumber++;
             firstStrike = false;
             if (!IsKick) useRight = !useRight;
@@ -289,16 +311,18 @@ namespace Driving
             interruptedHips = hips.localPosition;
         }
 
-        public void Interrupt(Vector3 direction, Vector3 point, bool jab = false)
+        public void Interrupt(Vector3 direction, Vector3 point, bool jab = false, bool kicked = false)
         {
             entryRemaining = 0f;
             CapturePose();
-            reaction = IsHeadHit(bones[(int)Head].position, point) ? headHit : bodyHit;
-            retreat = direction * (jab ? .06f : .23f);
+            reaction = kicked && kickReaction ? kickReaction :
+                IsHeadHit(bones[(int)Head].position, point) ? headHit : bodyHit;
+            retreat = direction * (PlayingKickReaction ? KickRetreatDistance * strideScale : jab ? .06f : .23f);
             retreatProgress = 0f;
+            kickStoppedAt = float.PositiveInfinity;
             HoldBlock(false);
             coverRemaining = blockRecoil = 0f;
-            recovery = RecoveryTime;
+            recovery = PlayingKickReaction ? kickReaction.length : RecoveryTime;
             opponentTime = -1f;
             pending.Clear();
             IsKick = false;
@@ -328,8 +352,17 @@ namespace Driving
         void Recover(float dt)
         {
             recovery = Mathf.Max(0f, recovery - dt);
-            float time = RecoveryTime - recovery;
+            float time = (PlayingKickReaction ? kickReaction.length : RecoveryTime) - recovery;
             BlendFromPose(time / .16f);
+            if (PlayingKickReaction)
+            {
+                float weight = Mathf.SmoothStep(0f, 1f, time / .09f) * Mathf.SmoothStep(0f, 1f, recovery / .24f);
+                // Plant the feet again instead of walking in place against a solid object.
+                float legs = Mathf.SmoothStep(1f, 0f, (time - kickStoppedAt) / .16f);
+                if (weight > 0f) Apply(kickReaction, time, weight, legs);
+                if (!Staggered) reaction = null;
+                return;
+            }
             // Both recordings start in guard. Play the impact and fold over the
             // existing backstep, blending out before the recorded return to idle.
             float recoil = Mathf.SmoothStep(0f, 1f, time / .075f) * Mathf.SmoothStep(0f, 1f, recovery / .19f);
@@ -430,11 +463,18 @@ namespace Driving
             }
         }
 
+        internal void StopKickRetreat()
+        {
+            if (!PlayingKickReaction) return;
+            kickStoppedAt = kickReaction.length - recovery;
+            retreat = Vector3.zero;
+        }
+
         public Vector3 Retreat(float dt)
         {
             if (retreatProgress >= 1f) return Vector3.zero;
             float before = retreatProgress;
-            retreatProgress = Mathf.Min(1f, before + dt / .26f);
+            retreatProgress = Mathf.Min(1f, before + dt / (PlayingKickReaction ? KickRetreatTime : .26f));
             return retreat * (Mathf.SmoothStep(0, 1, retreatProgress) - Mathf.SmoothStep(0, 1, before));
         }
 
@@ -598,7 +638,7 @@ namespace Driving
             bool covering = Blocking || coverRemaining > 0f;
             blockWeight = Mathf.MoveTowards(blockWeight, covering ? 1f : 0f, dt / (covering ? .08f : .14f));
             if (blockWeight > 0f) CoverFace(blockWeight);
-            if (SteppingBack && stance > 0f) Shuffle(retreat, retreatProgress, .055f, rearLeg, leadLeg);
+            if (SteppingBack && stance > 0f && !PlayingKickReaction) Shuffle(retreat, retreatProgress, .055f, rearLeg, leadLeg);
             else if (stepIn != Vector3.zero)
                 Shuffle(stepIn, stepInPhase, Mathf.Min(.045f, stepIn.magnitude * .2f), leadLeg, rearLeg);
             if (dt > 0f) stepIn = Vector3.zero;
@@ -846,6 +886,13 @@ namespace Driving
             // Keep the bounce's recorded vertical motion, including heel lifts.
             float lift = rearToe ? .025f - root.InverseTransformPoint(rearToe.position).y : .042f;
             var offset = motion == bounce ? new Vector3(0, .007f, -.022f) : new Vector3(0, lift, -.135f);
+            if (motion == kickReaction)
+            {
+                // MoveBoxingStep owns travel, even when an obstacle stops the capsule.
+                // Remove that same curve from the pose and let both feet lift freely.
+                float travel = Mathf.SmoothStep(0f, KickRetreatDistance, retreatProgress) * strideScale;
+                offset = new Vector3(0, .007f, travel / root.lossyScale.y - .022f);
+            }
             // SampleAnimation includes the FBX translation. The controller already
             // traveled this distance, so retain only the within-step sway.
             if (stepping)

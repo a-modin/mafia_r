@@ -87,7 +87,7 @@ namespace Driving
                         MeshPick.Closer(candidate, ray, ref nearest)) surface = candidate;
                 }
                 foreach (var pane in car.glass)
-                    if (!pane.broken) Check(pane.pane);
+                    if (pane.fallAt <= 0) Check(pane.pane);
                 foreach (var lamp in car.lamps)
                     if (!lamp.broken) Check(lamp.lens);
                 fragile = false;
@@ -105,8 +105,8 @@ namespace Driving
             var audio = GetComponent<VehicleAudio>();
             foreach (var pane in glass)
             {
-                if (pane.pane != surface || pane.broken) continue;
-                BreakPane(pane, point, direction, 7f);
+                if (pane.pane != surface || pane.fallAt > 0 || PaneFracture.Open(surface, point)) continue;
+                DamageGlass(pane, point, direction, 7f);
                 if (audio) audio.PlayWindowBreak(point, pane == windshield, strike: true);
                 return;
             }

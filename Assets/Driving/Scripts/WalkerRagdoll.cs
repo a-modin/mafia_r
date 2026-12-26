@@ -20,7 +20,7 @@ namespace Driving
 
         internal static bool HasSkeleton(Animator animator) => TryBindSkeleton(animator, out _);
 
-        static bool TryBindSkeleton(Animator animator, out Transform[] bones)
+        internal static bool TryBindSkeleton(Animator animator, out Transform[] bones)
         {
             bones = null;
             if (!animator) return false;
@@ -129,12 +129,16 @@ namespace Driving
         Rigidbody headBody;
 
         public WalkerRagdoll(WalkingPlayer walker, Vector3 velocity, Vector3 contact, float rollover = 0f, bool severeNpcStrike = false)
+            : this(walker, walker.animator, velocity, contact, rollover, severeNpcStrike) { }
+
+        // The idle spectator has a rig but no walking controller or combat AI.
+        internal WalkerRagdoll(Component owner, Animator animator, Vector3 velocity, Vector3 contact,
+            float rollover = 0f, bool severeNpcStrike = false, bool supportFeet = false)
         {
             this.severeNpcStrike = severeNpcStrike;
-            footprints = walker.GetComponent<SnowFootprints>();
+            footprints = owner.GetComponent<SnowFootprints>();
             root = new GameObject("Fallen player");
-            root.transform.SetParent(walker.transform, false);
-            var animator = walker.animator;
+            root.transform.SetParent(owner.transform, false);
             if (TryBindSkeleton(animator, out var bones))
             {
                 Transform Bone(HumanBodyBones id) => bones[(int)id];
@@ -156,13 +160,19 @@ namespace Driving
                     var middle = Bone(lower);
                     var tip = Bone(end);
                     var first = Add(proximal, middle.position, parent, radius, mass);
-                    var second = Add(middle, tip.position, null, radius * .8f, mass * .6f);
+                    Transform toe = null;
+                    if (leg && supportFeet)
+                        toe = animator.isHuman ? animator.GetBoneTransform(end == LeftFoot ? LeftToes : RightToes)
+                            : tip.Find(end == LeftFoot ? "Left_Toes" : "Right_Toes");
+                    float footMass = toe ? 1.1f : 0f;
+                    var second = Add(middle, tip.position, null, radius * .8f, mass * .6f - footMass);
+                    if (toe) AddFoot(tip, toe, second, footMass, end == LeftFoot);
                     var upperDirection = (middle.position - proximal.position).normalized;
                     var lowerDirection = (tip.position - middle.position).normalized;
                     // A knee folds behind the thigh, an elbow folds in front of the upper arm.
-                    var bendAxis = Vector3.Cross(upperDirection, walker.transform.forward * (leg ? -1 : 1));
+                    var bendAxis = Vector3.Cross(upperDirection, owner.transform.forward * (leg ? -1 : 1));
                     if (bendAxis.sqrMagnitude < .01f)
-                        bendAxis = walker.transform.right * (leg ? 1 : -1);
+                        bendAxis = owner.transform.right * (leg ? 1 : -1);
                     var poseAxis = Vector3.Cross(upperDirection, lowerDirection);
                     if (poseAxis.sqrMagnitude > .01f)
                         bendAxis = Vector3.Dot(poseAxis, bendAxis) < 0 ? -poseAxis : poseAxis;
@@ -180,7 +190,7 @@ namespace Driving
                     hinge.useSpring = true;
                 }
             }
-            else
+            else if (owner is WalkingPlayer walker)
             {
                 // The scene builder's block character uses pivots in place of a humanoid avatar.
                 var torsoBone = walker.visual.Find("Torso");
@@ -196,7 +206,7 @@ namespace Driving
             Rigidbody nearest = null;
             float distance = float.PositiveInfinity;
             var translation = velocity * Mathf.Lerp(.65f, .22f, rollover);
-            var playground = walker.GetComponentInParent<PlaygroundPopulation>();
+            var playground = owner.GetComponentInParent<PlaygroundPopulation>();
             var contactMaterial = playground ? playground.BodyMaterial : null;
             bodyMaterial = contactMaterial;
             float lift = severeNpcStrike ? Mathf.Min(MaxImpactLift, velocity.magnitude * .34f)
@@ -243,6 +253,41 @@ namespace Driving
             // on a small limb can spin the whole chain before the first contact is solved.
             if (rollover > 0f)
                 nearest.AddForceAtPosition(velocity * (.35f * rollover * nearest.mass), contact, ForceMode.Impulse);
+        }
+
+        internal void ShotImpulse(Vector3 point, Vector3 direction)
+        {
+            var closest = parts[0].body;
+            foreach (var part in parts)
+                if ((part.body.worldCenterOfMass - point).sqrMagnitude < (closest.worldCenterOfMass - point).sqrMagnitude)
+                    closest = part.body;
+            closest.AddForceAtPosition(direction * 3f, point, ForceMode.Impulse);
+        }
+
+        void AddFoot(Transform ankle, Transform toe, Rigidbody shin, float mass, bool left)
+        {
+            // The ankle is the joint pivot, not the bottom of the shoe. Run the
+            // capsule along the sole in the pose at impact, including lifted feet.
+            Vector3 down = ankle.position - shin.position;
+            Vector3 heel = ankle.position + down * .12f;
+            Vector3 front = toe.position + (toe.position - ankle.position) * .15f - down * .11f;
+            // The ball joint lies toward the big toe. Centre the rounded toe cap over the shoe.
+            Vector3 right = Vector3.Cross(front - heel, down).normalized;
+            front += right * (down.magnitude * (left ? -.035f : .035f));
+            heel -= (front - heel) * .16f;
+            Vector3 sole = front - heel;
+            float radius = down.magnitude * .19f;
+            var body = Add(ankle, ankle.position + sole, shin, radius, mass);
+            var shape = body.GetComponent<CapsuleCollider>();
+            shape.center = Quaternion.Inverse(body.rotation) * ((front + heel) * .5f - ankle.position);
+            shape.height = sole.magnitude + 2f * radius;
+            var joint = body.GetComponent<CharacterJoint>();
+            if (right != Vector3.zero)
+                joint.swingAxis = Quaternion.Inverse(body.rotation) * Vector3.Cross(sole, down).normalized;
+            joint.lowTwistLimit = new SoftJointLimit { limit = -12f };
+            joint.highTwistLimit = new SoftJointLimit { limit = 12f };
+            joint.swing1Limit = new SoftJointLimit { limit = 32f };
+            joint.swing2Limit = new SoftJointLimit { limit = 14f };
         }
 
         Rigidbody Add(Transform bone, Vector3 end, Rigidbody parent, float radius, float mass)
@@ -383,7 +428,7 @@ namespace Driving
                 var shape = part.collider;
                 float radius = shape.radius;
                 var axis = part.body.rotation * Vector3.up;
-                var centre = part.body.position + axis * shape.center.y - Vector3.up * radius;
+                var centre = part.body.position + part.body.rotation * shape.center - Vector3.up * radius;
                 var half = axis * Mathf.Max(0, shape.height * .5f - radius);
                 var a = centre - half;
                 var b = centre + half;

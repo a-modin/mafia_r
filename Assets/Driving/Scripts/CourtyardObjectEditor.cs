@@ -9,7 +9,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor : MonoBehaviour
     {
         // Keep existing IDs stable in saved layouts.
-        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman, Crate, Grandmother, MetalGarage, ShellGarage, Lilac, Spruce }
+        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman, Crate, Grandmother, MetalGarage, ShellGarage, Lilac, Spruce, YoungWoman }
         internal enum Tool { Select, Place, StartPoint, Move, Rotate, Scatter }
 
         [Serializable]
@@ -116,14 +116,14 @@ namespace Driving
 
         const string KioskLampId = "lamp:kiosk";
         const string SaveKey = "DrivingPlayground.PlacedObjects.v1";
-        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина", "Деревянный ящик", "Бабушка на скамейке", "Металлический гараж", "Гараж-ракушка", "Зимняя сирень", "Ель" };
+        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина", "Деревянный ящик", "Бабушка на скамейке", "Металлический гараж", "Гараж-ракушка", "Зимняя сирень", "Ель", "Девушка" };
         GameObject cratePrefab;
         [SerializeField] GameObject benchPrefab, domePrefab, sandboxPrefab, slidePrefab, swingPrefab, kioskPrefab, ruinedWallPrefab;
         [SerializeField] internal bool movableBenches;
         [SerializeField] GameObject substationPrefab;
         [SerializeField] GameObject dumpsterPrefab;
         [SerializeField] GameObject gopnikPrefab;
-        GameObject womanPrefab;
+        GameObject womanPrefab, youngWomanPrefab;
         GameObject grandmotherPrefab;
         GameObject metalGaragePrefab;
         GameObject shellGaragePrefab;
@@ -145,21 +145,24 @@ namespace Driving
         bool terrainMode => activeTab == EditorTab.Terrain;
 
         const string VazSource = "catalog:vaz2107", Vaz2106Source = "catalog:vaz2106",
-            Vaz2109Source = "catalog:vaz2109", MercedesSource = "catalog:w140";
+            Vaz2109Source = "catalog:vaz2109", MercedesSource = "catalog:w140", VolgaSource = "catalog:gaz3102",
+            TaxiSource = "catalog:gaz3102-taxi";
         internal const string BusSource = "catalog:ikarus280";
-        [SerializeField] GameObject vazPrefab, vaz2106Prefab, vaz2109Prefab, mercedesPrefab;
+        [SerializeField] GameObject vazPrefab, vaz2106Prefab, vaz2109Prefab, mercedesPrefab, volgaPrefab, taxiPrefab;
         [SerializeField] GameObject busPrefab;
         string carSource;
         bool hasStartPoint;
         Vector3 startPoint;
         internal void ConfigureBus(GameObject prefab) => busPrefab = prefab;
 
-        internal void ConfigureCars(GameObject vaz2107, GameObject vaz2106, GameObject vaz2109, GameObject mercedes)
+        internal void ConfigureCars(GameObject vaz2107, GameObject vaz2106, GameObject vaz2109, GameObject mercedes, GameObject volga = null, GameObject taxi = null)
         {
             vazPrefab = vaz2107;
             vaz2106Prefab = vaz2106;
             vaz2109Prefab = vaz2109;
             mercedesPrefab = mercedes;
+            volgaPrefab = volga;
+            taxiPrefab = taxi;
         }
         Transform houses;
         bool worldObjectsDirty;
@@ -214,11 +217,14 @@ namespace Driving
             sprucePrefab = Resources.Load<GameObject>("WinterSpruce");
             grandmotherPrefab = Resources.Load<GameObject>("Grandmother");
             womanPrefab = Resources.Load<GameObject>("BoxingGrandma");
+            youngWomanPrefab = Resources.Load<GameObject>("YoungWoman");
             cratePrefab = Resources.Load<GameObject>("MarketCrate/Crate");
             if (vazPrefab) copySources[VazSource] = vazPrefab;
             if (vaz2106Prefab) copySources[Vaz2106Source] = vaz2106Prefab;
             if (vaz2109Prefab) copySources[Vaz2109Source] = vaz2109Prefab;
             if (mercedesPrefab) copySources[MercedesSource] = mercedesPrefab;
+            if (volgaPrefab) copySources[VolgaSource] = volgaPrefab;
+            if (taxiPrefab) copySources[TaxiSource] = taxiPrefab;
             if (busPrefab) copySources[BusSource] = busPrefab;
             if (streets)
             {
@@ -552,8 +558,8 @@ namespace Driving
             foreach (var part in placed.root.GetComponentsInChildren<Collider>(true))
             {
                 // Wheels and character controllers still need ground support.
-                if (!part.enabled || part.isTrigger || part is WheelCollider or CharacterController ||
-                    FindOwner(part.transform) != placed) continue;
+                if (!part.enabled || part is WheelCollider or CharacterController || FindOwner(part.transform) != placed) continue;
+                if (part.isTrigger && (Model)placed.item.model != Model.Lilac) continue;
                 if ((Model)placed.item.model == Model.House && part.GetComponentInParent<BenchMetalWear>()) continue;
                 (placed.disabledColliders ??= new List<Collider>()).Add(part);
                 part.enabled = false;
@@ -597,6 +603,7 @@ namespace Driving
             Model.Dumpster => dumpsterPrefab,
             Model.Gopnik => gopnikPrefab,
             Model.Woman => womanPrefab,
+            Model.YoungWoman => youngWomanPrefab,
             Model.Grandmother => grandmotherPrefab,
             _ => null
         };
@@ -726,7 +733,7 @@ namespace Driving
                 root.AddComponent<MarketCrate>().Initialize(item.crate.seed);
                 root.AddComponent<BoxCollider>();
             }
-            if (type is Model.Gopnik or Model.Woman)
+            if (type is Model.Gopnik or Model.Woman or Model.YoungWoman)
             {
                 // Override the original scene's patrol and entrance placement before Start.
                 var walker = root.GetComponent<WalkingPlayer>();
@@ -1089,7 +1096,7 @@ namespace Driving
             (!open && ((streets || cameraMode.FreeMode) && ToggleRect.Contains(pointer) || streets && RoadsRect.Contains(pointer)) ||
              cameraMode.FreeMode && open && (paintMenu || PanelRect.Contains(pointer) || !terrainMode && SceneListRect.Contains(pointer) ||
                 SceneModeSwitch.ToolbarArea.Contains(pointer) ||
-                new Rect(Screen.width * .5f - 235, 72, 470, 28).Contains(pointer) ||
+                SceneModeSwitch.OverTimeControls(pointer) ||
                 new Rect(12, 12, 80, 28).Contains(pointer)));
 
         bool hideInterfaceOnExit;
@@ -1178,7 +1185,7 @@ namespace Driving
                 }
                 else if (gopnikPrefab && womanPrefab)
                 {
-                    pedestrians ??= new PedestrianPopulation(streets, driver, residents, gopnikPrefab, womanPrefab);
+                    pedestrians ??= new PedestrianPopulation(streets, driver, residents, gopnikPrefab, womanPrefab, youngWomanPrefab);
                     pedestrians.Update(Time.deltaTime);
                 }
             }
@@ -1548,7 +1555,7 @@ namespace Driving
                 var hit = pickHits[i];
                 if (hit.distance >= nearest) continue;
                 var owner = FindOwner(hit.collider.transform);
-                if (owner == null || hit.collider.isTrigger && (Model)owner.item.model != Model.StreetLamp) continue;
+                if (owner == null || hit.collider.isTrigger && (Model)owner.item.model is not (Model.StreetLamp or Model.Lilac)) continue;
                 nearest = hit.distance;
                 picked = owner;
             }
@@ -1793,7 +1800,7 @@ namespace Driving
                     selected.item.house = house.CaptureSettings();
                     savePending = true;
                 }
-                if (selected.root.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 0)
+                if (selected.root.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 1)
                     DrawPaintPicker(paint);
                 if (selected.root.TryGetComponent<ShellGarage>(out var shell) &&
                     shell.DrawWear(GUI.skin.label, out float shellWear))

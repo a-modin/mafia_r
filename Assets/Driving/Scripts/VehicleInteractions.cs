@@ -13,6 +13,10 @@ namespace Driving
         [Tooltip("Driver seat adjustment in vehicle-local metres")] public Vector3 driverSeatOffset;
         [Tooltip("Optional wheel hub for matching the Blender driving pose to the rim.")]
         public Transform driverWheel;
+        [Tooltip("Final adjustment at the cushion after clearing the door frame, in vehicle-local metres.")]
+        public Vector3 seatedHipAdjustment;
+        [Tooltip("Right wrist relative to the wheel hub, in vehicle axes. Mirrored for the left hand. Zero keeps the clip targets.")]
+        public Vector3 wheelWristOffset;
         public float hoodOpenAngle=62f;
         public Transform[] panels=new Transform[0];
         public Transform[] windows=new Transform[0];
@@ -251,6 +255,30 @@ namespace Driving
             float fraction = Mathf.Clamp01(Quaternion.Angle(closedPanels[index], panels[index].localRotation) / OpenAngle);
             progress[index] = .5f - Mathf.Sin(Mathf.Asin(1f - 2f * fraction) / 3f);
             (swingingDoors[index] ??= new SwingingDoor()).departingWalker = walker;
+        }
+
+        internal bool IsSwingingDoor(Collider shape)
+        {
+            if (swingingDoors == null || !shape.enabled) return false;
+            foreach (var swing in swingingDoors)
+                if (swing?.contact == shape) return true;
+            return false;
+        }
+
+        internal void NudgeDoor(Transform surface, Vector3 point, Vector3 direction)
+        {
+            if (swingingDoors == null) return;
+            for (int i = 0; i < swingingDoors.Length; i++)
+            {
+                var swing = swingingDoors[i];
+                if (swing == null || !swing.contact || !swing.contact.enabled ||
+                    swing.angle <= 1.5f || !surface.IsChildOf(panels[i])) continue;
+                // Only the component tangential to the hinge moves the leaf.
+                var axis = transform.up * (i % 2 == 0 ? 1f : -1f);
+                float lever = Vector3.Dot(axis, Vector3.Cross(point - panels[i].position, direction));
+                swing.speed += Mathf.Clamp(lever * 54f, -38f, 38f);
+                return;
+            }
         }
 
         internal bool PushDoor(Collider shape, Vector3 point, Vector3 step, WalkingPlayer walker)

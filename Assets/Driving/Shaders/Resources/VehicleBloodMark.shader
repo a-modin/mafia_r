@@ -7,7 +7,8 @@ Shader "Driving/Vehicle Blood Mark"
         {
             ZWrite Off
             Offset -1, -1
-            Blend SrcAlpha OneMinusSrcAlpha
+            ColorMask RGB
+            Blend DstColor Zero
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
@@ -38,7 +39,7 @@ Shader "Driving/Vehicle Blood Mark"
                     opacity = max(opacity, saturate(edge*16) * (.66 + .24*grain));
                 }
                 clip(opacity - .03);
-                return fixed4(.23, .009, .014, opacity);
+                return fixed4(lerp(1.0.xxx, float3(.72, .055, .09), opacity), 1);
             }
             ENDCG
         }

@@ -7,6 +7,7 @@ namespace Driving
         public VehicleController vehicle;
         public VehicleController[] vehicles;
         public WalkingPlayer walker;
+        internal HolidayOutfit Holiday { get; private set; }
         internal BoxingOpponent opponent;
         internal CarFirePreview firePreview;
         public bool startOnFoot;
@@ -95,6 +96,11 @@ namespace Driving
 
         void Start()
         {
+            if (walker && walker.animator && walker.animator.isHuman && gameObject.scene.path == SceneModeSwitch.CourtyardPath)
+            {
+                Holiday = walker.gameObject.AddComponent<HolidayOutfit>();
+                Holiday.enabled = false;
+            }
             if (walker && walker.TryGetComponent<FootstepAudio>(out var steps)) steps.UsePlayerRange();
             if (walker && walker.animator && walker.animator.isHuman) CarAccessClips.Preload();
             if (!startOnFoot && vehicle && walker) Enter(vehicle);
@@ -355,6 +361,8 @@ namespace Driving
             accessTrafficWasEnabled=traffic && traffic.enabled;
             if(traffic) traffic.enabled=false;
             walker.SetControlsLocked(true);
+            // Entry measures the hips and hands before PistolController's next Update.
+            if (walker.Gun) walker.Gun.Pistol?.ReleasePose();
             entryOriginalPosition=walker.transform.position; entryOriginalRotation=walker.transform.rotation;
             entryControllerWasEnabled=walker.controller && walker.controller.enabled;
             if(entryControllerWasEnabled) walker.controller.enabled=false;
@@ -576,7 +584,10 @@ namespace Driving
                 {
                     var outward = -accessCar.transform.right;
                     float outside = Vector3.Dot(hips.position - door.position, outward);
-                    if (outside < 0f) return false;
+                    // The right foot crosses the sill before the hips do.
+                    var foot = walker.animator.GetBoneTransform(HumanBodyBones.RightFoot);
+                    if (outside < 0f || (foot && Vector3.Dot(foot.position - door.position, outward) <= 0f))
+                        return false;
                     float clearance = walker.controller ? walker.controller.radius + walker.controller.skinWidth : .4f;
                     var point = hips.position + outward * Mathf.Max(0f, clearance + .1f - outside);
                     if (FindGroundBesideCar(accessCar, point, out var landing))

@@ -495,7 +495,7 @@ namespace Driving.Streets
         // Paint a swept contact patch rather than overlapping discs every 6 cm.
         // Carry the tread phase across physics steps, turns and tile boundaries.
         const float Pitch = .105f;
-        internal float StampTyre(Vector2 start, Vector2 end, float travel = 0, float skid = 0)
+        internal float StampTyre(Vector2 start, Vector2 end, float travel = 0, float skid = 0, bool onRim = false)
         {
             var delta = end - start;
             float length = delta.magnitude;
@@ -503,18 +503,18 @@ namespace Driving.Streets
             int count = Mathf.Max(1, Mathf.CeilToInt(length / .4f));
             float step = length / count;
             for (int i = 0; i < count; i++)
-                Paint(start + axis * (step * i), false, axis, false, step, travel + step * i, skid);
+                Paint(start + axis * (step * i), false, axis, false, step, travel + step * i, skid, onRim: onRim);
             return Mathf.Repeat(travel + length, Pitch);
         }
 
         // A footprint can straddle four tiles. Only upload touched tiles once
         // per frame. Red stores tyres and green stores boots and crates.
         void Paint(Vector2 point, bool boot, Vector2 axis, bool left, float length = 0, float travel = 0,
-            float skid = 0, Vector2 crate = default, float trailWidth = 0)
+            float skid = 0, Vector2 crate = default, float trailWidth = 0, bool onRim = false)
         {
             bool authored = trailWidth > 0;
             bool box = crate.x > 0;
-            float reach = box ? crate.magnitude : authored ? .30f : boot ? .17f : .137f;
+            float reach = box ? crate.magnitude : authored ? .30f : boot ? .17f : onRim ? .077f : .137f;
             int channel = boot || box ? 1 : 0;
             var end = point + axis * length;
             var low = Vector2.Min(point, end) - Vector2.one * reach;
@@ -581,6 +581,12 @@ namespace Driving.Streets
                             float scuff = Mathf.Clamp01(1 - drag * drag - side * side);
                             mask = .32f * mask + .42f * scuff;
                         }
+                    }
+                    else if (onRim)
+                    {
+                        // A bare rim cuts a narrow, continuous rut even when rolling freely.
+                        float over = along - Mathf.Clamp(along, 0, length);
+                        mask = Mathf.Clamp01((reach * reach - across * across - over * over) * 280f);
                     }
                     else
                     {

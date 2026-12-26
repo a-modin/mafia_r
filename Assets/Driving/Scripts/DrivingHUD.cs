@@ -28,7 +28,11 @@ namespace Driving
         internal static void DrawHealth(WalkingPlayer actor, Camera view, bool player)
         {
             if (!actor.animator || !actor.animator.isHuman) return;
-            var head = actor.animator.GetBoneTransform(HumanBodyBones.Head);
+            DrawHealth(actor.animator.GetBoneTransform(HumanBodyBones.Head), actor.HealthFraction, view, player);
+        }
+
+        internal static void DrawHealth(Transform head, float health, Camera view, bool player)
+        {
             if (!head) return;
             var point = view.WorldToScreenPoint(head.position + view.transform.up * .23f);
             if (point.z <= view.nearClipPlane || !view.pixelRect.Contains(point)) return;
@@ -41,7 +45,7 @@ namespace Driving
             GUI.color = new Color(.025f, .035f, .05f, .92f);
             GUI.DrawTexture(new Rect(x - 1, y - 1, width + 2, height + 2), Texture2D.whiteTexture);
             GUI.color = player ? new Color(.36f, .92f, .57f) : new Color(1f, .33f, .28f);
-            GUI.DrawTexture(new Rect(x, y, width * actor.HealthFraction, height), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(x, y, width * health, height), Texture2D.whiteTexture);
             GUI.color = previous;
         }
 
@@ -108,16 +112,29 @@ namespace Driving
             if (showControls)
             {
                 if (!vehicle && driver) DrawStamina(driver.walker, w * .5f, h - 108f);
-                if(GamepadControls.Connected) GUI.Label(new Rect(30,h-98,w-280,28),"R3 — камера · R1 — авто · ↑ свет · ← аварийка · ↓ двигатель · → закрыть всё",small);
+                var gun = driver && driver.walker ? driver.walker.Gun : null;
+                if(GamepadControls.Connected) GUI.Label(new Rect(30,h-98,w-280,28), !vehicle && gun
+                    ? "R3 — камера · L1 / LB — предыдущее оружие · R1 / RB — следующее"
+                    : "R3 — камера · R1 — авто · ↑ свет · ← аварийка · ↓ двигатель · → закрыть всё",small);
                 else
                 {
                     var camera = Camera.main;
                     bool overhead = camera && camera.TryGetComponent<TopDownCamera>(out var follow) && follow.OverheadView;
-                    GUI.Label(new Rect(30,h-98,w-280,28),overhead ? TopDownCamera.OverheadHint :
+                    GUI.Label(new Rect(30,h-98,w-280,28),overhead ? (!vehicle && gun ? TopDownCamera.ArmedHint : TopDownCamera.OverheadHint) :
                         "Мышь — обзор · Alt — удерживать для курсора · Esc — переключить курсор",small);
                 }
-                GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · L2 — блок · □ — удар · ○ — выйти из стойки · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"WASD — движение · Shift — бег · ЛКМ — удар · ПКМ — блок · Space — уклонение · E — сесть",small);
-                GUI.Label(new Rect(30,h-44,w-280,24),driver&&!string.IsNullOrEmpty(driver.Hint)?driver.Hint:"E — сесть в ближайшую машину или выйти.",small);
+                if (gun && gun.HoldingPistol && gun.SwitchingWeapon)
+                    GUI.Label(new Rect(30,h-70,w-280,28), gun.Selected ? "Достаёт пистолет" : "Убирает пистолет", small);
+                else if (gun && gun.HoldingPistol)
+                    GUI.Label(new Rect(30,h-70,w-280,28), gun.CanAimPistol
+                        ? "ЛКМ / RT — выстрел · R / X — перезарядка · G — убрать ТТ · E — сесть"
+                        : "Стрельба доступна шагом и стоя в виде сверху · G — убрать ТТ", small);
+                else GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · L2 — блок · □ — удар · ○ — выйти из стойки · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"WASD — движение · Shift — бег · ЛКМ — удар · ПКМ — блок · Space — уклонение · E — сесть",small);
+                string hint = driver && !string.IsNullOrEmpty(driver.Hint) ? driver.Hint :
+                    !vehicle && driver && driver.Holiday && !driver.walker.HandsBusy
+                        ? (driver.Holiday.enabled ? "J — бенгальский огонь · G — пистолет" : "G — пистолет")
+                        : "E — сесть в ближайшую машину или выйти.";
+                GUI.Label(new Rect(30,h-44,w-280,24),hint,small);
             }
             GUI.matrix=previousMatrix; GUI.color=previousColor;
         }
@@ -222,7 +239,7 @@ namespace Driving
             var panel=new Rect(0,44,340,212);
             GUI.Label(new Rect(panel.x+15,panel.y+8,310,24),driver.vehicle&&controls.gameObject==driver.vehicle.gameObject?"Управление машиной":"Управление машиной рядом");
             bool enabled=GUI.enabled; GUI.enabled=enabled&&!driver.IsTransitioning&&!SceneModeSwitch.IsPaused;
-            if (controls.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 0 &&
+            if (controls.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 1 &&
                 GUI.Button(new Rect(184,49,141,24), paint.ColourName + "  ›"))
                 paint.Apply(paint.colourIndex + 1);
             for(int i=0;i<6;i++)
@@ -246,6 +263,8 @@ namespace Driving
                 var bar = paint.Lightbar;
                 bar.SetFlashing(GUI.Toggle(Button(panel,1,6), bar.Flashing, "Мигалки"));
             }
+            else if (controls.TryGetComponent<VehicleEffects>(out var effects) && effects.taxiSign)
+                effects.TaxiSignOn = GUI.Toggle(Button(panel,1,6), effects.TaxiSignOn, "Шашка");
             if (controls.TryGetComponent<VehicleGrime>(out var grime))
             {
                 if (buttonWidth < 310)

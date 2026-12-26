@@ -10,9 +10,13 @@ namespace Driving
         public struct Frame
         {
             public Vector2 Move, Look;
+            public bool CameraLookHeld;
+            internal Vector2 PistolLook => CameraLookHeld ? Vector2.zero : Look;
+            internal Vector2 CameraLook(bool aimingPistol) => aimingPistol && !CameraLookHeld ? Vector2.zero : Look;
             public float Throttle, Brake;
             public bool FireHeld, FirePressed, ReloadPressed, RestartPressed, AttackPressed, LeaveGuardPressed, BlockHeld;
             public bool Handbrake, EnterPressed, OrbitPressed, ResetPressed, NextCarPressed, RunHeld;
+            public bool NextWeaponPressed, PreviousWeaponPressed, PreviousWeaponReleased;
             public bool LightsPressed, HazardsPressed, EnginePressed, CloseAllPressed;
         }
 
@@ -76,9 +80,13 @@ namespace Driving
                 Handbrake = pad.buttonSouth.isPressed,
                 RunHeld = pad.buttonSouth.isPressed,
                 EnterPressed = pad.buttonNorth.wasPressedThisFrame,
+                CameraLookHeld = pad.leftShoulder.isPressed,
                 OrbitPressed = pad.rightStickButton.wasPressedThisFrame,
                 ResetPressed = pad.startButton.wasPressedThisFrame,
                 NextCarPressed = pad.rightShoulder.wasPressedThisFrame,
+                NextWeaponPressed = pad.rightShoulder.wasPressedThisFrame,
+                PreviousWeaponPressed = pad.leftShoulder.wasPressedThisFrame,
+                PreviousWeaponReleased = pad.leftShoulder.wasReleasedThisFrame,
                 LightsPressed = pad.dpad.up.wasPressedThisFrame,
                 HazardsPressed = pad.dpad.left.wasPressedThisFrame,
                 EnginePressed = pad.dpad.down.wasPressedThisFrame,

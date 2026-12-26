@@ -9,6 +9,32 @@ namespace Driving.Tests
     public sealed class PedestrianPopulationTests
     {
         [Test]
+        public void YoungWomanWalksOnPavementWithLeatherBootsAndGoldEarrings()
+        {
+            WithPavement((population, root) =>
+            {
+                var obj = Object.Instantiate(Resources.Load<GameObject>("YoungWoman"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                Assert.IsTrue(actor.animator.isHuman && actor.animator.avatar.isValid);
+                Assert.IsNotNull(actor.animator.runtimeAnimatorController);
+                var skin = obj.GetComponentInChildren<SkinnedMeshRenderer>();
+                Assert.AreEqual(3, skin.sharedMesh.subMeshCount);
+                Assert.Greater(skin.sharedMesh.GetIndexCount(1), 0);
+                Assert.Greater(skin.sharedMesh.GetIndexCount(2), 0);
+                Assert.NotNull(skin.sharedMaterials[1].GetTexture("_BumpMap"));
+                Assert.AreEqual(1f, skin.sharedMaterials[2].GetFloat("_Metallic"));
+                Assert.IsNotNull(Resources.Load<Texture2D>("YoungWomanPreview"));
+                var walker = new PedestrianPopulation.Walker(population, false);
+                population.Register(walker, actor, obj.AddComponent<BoxingOpponent>());
+                actor.stationaryPedestrian = false;
+                actor.SetWalking(true, new Vector3(0, 150.02f, 0));
+                walker.path.Add(new Vector2(8, 0));
+                for (int i = 0; i < 150; i++) walker.Tick(.02f);
+                Assert.Greater(walker.Position.x, 2f);
+            });
+        }
+
+        [Test]
         public void StreetGrandmotherResumesTheOriginalRouteAndIgnoresOccupiedBenches()
         {
             WithPavement((population, root) =>

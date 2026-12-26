@@ -1,6 +1,10 @@
 Shader "Driving/Bench Snow"
 {
     Properties { _SnowBrightness ("Snow brightness", Range(0,2)) = 1
+        [HideInInspector] _FractureMask ("Fractures and holes", 2D) = "black" {}
+        [HideInInspector] _FractureState ("Damage", Vector) = (0,0,0,0)
+        [HideInInspector] _FractureU ("Damage U", Vector) = (0,0,0,0)
+        [HideInInspector] _FractureV ("Damage V", Vector) = (0,0,0,0)
         [HideInInspector] _PanelSpace ("Panel space", Float) = 0
         [HideInInspector] _RearSnowSeed ("Rear pane drift seed", Float) = 0
         [HideInInspector] _SnowLost ("Snow loss", Range(0,1)) = 0
@@ -16,6 +20,7 @@ Shader "Driving/Bench Snow"
         #pragma target 3.5
         #pragma surface surf Standard fullforwardshadows addshadow vertex:vert
         #include "BenchFinish.cginc"
+        #include "ShrubBend.cginc"
         half _SnowBrightness, _PanelSpace, _SnowLost, _SideSnowRemaining;
         float3 _GlassMaskOffset;
         float3 _BodySnowOffset;
@@ -23,15 +28,25 @@ Shader "Driving/Bench Snow"
         sampler2D _WiperContactMap;
         float4 _WiperU, _WiperV;
         float4 _WipeProgress;
-        struct Input { float3 worldPos; float3 snowPosition; float3 paneMask; };
+        float4 _FractureU, _FractureV, _FractureState;
+        sampler2D _FractureMask;
+        struct Input { float3 worldPos; float3 snowPosition; float3 paneMask; float2 fracture; };
         void vert(inout appdata_full v, out Input o)
         {
             UNITY_INITIALIZE_OUTPUT(Input, o);
+            BendShrub(v);
+            o.fracture = float2(dot(_FractureU,v.vertex),dot(_FractureV,v.vertex));
             o.paneMask = float3(dot(_WiperU, v.vertex), dot(_WiperV, v.vertex), v.texcoord1.x);
             o.snowPosition = v.texcoord.xyz;
         }
         void surf(Input IN, inout SurfaceOutputStandard o)
         {
+            UNITY_BRANCH if (_FractureState.x > 0)
+            {
+                // A crazed pane sheds the cap. A puncture clears only the torn film.
+                clip(.5 - _FractureState.y);
+                clip(.2 - tex2D(_FractureMask, IN.fracture).g);
+            }
             if (_WipeProgress.x > 0)
             {
                 float contact = tex2D(_WiperContactMap, IN.paneMask.xy).r;

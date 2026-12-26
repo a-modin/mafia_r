@@ -90,7 +90,61 @@ namespace Driving.Tests
             patch.Place(surface,Vector3.up);
             Assert.That(patch.centre.y,Is.EqualTo(height).Within(.03f));
             Assert.That(patch.GetComponent<Projector>().material.shader.name,Is.EqualTo("Driving/Ground Ash"));
+            var projection = patch.GetComponent<Projector>();
+            for (int i = 0; i < 32; i++) patch.Deposit(1);
+            Assert.That(projection.orthographicSize, Is.EqualTo(1.28f).Within(.01f));
+            patch.Deposit(1, vehicle: true);
+            patch.Deposit(1);
+            Assert.That(projection.orthographicSize, Is.InRange(4f, 4.2f));
+            Assert.That(projection.material.GetFloat("_Vehicle"), Is.EqualTo(1f));
+            Assert.IsFalse(ShaderUtil.ShaderHasError(projection.material.shader));
             Object.Destroy(patch.gameObject);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator BlastScrapSettlesInGroupsOnVisibleStreetSnow()
+        {
+            yield return new EnterPlayMode();
+            var root = new GameObject("Snowy street");
+            var ground = new Streets.StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            int quality = FireGraphicsQuality.Explosion;
+            var random = Random.state;
+            try
+            {
+                FireGraphicsQuality.Apply(FireGraphicsQuality.Fire, FireGraphicsQuality.Smoke, FireGraphicsQuality.Default);
+                var workshop = root.AddComponent<Streets.StreetWorkshop>();
+                ground.Build(new Streets.StreetPlan { cover = Streets.Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 });
+                DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var car = new GameObject("Wreck").transform;
+                car.SetParent(root.transform);
+                car.position = new Vector3(85, .45f, 85);
+                var pavement = root.AddComponent<BoxCollider>();
+                pavement.center = new Vector3(85, -.5f, 85);
+                pavement.size = new Vector3(40, 1, 40);
+                var debris = new GameObject("Scrap").AddComponent<GlassDebris>();
+                debris.transform.SetParent(root.transform);
+                Physics.SyncTransforms();
+                Random.InitState(412);
+                debris.ScatterScrap(car, Vector3.zero);
+                Assert.AreEqual(GlassDebris.BlastScrapCount, debris.FragmentCount);
+                Assert.That(debris.FragmentCount, Is.GreaterThanOrEqualTo(1080));
+                Assert.That(debris.transform.childCount, Is.InRange(1, 539));
+                for (int i = 0; i < 90; i++) debris.Advance(.04f);
+                Assert.AreEqual(debris.FragmentCount, debris.SettledCount);
+                Assert.IsFalse(debris.enabled);
+                foreach (Transform group in debris.transform)
+                    Assert.That(group.position.y, Is.EqualTo(.456f).Within(.01f));
+                debris.PushFromBlast(car.position);
+                Assert.Less(debris.SettledCount, debris.FragmentCount);
+            }
+            finally
+            {
+                Random.state = random;
+                FireGraphicsQuality.Apply(FireGraphicsQuality.Fire, FireGraphicsQuality.Smoke, quality);
+                Object.Destroy(root);
+                ground.Dispose();
+            }
             yield return new ExitPlayMode();
         }
 
@@ -158,10 +212,14 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator HeatBreaksWindowsFromFrontToRear()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return new EnterPlayMode();
+            // The normal walking spawn no longer creates the optional fire demo.
+            var car = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"));
+            car.GetComponent<Rigidbody>().isKinematic = true;
+            var preview = car.AddComponent<CarFirePreview>();
             yield return null;
-            var preview = Object.FindFirstObjectByType<VehicleInput>().firePreview;
             var damage = preview.GetComponent<VehicleDamage>();
             var panes = preview.GetComponentsInChildren<MeshRenderer>();
             var windshield = panes.Single(r => r.name == "Glass_Windshield");
@@ -188,10 +246,12 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator ParkedCarFireMeltsSnowFromHoodToTrunk()
         {
-            EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return new EnterPlayMode();
-            yield return null;
-            var car = Object.FindFirstObjectByType<VehicleInput>().firePreview;
+            var parked = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"));
+            parked.GetComponent<Rigidbody>().isKinematic = true;
+            var car = parked.AddComponent<CarFirePreview>();
             var cover = car.GetComponent<VehicleSnowCover>();
             cover.covered = true;
             yield return null;

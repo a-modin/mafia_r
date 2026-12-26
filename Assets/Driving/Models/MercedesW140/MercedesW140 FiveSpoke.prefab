@@ -897,6 +897,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleDamage
   useW140Panels: 1
+  crackReach: 0.175
   dentRadius: 1.55
   maximumDent: 0.48
   detachSpeed: 9

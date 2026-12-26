@@ -6,6 +6,7 @@ namespace Driving
     {
         public Renderer blueLens, redLens;
         public Light blueLight, redLight;
+        [SerializeField] bool playSiren = true;
         public bool Flashing { get; private set; }
 
         static readonly int Pulse = Shader.PropertyToID("_Pulse");
@@ -53,6 +54,12 @@ namespace Driving
             return renderer;
         }
 
+        [ContextMenu("Toggle flashing (Play Mode)")]
+        public void ToggleFlashing()
+        {
+            if (Application.isPlaying) SetFlashing(!Flashing);
+        }
+
         public void SetFlashing(bool flashing)
         {
             if (Flashing == flashing) return;
@@ -63,7 +70,7 @@ namespace Driving
                 if (vehicle && vehicle.EquipmentDisabled) return;
             }
             Flashing = flashing;
-            if (flashing && Application.isPlaying) StartSiren();
+            if (flashing && playSiren && Application.isPlaying) StartSiren();
             else if (siren) siren.Stop();
             ApplyRotors();
         }
@@ -99,7 +106,7 @@ namespace Driving
         void ApplyRotors()
         {
             SetLamp(blueLens, blueLight, phase, ref blueGlare);
-            SetLamp(redLens, redLight, phase + .25f, ref redGlare);
+            if (redLens && redLight) SetLamp(redLens, redLight, phase + .25f, ref redGlare);
         }
 
         static Cubemap RoofCookie(int side, float angle)

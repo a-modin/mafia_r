@@ -16,7 +16,7 @@ namespace Driving
         static readonly int TreadSnow = Shader.PropertyToID("_TreadSnow");
         MaterialPropertyBlock treadBlock;
         readonly Vector3[] previous=new Vector3[4], sides=new Vector3[4];
-        readonly bool[] connected=new bool[4];
+        readonly bool[] connected=new bool[4], wasOnRim=new bool[4];
         readonly float[] sprayCarry=new float[4];
         readonly float[] previousSkid=new float[4], treadTravel=new float[4];
         readonly Collider[] surfaces=new Collider[4];
@@ -92,7 +92,8 @@ namespace Driving
                 }
                 var motion=Vector3.ProjectOnPlane(vehicle.body.GetPointVelocity(hit.point),hit.normal);
                 float speed=motion.magnitude;
-                if (speed > .08f) UpdateTreadSnow(i, onSnowMap && !snow.OnSnowRoad(hit.point), speed * Time.fixedDeltaTime);
+                bool onRim = vehicle.OnRim(i);
+                if (!onRim && speed > .08f) UpdateTreadSnow(i, onSnowMap && !snow.OnSnowRoad(hit.point), speed * Time.fixedDeltaTime);
                 var side=hit.sidewaysDir.normalized;
                 float lateral=Vector3.Dot(motion,side);
                 // Use the steered tyre's contact frame, including the motion from body yaw.
@@ -159,7 +160,7 @@ namespace Driving
                 float distance=Vector3.Distance(previous[i],hit.point);
                 // Reject resets/pooling teleports, not ordinary high-speed FixedUpdate segments.
                 float maximum=Mathf.Max(1.5f,vehicle.SpeedKph/3.6f*Time.fixedDeltaTime*3f);
-                bool join=connected[i] && (streetBanks || surfaces[i]==hit.collider) && distance<maximum;
+                bool join=connected[i] && wasOnRim[i]==onRim && (streetBanks || surfaces[i]==hit.collider) && distance<maximum;
                 float skid=Mathf.Max(spin,Mathf.Max(slide,braking));
                 if(!join || distance>0.015f || skid>previousSkid[i]+1f/255f)
                 {
@@ -167,9 +168,10 @@ namespace Driving
                     if (streetBanks)
                     {
                         if (!join) treadTravel[i] = 0;
-                        treadTravel[i] = snow.StampStreetTyre(from, hit.point, treadTravel[i], skid);
+                        treadTravel[i] = snow.StampStreetTyre(from, hit.point, treadTravel[i], skid, onRim);
                     }
-                    else snow.Stamp(from,hit.point,join?sides[i]:side,side,.185f,skid,join?previousSkid[i]:skid,tyre:true);
+                    else snow.Stamp(from,hit.point,join?sides[i]:side,side,onRim ? .14f : .185f,skid,join?previousSkid[i]:skid,tyre:true);
+                    wasOnRim[i]=onRim;
                     previousSkid[i]=skid;
                     previous[i]=hit.point; sides[i]=side; surfaces[i]=hit.collider; Samples++;
                 }

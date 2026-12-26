@@ -131,6 +131,12 @@ namespace Driving
             if(boot.hip) boot.lastHip=boot.hip.position;
             bool down=ankle.y-baseY<.16f && toe.y-baseY<.10f;
             if(!boot.sampled) { boot.sampled=true; boot.planted=down; boot.lastPrint=ground.point; return; }
+            // The low pistol steps can slide through a full stride without lifting
+            // above the release threshold. Re-arm each boot by its own travel.
+            bool aiming = walker.Gun && walker.Gun.AimingPistol;
+            float travelSq = aiming ? Vector3.ProjectOnPlane(ground.point - boot.lastPrint, Vector3.up).sqrMagnitude : 0f;
+            if (aiming && down && walker.MovementAmount > .01f && travelSq >= .95f * .95f)
+                boot.planted = false;
             if(boot.planted)
             {
                 if(ankle.y-baseY>.20f || toe.y-baseY>.145f) boot.planted=false;
@@ -144,6 +150,8 @@ namespace Driving
             if(!down) return;
             boot.planted=true;
             if(walker.MovementAmount<=.01f && !combatMovement) return;
+            // A small lift just after a sliding contact is still the same step.
+            if (aiming && travelSq < .4f * .4f) return;
             // Audio samples the surface before this boot compacts it.
             FootPlanted?.Invoke(ground.point);
             Plant(ref boot,snow,ground.point,toe-ankle,isLeft);

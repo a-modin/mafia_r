@@ -1939,11 +1939,12 @@ namespace Driving.Tests
             {
                 ground.Build(new StreetPlan { cover = Cover.Fresh, snowReliefCm = 0 });
                 // Compare a single sweep across z = 0 with two uneven steps.
-                // All three tracks are centred on the same sub-texel offset.
+                // All tracks are centred on the same sub-texel offset.
                 ground.StampTyre(new(1.25f,-1), new(1.25f,1));
                 float phase = ground.StampTyre(new(2.5f,-1), new(2.5f,.07f));
                 ground.StampTyre(new(2.5f,.07f), new(2.5f,1), phase);
                 ground.StampTyre(new(3.75f,-1), new(3.75f,1), skid: 1);
+                ground.StampTyre(new(5,-1), new(5,1), onRim: true);
                 ground.FlushTracks();
                 var block = new MaterialPropertyBlock();
                 var tread = new System.Collections.Generic.List<Texture2D>();
@@ -1959,6 +1960,10 @@ namespace Driving.Tests
                         if (rolling < .8f) grooves++;
                         Assert.That(marks.GetPixel(marks.width / 4, i).r, Is.EqualTo(rolling).Within(.01f));
                         Assert.That(marks.GetPixel(marks.width * 3 / 8, i).r, Is.GreaterThan(.99f));
+                        int rim = marks.width / 2;
+                        Assert.That(marks.GetPixel(rim, i).r, Is.GreaterThan(.99f));
+                        Assert.Zero(marks.GetPixel(rim + 4, i).r);
+                        Assert.Positive(marks.GetPixel(marks.width / 8 + 4, i).r);
                     }
                     Assert.That(grooves, Is.InRange(6, 25));
                     tread.Add(marks);

@@ -22,7 +22,8 @@ namespace Driving
             new Keyframe(127, 0));
 
         // Relative to the car, independent of the authored hand and foot targets.
-        Vector3 seatedBodyOffset;
+        Vector3 seatedBodyOffset, hipAdjustment, wheelWristOffset;
+        Transform wheelHub;
         float backrestAngle;
 
         Animator animator;
@@ -103,6 +104,9 @@ namespace Driving
             bool w140 = panels && panels.useW140DrivingPose;
             seatedBodyOffset = new Vector3(0f, vaz ? -.025f : -.08f, w140 ? .105f : .16f);
             backrestAngle = w140 ? 19f : 8f;
+            hipAdjustment = panels ? panels.seatedHipAdjustment : Vector3.zero;
+            wheelHub = panels ? panels.driverWheel : null;
+            wheelWristOffset = panels ? panels.wheelWristOffset : Vector3.zero;
             // Underside of the exterior pull, measured from each closed door mesh.
             var handle = vaz ? new Vector3(-.061f, .115f, -.84f) : new Vector3(-.185f, .059f, -.93f);
             handleInDoor = door.InverseTransformPoint(door.position + car.rotation * handle);
@@ -306,6 +310,8 @@ namespace Driving
             bodyShift.y = seatedBodyOffset.y * Ease(frame, 72f, 90f);
             // Settle onto the right hip while the left arm draws the door past the ribs.
             if (!missingDoor) bodyShift.x = .045f * Ease(frame, 111f, 120f) * (1f - Ease(frame, 127f, 139f));
+            // Move onto the cushion only after ducking under the roof rail.
+            bodyShift += hipAdjustment * settled;
             if (bodyShift.sqrMagnitude > 0f)
             {
                 var leftContact = leftArm.EndPose;
@@ -320,6 +326,15 @@ namespace Driving
                 var tuckedElbow = car.TransformDirection(new Vector3(.18f, -1f, -.30f));
                 float atWheel = Ease(torsoFrame, 125f, 142f);
                 if (head) head.rotation = Quaternion.AngleAxis(9f * atWheel, car.right) * head.rotation;
+                if (wheelHub && wheelWristOffset != Vector3.zero)
+                {
+                    // Track the inside door pull until the left hand is free.
+                    var left = wheelWristOffset;
+                    left.x = -left.x;
+                    leftContact.position = Vector3.Lerp(leftContact.position,
+                        wheelHub.position + car.TransformVector(left), atWheel);
+                    rightContact.position = wheelHub.position + car.TransformVector(wheelWristOffset);
+                }
                 leftArm.KeepContact(leftContact, tuckedElbow, .65f * atWheel, Ease(frame, 87f, 92f));
                 rightArm.KeepContact(rightContact, -car.up - .30f * car.forward, .65f * atWheel, atWheel);
             }

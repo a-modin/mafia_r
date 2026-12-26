@@ -13,6 +13,7 @@ namespace Driving
         [Min(1f)] public float wheelBreakSpeed = 12f;
         [Range(0f, 1f)] public float wheelBreakChance = .65f;
         public Material brokenLampMaterial;
+        [SerializeField] bool separateHeadlightGlass;
         VehicleVisuals wheelViews;
         VehicleSnowCover snowCover;
         [System.Serializable]
@@ -45,7 +46,17 @@ namespace Driving
         public bool IsLampBroken(Renderer lens) { foreach(var lamp in lamps) if(lamp.lens==lens) return lamp.broken; return false; }
         internal enum PanelPart { None, Hood, Fender, Grille, Body, Trunk, RearLamp }
         [System.Serializable]
-        class Panel { public bool preserveCreases, deformed; public PanelPart part; public MeshFilter filter; public Mesh mesh,original; public Vector3[] rest,vertices,restNormals; }
+        class Panel
+        {
+            public bool preserveCreases, deformed;
+            public PanelPart part;
+            public MeshFilter filter;
+            public Mesh mesh,original;
+            public Vector3[] rest,vertices,restNormals;
+            public Transform badge;
+            public Vector3 badgeRest;
+            public int badgeMount;
+        }
         [System.Serializable]
         class Part { public Transform view, parent; [SerializeReference] public Panel support; public int mountVertex; public bool small; public Vector3 position,scale; public Quaternion rotation; public bool detached; }
         // Preserve shared panel identities and nullable lid bindings across an Editor hot reload.
@@ -60,12 +71,6 @@ namespace Driving
         }
         PanelState panelState = new();
         List<Part> parts=new List<Part>();
-        [System.Serializable]
-        class Glass { public Renderer pane; public bool enabled,broken; public float heat; }
-        List<Glass> glass=new List<Glass>();
-        Glass windshield;
-        internal bool WindshieldBroken => windshield != null && windshield.broken;
-        GlassDebris debris;
         int leftHingeVertex, rightHingeVertex;
         int antennaVertex = -1;
         void FixedUpdate()
@@ -75,6 +80,8 @@ namespace Driving
         Vector3 hoodVentPosition;
         int bayRearVertex, bayFrontVertex;
         internal float EngineHalfLength { get; private set; } = .35f;
+        // A torn hood can still rest inside the chassis collider until it slides off.
+        internal BoxCollider PhysicalHood => panelState.damagedHood?.Shape;
         internal bool IsEngineHull(Collider col) => col.transform == transform || panelState.damagedHood?.Shape == col;
         enum EngineStage { Clear, Wisp, Smoking, BlackSmoke, IgnitionPending, Burning }
         EngineStage engineStage;
@@ -100,7 +107,7 @@ namespace Driving
                 if (engineFlames && engineFlames.isActiveAndEnabled)
                     return Mathf.Max(previewFireLevel, engineFlames.BurningPercent);
                 if (engineStage == EngineStage.Burning && !HasExploded)
-                    return Mathf.Max(previewFireLevel, 10f * EngineFire.Strength(Time.time - ignitionTime));
+                    return Mathf.Max(previewFireLevel, engineFlames ? 0f : VehicleFireSource.EngineLevel(Time.time - ignitionTime));
                 return previewFireLevel;
             }
         }
@@ -225,7 +232,7 @@ namespace Driving
                     "Grille" => PanelPart.Grille,
                     "VAZ2107 Bay Liner" when vazFront => PanelPart.Body,
                     "FenderFront_L" or "FenderFront_R" when useW140Panels => PanelPart.Fender,
-                    "Bumper_Front" or "Bumper_Rear" or "EngineBay" or "BayAccessories" or
+                    "Bumper_Front" or "Bumper_Rear" or "Light_Panel_Rear" or "EngineBay" or "BayAccessories" or
                         "Underbody" or "Exhaust_Tips" or "PositionLamp_L" or "PositionLamp_R" or
                         "SideMarker_L" or "SideMarker_R" when useW140Panels => PanelPart.Body,
                     "TailLamp_L" or "TailLamp_R" or "Tail light" or "Reverse light" or
@@ -265,6 +272,17 @@ namespace Driving
                     parts.Add(new Part { view = filter.transform, parent = filter.transform.parent,
                         position = filter.transform.localPosition, rotation = filter.transform.localRotation,
                         scale = filter.transform.localScale, small = small });
+            }
+            var grille = panelState.panels.Find(p => p.part == PanelPart.Grille);
+            if (grille != null)
+            {
+                var badge = grille.filter.transform.parent.Find("Badge_Front");
+                if (badge && badge.TryGetComponent<MeshFilter>(out var emblem) && emblem.sharedMesh)
+                {
+                    grille.badge = badge;
+                    grille.badgeRest = badge.localPosition;
+                    grille.badgeMount = ClosestVertex(grille, badge.TransformPoint(emblem.sharedMesh.bounds.center));
+                }
             }
             foreach (var part in parts)
             {
@@ -580,10 +598,9 @@ namespace Driving
             PushNearbyObjects(centre);
             foreach (var pane in glass)
             {
-                if (pane.broken || !pane.pane || !pane.pane.enabled || !pane.pane.gameObject.activeInHierarchy) continue;
+                if (!pane.pane || !pane.pane.enabled || !pane.pane.gameObject.activeInHierarchy) continue;
                 var bounds = pane.pane.bounds;
-                pane.broken = true;
-                pane.pane.enabled = false;
+                RemoveGlass(pane);
                 if (!pane.pane.forceRenderingOff) EmitGlass(bounds, bounds.center, (bounds.center - centre).normalized, 16f, explosion: true);
             }
 
@@ -595,7 +612,7 @@ namespace Driving
                 bar.SetFlashing(false);
                 foreach (var lens in new[] { bar.blueLens, bar.redLens })
                 {
-                    if (!lens.gameObject.activeSelf) continue;
+                    if (!lens || !lens.gameObject.activeSelf) continue;
                     hiddenBlastParts.Add(lens.gameObject);
                     lens.gameObject.SetActive(false);
                 }
@@ -980,6 +997,7 @@ namespace Driving
         Rigidbody DetachWheel(WheelMount mount, Vector3 kick)
         {
             var wheel = mount.wheel;
+            wheelViews.UnloadTyre(wheel);
             var loose = Instantiate(mount.visual.gameObject, mount.visual.position, mount.visual.rotation);
             UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(loose, gameObject.scene);
             loose.name = mount.visual.name + " · detached";
@@ -1104,6 +1122,12 @@ namespace Driving
         static void RefreshPanel(Panel panel)
         {
             panel.mesh.vertices = panel.vertices;
+            if (panel.badge)
+            {
+                int i = panel.badgeMount;
+                var shift = panel.filter.transform.TransformVector(panel.vertices[i] - panel.rest[i]);
+                panel.badge.localPosition = panel.badgeRest + panel.badge.parent.InverseTransformVector(shift);
+            }
             UpdatePanelNormals(panel);
             panel.mesh.RecalculateBounds();
             SetDeformed(panel, true);
@@ -1113,23 +1137,36 @@ namespace Driving
         internal void BreakWindshield(float speed)
         {
             Prepare();
-            if (windshield == null || windshield.broken || !windshield.pane) return;
+            if (windshield == null || !windshield.pane || !windshield.pane.enabled) return;
             var point = windshield.pane.bounds.center;
-            BreakPane(windshield, point, transform.forward, speed);
+            DropPane(windshield, point, transform.forward * Mathf.Min(speed * .12f, 2f));
             if (TryGetComponent<VehicleAudio>(out var audio)) audio.PlayWindowBreak(point, true);
         }
 
-        void BreakPane(Glass pane, Vector3 point, Vector3 direction, float speed)
+        internal bool TryBreakHeadlightGlass(Renderer lens)
         {
-            pane.broken = true;
-            pane.pane.enabled = false;
-            if (Application.isPlaying) EmitGlass(pane.pane.bounds, point, direction, speed);
+            if (!separateHeadlightGlass || !lens || !lens.enabled || lens.name != "Headlight") return false;
+            Prepare();
+            foreach (var lamp in lamps)
+            {
+                if (lamp.lens != lens || lamp.broken) continue;
+                BreakLamp(lamp);
+                return true;
+            }
+            return false;
         }
 
         void BreakLamp(Lamp lamp)
         {
             lamp.broken = true;
-            lamp.lens.sharedMaterial = brokenLampMaterial ? brokenLampMaterial : lamp.intact;
+            if (separateHeadlightGlass && lamp.lens.name == "Headlight")
+            {
+                var bounds = lamp.lens.bounds;
+                lamp.lens.enabled = false;
+                if (Application.isPlaying && !lamp.lens.forceRenderingOff)
+                    GetDebris().Emit(bounds, bounds.center, (body ? body.linearVelocity : Vector3.zero) + transform.forward);
+            }
+            else lamp.lens.sharedMaterial = brokenLampMaterial ? brokenLampMaterial : lamp.intact;
             lamp.lens.SetPropertyBlock(null);
             if (lamp.beam)
             {
@@ -1292,12 +1329,14 @@ namespace Driving
                 panelState.damagedHood.TearOff();
             }
             Glass brokenWindow = null;
-            if(speed>=7f)
+            if(speed>=glassImpactSpeed)
                 foreach(var pane in glass)
                     if(!pane.broken && pane.pane && pane.pane.enabled && pane.pane.gameObject.activeInHierarchy
                         && Vector3.Distance(pane.pane.bounds.ClosestPoint(point),point)<Mathf.Lerp(.95f,1.65f,Mathf.InverseLerp(7,18,speed)))
                     {
-                        BreakPane(pane, point, direction, speed);
+                        var bounds = pane.pane.bounds;
+                        var contact = bounds.Contains(point) ? point : Vector3.Lerp(bounds.ClosestPoint(point), bounds.center, .22f);
+                        DamageGlass(pane, contact, direction, speed);
                         if (brokenWindow == null || pane == windshield) brokenWindow = pane;
                     }
             // One fracture per hit even when several windows fail together.
@@ -1325,7 +1364,18 @@ namespace Driving
                     }
                     displaced = offset.sqrMagnitude >= .10f * .10f;
                 }
-                if (!displaced && (speed < 5f || !StruckLens(lamp.lens, .95f))) continue;
+                // A light tap must reach this lens, even when the chassis contact is on the bumper.
+                bool directHit = false;
+                if (separateHeadlightGlass && lamp.lens.name == "Headlight" && speed >= 3f)
+                {
+                    var lens = lamp.lens;
+                    const float glassReach = .16f;
+                    directHit = lens.localBounds.SqrDistance(lens.transform.InverseTransformPoint(point)) <= glassReach * glassReach;
+                    // Unity can report only an upper corner of a wall as the strongest box contact.
+                    if (!directHit && frontHit && obstacle)
+                        directHit = obstacle.Raycast(new Ray(lens.bounds.center, transform.forward), out _, glassReach);
+                }
+                if (!directHit && !displaced && (speed < 5f || !StruckLens(lamp.lens, .95f))) continue;
                 if (lamp.lens.name == "Headlight" && (displaced || speed >= 9f)) lamp.lens.enabled = false;
                 if (lamp.broken) continue;
                 BreakLamp(lamp);
@@ -1383,6 +1433,33 @@ namespace Driving
             shape.position = hoodVentPosition + transform.InverseTransformVector(cowlShift) - centre;
         }
 
+        int engineBulletHits;
+
+        internal void HitByBullet(Vector3 point, Vector3 direction)
+        {
+            if (HasExploded) return;
+            // Test only the short path just inside the panel, in the car's local frame.
+            var path = new Ray(transform.InverseTransformPoint(point), transform.InverseTransformDirection(direction));
+            bool Reaches(Bounds zone) => zone.Contains(path.origin) ||
+                (zone.IntersectRay(path, out float distance) && distance >= 0f && distance <= .55f);
+
+            // Right rear quarter, behind the wheel and below the boot lid.
+            var tank = new Bounds(new Vector3(useW140Panels ? .62f : .52f, .64f, useW140Panels ? -2.05f : -1.72f),
+                new Vector3(.46f, .44f, .5f));
+            if (Reaches(tank))
+            {
+                Explode(1);
+                return;
+            }
+
+            if (engineStage is EngineStage.IgnitionPending or EngineStage.Burning) return;
+            var engine = new Bounds(new Vector3(0f, .64f, useW140Panels ? 1.65f : 1.42f),
+                new Vector3(1.05f, .64f, useW140Panels ? 1.24f : 1.04f));
+            if (!Reaches(engine) || ++engineBulletHits < 3) return;
+            Prepare();
+            UpdateEngineDamage(IgnitionDamage / 6f);
+        }
+
         internal void UpdateEngineDamage(float additional)
         {
             if (HasExploded || additional <= 0f || engineStage == EngineStage.Burning) return;
@@ -1411,7 +1488,7 @@ namespace Driving
             foreach (var window in glass)
             {
                 var pane = window.pane;
-                if (window.broken || !pane || !pane.enabled || !pane.gameObject.activeInHierarchy) continue;
+                if (window.fallAt > 0 || !pane || !pane.enabled || !pane.gameObject.activeInHierarchy) continue;
                 var bounds = pane.bounds;
                 Vector3 local = transform.InverseTransformPoint(bounds.center);
                 float heat = pane.name == "Glass_Windshield" ? Mathf.InverseLerp(3f, 8f, percent)
@@ -1419,9 +1496,12 @@ namespace Driving
                 heat *= 1f - Mathf.InverseLerp(1f, 1.75f, Mathf.Abs(local.x));
                 window.heat = Mathf.Max(0f, window.heat + dt * (heat > 0f ? heat : -.7f));
                 if (window.heat < .55f + .12f * Mathf.Clamp(local.x, -1f, 1f)) continue;
-                window.broken = true;
-                pane.enabled = false;
-                EmitGlass(bounds, bounds.center, (bounds.center - transform.position).normalized, 6f);
+                if (TypeOfGlass(pane) == GlassType.Tempered)
+                {
+                    DamageGlass(window, bounds.center, (bounds.center - transform.position).normalized, 6f);
+                    if (TryGetComponent<VehicleAudio>(out var audio)) audio.PlayWindowBreak(bounds.center, false, strike: true);
+                }
+                else DropPane(window, bounds.center, (bounds.center - transform.position).normalized * .72f);
             }
         }
 
@@ -1440,6 +1520,7 @@ namespace Driving
 
         void LateUpdate()
         {
+            AdvanceGlass();
             if (hoodSmoke && !HasExploded)
             {
                 // Script reload preserves the emitter but can discard its managed scratch buffer.
@@ -1527,6 +1608,7 @@ namespace Driving
 
         public void Restore()
         {
+            if (TryGetComponent<VehicleVisuals>(out var views)) views.RestoreTyres();
             chainReaction.Clear();
             if (shockwave) Release(shockwave.gameObject);
             spreadingFires.Remove(this);
@@ -1560,6 +1642,7 @@ namespace Driving
             burningFinish = null;
             blackSmokeAt = float.PositiveInfinity;
             engineDamage = 0f;
+            engineBulletHits = 0;
             engineStage = EngineStage.Clear;
             if (hoodSmoke)
             {
@@ -1583,12 +1666,13 @@ namespace Driving
             foreach (var plate in plates)
             {
                 RestorePart(plate);
-                if (plate.view) plate.view.localPosition = plate.position;
+                if (plate.view) plate.view.SetLocalPositionAndRotation(plate.position, plate.rotation);
                 ResetPlateMesh(plate);
             }
             foreach(var panel in panelState.panels)
                 if(panel.filter)
                 {
+                    if (panel.badge) panel.badge.localPosition = panel.badgeRest;
                     panel.vertices=(Vector3[])panel.rest.Clone(); panel.mesh.vertices=panel.vertices;
                     if(panel.restNormals.Length==panel.vertices.Length) panel.mesh.normals=panel.restNormals;
                     else UpdatePanelNormals(panel);
@@ -1616,14 +1700,14 @@ namespace Driving
                 if(indicator.light) indicator.light.enabled=indicator.lightEnabled;
                 indicator.broken=false;
             }
-            foreach(var pane in glass) if(pane.pane) { pane.pane.enabled=pane.enabled; pane.broken=false; pane.heat=0f; }
-            if(debris) { Release(debris.gameObject); debris=null; }
+            RestoreGlass();
         }
         GlassDebris GetDebris()
         {
             if(!debris)
             {
                 var root=new GameObject("Settled glass · "+name);
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, gameObject.scene);
                 debris=root.AddComponent<GlassDebris>();
             }
             return debris;
@@ -1655,6 +1739,7 @@ namespace Driving
         static void Release(Object o) { if(Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
         void OnDestroy()
         {
+            foreach (var pane in glass) pane.fracture?.Release();
             if (shockwave) Release(shockwave.gameObject);
             ClearLooseBumper();
             panelState.damagedTrunk?.Release(false);

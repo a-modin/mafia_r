@@ -257,6 +257,7 @@ namespace Driving
 
         void OnDisable()
         {
+            if (wheelViews) wheelViews.StopRimSounds();
             var remaining = new HashSet<int>(chassisIds);
             remaining.Remove(contactBodyId);
             chassisIds = remaining;
@@ -439,6 +440,9 @@ namespace Driving
         bool initialized;
 
         SnowWheelTracks snowTracks;
+        VehicleVisuals wheelViews;
+        internal bool OnRim(int wheel) => wheelViews && wheelViews.PunctureAt(wheel)?.OnRim == true;
+        const float FlatTyreDeceleration = 1.85f; // m/s² per fully deflated tyre at road speed
         void Awake() { snowTracks = GetComponent<SnowWheelTracks>(); Initialize(); InstallPlates(); }
         void Start()
         {
@@ -451,6 +455,7 @@ namespace Driving
         void Initialize()
         {
             if (!body) body = GetComponent<Rigidbody>();
+            wheelViews = GetComponent<VehicleVisuals>();
             articulatedBus = GetComponent<ArticulatedBus>();
             // Suspension raycasts treat light debris as road support and can
             // launch it with the full wheel load. Keep physical chassis contacts.
@@ -504,6 +509,16 @@ namespace Driving
         public static void ResolvePedals(float demand,float forwardSpeed,out float drive,out float brake)
             => VehiclePedals.Resolve(demand,forwardSpeed,out drive,out brake);
 
+        double lastShrubDrag = double.NegativeInfinity;
+        internal void ApplyShrubDrag(Vector3 travel)
+        {
+            // A compound chassis or a dense hedge should still feel like one brush per step.
+            if (lastShrubDrag == Time.fixedTimeAsDouble) return;
+            lastShrubDrag = Time.fixedTimeAsDouble;
+            // Lose about 1% per metre, with a cap at road speed. Leave suspension travel alone.
+            body.AddForce(Vector3.ClampMagnitude(-travel * (.011f * travel.magnitude), 3f), ForceMode.Acceleration);
+        }
+
         double lastPedestrianImpact = double.NegativeInfinity;
         internal void PedestrianImpulse(Rigidbody chassis, float mass, float speed, float scale)
         {
@@ -548,7 +563,11 @@ namespace Driving
 
         void FixedUpdate()
         {
-            if (WorldAtmosphere.PhysicsOff) return;
+            if (WorldAtmosphere.PhysicsOff)
+            {
+                if (wheelViews) wheelViews.StopRimSounds();
+                return;
+            }
             AdvanceIgnition(Time.fixedDeltaTime);
             AdvanceMisfire(Time.fixedDeltaTime);
             if (!initialized) Initialize();
@@ -606,7 +625,7 @@ namespace Driving
             float limit=drive>=0 ? maxSpeedKph : reverseMaxKph;
             float powerFade=1f-Mathf.InverseLerp(limit*0.82f,limit,Mathf.Abs(speed)*3.6f);
             float torque = TransmissionTorque(drive, dt) * powerFade * EnginePower;
-            float steerAngle=steering*Mathf.Lerp(lowSpeedSteer,highSpeedSteer,Mathf.InverseLerp(0,90,SpeedKph));
+            float steeringLimit = Mathf.Lerp(lowSpeedSteer, highSpeedSteer, Mathf.InverseLerp(0, 90, SpeedKph));
             float slidingRearGrip = Mathf.Lerp(1f, lockedWheelGrip, rearGripBlend);
             var snow = snowTracks && snowTracks.streetBanks ? snowTracks.streetBanks : DeformableSnow.Active;
             bool climbing = snow && snow.IsStreetGround && !parkBrakeEngaged && brake == 0 &&
@@ -616,26 +635,50 @@ namespace Driving
                 ? scrapeSlip * Mathf.InverseLerp(3f, .6f, Mathf.Abs(speed)) : 0f;
             scrapeSlip = 0f;
             float kerbResistance = 0;
+            float tyrePull = 0f;
             int grounded=0;
             for(int i=0;i<4;i++)
             {
                 var wheel=wheels[i];
-                if (!wheel.enabled) continue;
+                var flat = wheelViews ? wheelViews.PunctureAt(i) : null;
+                if (!wheel.enabled)
+                {
+                    flat?.StopScrape();
+                    continue;
+                }
                 bool rear=i>=2;
-                if(!holdSteering) wheel.steerAngle=rear ? 0 : steerAngle;
+                if (!holdSteering && rear) wheel.steerAngle = 0f;
                 bool driven = frontWheelDrive ? !rear : rear;
                 if (driven)
                 {
                     float treadSpeed = Mathf.Abs(wheel.rpm) * (2f * Mathf.PI / 60f) * wheel.radius * 3.6f;
                     float overspeed = treadSpeed - Mathf.Abs(speed) * 3.6f;
                     float spinFade = Mathf.InverseLerp(12f, 38f, overspeed);
-                    wheel.motorTorque = handbrake ? 0f : torque * (BrakeBurnout ? 1f : 1f - spinFade);
+                    // A smaller rolling radius must not increase drive force on the flat side.
+                    float wheelTorque = torque * (BrakeBurnout ? 1f : 1f - spinFade);
+                    wheel.motorTorque = handbrake ? 0f : wheelTorque * (flat?.RadiusRatio ?? 1f);
                 }
                 else wheel.motorTorque = 0f;
                 float coast=Mathf.Abs(throttleDemand)<0.01f ? (Mathf.Abs(speed)<0.5f ? 180f : 55f) : 0f;
                 wheel.brakeTorque=coastingAfterBlast ? 0f :
                     ((BrakeBurnout && rear ? 0f : brake)*brakeTorque+coast+(rear && parkBrakeEngaged ? handbrakeTorque : 0f))*collisionGrip;
                 bool inContact = wheel.GetGroundHit(out var contact);
+                if (inContact && flat != null && !body.isKinematic && !body.IsSleeping())
+                {
+                    // Drag at the contact patch also turns the car towards the flat.
+                    // Fade through zero so the wheel can't start or reverse a parked car.
+                    var roadVelocity = Vector3.ProjectOnPlane(body.GetPointVelocity(contact.point), contact.normal);
+                    float rolling = Vector3.Dot(roadVelocity, contact.forwardDir);
+                    float side = i % 2 == 0 ? -1f : 1f;
+                    if (flat.Contact(contact, roadVelocity, dt))
+                        EmitScrapeSpark(contact.point, contact.normal, roadVelocity, contact.sidewaysDir * side);
+                    float drag = body.mass * FlatTyreDeceleration * flat.Deflation * Mathf.Clamp(rolling / 2f, -1f, 1f);
+                    body.AddForceAtPosition(-contact.forwardDir * drag, contact.point);
+                    // A collapsing sidewall pulls the steering off centre. Opposite
+                    // sides cancel and the driver can still apply full countersteer.
+                    tyrePull += side * (rear ? 1.8f : 2.8f) * flat.Deflation * Mathf.Clamp01(Mathf.Abs(rolling) / 3f);
+                }
+                else flat?.StopScrape();
                 // A wheel can roll over a fallen pedestrian long after a gentle bumper hit.
                 if (inContact && contact.collider.attachedRigidbody is Rigidbody hitBody &&
                     hitBody.GetComponentInParent<WalkingPlayer>() is WalkingPlayer pedestrian)
@@ -654,15 +697,25 @@ namespace Driving
                     grip *= snow.TireGripAt(contact.point);
                 var friction=wheel.sidewaysFriction;
                 friction.stiffness=(rear ? Mathf.Lerp(rearGrip,handbrakeGrip,rearGripBlend) : frontGrip)*grip;
+                if (flat != null) friction.stiffness *= flat.OnRim ? .22f : 1f - .60f * flat.Deflation;
                 if (rear == (torque < 0)) friction.stiffness *= 1f - .76f * scrub;
                 wheel.sidewaysFriction=friction;
                 var forwardFriction=wheel.forwardFriction;
                 if(forwardGrip[i]<=0) forwardGrip[i]=forwardFriction.stiffness;
                 forwardFriction.stiffness=forwardGrip[i]*grip;
+                if (flat != null) forwardFriction.stiffness *= flat.OnRim ? .48f : 1f - .25f * flat.Deflation;
                 if (rear) forwardFriction.stiffness *= slidingRearGrip;
                 if (BrakeBurnout && rear) forwardFriction.stiffness *= .18f;
                 wheel.forwardFriction=forwardFriction;
                 if(inContact) grounded++;
+            }
+            if (!holdSteering)
+            {
+                // Reduce the extra lock at high speed along with the player's steering.
+                float pull = tyrePull * (1f - Mathf.Abs(steering)) * Mathf.Min(1f, steeringLimit / 22f);
+                float steerAngle = steering * steeringLimit + pull;
+                for (int i = 0; i < 2; i++)
+                    if (wheels[i].enabled) wheels[i].steerAngle = steerAngle;
             }
             if (kerbResistance > 0)
             {

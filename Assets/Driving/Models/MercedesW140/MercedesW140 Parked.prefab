@@ -897,6 +897,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: da9180e85275343f8b991614eb135222, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Driving.Runtime::Driving.VehicleDamage
+  crackReach: 0.175
   dentRadius: 1.55
   maximumDent: 0.48
   detachSpeed: 9

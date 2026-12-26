@@ -1,0 +1,43 @@
+Metal bullet impact
+
+“bulletimpact_metal3.wav” by NoiseCollector, via Freesound
+https://freesound.org/people/NoiseCollector/sounds/237444/
+Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+
+The HQ MP3 preview was converted to 48 kHz mono PCM WAV.
+Six edits vary the pitch, equalization and decay.
+The game adjusts playback volume and spatial position.
+
+Tyre puncture
+
+“Air leak” by Joseph Sardin, via BigSoundBank, sound 1486
+https://bigsoundbank.com/fuite-d-air-s1486.html
+Creative Commons Zero (CC0 1.0)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The recording was trimmed to 2.5 seconds, filtered and faded out as the tyre deflates.
+
+Flat tyre driving
+
+“file0545 bouncing tire.mp3” by smokeyvw, via Freesound
+https://freesound.org/people/smokeyvw/sounds/85298/
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The first rubber impact from the HQ MP3 preview was trimmed, filtered,
+pitch-shifted and faded into three short mono hits timed to wheel rotation.
+
+Bare wheel rim
+
+“Scraping Stone” by dslrguide, via Freesound
+https://freesound.org/people/dslrguide/sounds/321488/
+
+“Metal & concrete.wav” by deleted_user_2104797, via Freesound
+https://freesound.org/people/deleted_user_2104797/sounds/166118/
+
+Both recordings are Creative Commons Zero (CC0 1.0)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Excerpts from the HQ MP3 previews were filtered, pitch-shifted, layered
+and crossfaded into a mono loop. Playback follows road speed.

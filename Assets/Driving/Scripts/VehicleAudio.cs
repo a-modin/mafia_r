@@ -15,7 +15,7 @@ namespace Driving
         AudioClip engineStream, originalClip;
         AudioSource engineStart;
         AudioSource collisionSource, carBodyImpactSource, headlightBreakSource;
-        AudioSource hoodSource, windshieldSource;
+        AudioSource hoodSource, windshieldSource, windowStrikeSource;
         static readonly System.Collections.Generic.Dictionary<string, AudioClip[]> impactBanks = new();
         static AudioClip[] headlightBreaks;
         const string PoleBank = ""; // Original Light/Heavy clips are at the bank root.
@@ -206,11 +206,24 @@ namespace Driving
         }
         internal void PlayWindowBreak(Vector3 point, bool front, bool strike = false)
         {
-            PlayDamage(ref windshieldSource, "Windshield", point, front ? .49f : .32f, strike);
+            if (!strike)
+            {
+                PlayDamage(ref windshieldSource, "Windshield", point, front ? .49f : .32f);
+                return;
+            }
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused) return;
+            if (!windowStrikeSource)
+            {
+                windowStrikeSource = CreateImpactSource("Window strike audio");
+                windowStrikeSource.clip = Resources.Load<AudioClip>("WindowStrike");
+            }
+            windowStrikeSource.transform.position = point;
+            // Keep the full decay when another pane breaks in quick succession.
+            windowStrikeSource.PlayOneShot(windowStrikeSource.clip, front ? .85f : .6f);
         }
-        void PlayDamage(ref AudioSource source, string bank, Vector3 point, float volume, bool strike = false)
+        void PlayDamage(ref AudioSource source, string bank, Vector3 point, float volume)
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || (!strike && !HasImpactSounds)) return;
+            if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || !HasImpactSounds) return;
             var clips = ImpactBank(bank);
             if (clips.Length == 0) return;
             if (!source) source = CreateImpactSource(bank + " audio");
@@ -219,6 +232,55 @@ namespace Driving
             source.clip = clips[Random.Range(0, clips.Length)];
             source.Play();
         }
+        internal static AudioSource PlayTyreLeak(WheelCollider wheel)
+        {
+            if (!Application.IsPlaying(wheel.gameObject)) return null;
+            // Like window damage, the puncture is a one-off impact. The rolling
+            // and skidding loops in the Tires group are muted by default.
+            var source = CreateSpatialSource("Tyre leak", wheel.transform, SoundGroup.Impacts);
+            source.clip = Resources.Load<AudioClip>("TyreLeak");
+            source.volume = .65f;
+            source.pitch = Time.timeScale;
+            source.Play();
+            return source;
+        }
+
+        internal static AudioSource PlayRimScrape(WheelCollider wheel, AudioSource source, float speed)
+        {
+            if (!source)
+            {
+                source = CreateSpatialSource("Rim scrape", wheel.transform, SoundGroup.Impacts);
+                source.clip = Resources.Load<AudioClip>("RimScrape");
+                source.loop = true;
+            }
+            source.volume = Mathf.Lerp(.12f, .75f, Mathf.InverseLerp(.4f, 13f, speed));
+            source.pitch = Mathf.Lerp(.72f, 1.28f, Mathf.InverseLerp(0f, 23f, speed)) * Time.timeScale;
+            if (!source.isPlaying)
+            {
+                source.time = Random.value * source.clip.length * .95f;
+                source.Play();
+            }
+            return source;
+        }
+
+        static AudioClip[] tyreFlaps;
+
+        internal static void PlayTyreFlap(WheelCollider wheel, ref AudioSource source, int hit, float gain)
+        {
+            tyreFlaps ??= new[]
+            {
+                Resources.Load<AudioClip>("TyreFlap1"), Resources.Load<AudioClip>("TyreFlap2"),
+                Resources.Load<AudioClip>("TyreFlap3")
+            };
+            if (!source)
+            {
+                source = CreateSpatialSource("Tyre flap", wheel.transform, SoundGroup.Impacts);
+                source.volume = .65f;
+            }
+            source.pitch = Time.timeScale;
+            source.PlayOneShot(tyreFlaps[hit % tyreFlaps.Length], gain);
+        }
+
         AudioSource CreateImpactSource(string sourceName) => CreateSpatialSource(sourceName, transform, SoundGroup.Impacts);
         static AudioSource CreateSpatialSource(string sourceName, Transform parent, SoundGroup group)
         {
@@ -295,8 +357,11 @@ namespace Driving
         internal static void SetPerspective(AudioSource source, VehicleAudio audio, bool occupied)
         {
             if (source.TryGetComponent<VehicleLightbar>(out _)) return;
+            // Keep the side of a puncture audible even after entering the car.
+            if (source.transform.parent && source.transform.parent.TryGetComponent<WheelCollider>(out _)) return;
             if (audio && (source == audio.collisionSource || source == audio.carBodyImpactSource ||
-                source == audio.headlightBreakSource || source == audio.hoodSource || source == audio.windshieldSource)) return;
+                source == audio.headlightBreakSource || source == audio.hoodSource ||
+                source == audio.windowStrikeSource || source == audio.windshieldSource)) return;
             if (audio && (source == audio.loadedEngine || source == audio.idleEngine || source == audio.engineStart)
                 && audio.SpatialEngine)
             {
@@ -426,6 +491,7 @@ namespace Driving
             if (headlightBreakSource) headlightBreakSource.Stop();
             if (hoodSource) hoodSource.Stop();
             if (windshieldSource) windshieldSource.Stop();
+            if (windowStrikeSource) windowStrikeSource.Stop();
             nextCollisionAt = 0f;
             if(idleEngine) idleEngine.Stop(); if(loadedEngine) loadedEngine.Stop();
             if (engineStream)
