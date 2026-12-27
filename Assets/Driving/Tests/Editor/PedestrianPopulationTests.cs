@@ -9,6 +9,30 @@ namespace Driving.Tests
     public sealed class PedestrianPopulationTests
     {
         [Test]
+        public void ElderlyManUsesSharedWalkAndFollowsPavement()
+        {
+            WithPavement((population, root) =>
+            {
+                var obj = Object.Instantiate(Resources.Load<GameObject>("ElderlyMan"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                Assert.IsTrue(actor.animator.isHuman && actor.animator.avatar.isValid);
+                Assert.IsNotNull(actor.animator.runtimeAnimatorController);
+                Assert.IsNotNull(obj.GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial.mainTexture);
+                Assert.IsFalse(UnityEditor.AssetDatabase.LoadAllAssetsAtPath(
+                    "Assets/Driving/Models/ElderlyMan/ElderlyMan.fbx").OfType<AnimationClip>().Any());
+                var walker = new PedestrianPopulation.Walker(population, false);
+                walker.SetElderlyPace(actor, canSit: false);
+                Assert.IsFalse(walker.TryVisitBench());
+                population.Register(walker, actor, obj.AddComponent<BoxingOpponent>());
+                actor.stationaryPedestrian = false;
+                actor.SetWalking(true, new Vector3(0, 150.02f, 0));
+                walker.path.Add(new Vector2(8, 0));
+                for (int i = 0; i < 100; i++) walker.Tick(.02f);
+                Assert.That(walker.Position.x, Is.InRange(.7f, 1.5f));
+            });
+        }
+
+        [Test]
         public void YoungWomanWalksOnPavementWithLeatherBootsAndGoldEarrings()
         {
             WithPavement((population, root) =>
@@ -58,7 +82,7 @@ namespace Driving.Tests
                 board.enabled = false;
                 Assert.IsNull(BenchVisit.Find(actor, null, new Collider[96]));
                 board.enabled = true;
-                walker.SetGrandmotherPace(actor);
+                walker.SetElderlyPace(actor, canSit: true);
                 walker.path.Add(new Vector2(8, 1));
                 Assert.IsTrue(walker.TryVisitBench());
                 Assert.AreSame(actor, bench.visitor);
@@ -88,7 +112,7 @@ namespace Driving.Tests
                 var obj = Object.Instantiate(Resources.Load<GameObject>("WalkingGrandmother"), root);
                 var actor = obj.GetComponent<WalkingPlayer>();
                 var walker = new PedestrianPopulation.Walker(population, false);
-                walker.SetGrandmotherPace(actor);
+                walker.SetElderlyPace(actor, canSit: true);
                 population.Register(walker, actor, obj.AddComponent<BoxingOpponent>());
                 actor.SetWalking(true, new Vector3(-2, 150.02f, 1.4f));
                 var other = Person(population, root, 2, 1.4f).actor;
@@ -132,7 +156,7 @@ namespace Driving.Tests
                 Assert.IsNotNull(ColdBreath.Attach(actor));
                 GrandmotherOutfit.Apply(obj, GrandmotherOutfit.Choose(0));
                 var walker = new PedestrianPopulation.Walker(population, false);
-                walker.SetGrandmotherPace(actor);
+                walker.SetElderlyPace(actor, canSit: true);
                 Assert.That(actor.walkSpeed, Is.InRange(.52f, .72f));
                 population.Register(walker, actor, obj.AddComponent<BoxingOpponent>());
                 actor.SetWalking(true, new Vector3(-8, 150.02f, 0));

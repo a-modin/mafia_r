@@ -7,6 +7,33 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor
     {
         [SerializeField] StreetWorkshop streets;
+        GameObject dogPrefab, blackDogPrefab, pigeonPrefab;
+
+        static bool IsDog(Model type) => type is Model.Dog or Model.BlackDog;
+
+        // Give each dog its own stable ID so moving or removing one survives a reload.
+        void RestoreGarageDogs(Layout saved)
+        {
+            if (!streets) return;
+            var home = new Vector2(-102f, -2.7f);
+            bool hasCrates = saved.items.Exists(i => (Model)i.model == Model.Crate &&
+                (new Vector2(i.position.x, i.position.z) - home).sqrMagnitude < 25);
+            RestoreDog(Model.Dog, "dog:garages", home, 90);
+            RestoreDog(Model.BlackDog, "dog:garages:black", home + new Vector2(2.4f, -2.1f), 25);
+
+            void RestoreDog(Model type, string id, Vector2 point, float yaw)
+            {
+                if (!PlacementPrefab(type) || deleted.Contains(id)) return;
+                var original = saved.items.Find(i => i.original == id && (Model)i.model == type);
+                if (original != null) Spawn(original);
+                else if (hasCrates)
+                    Spawn(new Item { model = (int)type, original = id,
+                        position = new Vector3(point.x, 0, point.y), yaw = yaw });
+            }
+        }
+
+        internal bool EditingYard => open || streets.enabled;
+
         [SerializeField] KhrushchevkaWorkshop houseTemplate;
         [SerializeField] GameObject treeTemplate, lampTemplate;
         const string TreeSource = "catalog:birch", LampSource = "catalog:lamp";
@@ -19,7 +46,7 @@ namespace Driving
         internal const string YardKey = LiveYardKey;
 #endif
         const string YardFormat = "NewCourtyard.Layout";
-        static readonly string[] YardTabs = { "Объекты", "Машины", "NPC" };
+        static readonly string[] YardTabs = { "Объекты", "Машины", "NPC", "Растения" };
         static Rect RoadsRect => new(222, 112, 134, 28);
         Cover lastCover;
 
@@ -45,10 +72,7 @@ namespace Driving
         Vector3 ObjectGround(Vector3 point, Item item)
         {
             if (item.manualHeight) return point;
-            if ((Model)item.model == Model.Crate)
-            {
-                return CrateGround(point);
-            }
+            if ((Model)item.model is Model.Crate or Model.Pigeon || IsDog((Model)item.model)) return CrateGround(point);
             if (!streets) return point;
             return OnGround(point, (Model)item.model == Model.Car
                 ? .08f + (item.source == BusSource ? ArticulatedBus.GroundOffset : 0) : .02f);

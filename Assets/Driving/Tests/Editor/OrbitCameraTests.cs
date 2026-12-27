@@ -6,6 +6,22 @@ namespace Driving.Tests
     public sealed class OrbitCameraTests
     {
         [Test]
+        public void CloseViewKeepsCameraOutsideTrunkAtSteepAngles()
+        {
+            var camera = new GameObject("Bark camera").AddComponent<Camera>();
+            try
+            {
+                var orbit = new OrbitCamera();
+                orbit.SetTarget(Vector3.up, 2.25f, .8f);
+                orbit.SetAngles(45, 70);
+                orbit.Move(camera, Vector2.zero, Vector2.zero, 100, .1f, float.NegativeInfinity);
+                var position = camera.transform.position;
+                Assert.That(new Vector2(position.x, position.z).magnitude, Is.EqualTo(.8f).Within(.001f));
+            }
+            finally { Object.DestroyImmediate(camera.gameObject); }
+        }
+
+        [Test]
         public void OrbitKeepsSubjectCenteredAndRespectsWorkshopFloor()
         {
             var camera = new GameObject("Orbit test camera").AddComponent<Camera>();

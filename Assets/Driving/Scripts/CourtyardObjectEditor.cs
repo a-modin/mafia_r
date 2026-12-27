@@ -9,7 +9,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor : MonoBehaviour
     {
         // Keep existing IDs stable in saved layouts.
-        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman, Crate, Grandmother, MetalGarage, ShellGarage, Lilac, Spruce, YoungWoman }
+        internal enum Model { Bench, Dome, Sandbox, Slide, Tree, Car, StreetLamp, House, Swing, Kiosk, RuinedWall, FireCube, Substation, Dumpster, Gopnik, Woman, Crate, Grandmother, MetalGarage, ShellGarage, Lilac, Spruce, YoungWoman, LargeSpruce, ElderlyMan, GopnikFriend, Dog, FsbOfficer, FsbCoat, BlackDog, Pigeon }
         internal enum Tool { Select, Place, StartPoint, Move, Rotate, Scatter }
 
         [Serializable]
@@ -20,6 +20,8 @@ namespace Driving
             public bool hasPaint;
             // Older layouts inherit each car's own scene or prefab setting.
             public bool hasSnowCover, snowCovered;
+            public int snowPercent;
+            public float plantScale;
             public bool hasGrime;
             public int grimePercent;
             public bool hasVehicleSetup, engineRunning;
@@ -48,6 +50,7 @@ namespace Driving
                 if (model != (int)Model.Car || !root.TryGetComponent<VehicleSnowCover>(out var cover)) return;
                 hasSnowCover = true;
                 snowCovered = cover.covered;
+                snowPercent = cover.InitialPercent;
             }
             public KhrushchevkaWorkshop.ModelSettings house;
             public BenchSettings bench;
@@ -55,6 +58,7 @@ namespace Driving
             public MetalGarage.Settings garage;
             public int dentSeed, dentCount;
             public float shellWear = ShellGarage.DefaultWear;
+            public float spruceHeight;
             public StreetLampSettings lamp;
             public CrateSettings crate;
             public string stackOn;
@@ -116,14 +120,14 @@ namespace Driving
 
         const string KioskLampId = "lamp:kiosk";
         const string SaveKey = "DrivingPlayground.PlacedObjects.v1";
-        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина", "Деревянный ящик", "Бабушка на скамейке", "Металлический гараж", "Гараж-ракушка", "Зимняя сирень", "Ель", "Девушка" };
+        static readonly string[] ModelNames = { "Скамейка", "Паутинка", "Песочница", "Горка", "Дерево", "Машина", "Фонарь", "Дом", "Качели-лодочка", "Ларёк", "Разрушенная кирпичная стена", "Куб с огнём", "Трансформаторная подстанция", "Мусорный контейнер", "Гопник", "Женщина", "Деревянный ящик", "Бабушка на скамейке", "Металлический гараж", "Гараж-ракушка", "Зимняя сирень", "Ель", "Девушка", "Большая ель", "Дедушка", "Гопник в кожанке", "Бездомная собака", "ФСБ · пиджак", "ФСБ · пальто", "Чёрная собака", "Голубь" };
         GameObject cratePrefab;
         [SerializeField] GameObject benchPrefab, domePrefab, sandboxPrefab, slidePrefab, swingPrefab, kioskPrefab, ruinedWallPrefab;
         [SerializeField] internal bool movableBenches;
         [SerializeField] GameObject substationPrefab;
         [SerializeField] GameObject dumpsterPrefab;
         [SerializeField] GameObject gopnikPrefab;
-        GameObject womanPrefab, youngWomanPrefab;
+        GameObject womanPrefab, youngWomanPrefab, elderlyManPrefab, friendPrefab, fsbOfficerPrefab, fsbCoatPrefab;
         GameObject grandmotherPrefab;
         GameObject metalGaragePrefab;
         GameObject shellGaragePrefab;
@@ -140,7 +144,7 @@ namespace Driving
         Item clipboard;
         readonly Dictionary<(Model, string), Item> placementDefaults = new();
         int nextHouseNumber = 30;
-        enum EditorTab { Objects, Cars, Npc, Terrain }
+        enum EditorTab { Objects, Cars, Npc, Plants, Terrain }
         EditorTab activeTab;
         bool terrainMode => activeTab == EditorTab.Terrain;
 
@@ -217,6 +221,16 @@ namespace Driving
             sprucePrefab = Resources.Load<GameObject>("WinterSpruce");
             grandmotherPrefab = Resources.Load<GameObject>("Grandmother");
             womanPrefab = Resources.Load<GameObject>("BoxingGrandma");
+            friendPrefab = Resources.Load<GameObject>("GopnikFriend");
+            fsbOfficerPrefab = Resources.Load<GameObject>("FsbOfficer");
+            fsbCoatPrefab = Resources.Load<GameObject>("FsbCoat");
+            elderlyManPrefab = Resources.Load<GameObject>("ElderlyMan");
+            if (streets)
+            {
+                dogPrefab = Resources.Load<GameObject>("CourtyardDog");
+                pigeonPrefab = Resources.Load<GameObject>("CityPigeon");
+                blackDogPrefab = Resources.Load<GameObject>("BlackCourtyardDog");
+            }
             youngWomanPrefab = Resources.Load<GameObject>("YoungWoman");
             cratePrefab = Resources.Load<GameObject>("MarketCrate/Crate");
             if (vazPrefab) copySources[VazSource] = vazPrefab;
@@ -242,10 +256,12 @@ namespace Driving
             if (streets && cameraMode && !copySources.ContainsKey(TreeSource))
             {
                 RegisterTemplates();
+                RebindSpruce();
                 foreach (var placed in objects)
                 {
                     if (!placed.root) continue;
                     byRoot[placed.root.transform] = placed;
+                    if ((Model)placed.item.model == Model.LargeSpruce) ApplySpruceHeight(placed);
                     if (!string.IsNullOrEmpty(placed.item.original)) generated[placed.item.original] = placed;
                 }
                 SelectOne(null);
@@ -458,6 +474,11 @@ namespace Driving
         void ApplySnow(PlacedObject placed, bool geometryChanged = false)
         {
             var type = (Model)placed.item.model;
+            if (type == Model.LargeSpruce)
+            {
+                UpdateSpruceSnow(placed);
+                return;
+            }
             if (type == Model.Crate)
             {
                 placed.snow.SetDepth(placed.item.falling || placed.above != null || placed.crateBody.Loose ? 0f : placed.item.crate.Depth(snowAmount));
@@ -493,6 +514,8 @@ namespace Driving
         {
             if (item.house == null && root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
                 item.house = house.CaptureSettings();
+            if (item.plantScale > 0f && (Model)item.model is Model.Tree or Model.Lilac or Model.Spruce)
+                root.transform.localScale *= item.plantScale;
             var placed = new PlacedObject {
                 root = root, item = item, space = space,
                 baseRotation = Quaternion.Inverse(item.Rotation) *
@@ -602,14 +625,22 @@ namespace Driving
             Model.Substation => substationPrefab,
             Model.Dumpster => dumpsterPrefab,
             Model.Gopnik => gopnikPrefab,
+            Model.GopnikFriend => friendPrefab,
             Model.Woman => womanPrefab,
+            Model.FsbOfficer => fsbOfficerPrefab,
+            Model.FsbCoat => fsbCoatPrefab,
+            Model.ElderlyMan => elderlyManPrefab,
             Model.YoungWoman => youngWomanPrefab,
             Model.Grandmother => grandmotherPrefab,
+            Model.Dog => dogPrefab,
+            Model.BlackDog => blackDogPrefab,
+            Model.Pigeon => pigeonPrefab,
             _ => null
         };
 
         bool CanSpawn(Item item) => (Model)item.model switch
         {
+            Model.LargeSpruce => true,
             Model.House => houseTemplate || houses,
             Model.Tree or Model.StreetLamp or Model.Car or Model.FireCube =>
                 !string.IsNullOrEmpty(item.source) && copySources.TryGetValue(item.source, out var source) && source,
@@ -670,6 +701,7 @@ namespace Driving
             if (saved.deleted != null) deleted.UnionWith(saved.deleted);
             if (saved.terrain != null) terrainEdits.AddRange(saved.terrain);
 
+            RestoreGarageDogs(saved);
             var originals = new Dictionary<string, PlacedObject>();
             foreach (var existing in objects) originals.Add(existing.item.original, existing);
 
@@ -719,12 +751,22 @@ namespace Driving
         PlacedObject Spawn(Item item, bool variant = false)
         {
             var type = (Model)item.model;
+            if (variant && type is Model.Tree or Model.Lilac or Model.Spruce or Model.LargeSpruce)
+            {
+                item.yaw = Mathf.Repeat(item.yaw + UnityEngine.Random.Range(35f, 325f), 360f);
+                item.plantScale = UnityEngine.Random.Range(.85f, 1.15f);
+            }
+            if (type == Model.LargeSpruce) return SpawnLargeSpruce(item);
             if (type == Model.House) return SpawnHouse(item, variant);
             if (type is Model.Car or Model.Tree or Model.StreetLamp or Model.FireCube) return SpawnSceneCopy(item);
 
+            if (type == Model.Pigeon || IsDog(type)) item.position = ObjectGround(item.position, item);
             var prefab = PlacementPrefab(type);
             var root = Instantiate(prefab, item.position, item.Rotation * prefab.transform.rotation, courtyard);
             root.name = item.source == BusSource ? "Икарус-280" : ModelNames[item.model];
+            if (type == Model.Pigeon) root.AddComponent<WalkingPigeon>().Initialize(this, streets);
+            if (IsDog(type)) root.GetComponent<CourtyardDog>().Initialize(this, streets);
+            if (type == Model.Spruce) root.AddComponent<SpruceImpact>();
             if (type == Model.Crate)
             {
                 if (string.IsNullOrEmpty(item.copyId)) item.copyId = Guid.NewGuid().ToString("N");
@@ -733,7 +775,8 @@ namespace Driving
                 root.AddComponent<MarketCrate>().Initialize(item.crate.seed);
                 root.AddComponent<BoxCollider>();
             }
-            if (type is Model.Gopnik or Model.Woman or Model.YoungWoman)
+            if (type is Model.Gopnik or Model.GopnikFriend or Model.Woman or Model.YoungWoman or Model.ElderlyMan
+                or Model.FsbOfficer or Model.FsbCoat)
             {
                 // Override the original scene's patrol and entrance placement before Start.
                 var walker = root.GetComponent<WalkingPlayer>();
@@ -885,6 +928,7 @@ namespace Driving
         void ApplySettings(PlacedObject placed)
         {
             var item = placed.item;
+            if ((Model)item.model == Model.LargeSpruce) ApplySpruceHeight(placed);
             if ((Model)item.model == Model.Grandmother)
                 GrandmotherOutfit.Apply(placed.root, item.grandmotherOutfit);
             if ((Model)item.model == Model.Crate) ApplyCrate(placed);
@@ -921,7 +965,8 @@ namespace Driving
                 grime.Percent = item.grimePercent;
             if (item.model == (int)Model.Car && item.hasSnowCover &&
                 placed.root.TryGetComponent<VehicleSnowCover>(out var cover))
-                cover.covered = item.snowCovered;
+                // Older saves only stored the checkbox.
+                cover.SetInitialPercent(!item.snowCovered ? 0 : item.snowPercent > 0 ? item.snowPercent : 100);
             if (placed.propBody) placed.propBody.isKinematic = open || item.noCollisions;
             ApplyCollisions(placed);
         }
@@ -1137,7 +1182,6 @@ namespace Driving
         }
 
         PedestrianPopulation pedestrians;
-        bool trafficViewPending = true;
 
         void OnDisable()
         {
@@ -1167,12 +1211,6 @@ namespace Driving
         void Update()
         {
             if (streets) CheckCityBackup();
-            // Both the saved layout and the follow camera are initialized in Start, in either order.
-            if (streets && trafficViewPending)
-            {
-                trafficViewPending = false;
-                StartTrafficView();
-            }
             if (streets && (open || streets.enabled || !driver || !driver.isActiveAndEnabled))
                 ClearTraffic();
             else if (streets && !SceneModeSwitch.IsPaused)
@@ -1701,11 +1739,15 @@ namespace Driving
         {
             var row = GUILayoutUtility.GetRect(new GUIContent(YardTabs[0]), GUI.skin.button, GUILayout.ExpandWidth(true));
             const float gap = 4;
+            // Leave room for the longer plants label by keeping the NPC tab compact.
             float step = (row.width + gap) / YardTabs.Length;
+            float left = row.x;
             for (int i = 0; i < YardTabs.Length; i++)
             {
                 var tab = (EditorTab)i;
-                var rect = new Rect(row.x + i * step, row.y, step - gap, row.height);
+                float width = step + (tab == EditorTab.Npc ? -18 : tab == EditorTab.Plants ? 18 : 0);
+                var rect = new Rect(left, row.y, width - gap, row.height);
+                left += width;
                 if (SceneModeSwitch.CityToolbar.TextButton(rect, YardTabs[i], activeTab == tab))
                     SwitchTab(tab);
             }
@@ -1784,13 +1826,15 @@ namespace Driving
                 if (selected.item.model == (int)Model.Car &&
                     selected.root.TryGetComponent<VehicleSnowCover>(out var cover))
                 {
-                    bool covered = GUILayout.Toggle(cover.covered, "Машина покрыта снегом");
-                    if (covered != cover.covered)
+                    int percent = cover.InitialPercent;
+                    GUILayout.Label($"Снег на машине · {percent}%");
+                    int next = Mathf.RoundToInt(GUILayout.HorizontalSlider(percent, 0, 100));
+                    if (next != percent)
                     {
                         RememberSettings(selected);
-                        cover.covered = covered;
+                        cover.SetInitialPercent(next);
                         selected.item.CaptureSnow(selected.root);
-                        Save();
+                        savePending = true;
                     }
                 }
                 if (selected.root.TryGetComponent<KhrushchevkaWorkshop>(out var house) && house.DrawModelSettings(false))
@@ -1841,6 +1885,8 @@ namespace Driving
                 }
                 if ((Model)selected.item.model == Model.StreetLamp)
                     DrawLampSettings();
+                if ((Model)selected.item.model == Model.LargeSpruce)
+                    DrawSpruceHeight();
                 if ((Model)selected.item.model == Model.Crate)
                     DrawCrateSettings();
                 if ((Model)selected.item.model is Model.Bench or Model.Sandbox)

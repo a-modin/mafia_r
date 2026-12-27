@@ -53,7 +53,7 @@ namespace Driving
             return reaction;
         }
 
-        // The three stationary targets share health and one ragdoll across both kinds of hit.
+        // Stationary targets share health and one ragdoll across both kinds of hit.
         internal void TakeStrike(WalkingPlayer attacker, Vector3 point, bool headHit)
         {
             if (walker || Dead) return;
@@ -61,6 +61,7 @@ namespace Driving
             var direction = attacker.transform.forward;
             HurtSpectator(attacker.StrikeDamage, point, direction, shot: false);
             if (Dead) return;
+            if (headHit && rig.TryGetComponent<LooseHat>(out var hat)) hat.Drop(direction);
             recovery ??= new HeroPunch(rig, null) { RecoveryOnly = true };
             recovery.Interrupt(direction, point, kicked: attacker.IsKicking);
             enabled = true;

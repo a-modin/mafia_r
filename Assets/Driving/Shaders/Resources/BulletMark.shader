@@ -22,9 +22,9 @@ Shader "Driving/Bullet Mark"
             float4x4 _ToMark;
             float4 _FractureU, _FractureV;
             sampler2D _FractureMask;
-            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float depth : TEXCOORD1; float2 pane : TEXCOORD2; };
+            struct Varyings { float4 pos : SV_POSITION; float3 uv : TEXCOORD0; float depth : TEXCOORD1; float2 pane : TEXCOORD2; };
 
-            Varyings vert(float4 vertex : POSITION, float3 uv : TEXCOORD0)
+            Varyings vert(float4 vertex : POSITION, float4 uv : TEXCOORD0)
             {
                 Varyings o;
                 if (_ProjectPanel > .5)
@@ -34,7 +34,7 @@ Shader "Driving/Bullet Mark"
                 }
                 o.pane = float2(dot(_FractureU, vertex), dot(_FractureV, vertex));
                 o.pos = UnityObjectToClipPos(vertex);
-                o.uv = uv.xy;
+                o.uv = uv.xyw;
                 o.depth = _Kind == 4 ? uv.z : vertex.z;
                 return o;
             }
@@ -98,7 +98,12 @@ Shader "Driving/Bullet Mark"
 
             half4 frag(Varyings i) : SV_Target
             {
-                float2 p = i.uv * 2 - 1;
+                if (_Kind == 4 && i.uv.z < -.5)
+                {
+                    half alpha = .94 * (1 - smoothstep(.45, 1, abs(i.uv.x)));
+                    return half4(half3(.94, .055, .09) * alpha, alpha);
+                }
+                float2 p = i.uv.xy * 2 - 1;
                 if (_ProjectPanel > .5) clip(float3(1-abs(p), .16-abs(i.depth)));
                 if (_Kind == 1)
                 {

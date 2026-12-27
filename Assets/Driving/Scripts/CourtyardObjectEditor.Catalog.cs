@@ -6,11 +6,12 @@ namespace Driving
     {
         const string CatalogViewKey = "Driving.CityCatalog.List";
         static Texture2D catalog;
-        static Texture2D grandmotherPreview, youngWomanPreview;
+        static Texture2D grandmotherPreview, youngWomanPreview, elderlyManPreview, friendPreview, dogPreview, blackDogPreview, pigeonPreview;
+        static Texture2D fsbOfficerPreview, fsbCoatPreview;
         static Texture2D garagePreview;
         static Texture2D shellPreview;
         static Texture2D lilacPreview;
-        static Texture2D sprucePreview;
+        static Texture2D sprucePreview, largeSprucePreview;
         static Texture2D volgaPreview, taxiPreview;
         [System.NonSerialized] GUIStyle tileCaption;
         bool listView;
@@ -22,6 +23,7 @@ namespace Driving
             (Model.Tree, null, "Дерево", 1),
             (Model.Lilac, null, "Сирень", -4),
             (Model.Spruce, null, "Ель", -5),
+            (Model.LargeSpruce, null, "Большая ель", -9),
             (Model.StreetLamp, null, "Фонарь", 2),
             (Model.Bench, null, "Скамейка", 3),
             (Model.Crate, null, "Ящик", 4),
@@ -36,9 +38,16 @@ namespace Driving
             (Model.Substation, null, "Подстанция", 11),
             (Model.Dumpster, null, "Контейнер", 12),
             (Model.Gopnik, null, "Гопник", 13),
+            (Model.GopnikFriend, null, "Гопник в кожанке", -11),
+            (Model.FsbOfficer, null, "ФСБ · пиджак", -13),
+            (Model.FsbCoat, null, "ФСБ · пальто", -14),
             (Model.YoungWoman, null, "Девушка", -7),
             (Model.Woman, null, "Женщина", 14),
+            (Model.ElderlyMan, null, "Дедушка", -10),
             (Model.Grandmother, null, "Бабушка", -1),
+            (Model.Dog, null, "Бездомная собака", -12),
+            (Model.BlackDog, null, "Чёрная собака", -15),
+            (Model.Pigeon, null, "Голубь", -16),
             (Model.Car, VazSource, "ВАЗ-2107", 15),
             (Model.Car, Vaz2106Source, "ВАЗ-2106", 16),
             (Model.Car, Vaz2109Source, "ВАЗ-2109", 17),
@@ -67,8 +76,24 @@ namespace Driving
             GUILayout.EndHorizontal();
         }
 
+        internal void FocusDog()
+        {
+            int start = selected == null ? 0 : objects.IndexOf(selected) + 1;
+            for (int i = 0; i < objects.Count; i++)
+            {
+                var placed = objects[(start + i) % objects.Count];
+                if (!IsDog((Model)placed.item.model) || !placed.root || placed.hidden) continue;
+                ChooseTool(Tool.Select);
+                SelectOne(placed);
+                FrameSelection();
+                return;
+            }
+        }
+
         void DrawCatalog()
         {
+            if (activeTab == EditorTab.Npc && objects.Exists(p => IsDog((Model)p.item.model) && p.root && !p.hidden)
+                && GUILayout.Button("Найти собаку")) FocusDog();
             if (activeTab == EditorTab.Objects && GUILayout.Button("Точка старта игрока", FlatButtons.Style(tool == Tool.StartPoint)))
             {
                 ChooseTool(Tool.StartPoint);
@@ -82,12 +107,15 @@ namespace Driving
             {
                 var tab = item.type switch
                 {
+                    Model.Tree or Model.Lilac or Model.Spruce or Model.LargeSpruce => EditorTab.Plants,
                     Model.Car => EditorTab.Cars,
-                    Model.Gopnik or Model.Woman or Model.YoungWoman or Model.Grandmother => EditorTab.Npc,
+                    Model.Gopnik or Model.GopnikFriend or Model.Woman or Model.YoungWoman or Model.ElderlyMan or Model.Grandmother or Model.Dog or Model.BlackDog
+                        or Model.Pigeon or Model.FsbOfficer or Model.FsbCoat => EditorTab.Npc,
                     _ => EditorTab.Objects
                 };
                 if (activeTab != tab) continue;
-                if (item.type == Model.Car ? !copySources.TryGetValue(item.source, out var car) || !car : !PlacementPrefab(item.type))
+                if (item.type == Model.Car ? !copySources.TryGetValue(item.source, out var car) || !car
+                    : item.type != Model.LargeSpruce && !PlacementPrefab(item.type))
                     continue;
 
                 bool active = (tool is Tool.Place or Tool.Scatter) && model == item.type && carSource == item.source;
@@ -124,7 +152,47 @@ namespace Driving
             var uv = new Rect((image % 5 * 288 + 144 - width) / (float)catalog.width,
                 ((3 - image / 5) * 192 + 96 - height) / (float)catalog.height,
                 width * 2f / catalog.width, height * 2f / catalog.height);
-            if (image == -8)
+            if (image == -16)
+            {
+                if (!pigeonPreview) pigeonPreview = Resources.Load<Texture2D>("CityPigeonPreview");
+                GUI.DrawTexture(preview, pigeonPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == -15)
+            {
+                if (!blackDogPreview) blackDogPreview = Resources.Load<Texture2D>("BlackStrayDogPreview");
+                GUI.DrawTexture(preview, blackDogPreview);
+            }
+            else if (image == -14)
+            {
+                if (!fsbCoatPreview) fsbCoatPreview = Resources.Load<Texture2D>("FsbCoatPreview");
+                GUI.DrawTexture(preview, fsbCoatPreview);
+            }
+            else if (image == -13)
+            {
+                if (!fsbOfficerPreview) fsbOfficerPreview = Resources.Load<Texture2D>("FsbOfficerPreview");
+                GUI.DrawTexture(preview, fsbOfficerPreview);
+            }
+            else if (image == -12)
+            {
+                if (!dogPreview) dogPreview = Resources.Load<Texture2D>("StrayDogPreview");
+                GUI.DrawTexture(preview, dogPreview);
+            }
+            else if (image == -11)
+            {
+                if (!friendPreview) friendPreview = Resources.Load<Texture2D>("GopnikFriendPreview");
+                GUI.DrawTexture(preview, friendPreview, ScaleMode.ScaleAndCrop);
+            }
+            else if (image == -10)
+            {
+                if (!elderlyManPreview) elderlyManPreview = Resources.Load<Texture2D>("ElderlyManPreview");
+                GUI.DrawTexture(preview, elderlyManPreview);
+            }
+            else if (image == -9)
+            {
+                if (!largeSprucePreview) largeSprucePreview = Resources.Load<Texture2D>("LargeSprucePreview");
+                GUI.DrawTexture(preview, largeSprucePreview);
+            }
+            else if (image == -8)
             {
                 if (!taxiPreview) taxiPreview = Resources.Load<Texture2D>("GAZ3102TaxiPreview");
                 GUI.DrawTexture(preview, taxiPreview);

@@ -6,18 +6,19 @@ namespace Driving.Tests
 {
     public sealed class StreetLanesTests
     {
-        [Test]
-        public void TrafficViewLooksAcrossTheLongestRoadAtHalfItsLength()
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator CityStartsFollowingThePlayer()
         {
-            var plan = new StreetPlan();
-            plan.items.Add(new Street(Feature.Path, new(-80, 0), new(80, 0)));
-            Assert.IsFalse(new StreetLanes(plan).TryLongestRoadView(out _, out _));
-            plan.items.Add(new Street(Feature.Road, new(0, 0), new(0, 35)));
-            plan.items.Add(new Street(Feature.Road, new(0, 5), new(40, 5))
-                { curved = true, control = new(4, 5), width = 8f });
-            Assert.IsTrue(new StreetLanes(plan).TryLongestRoadView(out var point, out var axis));
-            Assert.That(Vector2.Distance(point, new(20, -1)), Is.LessThan(.01f));
-            Assert.AreEqual(Vector2.up, axis);
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene(SceneModeSwitch.CourtyardPath);
+            yield return new UnityEngine.TestTools.EnterPlayMode();
+            yield return null;
+            yield return null;
+            var camera = Object.FindFirstObjectByType<TopDownCamera>();
+            var driver = Object.FindFirstObjectByType<VehicleInput>();
+            Assert.IsTrue(driver.walker.IsWalking);
+            Assert.AreEqual(driver.walker.transform, camera.target);
+            Assert.IsFalse(camera.FreeMode);
+            yield return new UnityEngine.TestTools.ExitPlayMode();
         }
 
         [Test]

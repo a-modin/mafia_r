@@ -36,21 +36,6 @@ namespace Driving.Streets
             }
         }
 
-        internal bool TryLongestRoadView(out Vector2 point, out Vector2 direction)
-        {
-            point = direction = default;
-            Road longest = null;
-            foreach (var lane in lanes)
-                if (lane.road.Length > (longest?.Length ?? 0f)) longest = lane.road;
-            if (longest == null) return false;
-
-            float t = longest.Parameter(longest.Length * .5f);
-            direction = Vector2.Perpendicular(longest.street.Direction(t));
-            const float setback = 2f;
-            point = longest.street.At(t) - direction * (longest.street.width * .5f + setback);
-            return direction != Vector2.zero;
-        }
-
         bool Continue(Lane current, out Lane next, out float start)
         {
             var end = current.sign > 0 ? current.road.street.b : current.road.street.a;

@@ -249,6 +249,7 @@ namespace Driving
                 float d = (part.body.worldCenterOfMass - contact).sqrMagnitude;
                 if (d < distance) { nearest = part.body; distance = d; }
             }
+            if (animator && animator.TryGetComponent<LooseHat>(out var hat)) hat.Drop(velocity);
             // At low speeds the bumper itself tips the legs. An extra off-centre kick
             // on a small limb can spin the whole chain before the first contact is solved.
             if (rollover > 0f)
@@ -276,7 +277,7 @@ namespace Driving
             front += right * (down.magnitude * (left ? -.035f : .035f));
             heel -= (front - heel) * .16f;
             Vector3 sole = front - heel;
-            float radius = down.magnitude * .19f;
+            float radius = down.magnitude * .205f;
             var body = Add(ankle, ankle.position + sole, shin, radius, mass);
             var shape = body.GetComponent<CapsuleCollider>();
             shape.center = Quaternion.Inverse(body.rotation) * ((front + heel) * .5f - ankle.position);

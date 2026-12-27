@@ -304,6 +304,26 @@ namespace Driving.Tests
             finally { Object.DestroyImmediate(kiosk); }
         }
 
+        [TestCase("CigaretteLit", .080f, true)]
+        [TestCase("CigaretteButt", .028f, false)]
+        public void CigarettesShareFilterPivotAndOnlyLitTipSmokes(string model, float length, bool lit)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Driving/Models/Cigarette/{model}.prefab");
+            var bounds = prefab.GetComponent<MeshFilter>().sharedMesh.bounds;
+            Assert.That(bounds.max.x, Is.EqualTo(0f).Within(.0001f));
+            Assert.That(bounds.size.x, Is.EqualTo(length).Within(.001f));
+            Assert.Less(ModelViewer.FitDistance(bounds.size, 40, 1), 2f * length);
+            var material = prefab.GetComponent<MeshRenderer>().sharedMaterial;
+            Assert.NotNull(material.mainTexture);
+            Assert.AreEqual(lit, material.IsKeywordEnabled("_EMISSION"));
+            var smoke = prefab.GetComponentInChildren<ParticleSystem>(true);
+            Assert.AreEqual(lit, smoke != null);
+            if (!lit) return;
+            Assert.NotNull(material.GetTexture("_EmissionMap"));
+            Assert.IsTrue(smoke.main.playOnAwake && smoke.main.loop);
+            Assert.That(smoke.transform.localPosition.x, Is.EqualTo(-length).Within(.006f));
+        }
+
         [Test] public void CameraDistanceFitsTallAndWideModels()
         {
             float tall = ModelViewer.FitDistance(new Vector3(1, 10, 1), 60f, 1f);

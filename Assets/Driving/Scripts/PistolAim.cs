@@ -62,6 +62,16 @@ namespace Driving
         RaycastHit[] hits = new RaycastHit[8];
         internal Vector2 Reticle { get; private set; }
         bool stick;
+        internal bool AimAhead { get; private set; }
+
+        internal void BeginDraw()
+        {
+            AimAhead = true;
+            stick = true;
+            TurningToAim = hasTarget = blending = false;
+            blendDuration = 0f;
+        }
+
         const float ScreenHeightsPerSecond = 1.2f;
 
         internal PistolAim(WalkingPlayer hero, GameObject prefab)
@@ -124,6 +134,22 @@ namespace Driving
         {
             if (hero.RunningWithPistol) return;
             var bounds = view.pixelRect;
+            if (AimAhead)
+            {
+                // Project at barrel height so camera tilt and follow lag cannot
+                // turn the player toward the previous screen-space cursor.
+                float reach = Mathf.Clamp(view.orthographicSize * .45f, 1.5f, 6f);
+                Target = Pivot + root.forward * reach;
+                Reticle = view.WorldToScreenPoint(Target);
+                if (look.sqrMagnitude <= .01f && !(mouseMoved && mouseAvailable))
+                {
+                    levelAim = poseLevel = hasTarget = true;
+                    localSight = Vector3.forward * reach;
+                    poseHeight = 0f;
+                    return;
+                }
+                AimAhead = false;
+            }
             if (look.sqrMagnitude > .01f)
             {
                 if (!stick) Reticle = mouseAvailable ? pointer : bounds.center;
@@ -257,25 +283,27 @@ namespace Driving
             {
                 var hit = hits[i];
                 hit.distance -= back;
-                var lid = hit.collider.GetComponentInParent<PhysicalLid>();
-                if (hit.distance < 0 && !hit.collider.isTrigger && !lid) continue;
+                Component panelRoot = hit.collider.GetComponentInParent<PhysicalLid>();
+                if (!panelRoot) panelRoot = BulletTrace.Substation(hit.collider);
+                if (hit.distance < 0 && !hit.collider.isTrigger && !panelRoot) continue;
                 if (hit.collider.transform.IsChildOf(root)) continue;
                 if (nearest.collider && hit.distance >= nearest.distance) continue;
                 if (doors && BulletTrace.Person(hit.collider)) continue;
                 MeshRenderer part = null;
-                if (hit.collider.isTrigger || lid)
+                if (hit.collider.isTrigger || panelRoot)
                 {
                     // Door sensors and bent lid boxes enclose empty space.
-                    if (!lid)
+                    if (!panelRoot)
                     {
                         var car = hit.collider.GetComponentInParent<VehicleInteractions>();
                         if (!car || !car.IsSwingingDoor(hit.collider)) continue;
                     }
-                    Transform panel = lid ? lid.transform : hit.collider.transform;
+                    Transform panel = panelRoot ? panelRoot.transform : hit.collider.transform;
                     panel.GetComponentsInChildren(doorParts);
                     float limit = nearest.collider ? nearest.distance : distance + .00001f;
                     foreach (var candidate in doorParts)
                     {
+                        if (panelRoot is CourtyardPropSnow && candidate.TryGetComponent<SubstationApron>(out _)) continue;
                         if (candidate.forceRenderingOff || BulletMarks.IsGlassFilm(candidate)) continue;
                         if (!MeshPick.Closer(candidate, ray, ref limit, out var normal)) continue;
                         hit.normal = normal;

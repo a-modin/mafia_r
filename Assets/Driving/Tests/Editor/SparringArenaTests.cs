@@ -112,6 +112,64 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator DrawingPistolStartsAheadAndSubstationStopsShotsAtTheDoor()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var gun = arena.GetComponent<PistolController>();
+            var aim = gun.Pistol;
+            var view = Camera.main;
+            var root = aim.Shooter;
+            var hero = root.GetComponent<WalkingPlayer>();
+            var heading = Vector3.ProjectOnPlane(view.transform.right, Vector3.up).normalized;
+            root.rotation = Quaternion.LookRotation(heading);
+            Vector2 oldCursor = view.WorldToScreenPoint(aim.Pivot - heading * 3);
+            for (int draw = 0; draw < 2; draw++)
+            {
+                gun.SelectPistol(true);
+                hero.MoveWithStick(Vector2.right, view.transform.rotation, .02f, false, true);
+                aim.Aim(view, Vector2.zero, oldCursor, false, true, .02f);
+                Assert.Greater(Vector3.Dot(root.forward, heading), .999f);
+                Assert.Greater(Vector3.Dot(hero.GroundVelocity, heading), 0);
+                Assert.Greater(Vector3.Dot(aim.Target - aim.Pivot, heading), 1f);
+                Assert.Less(Vector2.Distance(aim.Reticle, view.WorldToScreenPoint(aim.Target)), .1f);
+                aim.Aim(view, Vector2.zero, oldCursor, true, true, .02f);
+                Assert.AreEqual(oldCursor, aim.Reticle);
+                gun.SelectPistol(false);
+                root.rotation = Quaternion.LookRotation(heading);
+            }
+
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(Driving.Editor.SubstationInstaller.PrefabPath);
+            var station = Object.Instantiate(prefab, Vector3.up * 100, Quaternion.Euler(0, 27, 0));
+            Physics.SyncTransforms();
+            var ray = new Ray(station.transform.TransformPoint(-1.5f, 1.4f, -5f), station.transform.forward);
+            Assert.IsTrue(station.GetComponent<BoxCollider>().Raycast(ray, out var box, 6f));
+            Assert.IsTrue(aim.Cast(ray, 6f, out var sight, out var door));
+            Assert.IsNotNull(door);
+            Assert.Greater(sight.distance, box.distance + .01f);
+            var hits = aim.Trace.Sweep(ray, 6f, root);
+            Assert.IsNotEmpty(hits);
+            Assert.AreSame(door, hits[0].part);
+            Assert.Less(Vector3.Distance(sight.point, hits[0].hit.point), .001f);
+            var marks = new BulletMarks();
+            try
+            {
+                marks.Place(hits[0].hit, ray.direction, out var kind, 0f, hits[0].part);
+                Assert.AreEqual(BulletSurface.Kind.Metal, kind);
+                var mark = GameObject.Find("След пули").GetComponent<MeshFilter>();
+                Assert.Positive(mark.sharedMesh.vertexCount);
+                Assert.Less(Vector3.Distance(sight.point, mark.transform.position), .001f);
+            }
+            finally
+            {
+                marks.Dispose();
+                Object.Destroy(station);
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator PistolSwitchTurnsGraduallyBetweenOppositeAimAndWalkDirections()
         {
             yield return SceneModeSwitchTests.EnterSparring();
@@ -2177,7 +2235,9 @@ namespace Driving.Tests
                 Assert.Positive(spray.Stains);
                 Assert.Zero(spray.Airborne);
                 Assert.That(spray.GetComponent<MeshFilter>().sharedMesh.bounds.max.y, Is.LessThan(.01f));
-                Assert.Greater(mark.sharedMesh.vertexCount, 4);
+                // The original patch uses skin vertices. Runoff appends interpolated pairs.
+                int stainVertices = mark.sharedMesh.vertexCount;
+                Assert.Greater(stainVertices, 4);
                 var properties = new MaterialPropertyBlock();
                 mark.GetComponent<Renderer>().GetPropertyBlock(properties);
                 Assert.AreEqual((float)BulletSurface.Kind.Person, properties.GetFloat("_Kind"));
@@ -2187,7 +2247,7 @@ namespace Driving.Tests
                     skin.BakeMesh(pose);
                     var vertices = pose.vertices;
                     var patch = mark.sharedMesh.vertices;
-                    for (int j = 0; j < patch.Length; j += 3)
+                    for (int j = 0; j < stainVertices; j += 3)
                     {
                         var local = Quaternion.Inverse(skin.transform.rotation) *
                             (mark.transform.TransformPoint(patch[j]) - skin.transform.position);
@@ -2196,6 +2256,21 @@ namespace Driving.Tests
                     }
                     if (i == 0) yield return new WaitForSeconds(.4f);
                 }
+                Assert.Greater(mark.sharedMesh.vertexCount, stainVertices);
+                Assert.Zero((mark.sharedMesh.vertexCount - stainVertices) % 2);
+                var patient = arena.Shots.LastHit;
+                Assert.IsFalse(patient.Dead);
+                Assert.Less(patient.Health, 1f);
+                arena.Shots.Advance(16f);
+                spray.Advance(3f);
+                arena.Shots.Advance(1.4f);
+                Assert.Positive(spray.Airborne);
+                spray.Advance(3f);
+                ShotReaction.Hit(contact.person, patient.Rig, aim.Shooter.GetComponent<WalkingPlayer>(),
+                    patient.HeadBone.position, ray.direction, true);
+                Assert.IsTrue(patient.Dead);
+                arena.Shots.Advance(2f);
+                Assert.Zero(spray.Airborne);
             }
             finally
             {
@@ -2855,6 +2930,133 @@ namespace Driving.Tests
             arena.SetSnow(10);
             Assert.AreSame(snow, DeformableSnow.Active);
             Assert.AreEqual(.1f, snow.SnowHeight, .001f);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator NpcRowAndLooseHatReactToHitsAndFalls()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var hero = arena.GetComponent<VehicleInput>().walker;
+            Assert.AreSame(arena.heroPrefab.GetComponentInChildren<Animator>().avatar, hero.animator.avatar);
+            arena.SetSnow(0);
+            Assert.AreEqual(11, arena.PracticeTargets.Count);
+            var names = new[] { "Гопник", "Гопник в кожанке", "Девушка", "Женщина", "Бабушка", "Дедушка",
+                "ФСБ · пиджак", "ФСБ · пальто" };
+            float last = arena.transform.Find("Зритель").position.x;
+            foreach (var name in names)
+            {
+                var npc = arena.transform.Find(name);
+                Assert.IsNotNull(npc, name);
+                Assert.That(npc.position.x - last, Is.GreaterThan(1f));
+                Assert.That(npc.position.z, Is.EqualTo(4.5f).Within(.01f));
+                last = npc.position.x;
+                var target = npc.GetComponent<ShotReaction>();
+                Assert.Contains(target, arena.PracticeTargets);
+                Assert.IsNotNull(target.HeadBone, name);
+                Assert.IsTrue(target.Rig.GetCurrentAnimatorStateInfo(0).IsName("Idle"), name);
+                Assert.IsNull(npc.GetComponent<OpponentPistol>());
+            }
+
+            var friend = arena.transform.Find("Гопник в кожанке").GetComponent<ShotReaction>();
+            Assert.AreNotSame(arena.transform.Find("Гопник").GetComponent<ShotReaction>().Rig.avatar, friend.Rig.avatar);
+            Assert.AreSame(friend.Rig.avatar, arena.transform.Find("Зритель 2").GetComponent<ShotReaction>().Rig.avatar);
+            var elder = arena.transform.Find("Дедушка").GetComponent<ShotReaction>();
+            var cap = elder.Rig.GetComponent<LooseHat>();
+            var hat = cap.hat;
+            Assert.IsTrue(hat.IsChildOf(elder.HeadBone));
+            elder.TakeStrike(hero, elder.HeadBone.position - Vector3.up * .4f, false);
+            Assert.IsFalse(cap.Dropped);
+            elder.TakeStrike(hero, elder.HeadBone.position, true);
+            Assert.IsTrue(cap.Dropped && !elder.Dead);
+            Assert.IsFalse(hat.IsChildOf(elder.transform));
+            var body = hat.GetComponent<Rigidbody>();
+            Assert.Greater(body.angularVelocity.magnitude, 1f);
+            Assert.Greater(body.linearVelocity.y, 0f);
+
+            var walker = Object.Instantiate(Resources.Load<GameObject>("ElderlyMan"),
+                new Vector3(9, .04f, -3), Quaternion.identity, arena.transform).GetComponent<WalkingPlayer>();
+            yield return null;
+            var other = walker.animator.GetComponent<LooseHat>();
+            var otherHat = other.hat;
+            walker.ApplyBlast(Vector3.right * 2);
+            Assert.IsTrue(walker.IsFallen && other.Dropped);
+            Assert.IsFalse(otherHat.IsChildOf(walker.transform));
+            float settleAt = Time.fixedTime + 2f;
+            while (Time.fixedTime < settleAt) yield return null;
+            foreach (var item in new[] { hat, otherHat })
+            {
+                Assert.That(item.position.y, Is.InRange(.05f, .19f));
+                Assert.Less(item.GetComponent<Rigidbody>().linearVelocity.magnitude, .2f);
+            }
+            Object.Destroy(walker.gameObject);
+            yield return null;
+            yield return null;
+            Assert.IsFalse(otherHat);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator CityWalkersHatLandsOnSnowOnlyAfterHeadContact()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SetSnow(25);
+            var hero = arena.GetComponent<VehicleInput>().walker;
+            var actor = Object.Instantiate(Resources.Load<GameObject>("ElderlyMan"),
+                new Vector3(9, .04f, -3), Quaternion.identity, arena.transform).GetComponent<WalkingPlayer>();
+            yield return null;
+            var cap = actor.animator.GetComponent<LooseHat>();
+            var head = actor.animator.GetBoneTransform(HumanBodyBones.Head);
+            actor.TakePunch(hero, head.position - Vector3.up * .35f);
+            Assert.IsFalse(cap.Dropped);
+            actor.TakePunch(hero, head.position);
+            Assert.IsTrue(cap.Dropped && !actor.IsFallen);
+            float settleAt = Time.fixedTime + 1.5f;
+            while (Time.fixedTime < settleAt) yield return null;
+            var shape = cap.hat.GetComponent<BoxCollider>();
+            Assert.That(shape.bounds.min.y, Is.EqualTo(.25f).Within(.035f));
+            arena.SetSnow(0);
+            yield return null;
+            Assert.That(shape.bounds.min.y, Is.EqualTo(0f).Within(.035f));
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator GopnikBeanieDropsOnceOnHeadHitOrFall()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SetSnow(0);
+            var hero = arena.GetComponent<VehicleInput>().walker;
+            var target = arena.transform.Find("Гопник").GetComponent<ShotReaction>();
+            var cap = target.Rig.GetComponent<LooseHat>();
+            Assert.IsTrue(cap.hat.IsChildOf(target.HeadBone));
+            Assert.IsNotNull(cap.hat.GetComponent<MeshFilter>().sharedMesh);
+            target.TakeStrike(hero, target.HeadBone.position - Vector3.up * .45f, false);
+            Assert.IsFalse(cap.Dropped);
+            target.TakeStrike(hero, target.HeadBone.position, true);
+            Assert.IsTrue(cap.Dropped && !target.Dead);
+            var body = cap.hat.GetComponent<Rigidbody>();
+            Assert.Greater(body.angularVelocity.magnitude, 1f);
+            target.TakeStrike(hero, target.HeadBone.position, true);
+            Assert.AreEqual(1, cap.hat.GetComponents<Rigidbody>().Length);
+            var friend = arena.transform.Find("Зритель 3").GetComponent<ShotReaction>();
+            var other = friend.Rig.GetComponent<LooseHat>();
+            Assert.IsFalse(other.Dropped);
+            for (int i = 0; i < WalkingPlayer.DefaultHealth; i++)
+                friend.TakeStrike(hero, friend.HeadBone.position - Vector3.up * .4f, false);
+            Assert.IsTrue(friend.Dead && other.Dropped);
+            float until = Time.fixedTime + 2f;
+            while (Time.fixedTime < until) yield return null;
+            foreach (var beanie in new[] { cap, other })
+            {
+                Assert.IsFalse(beanie.hat.IsChildOf(beanie.transform));
+                Assert.That(beanie.hat.position.y, Is.InRange(.035f, .18f));
+            }
             yield return new ExitPlayMode();
         }
 

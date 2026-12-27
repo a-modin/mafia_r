@@ -14,16 +14,6 @@ namespace Driving
         Vector2 startCentre;
         float nextCar;
 
-        void StartTrafficView()
-        {
-            streetLanes = new StreetLanes(streets.plan);
-            if (!streetLanes.TryLongestRoadView(out var point, out var axis)) return;
-
-            var eye = OnGround(new Vector3(point.x, 0, point.y), 1.65f);
-            cameraMode.SetFreeMode(true);
-            transform.SetPositionAndRotation(eye, Quaternion.LookRotation(new Vector3(axis.x, -.08f, axis.y)));
-        }
-
         void ClearTraffic()
         {
             pedestrians?.Clear();

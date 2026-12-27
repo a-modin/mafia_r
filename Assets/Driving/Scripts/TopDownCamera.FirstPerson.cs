@@ -71,7 +71,8 @@ namespace Driving
             foreach (var renderer in head.GetComponentsInChildren<Renderer>(true)) HideHead(renderer);
             foreach (var skin in player.visual.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                if (!skin.sharedMesh || skin.forceRenderingOff) continue;
+                // A cloth solver owns its mesh. The separate coat hem contains no head geometry.
+                if (!skin.sharedMesh || skin.forceRenderingOff || skin.TryGetComponent<Cloth>(out _)) continue;
                 var original = skin.sharedMesh;
                 if (!original.isReadable) { HideHead(skin); continue; }
 

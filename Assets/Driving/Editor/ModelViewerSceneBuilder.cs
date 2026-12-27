@@ -36,6 +36,10 @@ namespace Driving.Editor
             Add(list,"Автомобили","ВАЗ-2106","Assets/Driving/Models/VAZ2106/VAZ2106 Parked.prefab");
             Add(list,"Автомобили","ВАЗ-2109","Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
             Add(list,"Персонажи","Герой","Assets/Driving/Models/TripoHero/Hero.fbx", "Assets/Driving/Models/TripoHero/Hero_WalkSource.fbx", "Assets/Driving/Models/TripoHero/Fast Run.fbx");
+            Add(list,"Персонажи","Бездомная собака","Assets/Driving/Models/StrayDog/StrayDog.prefab",
+                "Assets/Driving/Models/StrayDog/StrayDog.fbx");
+            Add(list,"Персонажи","Чёрная собака","Assets/Driving/Models/StrayDog/BlackStrayDog.prefab",
+                "Assets/Driving/Models/StrayDog/StrayDog.fbx");
             Add(list,"Окружение","Кирпичная хрущёвка","Assets/Driving/Models/BrickKhrushchevka/Brick Khrushchevka.prefab");
             var wall = Add(list,"Окружение","Разрушенная кирпичная стена",RuinedBrickWallInstaller.PrefabPath);
             if (wall != null) wall.supportsPropSnow = true;
@@ -54,6 +58,8 @@ namespace Driving.Editor
             var spruce = Add(list,"Деревья","Ель","Assets/Driving/Resources/WinterSpruce.prefab");
             if (spruce != null) spruce.supportsPropSnow = true;
             Add(list,"Оружие","Пистолет ТТ","Assets/Driving/Models/TT/TT.prefab");
+            Add(list,"Предметы","Горящая сигарета","Assets/Driving/Models/Cigarette/CigaretteLit.prefab");
+            Add(list,"Предметы","Бычок","Assets/Driving/Models/Cigarette/CigaretteButt.prefab");
             viewer.entries = list.ToArray();
             viewer.sedanColours = System.Array.ConvertAll(
                 AssetDatabase.FindAssets("t:Material", new[] { "Assets/Driving/Materials/Vehicles/Colours" }),

@@ -15,6 +15,7 @@ namespace Driving
         public const string StartupPath = SparringPath;
         internal const string LastSceneKey = "Driving.LastScene.v1";
 
+        public const string SoundPath = "Assets/Driving/Scenes/SoundLibrary.unity";
         public const string ViewerPath = "Assets/Driving/Scenes/ModelViewer.unity";
         public const string WorkshopPath = "Assets/Driving/Scenes/KhrushchevkaWorkshop.unity";
 
@@ -31,8 +32,8 @@ namespace Driving
         public static bool InterfaceVisible { get; internal set; } = true;
         public static bool IsPaused { get; private set; }
         internal static event System.Action Paused, Resumed;
-        static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath };
-        static readonly string[] Labels = { "Город", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон" };
+        static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, SoundPath };
+        static readonly string[] Labels = { "Город", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон", "Звуки" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -67,8 +68,17 @@ namespace Driving
             get
             {
                 var path = PlayerPrefs.GetString(LastSceneKey, StartupPath);
-                return System.Array.IndexOf(Paths, path) >= 0 && Application.CanStreamedLevelBeLoaded(path)
-                    ? path : StartupPath;
+                if (System.Array.IndexOf(Paths, path) < 0) return StartupPath;
+#if UNITY_EDITOR
+                if (!Application.isPlaying)
+                {
+                    bool enabled = System.Array.Exists(UnityEditor.EditorBuildSettings.scenes,
+                        scene => scene.enabled && scene.path == path);
+                    return enabled && UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(path)
+                        ? path : StartupPath;
+                }
+#endif
+                return Application.CanStreamedLevelBeLoaded(path) ? path : StartupPath;
             }
         }
 
@@ -88,7 +98,9 @@ namespace Driving
             if (activePath != GamePath && System.Array.IndexOf(Paths, activePath) < 0) return;
             var controls = new GameObject("Переключение режима");
             DontDestroyOnLoad(controls);
-            controls.AddComponent<SceneModeSwitch>();
+            var switcher = controls.AddComponent<SceneModeSwitch>();
+            if (!Application.isEditor && !Application.isBatchMode && activePath == StartupPath)
+                switcher.SwitchTo(LastScenePath);
         }
 
         void OnEnable()
@@ -505,7 +517,7 @@ namespace Driving
         }
 
         static bool RestartInPlace(string path) =>
-            path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath || path == BusPath;
+            path == SoundPath || path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath || path == BusPath;
 
         void ReloadActiveScene()
         {

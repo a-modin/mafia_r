@@ -42,7 +42,28 @@ namespace Driving.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play Mode first.");
             Directory.CreateDirectory("Artifacts/Gopnik");
-            const string modelPath = Folder + "Gopnik.fbx";
+            BuildResident(Folder, "Textures/Body.png", PrefabPath, SceneName, AttachBeanie);
+            var scene = SceneManager.GetActiveScene();
+            if (scene.path != DrivingSceneBuilder.ScenePath)
+                scene = EditorSceneManager.OpenScene(DrivingSceneBuilder.ScenePath, OpenSceneMode.Additive);
+            PlaceInScene(scene);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            File.WriteAllText("Artifacts/Gopnik/install.txt", "PASS: downloaded rig imported as humanoid; original texture; prefab and courtyard resident saved.\n");
+        }
+
+        [MenuItem("Driving/Characters/Install friend by the VAZ-2109")]
+        public static void InstallFriend()
+        {
+            BuildResident(KnitCap.Folder, "Body.jpg", "Assets/Driving/Resources/GopnikFriend.prefab",
+                "Гопник · в кожанке", KnitCap.Attach);
+            AssetDatabase.SaveAssets();
+        }
+
+        static void BuildResident(string folder, string texture, string prefabPath, string label, Action<Animator> attach)
+        {
+            string modelPath = folder + "Gopnik.fbx";
             AssetDatabase.ImportAsset(modelPath, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
             importer.animationType = ModelImporterAnimationType.Human;
@@ -60,17 +81,17 @@ namespace Driving.Editor
                 File.WriteAllText("Artifacts/Gopnik/bones.txt", string.Join("\n", model.GetComponentsInChildren<Transform>().Select(t => t.name)));
                 throw new InvalidOperationException("The supplied rig needs a humanoid bone mapping; see bones.txt.");
             }
-            var material = AssetDatabase.LoadAssetAtPath<Material>(Folder + "Gopnik.mat");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(folder + "Gopnik.mat");
             if (!material)
             {
                 material = new Material(Shader.Find("Standard")) { name = "Гопник · оригинальная текстура" };
-                AssetDatabase.CreateAsset(material, Folder + "Gopnik.mat");
+                AssetDatabase.CreateAsset(material, folder + "Gopnik.mat");
             }
-            material.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(Folder + "Textures/Gopnik_BaseColor.jpg");
+            material.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(folder + texture);
             material.color = Color.white;
             material.SetFloat("_Glossiness", .14f);
             EditorUtility.SetDirty(material);
-            var root = new GameObject(SceneName);
+            var root = new GameObject(label);
             try
             {
                 var visual = (GameObject)PrefabUtility.InstantiatePrefab(model, root.transform);
@@ -114,21 +135,31 @@ namespace Driving.Editor
                 walker.runSpeed = 4f;
                 walker.turnSpeed = 450f;
                 walker.boxingKnockdownHits = Resources.Load<GameObject>("BoxingGrandma").GetComponent<WalkingPlayer>().boxingKnockdownHits;
+                attach(animator);
                 MatchHeroHeight(walker);
                 root.AddComponent<SnowFootprints>();
                 root.AddComponent<BoxingOpponent>().placedResident = true;
                 root.AddComponent<GopnikResident>();
-                PrefabUtility.SaveAsPrefabAsset(root, PrefabPath);
+                PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
             }
             finally { Object.DestroyImmediate(root); }
-            var scene = SceneManager.GetActiveScene();
-            if (scene.path != DrivingSceneBuilder.ScenePath)
-                scene = EditorSceneManager.OpenScene(DrivingSceneBuilder.ScenePath, OpenSceneMode.Additive);
-            PlaceInScene(scene);
-            EditorSceneManager.MarkSceneDirty(scene);
-            EditorSceneManager.SaveScene(scene);
-            AssetDatabase.SaveAssets();
-            File.WriteAllText("Artifacts/Gopnik/install.txt", "PASS: downloaded rig imported as humanoid; original texture; prefab and courtyard resident saved.\n");
+        }
+
+        static void AttachBeanie(Animator animator)
+        {
+            var hat = new GameObject("Шапка");
+            hat.AddComponent<MeshFilter>().sharedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(Folder + "Beanie.asset");
+            hat.AddComponent<MeshRenderer>().sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(Folder + "Beanie.mat");
+            hat.transform.SetParent(animator.GetBoneTransform(HumanBodyBones.Head), false);
+            // Bind-pose fit of the original knitted cap in head bone space.
+            hat.transform.localPosition = new Vector3(.031817924f, .054761067f, .028632129f);
+            hat.transform.localRotation = new Quaternion(-.16436473f, -.8569819f, -.30066285f, .38492626f);
+            hat.transform.localScale = Vector3.one * .5521639f;
+            var loose = animator.gameObject.AddComponent<LooseHat>();
+            loose.hat = hat.transform;
+            loose.mass = .11f;
+            loose.colliderSize = new Vector3(.176f, .118f, .195f);
+            loose.enabled = false;
         }
 
         [MenuItem("Driving/Characters/Match gopnik height to player")]
@@ -191,6 +222,13 @@ namespace Driving.Editor
                         high = Vector3.Max(high, world);
                     }
                 }
+                if (root.TryGetComponent<LooseHat>(out var cap) && cap.hat && !cap.Dropped)
+                    foreach (var vertex in cap.hat.GetComponent<MeshFilter>().sharedMesh.vertices)
+                    {
+                        var world = cap.hat.TransformPoint(vertex);
+                        low = Vector3.Min(low, world);
+                        high = Vector3.Max(high, world);
+                    }
                 var bounds = new Bounds();
                 bounds.SetMinMax(low, high);
                 return bounds;

@@ -205,6 +205,24 @@ MonoBehaviour:
     animations:
     - {fileID: -5097121600575731516, guid: b0abf6ead0f8403282a6819327fc4060, type: 3}
     - {fileID: -203655887218126122, guid: 774ce9df1d6824be39605a98a4a32975, type: 3}
+  - category: Персонажи
+    label: Бездомная собака
+    prefab: {fileID: 5844181543363370751, guid: 865fdfdce00dd49928d41176f85ff8c0, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations:
+    - {fileID: -623603649343465320, guid: 029078748df344af29195fceca0e64e2, type: 3}
+    - {fileID: -1609281748187839663, guid: 029078748df344af29195fceca0e64e2, type: 3}
+    - {fileID: 723096430288179899, guid: 029078748df344af29195fceca0e64e2, type: 3}
+  - category: Персонажи
+    label: Чёрная собака
+    prefab: {fileID: 7895669183327613352, guid: 0e4e00c98c56f43b9880787c68d982af, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations:
+    - {fileID: -623603649343465320, guid: 029078748df344af29195fceca0e64e2, type: 3}
+    - {fileID: -1609281748187839663, guid: 029078748df344af29195fceca0e64e2, type: 3}
+    - {fileID: 723096430288179899, guid: 029078748df344af29195fceca0e64e2, type: 3}
   - category: "\u041E\u043A\u0440\u0443\u0436\u0435\u043D\u0438\u0435"
     label: "\u041A\u0438\u0440\u043F\u0438\u0447\u043D\u0430\u044F \u0445\u0440\u0443\u0449\u0451\u0432\u043A\u0430"
     prefab: {fileID: 5270128807582784686, guid: 6c59a563bc6594f56b32036474547b8f, type: 3}
@@ -291,6 +309,18 @@ MonoBehaviour:
   - category: Оружие
     label: Пистолет ТТ
     prefab: {fileID: 1864420869018385995, guid: 75cef7b31fb964234b9660724aff93a0, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: Предметы
+    label: Горящая сигарета
+    prefab: {fileID: 7351872487376784553, guid: 64dec001395514a16b1fb5980604baf4, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: Предметы
+    label: Бычок
+    prefab: {fileID: 8195725820816950991, guid: 6cd6a27c76bea40198b5b5a466acd03b, type: 3}
     supportsSandboxDamage: 0
     supportsPropSnow: 0
     animations: []

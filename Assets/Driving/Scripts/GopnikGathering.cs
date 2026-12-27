@@ -54,10 +54,11 @@ namespace Driving
                     centre += points[i] / 3f;
                 }
                 if (!clear) continue;
+                var friend = Resources.Load<GameObject>("GopnikFriend")?.GetComponent<BoxingOpponent>();
                 for (int i = 0; i < members.Length; ++i)
                 {
                     var facing = Quaternion.LookRotation(Vector3.ProjectOnPlane(centre - points[i], Vector3.up));
-                    var npc = members[i] = Instantiate(prefab, points[i], facing, transform);
+                    var npc = members[i] = Instantiate(i == 1 && friend ? friend : prefab, points[i], facing, transform);
                     npc.name = $"Гопник у девятки · {i + 1}";
                     npc.GetComponent<GopnikResident>().enabled = false;
                     npc.Bind(driver);

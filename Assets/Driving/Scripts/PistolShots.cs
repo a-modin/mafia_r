@@ -84,6 +84,7 @@ namespace Driving
         struct Passage
         {
             public BulletTrace.Contact contact;
+            public ShotReaction patient;
             public float duration, elapsed, exitSpeed, fraction;
             public Vector3 end;
         }
@@ -355,7 +356,7 @@ namespace Driving
             Ammo.Advance(dt);
             pistol.AdvanceRecoil(dt, !Ammo.Chambered);
             pistol.Reload.PullSlide();
-            marks.Update();
+            marks.Update(dt, Blood);
             flash.Advance(dt);
             casings.Advance(dt);
             foreach (var round in rounds)
@@ -440,7 +441,7 @@ namespace Driving
         internal static float ResidualEnergy(float energy, float depth) =>
             Mathf.Max(0f, energy - BulletBones.TissueCost(depth));
 
-        void Wound(BulletTrace.Contact contact, Vector3 direction, float energy, bool exiting)
+        void Wound(BulletTrace.Contact contact, ShotReaction patient, Vector3 direction, float energy, bool exiting)
         {
             if (!FightSettings.ShowBlood) return;
             if (!Blood)
@@ -450,7 +451,7 @@ namespace Driving
                 Blood = pool.AddComponent<BoxingBlood>();
             }
             var face = exiting ? contact.exit : contact.hit;
-            marks.Place(face, direction, out _, 0f, null, contact.skin);
+            marks.Place(face, direction, out _, 0f, null, contact.skin, patient);
             Blood.EmitShot(face.point, face.normal, direction, energy, exiting);
         }
 
@@ -464,7 +465,6 @@ namespace Driving
             bool first = round.struckPeople.Add(contact.person);
             if (first)
                 marks.BodyHit(contact.hit.point, round.ImpactDelay());
-            Wound(contact, round.velocity.normalized, energy * fraction, false);
             float travel = 0f;
             var rig = contact.skin.GetComponentInParent<Animator>();
             float remaining = depth > 0f ? bones.Trace(rig,
@@ -472,6 +472,7 @@ namespace Driving
             LastHit = ShotReaction.Hit(contact.person, rig, pistol.Shooter.GetComponent<WalkingPlayer>(),
                 contact.hit.point, round.velocity.normalized, first);
             LastHitTime = Time.time;
+            Wound(contact, LastHit, round.velocity.normalized, energy * fraction, false);
             if (travel <= 0f)
             {
                 round.linger = FadeDuration;
@@ -480,7 +481,7 @@ namespace Driving
 
             float exitSpeed = Speed * Mathf.Sqrt(remaining);
             round.passage = new Passage {
-                contact = contact, fraction = fraction, exitSpeed = exitSpeed,
+                contact = contact, patient = LastHit, fraction = fraction, exitSpeed = exitSpeed,
                 end = Vector3.MoveTowards(contact.hit.point, contact.exit.point, travel),
                 duration = 2f * travel / (speed + exitSpeed)
             };
@@ -519,7 +520,7 @@ namespace Driving
             round.seed = random.Next();
             round.velocity = round.flight.direction * passage.exitSpeed;
             if (contact.skin && contact.skin.gameObject.activeInHierarchy)
-                Wound(contact, round.flight.direction, round.velocity.sqrMagnitude / (Speed * Speed) * passage.fraction, true);
+                Wound(contact, passage.patient, round.flight.direction, round.velocity.sqrMagnitude / (Speed * Speed) * passage.fraction, true);
             passage = default;
             return left;
         }

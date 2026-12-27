@@ -20,6 +20,7 @@ namespace Driving
         AudioClip glassHit, glassBreak;
         int nextVoice, nextMetalHit, nextBodyHit;
         readonly BulletMarkProjection projection = new();
+        readonly System.Random runoffSeeds = new();
         readonly BulletTrace trace;
         readonly bool ownsTrace;
 
@@ -47,6 +48,8 @@ namespace Driving
             internal Mesh projected;
             internal List<int> skinIndices;
             internal Mesh skinMesh;
+            internal BloodRunoff runoff;
+            internal ShotReaction patient;
             internal Transform anchor;
             internal Renderer surface;
             internal VehicleDamage glassOwner;
@@ -71,13 +74,17 @@ namespace Driving
             }
         }
 
-        internal void Update()
+        internal void Update(float dt = 0f, BoxingBlood blood = null)
         {
             trace.ResetPose();
             skins.Clear();
             foreach (var mark in marks)
             {
                 mark.Update();
+                // Retire old wounds permanently, including while hidden by LOD.
+                if (mark.patient && (mark.patient.Dead || mark.patient.Health >= 1f))
+                    mark.patient = null;
+                if (!mark.renderer.enabled) mark.runoff?.Skip(dt);
                 if (mark.renderer.enabled && mark.skinMesh && mark.surface is SkinnedMeshRenderer skin) skins.Add(skin);
             }
             // Sample each animated body once, however many times it was hit.
@@ -87,7 +94,8 @@ namespace Driving
                 foreach (var mark in marks)
                     if (mark.surface == skin && mark.renderer.enabled)
                         projection.Follow(mark.projected, mark.skinIndices,
-                            mark.renderer.transform.worldToLocalMatrix * skin.transform.localToWorldMatrix);
+                            mark.renderer.transform.worldToLocalMatrix * skin.transform.localToWorldMatrix,
+                            mark.runoff, skin.transform.localToWorldMatrix, dt, mark.patient ? blood : null);
             }
         }
 
@@ -121,7 +129,7 @@ namespace Driving
             Place(hit, direction, out _, audioDelay, doorPart);
 
         internal Vector3 Place(RaycastHit hit, Vector3 direction, out Kind kind, float audioDelay, MeshRenderer doorPart,
-            SkinnedMeshRenderer skin = null)
+            SkinnedMeshRenderer skin = null, ShotReaction patient = null)
         {
             var anchor = skin ? skin.transform : doorPart ? doorPart.transform : hit.collider.transform;
             var point = hit.point;
@@ -232,6 +240,8 @@ namespace Driving
             mark.renderer.ResetLocalBounds();
             // Project only onto the struck part. Its triangles already encode the
             // silhouette, cutouts and curvature, including the edges of open doors.
+            mark.runoff = null;
+            mark.patient = patient;
             mark.skinMesh = skin ? skin.sharedMesh : null;
             if (skin)
             {
@@ -240,6 +250,7 @@ namespace Driving
                 var toMark = Matrix4x4.TRS(point, rotation, mark.renderer.transform.localScale).inverse *
                     skin.transform.localToWorldMatrix;
                 mark.projected = projection.Project(baked, toMark, mark.projected, mark.skinIndices);
+                mark.runoff = projection.BeginRunoff(mark.skinMesh, baked, mark.skinIndices, runoffSeeds.Next());
                 mark.filter.sharedMesh = mark.projected;
                 mark.position = anchor.InverseTransformPoint(point);
             }

@@ -31,12 +31,15 @@ namespace Driving
         bool snowChanged;
         DeformableSnow snow;
         internal int SnowCm { get; private set; }
+        internal float PigeonGround(Vector3 point) => SnowCm > 0 && snow
+            ? Mathf.Max(0, snow.SnowHeight - snow.SampleDepth(point)) : 0;
         internal bool CarsVisible { get; private set; } = true;
         internal bool Gopniks => rivals[0];
         VehicleController FocusCar => driver.vehicle ? driver.vehicle : driver.TransitionVehicle;
         [SerializeField] BoxingOpponent gopnikPrefab;
+        BoxingOpponent friendPrefab;
         readonly BoxingOpponent[] rivals = new BoxingOpponent[3];
-        internal readonly List<ShotReaction> PracticeTargets = new(3);
+        internal readonly List<ShotReaction> PracticeTargets = new(9);
         BoxingOpponent.StrikeEffects practiceEffects;
         internal SparringGroup Group { get; private set; }
         bool endlessWaves;
@@ -146,7 +149,9 @@ namespace Driving
             {
                 var fallen = rivals[i];
                 if (!fallen || !fallen.DefeatedInArena) continue;
-                var next = BoxingOpponent.SpawnInArena(hero, gopnikPrefab, wave: true);
+                var nextPrefab = fallen.Fighter.animator.avatar == gopnikPrefab.GetComponent<WalkingPlayer>().animator.avatar
+                    ? friendPrefab : gopnikPrefab;
+                var next = BoxingOpponent.SpawnInArena(hero, nextPrefab, wave: true);
                 if (!next) continue;
                 fallen.enabled = false;
                 StartCoroutine(KeepFallenPose(fallen.Fighter));
@@ -227,6 +232,8 @@ namespace Driving
             if (SnowCm == centimetres) return;
             foreach (var pistol in GetComponentsInChildren<OpponentPistol>())
                 pistol.AdjustSnow(SnowCm * .01f, centimetres * .01f);
+            foreach (var hat in GetComponentsInChildren<LooseHat>())
+                hat.AdjustSnow(SnowCm * .01f, centimetres * .01f);
             if (centimetres < SnowCm)
             {
                 foreach (var blood in FindObjectsByType<BoxingBlood>(FindObjectsSortMode.None))
@@ -287,7 +294,8 @@ namespace Driving
             for (int i = 1; i < rivals.Length; i++)
             {
                 var direction = Quaternion.AngleAxis(i == 1 ? -78f : 78f, Vector3.up) * forward;
-                rivals[i] = BoxingOpponent.SpawnInArena(hero, gopnikPrefab, endlessWaves, direction);
+                var prefab = i == 1 ? friendPrefab : gopnikPrefab;
+                rivals[i] = BoxingOpponent.SpawnInArena(hero, prefab, endlessWaves, direction);
             }
             Group = new SparringGroup(hero, rivals);
         }
@@ -320,6 +328,10 @@ namespace Driving
                 Box("Борт", turn * Vector3.forward * (side * .5f - .1f), new Vector3(side,.6f,.2f), trim).rotation = turn;
             }
             PlaceCrates();
+            var pigeon = Instantiate(Resources.Load<GameObject>("CityPigeon"),
+                new Vector3(1.1f, 0, 1.65f), Quaternion.Euler(0, -75, 0), transform);
+            pigeon.name = "Голубь";
+            pigeon.AddComponent<WalkingPigeon>().Initialize(this);
 
             var light = Child("Свет").AddComponent<Light>();
             light.type = LightType.Directional;
@@ -352,9 +364,26 @@ namespace Driving
             hero.animator.runtimeAnimatorController = heroController;
             hero.animator.applyRootMotion = false;
             hero.SetWalking(true, Vector3.up * .02f);
-            PlaceSpectator("Зритель", new Vector3(-1.6f, 0f, 2.4f));
-            PlaceSpectator("Зритель 2", new Vector3(-2.9f, 0f, 1.8f));
-            PlaceSpectator("Зритель 3", new Vector3(2.2f, 0f, 2.7f));
+            friendPrefab = Resources.Load<GameObject>("GopnikFriend").GetComponent<BoxingOpponent>();
+            var gopnik = gopnikPrefab.GetComponent<WalkingPlayer>();
+            PlaceSpectator("Зритель", gopnik, new Vector3(-2.2f, 0, 2.4f), armed: true);
+            PlaceSpectator("Зритель 2", friendPrefab.GetComponent<WalkingPlayer>(), new Vector3(-3.6f, 0, 1.8f), armed: true);
+            PlaceSpectator("Зритель 3", gopnik, new Vector3(-4.9f, 0, 2.7f), armed: true);
+
+            void PlaceInRow(string label, string resource, int index)
+            {
+                var source = resource == null ? gopnik : Resources.Load<GameObject>(resource).GetComponent<WalkingPlayer>();
+                PlaceSpectator(label, source, new Vector3(-.8f + index * 1.28f, 0, 4.5f));
+            }
+            PlaceInRow("Гопник", null, 0);
+            PlaceInRow("Гопник в кожанке", "GopnikFriend", 1);
+            PlaceInRow("Девушка", "YoungWoman", 2);
+            PlaceInRow("Женщина", "BoxingGrandma", 3);
+            PlaceInRow("Бабушка", "WalkingGrandmother", 4);
+            PlaceInRow("Дедушка", "ElderlyMan", 5);
+            PlaceInRow("ФСБ · пиджак", "FsbOfficer", 6);
+            PlaceInRow("ФСБ · пальто", "FsbCoat", 7);
+
             // SceneModeSwitch keeps other modes loaded. Only use cars on this arena.
             var cars = new List<VehicleController>();
             foreach (var root in gameObject.scene.GetRootGameObjects())
@@ -395,17 +424,16 @@ namespace Driving
 
         internal void ArmOpponent(GameObject owner, Animator rig) => OpponentPistol.Equip(owner, rig, pistolPrefab);
 
-        void PlaceSpectator(string spectatorName, Vector3 offset)
+        void PlaceSpectator(string spectatorName, WalkingPlayer source, Vector3 offset, bool armed = false)
         {
             // Share the character's damage and reactions without registering a fighting AI.
-            var source = gopnikPrefab.GetComponent<WalkingPlayer>();
             var spectator = Child(spectatorName);
             spectator.transform.SetPositionAndRotation(offset + Vector3.up * source.controller.skinWidth,
-                Quaternion.LookRotation(-offset));
+                armed ? Quaternion.LookRotation(-offset) : Quaternion.LookRotation(Vector3.back));
             var model = Instantiate(source.visual, spectator.transform, false);
             CharacterMeshes.OnSpawn(model.gameObject);
             var rig = model.GetComponent<Animator>();
-            ArmOpponent(spectator, rig);
+            if (armed) ArmOpponent(spectator, rig);
             spectator.AddComponent<BulletSurface>().surface = BulletSurface.Kind.Person;
             var capsule = spectator.AddComponent<CapsuleCollider>();
             capsule.center = source.controller.center;

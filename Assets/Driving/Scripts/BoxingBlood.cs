@@ -122,6 +122,18 @@ namespace Driving
             }
         }
 
+        internal void EmitDrip(Vector3 point, Vector3 normal)
+        {
+            if (!FightSettings.ShowBlood || drops.Count >= MaxShotDrops) return;
+            EnsureMesh();
+            drops.Add(new Drop {
+                point = point + normal * .008f,
+                velocity = Vector3.down * .12f + Vector3.ProjectOnPlane(normal, Vector3.up) * Random.Range(.04f, .16f),
+                diameter = Random.Range(.0013f, MaxDiameter),
+                size = .011f
+            });
+        }
+
         void EmitDrops(Vector3 point, Vector3 direction, Spray kind)
         {
             if (!FightSettings.ShowBlood) return;

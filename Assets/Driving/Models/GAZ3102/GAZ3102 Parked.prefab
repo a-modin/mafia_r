@@ -3887,8 +3887,8 @@ MonoBehaviour:
   wipersEnabled: 1
   startEngineOff: 1
   startDriverDoorOpen: 0
-  doorOpenClip: {fileID: 8300000, guid: 1d35a3bfd184473b9d318ad8a10afe68, type: 3}
-  doorCloseClip: {fileID: 8300000, guid: 146b958164f04a95871cf7cc36a5d0c2, type: 3}
+  doorOpenClip: {fileID: 8300000, guid: fddeaf5ae3ef4cdd8d1e4d7abfc59e48, type: 3}
+  doorCloseClip: {fileID: 8300000, guid: 06bf41e234dd4dfe85b06fadf83baf43, type: 3}
   doorBreakSpeed: 8
 --- !u!114 &5700335202050896831
 MonoBehaviour:
@@ -3938,7 +3938,7 @@ MonoBehaviour:
   idleEngine: {fileID: 1282804039122131659}
   loadedEngine: {fileID: 2185660762339714496}
   engineBank: {fileID: 11400000, guid: 1608cee864415f1eae1efcfda77cc59e, type: 2}
-  ignitionClip: {fileID: 8300000, guid: b12abd6f7fe65934a606a0e82217cc8e, type: 3}
+  ignitionClip: {fileID: 8300000, guid: db871bc83d584e24a268613c00a8a7db, type: 3}
   useSharedImpactSounds: 1
   tireSlip: {fileID: 405487382604213926}
   brakeFriction: {fileID: 54227174830122387}

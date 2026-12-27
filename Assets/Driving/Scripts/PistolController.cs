@@ -26,7 +26,7 @@ namespace Driving
 
         internal PistolAim Pistol { get; private set; }
         internal PistolShots Shots { get; private set; }
-        bool pistolSelected, drawReticle;
+        bool pistolSelected, drawReticle, alignPointer;
         internal bool Selected => pistolSelected;
         internal float DrawAmount { get; private set; }
         internal bool SwitchingWeapon => DrawAmount != (Selected ? 1f : 0f);
@@ -46,6 +46,11 @@ namespace Driving
         {
             if (selected && !CanEquip) return;
             if (selected && Pistol == null) CreateWeapon();
+            if (selected && !pistolSelected)
+            {
+                Pistol.BeginDraw();
+                alignPointer = true;
+            }
             pistolSelected = selected;
             previousTapUntil = float.NegativeInfinity;
             if (selected) hero.ExitGuard();
@@ -165,8 +170,22 @@ namespace Driving
                 var pad = GamepadControls.Current;
                 if (Application.isFocused && !SwitchingWeapon) HandleReloadInput(pad);
                 bool click = mouse && DesktopInput.LeftPressed;
-                if (Selected && CanAimPistol) Pistol.Aim(view, click ? Vector2.zero : pad.PistolLook, DesktopInput.Position,
-                    click || DesktopInput.LookDelta != Vector2.zero, mouse, Time.deltaTime);
+                if (Selected && CanAimPistol)
+                {
+                    // Ignore the old mouse position until the sight first appears.
+                    bool mouseAim = !Pistol.AimAhead ? click || DesktopInput.LookDelta != Vector2.zero :
+                        !alignPointer && DesktopInput.LookDelta != Vector2.zero;
+                    Pistol.Aim(view, click ? Vector2.zero : pad.PistolLook, DesktopInput.Position,
+                        mouseAim, mouse, Time.deltaTime);
+                }
+                if (alignPointer && drawReticle && mouse)
+                {
+                    // Align the hidden OS pointer once so the first small mouse
+                    // movement starts at the sight instead of the old cursor.
+                    if (Pistol.AimAhead && view.pixelRect.Contains(Pistol.Reticle))
+                        UnityEngine.InputSystem.Mouse.current?.WarpCursorPosition(Pistol.Reticle);
+                    alignPointer = false;
+                }
                 Pistol.Pose();
                 drawReticle &= Pistol.ShowReticle(mouse);
                 if (drawReticle && (click || pad.FirePressed)) Shots.Fire();

@@ -8,7 +8,7 @@ namespace Driving
     {
         readonly List<Vector3> source = new(), vertices = new();
         readonly List<int> indices = new(), triangles = new();
-        readonly List<Vector3> uv = new();
+        readonly List<Vector4> uv = new();
         byte[] outside = System.Array.Empty<byte>();
         // Clipping a triangle against six planes adds at most six vertices.
         readonly Vector3[] polygon = new Vector3[10], scratch = new Vector3[10];
@@ -93,12 +93,37 @@ namespace Driving
 
         internal void ReadPose(Mesh pose) => pose.GetVertices(source);
 
-        internal void Follow(Mesh result, List<int> skinIndices, Matrix4x4 toMark)
+        readonly Dictionary<Mesh, BloodRunoff.Surface> surfaces = new();
+
+        internal BloodRunoff BeginRunoff(Mesh mesh, Mesh baked, List<int> indices, int seed)
+        {
+            if (!surfaces.TryGetValue(mesh, out var surface))
+                surfaces.Add(mesh, surface = new BloodRunoff.Surface(baked));
+            return new BloodRunoff(surface, indices, vertices, seed);
+        }
+
+        internal void Follow(Mesh result, List<int> skinIndices, Matrix4x4 toMark,
+            BloodRunoff runoff, Matrix4x4 world, float dt, BoxingBlood blood = null)
         {
             vertices.Clear();
             foreach (int index in skinIndices)
                 vertices.Add(toMark.MultiplyPoint3x4(source[index]));
+            runoff.Advance(source, world, dt, blood);
+            bool growing = vertices.Count + runoff.VertexCount != result.vertexCount;
+            if (growing)
+            {
+                result.GetUVs(0, uv);
+                uv.RemoveRange(vertices.Count, uv.Count - vertices.Count);
+                triangles.Clear();
+                for (int i = 0; i < vertices.Count; i++) triangles.Add(i);
+            }
+            runoff.Draw(source, toMark, vertices, growing ? uv : null, triangles);
             result.SetVertices(vertices);
+            if (growing)
+            {
+                result.SetUVs(0, uv);
+                result.SetTriangles(triangles, 0, false);
+            }
             result.RecalculateBounds();
         }
 

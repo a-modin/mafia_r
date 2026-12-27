@@ -13,6 +13,27 @@ namespace Driving.Tests
         const string Prefab = "Assets/Driving/Models/GAZ3102/GAZ3102 Parked.prefab";
         const string Taxi = "Assets/Driving/Models/GAZ3102/GAZ3102 Taxi.prefab";
 
+        [TestCase(Prefab)]
+        [TestCase(Taxi)]
+        public void DoorsAndIgnitionUseVolgaRecordings(string path)
+        {
+            var car = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var doors = car.GetComponent<VehicleInteractions>();
+            var ignition = car.GetComponent<VehicleAudio>().ignitionClip;
+            Check(doors.doorOpenClip, "GAZ3102DoorOpen");
+            Check(doors.doorCloseClip, "GAZ3102DoorClose");
+            Check(ignition, "GAZ3102Ignition");
+            Assert.That(ignition.length * .53f, Is.InRange(1.65f, 1.75f));
+
+            static void Check(AudioClip clip, string name)
+            {
+                Assert.IsNotNull(clip, name);
+                Assert.AreEqual(name, clip.name);
+                Assert.AreEqual(48000, clip.frequency);
+                Assert.AreEqual(1, clip.channels);
+            }
+        }
+
         [UnityTest]
         public IEnumerator ArenaVolgasLineUpBeyondMercedes()
         {

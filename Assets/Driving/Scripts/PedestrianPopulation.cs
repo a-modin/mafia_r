@@ -10,7 +10,7 @@ namespace Driving
         readonly StreetWorkshop streets;
         readonly VehicleInput driver;
         readonly BoxingOpponent.ResidentFight residents;
-        readonly GameObject man, woman, youngWoman, grandmother;
+        readonly GameObject man, friend, woman, youngWoman, grandmother, elderlyMan;
         readonly PedestrianMap map;
         readonly List<Walker> walkers = new();
         readonly Plane[] viewPlanes = new Plane[6];
@@ -28,8 +28,10 @@ namespace Driving
             this.driver = driver;
             this.residents = residents;
             this.man = man;
+            friend = Resources.Load<GameObject>("GopnikFriend");
             this.woman = woman;
             this.youngWoman = youngWoman;
+            elderlyMan = Resources.Load<GameObject>("ElderlyMan");
             grandmother = Resources.Load<GameObject>("WalkingGrandmother");
         }
 
@@ -88,10 +90,12 @@ namespace Driving
                 if (Physics.CheckCapsule(spawn + Vector3.up * .39f, spawn + Vector3.up * 1.45f,
                     .32f, ~0, QueryTriggerInteraction.Ignore)) continue;
                 float roll = Random.value;
-                var prefab = roll < .4f ? man :
+                var prefab = roll < .2f && elderlyMan ? elderlyMan :
+                    roll < .3f && friend ? friend :
+                    roll < .4f ? man :
                     roll < .6f && youngWoman ? youngWoman :
                     roll < .8f || !grandmother ? woman : grandmother;
-                var walker = new Walker(this, prefab == man);
+                var walker = new Walker(this, prefab == man || prefab == friend);
                 if (!map.Route(p, walker.path)) continue;
                 var heading = walker.path[^1] - p;
                 var root = Object.Instantiate(prefab, spawn,
@@ -99,11 +103,8 @@ namespace Driving
                 if (root.TryGetComponent<GopnikResident>(out var resident)) resident.enabled = false;
                 var actor = root.GetComponent<WalkingPlayer>();
                 actor.stationaryPedestrian = false;
-                if (prefab == grandmother)
-                {
-                    GrandmotherOutfit.Apply(root, GrandmotherOutfit.Choose(0));
-                    walker.SetGrandmotherPace(actor);
-                }
+                if (prefab == grandmother) GrandmotherOutfit.Apply(root, GrandmotherOutfit.Choose(0));
+                if (prefab == grandmother || prefab == elderlyMan) walker.SetElderlyPace(actor, canSit: prefab == grandmother);
                 else if (prefab == youngWoman) actor.walkSpeed = Random.Range(1.2f, 1.45f);
                 else actor.walkSpeed = prefab == woman ? Random.Range(.9f, 1.1f) : Random.Range(1.15f, 1.65f);
                 root.GetComponent<SnowFootprints>().StreetSnow = streets.Banks;
@@ -136,11 +137,12 @@ namespace Driving
 
             readonly bool isMan;
             float untilRest, benchScan;
+            bool canUseBench;
             internal BenchVisit Visit { get; private set; }
 
             internal bool TryVisitBench()
             {
-                if (!Elderly || Visit != null || !population.map.Contains(Position)) return false;
+                if (!canUseBench || Visit != null || !population.map.Contains(Position)) return false;
                 Visit = BenchVisit.Find(actor, population.streets, population.nearby);
                 return Visit != null;
             }
@@ -157,8 +159,10 @@ namespace Driving
 
             internal bool Elderly { get; private set; }
 
-            internal void SetGrandmotherPace(WalkingPlayer pedestrian)
+            internal void SetElderlyPace(WalkingPlayer pedestrian, bool canSit)
             {
+                // BenchRestPose requires the grandmother skeleton and coat blend shape.
+                canUseBench = canSit;
                 Elderly = true;
                 pedestrian.walkSpeed = Random.Range(.52f, .72f);
                 untilRest = Random.Range(8f, 18f);
@@ -346,7 +350,7 @@ namespace Driving
                 }
                 var p = Position;
                 var map = population.map;
-                if (Elderly && rejoin < 0 && wait <= 0 && passing <= 0)
+                if (canUseBench && rejoin < 0 && wait <= 0 && passing <= 0)
                 {
                     benchScan -= dt;
                     if (Visit == null && benchScan <= 0)

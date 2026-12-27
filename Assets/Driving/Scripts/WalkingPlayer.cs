@@ -387,6 +387,9 @@ namespace Driving
             var direction = Vector3.ProjectOnPlane(transform.position - attacker.transform.position, Vector3.up).normalized;
             if (HitsTaken < MaxHealth)
             {
+                if (animator && animator.TryGetComponent<LooseHat>(out var hat) &&
+                    HeroPunch.IsHeadHit(animator.GetBoneTransform(HumanBodyBones.Head).position, point))
+                    hat.Drop(direction);
                 // The AI pauses steering during hit recovery. Turn before sampling that pose.
                 bool isOpponent = TryGetComponent<BoxingOpponent>(out _);
                 if (direction != Vector3.zero && isOpponent)

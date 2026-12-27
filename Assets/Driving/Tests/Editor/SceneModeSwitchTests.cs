@@ -26,6 +26,9 @@ namespace Driving.Tests
                 Assert.AreEqual(SceneModeSwitch.StartupPath, SceneModeSwitch.LastScenePath);
                 SceneModeSwitch.RememberScene(SceneModeSwitch.CourtyardPath);
                 Assert.AreEqual(SceneModeSwitch.CourtyardPath, SceneModeSwitch.LastScenePath);
+                AssertStartScene(SceneModeSwitch.CourtyardPath);
+                SceneModeSwitch.RememberScene(SceneModeSwitch.SparringPath);
+                AssertStartScene(SceneModeSwitch.SparringPath);
                 SceneModeSwitch.RememberScene(SceneModeSwitch.ViewerPath);
                 SceneModeSwitch.RememberScene("Assets/Unrelated.unity");
                 Assert.AreEqual(SceneModeSwitch.ViewerPath, SceneModeSwitch.LastScenePath);
@@ -39,6 +42,13 @@ namespace Driving.Tests
                 if (existed) PlayerPrefs.SetString(key, previous);
                 else PlayerPrefs.DeleteKey(key);
                 PlayerPrefs.Save();
+                Driving.Editor.DrivingFirstOpen.SetStartScene();
+            }
+
+            static void AssertStartScene(string expected)
+            {
+                Driving.Editor.DrivingFirstOpen.SetStartScene();
+                Assert.AreEqual(expected, UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene));
             }
         }
 
@@ -311,6 +321,9 @@ namespace Driving.Tests
                 yield return null;
                 var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
                 editor.SetPlacement(true);
+                editor.Place(CourtyardObjectEditor.Model.FsbOfficer, new Vector3(12, .02f, 12));
+                editor.Place(CourtyardObjectEditor.Model.FsbCoat, new Vector3(13.5f, .02f, 12));
+                editor.Place(CourtyardObjectEditor.Model.ElderlyMan, new Vector3(15, .02f, 12));
                 editor.Place(CourtyardObjectEditor.Model.YoungWoman, new Vector3(18, .02f, 12));
                 editor.SetSelectedYaw(92);
                 editor.SetPlacement(false);
@@ -321,6 +334,24 @@ namespace Driving.Tests
                 Assert.That(editor == null);
                 yield return null;
                 var yard = GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform;
+                var suit = yard.Find("ФСБ · пиджак");
+                var coat = yard.Find("ФСБ · пальто");
+                Assert.That(suit.position.x, Is.EqualTo(12).Within(.01f));
+                Assert.That(coat.position.x, Is.EqualTo(13.5f).Within(.01f));
+                Assert.IsNull(suit.GetComponentInChildren<Cloth>());
+                Assert.IsTrue(coat.GetComponentInChildren<Cloth>().enabled);
+                Assert.IsNull(suit.GetComponentInChildren<OfficerSmoking>());
+                var smoker = coat.GetComponentInChildren<OfficerSmoking>();
+                Assert.IsNotNull(smoker.Held);
+                var officer = coat.GetComponent<WalkingPlayer>();
+                officer.ApplyBlast(Vector3.right * 2);
+                yield return null;
+                Assert.IsNull(smoker.Held);
+                Assert.IsNotNull(smoker.Discarded);
+                var elder = yard.Find("Дедушка").GetComponent<WalkingPlayer>();
+                Assert.IsTrue(elder.stationaryPedestrian);
+                Assert.That(elder.transform.position.x, Is.EqualTo(15).Within(.01f));
+                Assert.IsTrue(elder.animator.isHuman);
                 var girl = yard.Find("Девушка").GetComponent<WalkingPlayer>();
                 Assert.IsTrue(girl.stationaryPedestrian);
                 Assert.IsEmpty(girl.patrolWaypoints);
@@ -746,8 +777,7 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator ModesKeepTheirOwnStateAcrossSwitches()
         {
-            Assert.That(EditorSceneManager.playModeStartScene, Is.Not.Null);
-            Assert.That(UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene), Is.EqualTo(SceneModeSwitch.SparringPath));
+            EditorSceneManager.playModeStartScene = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(SceneModeSwitch.SparringPath);
             EditorSceneManager.OpenScene(SceneModeSwitch.WorkshopPath);
             yield return new EnterPlayMode();
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();

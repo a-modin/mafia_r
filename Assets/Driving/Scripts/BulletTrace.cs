@@ -58,6 +58,12 @@ namespace Driving
             return shape.GetComponentInParent<WalkingPlayer>();
         }
 
+        // The substation box includes the roof overhang. Its concrete apron
+        // has a separate collider and must not be treated as a metal panel.
+        internal static CourtyardPropSnow Substation(Collider shape) =>
+            shape.TryGetComponent<CourtyardPropSnow>(out var prop) &&
+            prop.GetComponentInChildren<SubstationApron>(true) ? prop : null;
+
         internal static Component Assembly(Collider shape)
         {
             Component assembly = shape.GetComponentInParent<VehicleDamage>();
@@ -67,6 +73,7 @@ namespace Driving
             if (!assembly) assembly = shape.GetComponentInParent<StreetLampImpact>();
             if (!assembly) assembly = shape.GetComponentInParent<KioskStreetLamp>();
             if (!assembly) assembly = shape.GetComponentInParent<KioskSnowWear>();
+            if (!assembly) assembly = Substation(shape);
             return assembly;
         }
 
@@ -179,6 +186,7 @@ namespace Driving
                     assembly.GetComponentsInChildren(parts);
                     foreach (var part in parts)
                     {
+                        if (assembly is CourtyardPropSnow && part.TryGetComponent<SubstationApron>(out _)) continue;
                         if (part.forceRenderingOff || BulletMarks.IsGlassFilm(part)) continue;
                         float distance = length + .00001f;
                         if (!MeshPick.Closer(part, ray, ref distance, out var normal, out int slot)) continue;

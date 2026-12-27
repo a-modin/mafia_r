@@ -185,6 +185,37 @@ namespace Driving
         bool IsTrafficVehicle => TryGetComponent<TrafficDriver>(out _);
         internal bool StartsWithSnow => isActiveAndEnabled && covered && !IsTrafficVehicle;
 
+        int initialPercent = 100;
+        internal int InitialPercent => covered ? initialPercent : 0;
+
+        internal void SetInitialPercent(int percent)
+        {
+            percent = Mathf.Clamp(percent, 0, 100);
+            if (percent == InitialPercent) return;
+            covered = percent > 0;
+            initialPercent = covered ? percent : 100;
+            lost = (100 - initialPercent) * .01f;
+            glassWear = Mathf.InverseLerp(ThinLayerAt, 1f, lost);
+            if (layers != null) ApplyInitialSnow();
+        }
+
+        void ApplyInitialSnow()
+        {
+            // Moving the editor slider back can restore the full drift.
+            lastSettle = -1f;
+            SettleCaps(Mathf.Clamp01(lost / ThinLayerAt));
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap) continue;
+                cap.GetPropertyBlock(finish);
+                finish.SetFloat(SnowLost, LossFor(i));
+                if (cap == windshieldFilm) SetWipeProperties(cap);
+                cap.SetPropertyBlock(finish);
+            }
+            UpdateVisibility();
+        }
+
         void OnEnable()
         {
             if (caps == null) return;
@@ -273,7 +304,8 @@ namespace Driving
             // Some cars have just the drift. Project fresh snow on the real pane even without a contact film.
             if (rearDrift >= 0 && rearFilm < 0 && panels[rearDrift])
                 BindGlassPowder(panels[rearDrift], false, rearDrift);
-            UpdateVisibility();
+            if (initialPercent < 100 && settling == null) ApplyInitialSnow();
+            else UpdateVisibility();
         }
 
         void BindGlassPowder(MeshRenderer pane, bool side, int cap)

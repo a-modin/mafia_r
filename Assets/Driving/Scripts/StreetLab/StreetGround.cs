@@ -483,6 +483,24 @@ namespace Driving.Streets
             Paint(new Vector2(point.x, point.z), true, axis.sqrMagnitude > .001f ? axis.normalized : Vector2.up, left);
         }
 
+        internal void StampPaw(Vector3 point, Vector2 axis)
+        {
+            if (WorldAtmosphere.SnowTracksOff || SnowDepth(point) <= 0) return;
+            Paint(new Vector2(point.x, point.z), false, axis, false, paw: true);
+        }
+
+        // A broad rear pad and two pairs of toes. Feather the edges over a
+        // texel so the small toes survive diagonal steps on the 512² mask.
+        static float PawPressure(float along, float across)
+        {
+            static float Pad(float x, float y) => Mathf.Clamp01(1.45f - x * x - y * y);
+            float side = Mathf.Abs(across);
+            float heel = Pad(side / .034f, (along + .026f) / .025f);
+            float inner = Pad((side - .016f) / .015f, (along - .036f) / .021f);
+            float outer = Pad((side - .043f) / .015f, (along - .010f) / .019f);
+            return Mathf.Max(heel, Mathf.Max(inner, outer));
+        }
+
         internal void StampCrate(Vector3 point, Vector2 axis, Vector2 half)
         {
             if (!HasSnow) return;
@@ -508,14 +526,14 @@ namespace Driving.Streets
         }
 
         // A footprint can straddle four tiles. Only upload touched tiles once
-        // per frame. Red stores tyres and green stores boots and crates.
+        // per frame. Red stores tyres and green stores boots, paws and crates.
         void Paint(Vector2 point, bool boot, Vector2 axis, bool left, float length = 0, float travel = 0,
-            float skid = 0, Vector2 crate = default, float trailWidth = 0, bool onRim = false)
+            float skid = 0, Vector2 crate = default, float trailWidth = 0, bool onRim = false, bool paw = false)
         {
             bool authored = trailWidth > 0;
             bool box = crate.x > 0;
-            float reach = box ? crate.magnitude : authored ? .30f : boot ? .17f : onRim ? .077f : .137f;
-            int channel = boot || box ? 1 : 0;
+            float reach = box ? crate.magnitude : authored ? .30f : boot ? .17f : paw || onRim ? .077f : .137f;
+            int channel = boot || box || paw ? 1 : 0;
             var end = point + axis * length;
             var low = Vector2.Min(point, end) - Vector2.one * reach;
             var high = Vector2.Max(point, end) + Vector2.one * reach;
@@ -570,6 +588,7 @@ namespace Driving.Streets
                         // Soft compression with a darker rim under the frame.
                         mask = Mathf.Clamp01(edge * 45f) * (.5f + .38f * Mathf.Clamp01(2f - edge * 24f));
                     }
+                    else if (paw) mask = PawPressure(along, across);
                     else if (boot)
                     {
                         mask = DeformableSnow.SoleDepth(along, across, left) / .02f;

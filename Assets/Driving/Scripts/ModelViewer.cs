@@ -26,6 +26,13 @@ namespace Driving
         VehiclePaint paint;
         SandboxDamage sandboxDamage;
         MarketCrate marketCrate;
+        SpruceTrunk spruce;
+        float spruceHeight = 24f, spruceDiameter = .84f;
+        int spruceSeed = 1, spruceTiers = 20;
+        float branchSpread = 1f;
+        bool showBranches = true, showFoliage = true;
+        float foliageDensity = 1f;
+        bool inspectBark;
         KioskPreview kioskPreview;
         MetalGarage garage;
         ShellGarage shell;
@@ -49,7 +56,7 @@ namespace Driving
 
         public static float FitDistance(Vector3 size, float fieldOfView, float aspect)
         {
-            float radius = Mathf.Max(.1f, size.magnitude * .5f);
+            float radius = Mathf.Max(.01f, size.magnitude * .5f);
             float halfVertical = fieldOfView * Mathf.Deg2Rad * .5f;
             float halfHorizontal = Mathf.Atan(Mathf.Tan(halfVertical) * Mathf.Max(.1f, aspect));
             return radius / Mathf.Sin(Mathf.Min(halfVertical, halfHorizontal)) * 1.12f;
@@ -57,22 +64,30 @@ namespace Driving
         void Start()
         {
             viewCamera = Camera.main;
+            var catalog = new List<Entry>(entries ?? Array.Empty<Entry>());
+            if (!catalog.Exists(e => e.label == SpruceTrunk.Label))
+                catalog.Insert(catalog.FindLastIndex(e => e.category == "Деревья") + 1,
+                    new Entry { category = "Деревья", label = SpruceTrunk.Label });
             var cratePrefab = Resources.Load<GameObject>("MarketCrate/Crate");
             if (cratePrefab)
             {
-                var catalog = new List<Entry>(entries ?? Array.Empty<Entry>());
                 if (!catalog.Exists(e => e.label == "Деревянный ящик"))
                     catalog.Add(new Entry { category = "Окружение", label = "Деревянный ящик", prefab = cratePrefab });
                 if (!catalog.Exists(e => e.label == BurntCrate.Label))
                     catalog.Insert(catalog.FindIndex(e => e.label == "Деревянный ящик") + 1,
                         new Entry { category = "Окружение", label = BurntCrate.Label });
-                entries = catalog.ToArray();
             }
-            if (entries != null && entries.Length > 0) Select(0);
+            entries = catalog.ToArray();
+            Select(0);
         }
         void OnEnable()
         {
             // After a script reload Unity restores the selection but not the runtime renderer caches.
+            if (spruce && modelRenderers.Count == 0)
+            {
+                Select(selected);
+                return;
+            }
             if (!marketCrate || modelRenderers.Count != 0) return;
             bool pallet = marketCrate.IsPallet;
             int rows = marketCrate.Rows;
@@ -95,6 +110,8 @@ namespace Driving
             var entry = entries[index];
             sandboxDamage = null;
             marketCrate = null;
+            if (spruce) orbit.SetAngles(135, 18);
+            spruce = null;
             kioskPreview?.Release();
             kioskPreview = null;
             garage = null;
@@ -102,7 +119,15 @@ namespace Driving
             dents = null;
             controlsScroll = Vector2.zero;
             propSnow = null;
-            if (entry.label == BurntCrate.Label) current = BurntCrate.Create();
+            if (entry.label == SpruceTrunk.Label)
+            {
+                spruce = SpruceTrunk.Create(spruceHeight, spruceDiameter, spruceSeed, spruceTiers, branchSpread, foliageDensity);
+                spruce.ShowBranches = showBranches;
+                spruce.ShowFoliage = showFoliage;
+                current = spruce.gameObject;
+                orbit.SetAngles(-5, 0);
+            }
+            else if (entry.label == BurntCrate.Label) current = BurntCrate.Create();
             else if (entry.prefab) current = Instantiate(entry.prefab);
             else return;
             current.name = entry.label;
@@ -124,7 +149,10 @@ namespace Driving
             if (current.GetComponent<VehicleController>()) current.AddComponent<VehicleLod>();
             foreach (var body in current.GetComponentsInChildren<Rigidbody>(true)) { body.isKinematic = true; body.detectCollisions = false; }
             foreach (var collider in current.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
-            foreach (var particle in current.GetComponentsInChildren<ParticleSystem>(true)) particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            // Small props can carry a persistent effect, e.g. a smoking ember.
+            if (entry.category != "Предметы")
+                foreach (var particle in current.GetComponentsInChildren<ParticleSystem>(true))
+                    particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             if (entry.supportsSandboxDamage)
             {
                 sandboxDamage = current.AddComponent<SandboxDamage>();
@@ -173,6 +201,7 @@ namespace Driving
         void Frame()
         {
             if (!current || !viewCamera) return;
+            inspectBark = false;
             var renderers = current.GetComponentsInChildren<Renderer>();
             Bounds bounds = new Bounds(current.transform.position, Vector3.one);
             bool found = false;
@@ -180,7 +209,8 @@ namespace Driving
             float usableWidth = Mathf.Max(100, Screen.width - PanelWidth * 2f);
             float baseDistance = FitDistance(bounds.size, viewCamera.fieldOfView, usableWidth / Mathf.Max(1f, Screen.height));
             orbit.SetTarget(bounds.center, baseDistance);
-            viewCamera.nearClipPlane = Mathf.Max(.01f, baseDistance / 1000f);
+            // Leave room to zoom into centimetre-sized props.
+            viewCamera.nearClipPlane = Mathf.Max(Mathf.Clamp(baseDistance * .02f, .001f, .01f), baseDistance / 1000f);
             viewCamera.farClipPlane = Mathf.Max(500f, baseDistance * 10f);
         }
         void Update()
@@ -235,14 +265,16 @@ namespace Driving
         void ApplyDisplayMode()
         {
             if (!viewCamera) return;
-            if (propSnow) propSnow.SetDepth(displayMode == DisplayMode.Textured ? SnowDepth : 0f);
+            float depth = displayMode == DisplayMode.Textured ? SnowDepth : 0f;
+            if (propSnow) propSnow.SetDepth(depth);
+            if (spruce) spruce.SetSnow(depth, displayMode == DisplayMode.Solid);
             if (!solidMaterial) { solidMaterial=new Material(Shader.Find("Standard")); solidMaterial.color=Color.gray; }
             for (int i=0;i<modelRenderers.Count;i++)
             {
                 var renderer=modelRenderers[i];
                 if (!renderer) continue;
                 var mats=originalMaterials[i];
-                if (displayMode==DisplayMode.Solid)
+                if (displayMode == DisplayMode.Solid && !(spruce && renderer == spruce.NeedleRenderer))
                 {
                     mats=new Material[mats.Length];
                     for (int j=0;j<mats.Length;j++) mats[j]=solidMaterial;
@@ -298,6 +330,75 @@ namespace Driving
             }
         }
 
+        void DrawSpruce()
+        {
+            GUILayout.Space(8);
+            GUILayout.Label($"Высота · {spruceHeight:0.0} м", small);
+            float height = RoundToStep(GUILayout.HorizontalSlider(spruceHeight, 8, 36), 10);
+            GUILayout.Label($"Диаметр ствола · {spruceDiameter * 100:0} см", small);
+            float diameter = RoundToStep(GUILayout.HorizontalSlider(spruceDiameter, .3f, 1.3f), 100);
+            bool visible = GUILayout.Toggle(showBranches, "Основные ветви");
+            int tiers = spruceTiers;
+            float spread = branchSpread;
+            float density = foliageDensity;
+            bool foliage = showFoliage;
+            if (visible)
+            {
+                GUILayout.Label($"Ярусы · {tiers}", small);
+                tiers = Mathf.RoundToInt(GUILayout.HorizontalSlider(tiers, 10, 28));
+                GUILayout.Label($"Длина ветвей · {spread * 100:0}%", small);
+                spread = RoundToStep(GUILayout.HorizontalSlider(spread, .6f, 1.4f), 100);
+                foliage = GUILayout.Toggle(foliage, "Побеги и хвоя");
+                if (foliage)
+                {
+                    GUILayout.Label($"Густота · {density * 100:0}%", small);
+                    density = RoundToStep(GUILayout.HorizontalSlider(density, .4f, 1.6f), 20);
+                }
+            }
+            bool another = GUILayout.Button($"Другая ель · {spruceSeed}", button);
+            bool branchesChanged = tiers != spruceTiers || spread != branchSpread;
+            bool visibilityChanged = visible != showBranches || foliage != showFoliage;
+            bool densityChanged = density != foliageDensity;
+            if (densityChanged) spruce.Density = foliageDensity = density;
+            if (foliage != showFoliage) spruce.ShowFoliage = showFoliage = foliage;
+            if (visibilityChanged) spruce.ShowBranches = showBranches = visible;
+            spruceTiers = tiers;
+            branchSpread = spread;
+            if (another || height != spruceHeight || diameter != spruceDiameter)
+            {
+                if (another) spruceSeed++;
+                bool resize = height != spruceHeight || diameter != spruceDiameter;
+                spruceHeight = height;
+                spruceDiameter = diameter;
+                spruce.Generate(height, diameter, spruceSeed, tiers, spread);
+                if (inspectBark && resize) FocusBark();
+                else if (!inspectBark) Frame();
+            }
+            else if (branchesChanged || visibilityChanged || densityChanged)
+            {
+                if (branchesChanged) spruce.GenerateBranches(height, diameter, spruceSeed, tiers, spread);
+                else if (densityChanged) spruce.GenerateFoliage(height, diameter, spruceSeed);
+                if (!inspectBark && (branchesChanged || visibilityChanged)) Frame();
+            }
+            if (GUILayout.Button("Кора крупным планом", button)) FocusBark();
+            if (visible && foliage && GUILayout.Button("Хвоя крупным планом", button))
+            {
+                inspectBark = false;
+                orbit.SetAngles(-12, 0);
+                orbit.SetTarget(spruce.FoliageFocus(), spruceHeight * .125f);
+                viewCamera.nearClipPlane = .01f;
+            }
+            static float RoundToStep(float value, int steps) => Mathf.Round(value * steps) / steps;
+        }
+
+        internal void FocusBark()
+        {
+            inspectBark = true;
+            orbit.SetAngles(-5, 0);
+            orbit.SetTarget(Vector3.up * 1.3f, spruceDiameter * 2.25f, spruceDiameter * .8f);
+            viewCamera.nearClipPlane = .01f;
+        }
+
         void OnGUI()
         {
             if(!SceneModeSwitch.InterfaceVisible) return;
@@ -317,7 +418,8 @@ namespace Driving
             controlsScroll = GUILayout.BeginScrollView(controlsScroll);
             GUILayout.Label(selected >= 0 ? entries[selected].label : "Просмотр", heading);
             GUILayout.Space(8); GUILayout.Label("Мышь или правый стик — вращение\nКолесо — масштаб", small);
-            if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(135, 18); Frame(); }
+            if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(spruce ? -5 : 135, spruce ? 0 : 18); Frame(); }
+            if (spruce) DrawSpruce();
             if (kioskPreview != null) DrawKioskPreview();
             if (shell && shell.DrawWear(small, out float shellWear))
             {
@@ -383,7 +485,7 @@ namespace Driving
                 sandboxDamagePercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(sandboxDamagePercent, 0, 100));
                 sandboxDamage.SetPercent(sandboxDamagePercent);
             }
-            if (propSnow && displayMode == DisplayMode.Textured)
+            if ((propSnow || (spruce && spruce.ShowBranches)) && displayMode == DisplayMode.Textured)
             {
                 if (marketCrate && GUILayout.Button(showCrateSnow ? "Убрать снег" : "Показать снег", button))
                 {
@@ -400,7 +502,8 @@ namespace Driving
                         if (showCrateSnow) crateSnowDepth = depth;
                     }
                     else propSnowDepth = depth;
-                    propSnow.SetDepth(depth);
+                    if (spruce) spruce.SetSnow(depth);
+                    else propSnow.SetDepth(depth);
                 }
             }
             if (grime)
@@ -443,7 +546,15 @@ namespace Driving
             if (selected >= 0 && animator && entries[selected].animations != null && entries[selected].animations.Length > 0)
             {
                 GUILayout.Space(8); GUILayout.Label("АНИМАЦИИ", small);
-                for (int i=0; i<entries[selected].animations.Length; i++) if (entries[selected].animations[i] && GUILayout.Button((entries[selected].animations[i].name.StartsWith("walk", StringComparison.OrdinalIgnoreCase) ? "Ходьба" : entries[selected].animations[i].name.StartsWith("run", StringComparison.OrdinalIgnoreCase) ? "Бег" : entries[selected].animations[i].name), animationIndex == i ? selectedButton : button)) PlayAnimation(i);
+                for (int i = 0; i < entries[selected].animations.Length; i++)
+                {
+                    var clip = entries[selected].animations[i];
+                    if (!clip) continue;
+                    string label = clip.name.StartsWith("walk", StringComparison.OrdinalIgnoreCase) ? "Ходьба"
+                        : clip.name.StartsWith("run", StringComparison.OrdinalIgnoreCase) ? "Бег"
+                        : clip.name == "Sniff" ? "Нюхает землю" : clip.name;
+                    if (GUILayout.Button(label, animationIndex == i ? selectedButton : button)) PlayAnimation(i);
+                }
             }
             GUILayout.EndScrollView(); GUILayout.EndArea();
         }

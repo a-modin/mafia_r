@@ -52,6 +52,19 @@ namespace Driving.Tests
             Object.DestroyImmediate(ground);
         }
 
+        [Test]
+        public void BeanieIsOpenBelowTheCrown()
+        {
+            var hat = fighter.animator.GetComponent<LooseHat>().hat;
+            var mesh = hat.GetComponent<MeshFilter>().sharedMesh;
+            var start = hat.TransformPoint(new Vector3(.003f, -.15f, .01f));
+            var ray = new Ray(start, hat.up);
+            float distance = .3f;
+            Assert.IsTrue(MeshPick.Closer(mesh, hat, ray, ref distance, out _));
+            // From below the first surface should be the lining near the top.
+            Assert.Greater(hat.InverseTransformPoint(ray.GetPoint(distance)).y, .035f);
+        }
+
         void Frame()
         {
             opponent.Advance(Dt);
@@ -228,6 +241,10 @@ namespace Driving.Tests
                             high = Mathf.Max(high, y);
                         }
                     }
+                    var cap = walker.animator.GetComponent<LooseHat>();
+                    if (cap && !cap.Dropped)
+                        foreach (var vertex in cap.hat.GetComponent<MeshFilter>().sharedMesh.vertices)
+                            high = Mathf.Max(high, cap.hat.TransformPoint(vertex).y);
                     return high - low;
                 }
                 float heroHeight = Height(hero), residentHeight = Height(fighter);
@@ -304,6 +321,15 @@ namespace Driving.Tests
                 Assert.True(gathering.PlaceFriends());
                 var friends = gathering.GetComponentsInChildren<BoxingOpponent>();
                 Assert.That(friends, Has.Length.EqualTo(3));
+                var original = friends[0].Fighter.animator.avatar;
+                var friend = friends[1].Fighter.animator;
+                Assert.That(friend.avatar, Is.Not.SameAs(original));
+                Assert.That(friend.avatar.isHuman && friend.avatar.isValid, Is.True);
+                Assert.That(friends[2].Fighter.animator.avatar, Is.SameAs(original));
+                var cap = friend.GetComponent<LooseHat>().hat;
+                Assert.That(cap.parent, Is.SameAs(friend.GetBoneTransform(HumanBodyBones.Head)));
+                Assert.That(cap.GetComponent<MeshFilter>().sharedMesh.name, Is.EqualTo("Knit"));
+                Assert.That(cap.GetComponent<MeshRenderer>().sharedMaterial.mainTexture, Is.Not.Null);
                 var target = friends[index];
                 foreach (var npc in friends)
                 {

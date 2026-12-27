@@ -87,6 +87,13 @@ namespace Driving
         public static DeformableSnow Active { get; private set; }
         // Street banks belong to the workshop and deliberately do not replace the legacy Active map.
         static DeformableSnow streetBanks;
+        internal static DeformableSnow SpraySurface(GameObject source)
+        {
+            var scene = source.scene;
+            if (streetBanks && streetBanks.gameObject.scene == scene) return streetBanks;
+            return Active && Active.gameObject.scene == scene ? Active : null;
+        }
+
         internal static DeformableSnow FireSurface(GameObject source)
         {
             var scene = source.scene;

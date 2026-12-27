@@ -152,7 +152,7 @@ namespace Driving
             SurfaceAtVertex(x,z),SurfaceAtVertex(x+1,z),SurfaceAtVertex(x,z+1),SurfaceAtVertex(x+1,z+1));
         static float InterpolateSurface(Vector4 corners,float u,float v) =>
             Mathf.Lerp(Mathf.Lerp(corners.x,corners.y,u),Mathf.Lerp(corners.z,corners.w,u),v);
-        float VehicleSurfaceY(Vector2 point)
+        internal float VehicleSurfaceY(Vector2 point)
         {
             var grid=point/CutStep;
             int x=Mathf.FloorToInt(grid.x),z=Mathf.FloorToInt(grid.y);
@@ -308,6 +308,7 @@ namespace Driving
         }
         [SerializeField] Material snowClodMaterial;
         ParticleSystem impactSnow,impactClods,impactDust,tyreDirt,tyreSnow,wheelPowder,driftGrains;
+        ParticleSystem spruceClods, sprucePowder, spruceDust;
         struct Landing
         {
             public Vector3 point,rotation;
@@ -641,6 +642,55 @@ namespace Driving
             Random.Range(1.7f, 3.9f) * (.76f + .36f * pace) * Mathf.Lerp(.22f, 1f, impact);
 
         const float PowderGravity = .46f, ClodGravity = .64f;
+        const float DustGravity = .08f;
+        const int SpruceGroups = 38, SpruceDensity = 5, PowderPerGroup = 6;
+
+        static float FallTime(float height, float fall, float gravity) =>
+            2f * height / (Mathf.Sqrt(fall * fall + 2f * gravity * height) + fall);
+
+        internal void DropSpruceSnow(Transform tree, Mesh cover, float amount)
+        {
+            if (!cover || cover.vertexCount == 0 || amount <= 0f) return;
+            // Reserve room for overlapping falls without crowding out wheel and bumper spray.
+            const int fullBurst = SpruceGroups * SpruceDensity;
+            if (!spruceClods) spruceClods = CreateClods("Spruce snow clods", 5 * fullBurst, ClodGravity);
+            bool powder = EnsureSnowPowder(ref sprucePowder, "Spruce snow powder", 3 * fullBurst * PowderPerGroup, fadeStart: .35f);
+            bool dust = powder && EnsureSnowDust(ref spruceDust, "Spruce snow dust", 1.5f);
+            var vertices = cover.vertices;
+            int count = SpruceDensity * Mathf.CeilToInt(SpruceGroups * amount);
+            for (int i = 0; i < count; i++)
+            {
+                var point = tree.TransformPoint(vertices[Random.Range(0, vertices.Length)]);
+                float height = point.y - tree.position.y;
+                if (height < .15f) continue;
+                var outward = Vector3.ProjectOnPlane(point - tree.position, Vector3.up).normalized;
+                // One expanding puff per group of falling clods, starting on the same branch.
+                if (dust && i % SpruceDensity == 0)
+                {
+                    float fall = Random.Range(1.25f, 2.4f);
+                    float flight = FallTime(height, fall, -Physics.gravity.y * DustGravity);
+                    EmitSnowDust(spruceDust, point, Vector3.down * fall + outward * Random.Range(.25f, .8f),
+                        1f, Mathf.Min(flight, Random.Range(1.1f, 1.7f)));
+                }
+                for (int j = 0; j <= (powder ? PowderPerGroup : 0); j++)
+                {
+                    bool chunk = j == 0;
+                    float fall = Random.Range(.15f, 1.1f);
+                    float gravity = -Physics.gravity.y * (chunk ? ClodGravity : PowderGravity);
+                    float flight = FallTime(height, fall, gravity);
+                    var drift = Random.insideUnitCircle * (chunk ? .25f : .7f);
+                    var particle = new ParticleSystem.EmitParams {
+                        position = point,
+                        velocity = outward * Random.Range(.25f, 1.1f) + new Vector3(drift.x, -fall, drift.y),
+                        startLifetime = chunk ? flight : Mathf.Min(flight, Random.Range(.65f, 1.65f)),
+                        startSize = chunk ? Random.Range(.045f, .115f) : Random.Range(.09f, .24f),
+                        startColor = Color.white
+                    };
+                    if (chunk) particle.angularVelocity3D = Random.insideUnitSphere * 480f;
+                    (chunk ? spruceClods : sprucePowder).Emit(particle, 1);
+                }
+            }
+        }
 
         internal bool ThrowBulletSnow(Vector3 point, Vector3 normal, Vector3 along)
         {
@@ -721,40 +771,50 @@ namespace Driving
                 (clod ? impactClods : impactSnow).Emit(particle,1);
             }
         }
+        bool EnsureSnowDust(ref ParticleSystem dust, string label, float drag)
+        {
+            if (dust) return true;
+            if (!EnsureSnowPowder(ref dust, label, 384, gravity: DustGravity, fadeStart: .12f)) return false;
+            var size = dust.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, .55f, .75f, 1.5f));
+            var air = dust.limitVelocityOverLifetime;
+            air.enabled = true;
+            air.drag = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0f, .65f, drag));
+            air.multiplyDragByParticleVelocity = false;
+            air.multiplyDragByParticleSize = false;
+            air.dampen = 0f;
+            return true;
+        }
+
+        static void EmitSnowDust(ParticleSystem dust, Vector3 position, Vector3 velocity, float strength, float lifetime)
+        {
+            dust.Emit(new ParticleSystem.EmitParams {
+                position = position,
+                velocity = velocity,
+                startSize = Random.Range(1.1f, 1.9f) * strength,
+                startColor = new Color(1f, 1f, 1f, Random.Range(.24f, .4f)),
+                startLifetime = lifetime
+            }, 1);
+        }
+
         void ThrowImpactDust(Vector3 contact, Vector2 normal, float speed, float impact, float volume)
         {
             dustRemainder += volume * 9f;
             int count = Mathf.FloorToInt(dustRemainder);
             if (count == 0) return;
             dustRemainder -= count;
-            if (!impactDust)
-            {
-                if (!EnsureSnowPowder(ref impactDust, "Impact snow dust", 384, gravity: .08f, fadeStart: .12f)) return;
-                var size = impactDust.sizeOverLifetime;
-                size.enabled = true;
-                size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, .55f, .75f, 1.5f));
-                var air = impactDust.limitVelocityOverLifetime;
-                air.enabled = true;
-                // Let dust clear the bumper before slowing it down as it expands.
-                air.drag = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0f, .65f, 16f));
-                air.multiplyDragByParticleVelocity = false;
-                air.multiplyDragByParticleSize = false;
-                air.dampen = 0f;
-            }
+            if (!EnsureSnowDust(ref impactDust, "Impact snow dust", 16f)) return;
             count = Mathf.Min(count, impactDust.main.maxParticles - impactDust.particleCount);
             var forward = new Vector3(normal.x, 0f, normal.y);
             var side = Vector3.Cross(Vector3.up, forward);
             float strength = Mathf.Lerp(.35f, 1f, impact);
             for (int i = 0; i < count; i++)
             {
-                impactDust.Emit(new ParticleSystem.EmitParams {
-                    position = contact + Vector3.up * .08f + side * Random.Range(-.1f, .1f),
-                    velocity = forward * (speed * Random.Range(.98f, 1.34f))
-                        + (side * Random.Range(-4.5f, 4.5f) + Vector3.up * Random.Range(1.6f, 4.8f)) * strength,
-                    startSize = Random.Range(1.1f, 1.9f) * strength,
-                    startColor = new Color(1f, 1f, 1f, Random.Range(.24f, .4f)),
-                    startLifetime = Random.Range(.85f, 1.45f) * strength
-                }, 1);
+                var position = contact + Vector3.up * .08f + side * Random.Range(-.1f, .1f);
+                var velocity = forward * (speed * Random.Range(.98f, 1.34f))
+                    + (side * Random.Range(-4.5f, 4.5f) + Vector3.up * Random.Range(1.6f, 4.8f)) * strength;
+                EmitSnowDust(impactDust, position, velocity, strength, Random.Range(.85f, 1.45f) * strength);
             }
         }
 
@@ -811,6 +871,9 @@ namespace Driving
             if(driftGrains) Release(driftGrains.gameObject);
             if(tyreDirt) Release(tyreDirt.gameObject);
             if(impactClods) Release(impactClods.gameObject);
+            if(spruceClods) Release(spruceClods.gameObject);
+            if(sprucePowder) Release(sprucePowder.gameObject);
+            if(spruceDust) Release(spruceDust.gameObject);
             if(impactDust) Release(impactDust.gameObject);
             if(impactSnow) Release(impactSnow.gameObject);
             foreach(var pair in cutMeshes)

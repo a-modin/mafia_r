@@ -655,9 +655,9 @@ namespace Driving.Editor
     [InitializeOnLoad]
     public static class DrivingFirstOpen
     {
-        static void SetStartScene()
+        public static void SetStartScene()
         {
-            var path = SceneModeSwitch.StartupPath;
+            var path = SceneModeSwitch.LastScenePath;
             EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
         }
 

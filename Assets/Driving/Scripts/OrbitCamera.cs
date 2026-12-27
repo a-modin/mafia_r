@@ -8,9 +8,12 @@ namespace Driving
         Vector3 target;
         float distance, baseDistance, yaw = 135f, pitch = 18f;
 
-        internal void SetTarget(Vector3 pivot, float initialDistance)
+        float minHorizontalDistance;
+
+        internal void SetTarget(Vector3 pivot, float initialDistance, float minHorizontalDistance = 0f)
         {
             target = pivot;
+            this.minHorizontalDistance = minHorizontalDistance;
             baseDistance = distance = initialDistance;
         }
 
@@ -44,7 +47,10 @@ namespace Driving
             float minimumPitch = Mathf.Asin(Mathf.Clamp((floor - target.y) / distance, -1f, 1f)) * Mathf.Rad2Deg;
             pitch = Mathf.Max(pitch, minimumPitch);
             var rotation = Quaternion.Euler(pitch, yaw, 0);
-            camera.transform.SetPositionAndRotation(target - rotation * Vector3.forward * distance, rotation);
+            float actualDistance = distance;
+            if (minHorizontalDistance > 0)
+                actualDistance = Mathf.Max(distance, minHorizontalDistance / Mathf.Cos(pitch * Mathf.Deg2Rad));
+            camera.transform.SetPositionAndRotation(target - rotation * Vector3.forward * actualDistance, rotation);
         }
     }
 }

@@ -125,6 +125,7 @@ namespace Driving.Streets
         internal bool CanDetour(Vector2 p, float waist) => ground.CanDetour(p, waist);
 
         internal float HeightAt(Vector3 position) => ground.HeightAt(Flat(position));
+        internal void StampPaw(Vector3 point, Vector3 forward) => ground.StampPaw(point, Flat(forward));
 
         void Rebuild()
         {

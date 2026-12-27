@@ -74,7 +74,7 @@ namespace Driving
                     // Unlike a picking normal, the winding distinguishes entry from exit.
                     if (crossings != null)
                         crossings.Add(new RaycastHit { distance = distance, point = ray.GetPoint(distance),
-                            normal = inverse.transpose.MultiplyVector(Vector3.Cross(ab, ac)).normalized });
+                            normal = SurfaceNormal(inverse, Vector3.Cross(ab, ac)) });
                     if (distance >= nearest) continue;
                     nearest = distance;
                     normal = Vector3.Cross(ab, ac);
@@ -83,10 +83,19 @@ namespace Driving
             }
             if (slot >= 0)
             {
-                normal = inverse.transpose.MultiplyVector(normal).normalized;
+                normal = SurfaceNormal(inverse, normal);
                 if (Vector3.Dot(normal, ray.direction) > 0) normal = -normal;
             }
             return slot >= 0;
+        }
+
+        // On small facial triangles Vector3.normalized can round a valid cross
+        // product to zero, losing the distinction between an entry and an exit.
+        static Vector3 SurfaceNormal(Matrix4x4 inverse, Vector3 normal)
+        {
+            var world = inverse.transpose.MultiplyVector(normal);
+            float length = world.magnitude;
+            return length > 0f ? world / length : Vector3.zero;
         }
 
         static bool Intersect(Vector3 origin, Vector3 direction, Vector3 a, Vector3 ab, Vector3 ac, out float distance)
@@ -173,7 +182,7 @@ namespace Driving
                     }
                 }
                 if (slot < 0) return false;
-                normal = inverse.transpose.MultiplyVector(normal).normalized;
+                normal = SurfaceNormal(inverse, normal);
                 if (Vector3.Dot(normal, ray.direction) > 0) normal = -normal;
                 return true;
             }

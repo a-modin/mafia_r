@@ -370,6 +370,114 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void DelayedDripsVaryAndLandAfterLeavingTheMovingWound()
+        {
+            var floor = new GameObject("Drip floor");
+            var blood = new GameObject("Drips").AddComponent<BoxingBlood>();
+            var panel = new Mesh();
+            Mesh mark = null;
+            var state = Random.state;
+            bool show = FightSettings.ShowBlood;
+            try
+            {
+                FightSettings.ShowBlood = true;
+                floor.transform.position = Vector3.up * 99.5f;
+                floor.AddComponent<BoxCollider>().size = new Vector3(40, 1, 40);
+                Physics.SyncTransforms();
+                panel.vertices = new[] { new Vector3(-1,-1,0), Vector3.up, new Vector3(1,-1,0) };
+                panel.triangles = new[] { 0,1,2 };
+                var projection = new BulletMarkProjection();
+                var indices = new System.Collections.Generic.List<int>();
+                mark = projection.Project(panel, Matrix4x4.identity, null, indices);
+                var intervals = new System.Collections.Generic.HashSet<int>();
+                var pose = panel.vertices.ToList();
+                for (int seed = 1; seed <= 4; seed++)
+                {
+                    var flow = projection.BeginRunoff(panel, panel, indices, seed);
+                    int previous = 0, count = 0;
+                    for (int tick = 1; tick <= 240; tick++)
+                    {
+                        var world = Matrix4x4.Translate(new Vector3(tick * .05f, 101, 0));
+                        flow.Advance(pose, world, 1f/12, blood);
+                        if (blood.Airborne == 0) continue;
+                        Assert.AreEqual(1, blood.Airborne);
+                        Assert.That(tick - previous, Is.InRange(8, 16));
+                        intervals.Add(tick - previous);
+                        previous = tick;
+                        count++;
+                        blood.Advance(1f);
+                        Assert.Zero(blood.Airborne);
+                        var points = blood.GetComponent<MeshFilter>().sharedMesh.vertices;
+                        float x = points.Skip(points.Length - 4).Average(v => v.x);
+                        Assert.That(x, Is.EqualTo(tick * .05f).Within(.2f));
+                    }
+                    Assert.Greater(count, 14);
+                    Assert.Greater(previous, 224);
+                }
+                Assert.Greater(intervals.Count, 1);
+            }
+            finally
+            {
+                Random.state = state;
+                FightSettings.ShowBlood = show;
+                Object.DestroyImmediate(blood.gameObject);
+                Object.DestroyImmediate(floor);
+                Object.DestroyImmediate(mark);
+                Object.DestroyImmediate(panel);
+            }
+        }
+
+        [Test]
+        public void RunoffCrossesSeamTurnsWithGravityAndDriesOnFabric()
+        {
+            var panel = new Mesh();
+            Mesh mark = null;
+            try
+            {
+                // Duplicate the diagonal vertices as on a UV seam.
+                var a = new Vector3(-.5f,-.52f,0);
+                var b = new Vector3(.5f,.48f,0);
+                panel.vertices = new[] { a, new Vector3(-.5f,.48f,0), b, a, b, new Vector3(.5f,-.52f,0) };
+                panel.triangles = new[] { 0,1,2,3,4,5 };
+                var projection = new BulletMarkProjection();
+                var indices = new System.Collections.Generic.List<int>();
+                mark = projection.Project(panel, Matrix4x4.identity, null, indices);
+                var flow = projection.BeginRunoff(panel, panel, indices, 1);
+                projection.ReadPose(panel);
+                void Step(float seconds, float degrees)
+                {
+                    var world = Matrix4x4.Rotate(Quaternion.Euler(0,0,degrees));
+                    projection.Follow(mark, indices, Matrix4x4.identity, flow, world, seconds);
+                }
+                Step(2, 0);
+                var first = mark.vertices.Skip(indices.Count).ToArray();
+                Assert.That(Vector3.Distance(first[0], first[1]), Is.InRange(.0078f, .0234f));
+                Assert.Less(first.Min(v => v.y), -.035f);
+                Step(2, 90);
+                CollectionAssert.AreEqual(first, mark.vertices.Skip(indices.Count).Take(first.Length));
+                Assert.Less(mark.vertices.Skip(indices.Count + first.Length).Min(v => v.x), -.02f);
+                Step(6, 90);
+                int atTenSeconds = mark.vertexCount;
+                Step(1, 90);
+                Assert.Greater(mark.vertexCount, atTenSeconds);
+                Step(5, 90);
+                var dry = mark.vertices;
+                Step(2, 0);
+                CollectionAssert.AreEqual(dry, mark.vertices);
+                panel.vertices = panel.vertices.Select(v => v + Vector3.forward).ToArray();
+                projection.ReadPose(panel);
+                Step(.1f, 0);
+                Assert.IsTrue(mark.vertices.All(v => Mathf.Abs(v.z - 1) < .001f));
+                Assert.IsFalse(ShaderUtil.ShaderHasError(Resources.Load<Shader>("BulletMark")));
+            }
+            finally
+            {
+                Object.DestroyImmediate(mark);
+                Object.DestroyImmediate(panel);
+            }
+        }
+
+        [Test]
         public void CharacterControllerReceivesRedMark()
         {
             target.AddComponent<WalkingPlayer>();

@@ -8,6 +8,11 @@ namespace Driving
         [SerializeField] float[] rpms, loads;
         [SerializeField] AudioClip[] loops;
         float[][] samples;
+        internal float Idle => rpms[0];
+        internal float Limit => rpms[^1];
+        internal int Count => loops.Length;
+        internal AudioClip Loop(int i) => loops[i];
+        internal string LoopTitle(int i) => $"{rpms[i / loads.Length]} об/мин  ·  {loads[i % loads.Length] * 100:0}%";
 
         internal EngineLoopMixer CreateMixer()
         {

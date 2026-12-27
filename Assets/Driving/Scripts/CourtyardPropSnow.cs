@@ -15,6 +15,7 @@ namespace Driving
         Mesh mesh;
         MeshRenderer cover;
         float currentDepth;
+        internal Mesh CoverMesh => mesh;
         internal float VisibleDepth => cover && cover.enabled ? currentDepth : 0f;
         float skirtDepth;
         bool pitchedRoof;
@@ -40,6 +41,12 @@ namespace Driving
         }
 
         void ApplyWeather(float amount) => SetDepth(Mathf.Clamp01(amount) * (automaticSnow ? automaticMaxDepth : BenchSnow.MaxDepth));
+
+        internal void SetAccumulationSurface(MeshFilter source)
+        {
+            accumulationSurface = source;
+            SurfaceChanged();
+        }
 
         internal void SurfaceChanged()
         {
@@ -276,6 +283,17 @@ namespace Driving
                 foreach (var level in garageLevels) level.renderer.enabled = cover.enabled;
             if (depth <= 0f || triangles.Count == 0) return;
 
+            FillMesh(mesh, depth);
+            if (garageLevels != null)
+            {
+                foreach (var level in garageLevels) level.Update(vertices);
+                garageLod.localReferencePoint = mesh.bounds.center;
+                garageLod.size = mesh.bounds.size.z;
+            }
+        }
+
+        internal void FillMesh(Mesh target, float depth)
+        {
             vertices.Clear();
             for (int i = 0; i < surface.Count; i++)
             {
@@ -288,17 +306,11 @@ namespace Driving
                 foreach (var point in surface) vertices.Add(point - localUp * skirtDepth);
             else vertices.AddRange(surface);
 
-            mesh.Clear();
-            mesh.SetVertices(vertices);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-            if (garageLevels != null)
-            {
-                foreach (var level in garageLevels) level.Update(vertices);
-                garageLod.localReferencePoint = mesh.bounds.center;
-                garageLod.size = mesh.bounds.size.z;
-            }
+            target.Clear();
+            target.SetVertices(vertices);
+            target.SetTriangles(triangles, 0);
+            target.RecalculateNormals();
+            target.RecalculateBounds();
         }
 
         void OnDestroy()

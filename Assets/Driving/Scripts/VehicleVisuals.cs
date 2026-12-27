@@ -9,6 +9,14 @@ namespace Driving
         Quaternion[] rotationOffsets;
         PuncturedTyre[] punctures;
 
+#if UNITY_EDITOR
+        void OnEnable()
+        {
+            // Script reload can deserialize the null array for intact tyres as an empty array.
+            if (punctures is { Length: 0 }) punctures = null;
+        }
+#endif
+
         internal PuncturedTyre PunctureAt(int index) => punctures?[index];
 
         internal void StopRimSounds()
