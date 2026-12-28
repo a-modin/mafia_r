@@ -26,6 +26,31 @@ namespace Driving
         internal Material[] balconyFrames;
         Material warmFrame, neutralFrame, coolFrame;
         internal Material panel, joint, felt;
+        internal Material mosaic, gas, ochre, redBase, portal, nineAddress, apron;
+
+        internal void PrepareGazoprovod()
+        {
+            if (mosaic) return;
+            mosaic = Copy(panel);
+            mosaic.name = "Бежевая фасадная плитка";
+            mosaic.SetFloat("_Surface", -1);
+            Material Tint(string name, Color tint)
+            {
+                var m = Copy(neutralFrame);
+                m.name = name;
+                m.color = tint;
+                return m;
+            }
+            gas = Tint("Газовая труба", new Color(1f, .68f, .04f));
+            ochre = Tint("Охристые ограждения", new Color(.88f, .51f, .14f));
+            redBase = Tint("Красный цоколь", new Color(.63f, .17f, .12f));
+            portal = Tint("Штукатурка подъезда", new Color(.97f, .72f, .59f));
+            apron = Tint("Обшивка балконов", new Color(.91f, .9f, .85f));
+            nineAddress = Copy(address);
+            nineAddress.mainTexture = Resources.Load<Texture2D>("GazoprovodAddress");
+            nineAddress.SetTexture("_EmissionMap", nineAddress.mainTexture);
+            facadeMaterials = new List<Material>(facadeMaterials) { mosaic, gas, ochre, redBase, portal, apron }.ToArray();
+        }
         Material[] facadeMaterials;
 
         internal void SetFacadeOffset(Vector4 offset)
@@ -146,6 +171,7 @@ namespace Driving
                     new Color(.65f, .50f, .36f) * (i < FabricTints.Length ? 1f : DimIntensity));
             brickPatina.color = new Color(.36f, .31f, .24f, wear * .71f);
             address.SetColor("_EmissionColor", new Color(.74f, .73f, .66f) * night);
+            if (nineAddress) nineAddress.SetColor("_EmissionColor", address.GetColor("_EmissionColor"));
             entranceLamp.SetColor("_EmissionColor", new Color(1f, .62f, .29f) * (.51f * night));
             windowGlass.SetFloat("_Daylight", 1f - night);
             balconyGlass.SetFloat("_Daylight", 1f - night);
@@ -153,6 +179,16 @@ namespace Driving
 
         internal IEnumerable<Material> PreviewInstances()
         {
+            if (mosaic)
+            {
+                yield return mosaic;
+                yield return gas;
+                yield return ochre;
+                yield return redBase;
+                yield return portal;
+                yield return apron;
+                yield return nineAddress;
+            }
             yield return ice;
             yield return sill;
             yield return lintel;

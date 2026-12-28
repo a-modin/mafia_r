@@ -23,6 +23,7 @@ namespace Driving
         public Transform[] vents=new Transform[0];
         public Renderer[] indicatorLenses=new Renderer[0];
         public Light[] indicatorLights=new Light[0];
+        public IkarusEquipment ikarus;
         [SerializeField] Transform wiperRig;
         [SerializeField] AnimationClip wiperSweep;
         [SerializeField] bool wipersEnabled = true;
@@ -36,6 +37,7 @@ namespace Driving
         float startDelayRemaining = WiperStartDelay;
         float wiperClock, lastWiperPose;
         VehicleSnowCover wiperSnow;
+        IkarusWipers coachWipers;
 
         [SerializeField] bool startEngineOff;
         [SerializeField] bool startDriverDoorOpen;
@@ -45,6 +47,7 @@ namespace Driving
         {
             if (startDriverDoorOpen) RestoreParkedPanels(1);
             wiperDamage = GetComponent<VehicleDamage>();
+            if (ikarus) coachWipers = new IkarusWipers(transform);
             bool snowy = TryGetComponent(out wiperSnow) && wiperSnow.StartsWithSnow;
             Car.SetEngineRunning(!startEngineOff && !snowy);
             Headlights = Car.EngineRunning ? HeadlightMode.On : HeadlightMode.Off;
@@ -67,7 +70,7 @@ namespace Driving
             float waiting = Mathf.Min(startDelayRemaining, dt);
             startDelayRemaining -= waiting;
             dt -= waiting;
-            if (dt <= 0 || !wiperRig || !wiperSweep || (!wipersEnabled && wiperClock == 0f)) return;
+            if (dt <= 0 || (coachWipers == null && (!wiperRig || !wiperSweep)) || (!wipersEnabled && wiperClock == 0f)) return;
             float apex = WiperStrokeSeconds * .5f;
             float period = WiperStrokeSeconds + WiperPauseSeconds;
             float start = wiperClock;
@@ -103,7 +106,8 @@ namespace Driving
                 if (high > low) wiperSnow.ClearGlassFlecks(low, high);
             }
             if (pose == lastWiperPose) return;
-            wiperSweep.SampleAnimation(wiperRig.gameObject, pose * wiperSweep.length);
+            if (coachWipers != null) coachWipers.Pose(pose);
+            else wiperSweep.SampleAnimation(wiperRig.gameObject, pose * wiperSweep.length);
             lastWiperPose = pose;
         }
 
@@ -507,6 +511,7 @@ namespace Driving
 
         void OnDestroy()
         {
+            coachWipers?.Release();
             if (swingingDoors == null) return;
             foreach (var swing in swingingDoors)
                 if (swing != null && swing.debris)
@@ -542,8 +547,18 @@ namespace Driving
             for(int i=0;i<vents.Length;i++) if(vents[i]) { closedVents[i]=vents[i].localRotation; ventAxes[i]=vents[i].InverseTransformDirection(transform.up).normalized; }
         }
         internal Quaternion ClosedPanelRotation(int index) => closedPanels[index];
-        public bool IsPanelOpen(int index) { Initialize(); return index>=0 && index<open.Length && open[index]; }
-        public void SetPanelOpen(int index,bool value) { Initialize(); if(index>=0 && index<open.Length && !IsDoorDetached(index)) { StopSwing(index); open[index]=value; } }
+        public bool IsPanelOpen(int index)
+        {
+            if (ikarus) return ikarus.IsOpen(index);
+            Initialize();
+            return index>=0 && index<open.Length && open[index];
+        }
+        public void SetPanelOpen(int index,bool value)
+        {
+            if (ikarus) { ikarus.SetDoor(index, value); return; }
+            Initialize();
+            if(index>=0 && index<open.Length && !IsDoorDetached(index)) { StopSwing(index); open[index]=value; }
+        }
         public void SetPanelProgress(int index,float value)
         {
             Initialize(); if(index<0||index>=progress.Length||!panels[index]||IsDoorDetached(index)) return;
@@ -556,6 +571,7 @@ namespace Driving
         // or knocking snow off a parked car as a layout loads.
         internal void RestoreParkedPanels(int mask)
         {
+            if (ikarus) { ikarus.Restore(mask); return; }
             Initialize();
             for (int i = 0; i < panels.Length && i < 6; i++)
             {
@@ -619,7 +635,7 @@ namespace Driving
             return source;
         }
 
-        void PlayDoorSound(int index,bool opening)
+        internal void PlayDoorSound(int index,bool opening)
         {
             if(!Application.isPlaying) return;
             if (TryGetComponent<VehicleDamage>(out var damage) && damage.HasExploded) return;
@@ -632,19 +648,29 @@ namespace Driving
             if(!clip) return;
             if(!doorAudio[index])
             {
-                doorAudio[index]=CreateSpatialAudio(panels[index], "Door audio");
+                var hinge = ikarus ? ikarus.jambLeaves[index*2] : panels[index];
+                doorAudio[index] = CreateSpatialAudio(hinge, "Door audio");
             }
-            doorAudio[index].PlayOneShot(clip, .35f);
+            var source = doorAudio[index];
+            if (ikarus)
+            {
+                // A reversed stroke cuts off the old latch. Vary pitch slightly
+                // so the four pneumatic drives do not play in phase.
+                source.Stop();
+                source.pitch = 1f + index * .009f;
+            }
+            source.PlayOneShot(clip, ikarus ? .45f : .35f);
         }
         // Detaching hides the mounted leaf. Its loose physics copy can disappear independently.
         public bool IsDoorDetached(int index) =>
             index >= 0 && index < 4 && index < panels.Length && panels[index] && !panels[index].gameObject.activeSelf;
 
-        public int AccessDoor(Vector3 position)=>transform.InverseTransformPoint(position).x<=0?0:1;
+        public int AccessDoor(Vector3 position)=>ikarus || transform.InverseTransformPoint(position).x<=0?0:1;
         public void SetWindowsOpen(bool value) { Initialize(); WindowsOpen=value; }
         public void SetVentsOpen(bool value) { Initialize(); VentsOpen=value; }
         public void CloseAll()
         {
+            if (ikarus) ikarus.SetAll(false);
             Initialize(); for(int i=0;i<open.Length;i++) SetPanelOpen(i,false);
             WindowsOpen=false; VentsOpen=false;
         }
@@ -679,12 +705,17 @@ namespace Driving
         public void ToggleEngine()
         {
             if (Car.EngineRunning || Car.EngineStarting) Car.SetEngineRunning(false);
-            else if (useZhiguliDrivingPose) StartEngineWithHeadlights();
+            else if (useZhiguliDrivingPose || ikarus) StartEngineWithHeadlights();
             else Car.BeginIgnition();
         }
         public void Advance(float deltaTime)
         {
             Initialize();
+            if (ikarus)
+            {
+                ikarus.Advance(deltaTime);
+                ikarus.ApplyLights(ResolveHeadlights(ikarus.effects.nightAmount > .5f));
+            }
             for(int i=0;i<panels.Length;i++) if(panels[i])
             {
                 if(controlledPanels[i] || !panels[i].gameObject.activeSelf) continue;
@@ -700,8 +731,8 @@ namespace Driving
             if(HazardsEnabled) signalTime=Mathf.Repeat(signalTime+deltaTime,1f);
             bool showHazard=HazardLit;
             signalBlock.SetColor("_EmissionColor",showHazard?new Color(5f,1.2f,.015f):Color.black);
-            foreach(var lens in indicatorLenses) if(lens) lens.SetPropertyBlock(signalBlock);
-            foreach(var light in indicatorLights) if(light) light.intensity=showHazard?1.1f:0;
+            foreach(var lens in indicatorLenses) if(lens && lens.enabled) lens.SetPropertyBlock(signalBlock);
+            foreach(var light in indicatorLights) if(light) light.intensity=showHazard && light.enabled?1.1f:0;
         }
     }
 }

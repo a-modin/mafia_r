@@ -13,6 +13,32 @@ namespace Driving.Tests
         const string Prefab = "Assets/Driving/Models/GAZ3102/GAZ3102 Parked.prefab";
         const string Taxi = "Assets/Driving/Models/GAZ3102/GAZ3102 Taxi.prefab";
 
+        [Test]
+        public void BeaconCanBeRemovedIndependentlyOfBodyColour()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(Prefab);
+            var car = Object.Instantiate(prefab);
+            try
+            {
+                var paint = car.GetComponent<VehiclePaint>();
+                Assert.IsTrue(paint.HasRemovableBeacon);
+                var beacon = paint.Lightbar;
+                beacon.SetFlashing(true);
+                Assert.IsTrue(beacon.Flashing);
+                paint.SetBeaconInstalled(false);
+                Assert.IsFalse(beacon.Flashing);
+                Assert.IsFalse(beacon.gameObject.activeSelf);
+                paint.Apply(1);
+                Assert.IsNull(paint.Lightbar);
+                Assert.IsNotNull(prefab.GetComponent<VehiclePaint>().Lightbar);
+                paint.SetBeaconInstalled(true);
+                Assert.AreSame(beacon, paint.Lightbar);
+                Assert.IsFalse(beacon.Flashing);
+                Assert.AreEqual(1, paint.colourIndex);
+            }
+            finally { Object.DestroyImmediate(car); }
+        }
+
         [TestCase(Prefab)]
         [TestCase(Taxi)]
         public void DoorsAndIgnitionUseVolgaRecordings(string path)

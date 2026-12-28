@@ -14,10 +14,10 @@ namespace Driving
         Vector3[] vertices;
         Color[] colors;
         Vector2[] uv;
-        readonly Vector3[] previous=new Vector3[4];
-        readonly Vector3[] previousSide=new Vector3[4];
-        readonly bool[] connected=new bool[4];
-        readonly float[] distance=new float[4];
+        readonly Vector3[] previous=new Vector3[VehicleController.MaxTrackWheels];
+        readonly Vector3[] previousSide=new Vector3[VehicleController.MaxTrackWheels];
+        readonly bool[] connected=new bool[VehicleController.MaxTrackWheels];
+        readonly float[] distance=new float[VehicleController.MaxTrackWheels];
         int cursor;
         static readonly System.Collections.Generic.List<TireMarks> activeTracks = new();
         public static bool ShouldMark(float speed,float slip,float brake)
@@ -45,9 +45,10 @@ namespace Driving
         {
             if(!vehicle) return;
             bool changed=false;
-            for(int i=0;i<4;i++)
+            var wheels = vehicle.TrackWheels;
+            for(int i=0;i<Mathf.Min(wheels.Length, connected.Length);i++)
             {
-                var wheel=vehicle.wheels[i];
+                var wheel=wheels[i];
                 if(!wheel || !wheel.enabled || vehicle.OnRim(i) || !wheel.GetGroundHit(out WheelHit hit)) { connected[i]=false; continue; }
                 float slip=Mathf.Max(Mathf.Abs(hit.sidewaysSlip),Mathf.Abs(hit.forwardSlip));
                 if(!ShouldMark(vehicle.SpeedKph,slip,vehicle.BrakeAmount)) { connected[i]=false; continue; }
@@ -62,6 +63,10 @@ namespace Driving
                     {
                         float intensity=Mathf.Max(Mathf.InverseLerp(0.16f,0.75f,slip),vehicle.BrakeAmount*0.55f);
                         AddSegment(previous[i], point, previousSide[i], side, distance[i], intensity);
+                        float offset = vehicle.TwinOffset(i);
+                        if (offset != 0f)
+                            AddSegment(previous[i] + previousSide[i].normalized * offset,
+                                point + side.normalized * offset, previousSide[i], side, distance[i], intensity);
                         distance[i] += step / .28f;
                         changed=true;
                     }
@@ -121,7 +126,7 @@ namespace Driving
 
         public void BreakTrails()
         {
-            for(int i=0;i<4;i++) connected[i]=false;
+            System.Array.Clear(connected, 0, connected.Length);
             var snow=GetComponent<SnowWheelTracks>(); if(snow) snow.BreakTrails();
         }
         void OnDestroy() => ReleaseMesh();

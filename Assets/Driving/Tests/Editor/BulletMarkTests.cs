@@ -219,6 +219,64 @@ namespace Driving.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void WindowShotReachesSeatedDriverAndSprayCanReturnToGlass(bool patrol)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = Object.Instantiate(prefab, new Vector3(300, 100, 500), Quaternion.identity);
+            var trace = new BulletTrace();
+            var spray = new BloodSurfaces();
+            var state = Random.state;
+            try
+            {
+                Random.InitState(42);
+                var visual = TrafficOccupant.Seat(car.transform, patrol);
+                Physics.SyncTransforms();
+                var vehicle = car.GetComponent<VehicleController>();
+                var driver = vehicle.DriverTarget;
+                Assert.IsNotNull(driver);
+                var head = driver.HeadBone.position + Vector3.up * .065f;
+                var ray = new Ray(head - Vector3.right * 2f, Vector3.right);
+                var aim = trace.Sweep(ray, 1.65f, target.transform, peopleOnly: true, aimedCar: vehicle).Single().hit.point;
+                var contacts = trace.Sweep(ray, 4f, target.transform);
+                Assert.AreEqual("Glass_FL_Main", contacts[0].part.name);
+                var body = contacts[1];
+                Assert.AreSame(driver, body.person);
+                Assert.Less(Vector3.Distance(body.hit.point, aim), .001f);
+                var delta = -ray.direction;
+                spray.Prepare(new Bounds(head, Vector3.one * 3f));
+                Assert.IsTrue(spray.First(aim, delta, out var stain, out var pane, out var slot));
+                Assert.AreSame(contacts[0].part, pane);
+                spray.Add(pane, slot, stain.point, stain.normal, Vector3.down, .01f, .01f, 1f);
+                Assert.AreEqual(1, spray.Count);
+
+                var arm = driver.Rig.GetBoneTransform(HumanBodyBones.LeftLowerArm).position;
+                ShotReaction.Hit(driver, driver.Rig, null, arm, ray.direction, true);
+                Assert.AreEqual(.8f, driver.Health, .001f);
+                ShotReaction.Hit(driver, driver.Rig, null, arm, ray.direction, false);
+                Assert.AreEqual(.8f, driver.Health, .001f);
+                ShotReaction.Hit(driver, driver.Rig, null, body.hit.point, ray.direction, true);
+                Assert.IsTrue(vehicle.DriverDown);
+                var ai = car.AddComponent<TrafficDriver>();
+                ai.vehicle = vehicle;
+                vehicle.SetInput(1f, 0f, false);
+                ai.DriveStep();
+                Assert.IsTrue(vehicle.HandbrakeApplied);
+                Assert.AreEqual(0, driver.Health);
+                Assert.IsEmpty(visual.GetComponentsInChildren<Collider>());
+                visual.SetActive(false);
+                Assert.IsFalse(trace.Sweep(ray, 4f, target.transform).Any(c => c.person));
+            }
+            finally
+            {
+                Random.state = state;
+                spray.Dispose();
+                trace.Dispose();
+                Object.DestroyImmediate(car);
+            }
+        }
+
         [TestCase("VAZ2107/VAZ2107 Parked", "Glass_FL_Main", "Glass_FR_Main")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke", "Glass_SideFront_L", "Glass_SideFront_R")]
         public void BulletCrossesBothSideWindowsWithinOneCar(string model, string entry, string exit)

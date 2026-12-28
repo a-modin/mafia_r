@@ -155,7 +155,7 @@ namespace Driving.Streets
             ground = null;
         }
 
-        internal TopDownCamera ViewController => !car && !StrokeActive && !panning && !draggingIron && handle < 0
+        internal TopDownCamera ViewController => !car && !StrokeActive && !panning && !draggingIron && !draggingCrosswalk && handle < 0
             ? placementCamera : null;
         internal static StreetWorkshop ActiveYard { get; private set; }
 
@@ -211,7 +211,8 @@ namespace Driving.Streets
             plan = value;
             selected = null;
             // The snow brush is independent of the strokes stored in the plan.
-            if (!record && tool == (int)Feature.Snow + 1) brush.Clear();
+            if (!record && editingCrosswalks) BeginCrosswalks();
+            else if (!record && tool == (int)Feature.Snow + 1) brush.Clear();
             else SetTool(0);
             if (record) Commit();
             else Rebuild();
@@ -238,6 +239,9 @@ namespace Driving.Streets
         internal void SetTool(int value)
         {
             brush.Clear();
+            if (editingCrosswalks && crossingIndex >= 0) selected = null;
+            editingCrosswalks = draggingCrosswalk = false;
+            crossingIndex = -1;
             editingIron = draggingIron = false;
             ironIndex = -1;
             ironMode = 0;
@@ -259,8 +263,12 @@ namespace Driving.Streets
                     draft = snowBrush ??= new Street(kind, default, Vector2.up);
                     return;
                 }
-                draft = selected?.kind == kind && !selected.Area
-                    ? selected.CopyProfile() : new Street(kind, default, Vector2.up);
+                if (selected?.kind == kind && !selected.Area) draft = selected.CopyProfile();
+                else
+                {
+                    draft = new Street(kind, default, Vector2.up);
+                    if (kind == Feature.Road) draft.SetLanes(2);
+                }
             }
         }
 
@@ -433,6 +441,7 @@ namespace Driving.Streets
             }
             if (!SceneModeSwitch.InterfaceVisible)
             {
+                draggingCrosswalk = false;
                 if (Painting) brush.Clear();
                 validPointer = panning = draggingIron = false;
                 return;
@@ -455,7 +464,7 @@ namespace Driving.Streets
                 else UndoStroke();
             }
             if (command && DesktopInput.Pressed(Key.S)) Save();
-            if (!editingIron && tool == 0 && selected != null && (DesktopInput.Pressed(Key.Delete) || DesktopInput.Pressed(Key.Backspace))) Remove();
+            if (!editingCrosswalks && !editingIron && tool == 0 && selected != null && (DesktopInput.Pressed(Key.Delete) || DesktopInput.Pressed(Key.Backspace))) Remove();
 
             bool over = OverMap;
             if (StrokeActive && (DesktopInput.RightHeld || DesktopInput.MiddlePressed || !over))
@@ -466,7 +475,7 @@ namespace Driving.Streets
             {
                 pointer = UnderMouse();
                 if (courtyard) pointer = courtyard.SnapPoint(pointer);
-                else if (!editingIron && !Painting && grid) pointer = new Vector2(Mathf.Round(pointer.x * 2), Mathf.Round(pointer.y * 2)) * .5f;
+                else if (!editingIron && !editingCrosswalks && !Painting && grid) pointer = new Vector2(Mathf.Round(pointer.x * 2), Mathf.Round(pointer.y * 2)) * .5f;
                 if ((!courtyard || !courtyard.GridSnap) && !Painting && !Outlining && snapping && (tool != 0 || (handle >= 0 && !draft.Area)) && !DesktopInput.Held(Key.LeftShift))
                 {
                     var ignore = handle >= 0 ? selected : null;
@@ -475,6 +484,7 @@ namespace Driving.Streets
                 }
             }
             validPointer = over && StreetPlan.Inside(pointer);
+            if (editingCrosswalks) { UpdateCrosswalks(); return; }
             if (editingIron) { UpdateIron(); return; }
             if (Painting)
             {
@@ -628,8 +638,8 @@ namespace Driving.Streets
             if (reverse) t = 1 - t;
             var dir = driveStreet.Direction(t) * (reverse ? -1 : 1);
             var p = driveStreet.At(t);
-            var lane = p + new Vector2(dir.y, -dir.x) * (driveStreet.width * .25f);
-            if (driveStreet.width >= 5.6f && StreetPlan.Inside(lane)) p = lane;
+            var lane = p + new Vector2(dir.y, -dir.x) * driveStreet.LaneOffset(0);
+            if (StreetPlan.Inside(lane)) p = lane;
             if (dir.sqrMagnitude < .1f) dir = (driveStreet.b - driveStreet.a).normalized * (reverse ? -1 : 1);
             var rot = Quaternion.LookRotation(World(dir));
             float height = ground.HeightAt(p);

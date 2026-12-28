@@ -12,6 +12,47 @@ namespace Driving.Tests
     {
         const string PrefabPath = "Assets/Driving/Models/WinterWoman/Winter Woman.prefab";
 
+        [TestCase("Models/WinterWoman/WinterWoman.mat")]
+        [TestCase("Resources/WinterWomanLow.mat")]
+        public void CoatRendersFromInside(string path)
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>("Assets/Driving/" + path);
+            Assert.That(material.shader, Is.EqualTo(Resources.Load<Shader>("CharacterFade")));
+            Assert.That(ShaderUtil.ShaderHasError(material.shader), Is.False);
+            Assert.That(material.GetFloat("_Cull"), Is.Zero);
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            var camera = new GameObject("Coat lining test").AddComponent<Camera>();
+            var target = RenderTexture.GetTemporary(32, 32, 24);
+            var previous = RenderTexture.active;
+            var pixel = new Texture2D(1, 1);
+            try
+            {
+                quad.GetComponent<Renderer>().sharedMaterial = material;
+                quad.transform.position = Vector3.right * 200f;
+                // Unity's quad faces -Z. Look through its back from +Z.
+                camera.transform.position = quad.transform.position + Vector3.forward;
+                camera.transform.forward = Vector3.back;
+                camera.farClipPlane = 2f;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.magenta;
+                camera.targetTexture = target;
+                camera.Render();
+                RenderTexture.active = target;
+                pixel.ReadPixels(new Rect(16, 16, 1, 1), 0, 0);
+                Assert.That(pixel.GetPixel(0, 0), Is.Not.EqualTo(Color.magenta));
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                Object.DestroyImmediate(camera.gameObject);
+                Object.DestroyImmediate(quad);
+                Object.DestroyImmediate(pixel);
+                RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
         [TestCase(PrefabPath)]
         [TestCase("Assets/Driving/Models/WinterWoman/Resources/BoxingGrandma.prefab")]
         public void BreathFollowsHeadAndDissipatesBetweenExhales(string path)

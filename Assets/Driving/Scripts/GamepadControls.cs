@@ -11,6 +11,7 @@ namespace Driving
         {
             public Vector2 Move, Look;
             public bool CameraLookHeld;
+            internal bool AimHeld => BlockHeld; // L2 blocks with fists and aims with a pistol.
             internal Vector2 PistolLook => CameraLookHeld ? Vector2.zero : Look;
             internal Vector2 CameraLook(bool aimingPistol) => aimingPistol && !CameraLookHeld ? Vector2.zero : Look;
             public float Throttle, Brake;
@@ -58,7 +59,7 @@ namespace Driving
         }
 
         public static bool Connected => Active != null;
-        public static Frame Current => Application.isFocused ? Read(Active) : default;
+        public static Frame Current => (Application.isFocused || Application.isBatchMode) ? Read(Active) : default;
 
         public static Frame Read(Gamepad pad)
         {

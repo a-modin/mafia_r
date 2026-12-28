@@ -24,7 +24,7 @@ namespace Driving
         }
 
 
-        float[] streetSpeeds, streetWidths;
+        float[] streetSpeeds, streetWidths, streetOffsets;
         readonly Collider[] clearance = new Collider[32];
         float passOffset, retryDelay;
         Vector3 passEnd, passAxis;
@@ -55,11 +55,13 @@ namespace Driving
         internal float SpawnSpeedMps() =>
             Mathf.Min(7.5f, CornerSpeed(Vector3.Distance(waypoints[0], waypoints[1])) / 3.6f);
 
-        internal void FollowStreet(Vector3[] route, float speed, float[] speeds = null, float[] widths = null)
+        internal void FollowStreet(Vector3[] route, float speed, float[] speeds = null, float[] widths = null,
+            float[] offsets = null)
         {
             waypoints = route;
             streetSpeeds = speeds;
             streetWidths = widths;
+            streetOffsets = offsets;
             passOffset = retryDelay = waitingTime = closeRemaining = 0;
             waitingFor = null;
             cruisingSpeed = speed;
@@ -82,6 +84,7 @@ namespace Driving
             remaining = distance;
             var goal = waypoints[waypoint] - axis * distance;
             float look = Mathf.Lerp(3.5f, 6f, vehicle.SpeedKph / 35f);
+            if (bus) look += 5f;
             for (int i = waypoint; i <= last && (look > 0 || remaining < 40f); i++)
             {
                 if (i > waypoint) remaining += Vector3.Distance(waypoints[i-1], waypoints[i]);
@@ -98,7 +101,24 @@ namespace Driving
         VehicleInput player;
         TrafficStopLine committedAmber;
         readonly RaycastHit[] obstacles=new RaycastHit[24];
-        void OnEnable() { initialized=false; committedAmber=null; }
+        [SerializeField, HideInInspector] GameObject occupant;
+        ArticulatedBus bus;
+        void Start()
+        {
+            if (!occupant && (bus || GetComponent<VehicleInteractions>()))
+                occupant = TrafficOccupant.Seat(transform, TryGetComponent<VehiclePaint>(out var paint) && paint.Lightbar);
+        }
+        void OnEnable()
+        {
+            initialized = false;
+            committedAmber = null;
+            bus = GetComponent<ArticulatedBus>();
+            if (occupant) occupant.SetActive(true);
+        }
+        void OnDisable()
+        {
+            if (occupant) occupant.SetActive(false);
+        }
         void FixedUpdate()
         {
             if (!WorldAtmosphere.PhysicsOff) DriveStep();
@@ -109,6 +129,7 @@ namespace Driving
             if(!player) player=Object.FindFirstObjectByType<VehicleInput>();
             if(player&&player.TransitionVehicle==vehicle) { vehicle.ParkWithCurrentSteering(); return; }
             if(!vehicle) vehicle=GetComponent<VehicleController>();
+            if (vehicle && vehicle.DriverDown) { vehicle.ParkWithCurrentSteering(); return; }
             if(!vehicle||waypoints==null||waypoints.Length<2) return;
             Vector3 goal;
             float lateralError = 0f;
@@ -166,9 +187,10 @@ namespace Driving
                 yielding = true;
                 target=Mathf.Min(target,Mathf.Sqrt(8f*Mathf.Max(0,distance-3f))*3.6f);
             }
-            float stopDistance=4f+speed+speed*speed/8f;
+            if (bus) target = Mathf.Min(target, StreetRoute ? 26f : 40f);
+            float stopDistance=(bus ? 12f : 4f)+speed+speed*speed/8f;
             var world = gameObject.scene.GetPhysicsScene();
-            bool canPlan = streetWidths != null && !yielding && closeRemaining <= 0 &&
+            bool canPlan = !bus && streetWidths != null && !yielding && closeRemaining <= 0 &&
                 (passOffset == 0 || speed < .5f);
             var origin = transform.position + Vector3.up * Mathf.Max(.35f,vehicle.centerOfMass.y+.55f);
             // Keep piles of crates out of the limited hit buffer for mandatory braking.
@@ -194,7 +216,7 @@ namespace Driving
                 nearest = hit.distance;
                 blocker = c;
             }
-            float buffer = 3f;
+            float buffer = bus ? 11f : 3f;
             if (canPlan)
             {
                 // Both drivers need room to steer when closing head-on.
@@ -258,7 +280,8 @@ namespace Driving
                 else goal += Vector3.Cross(Vector3.up, passAxis) * passOffset;
                 local = transform.InverseTransformPoint(goal);
             }
-            float wheelbase=2.5f;
+            float wheelbase = bus ? ArticulatedBus.Wheelbase : 2.5f;
+            if (bus) local.z -= ArticulatedBus.PivotOffset;
             float angle=Mathf.Atan2(2f*wheelbase*local.x,Mathf.Max(1f,local.x*local.x+local.z*local.z))*Mathf.Rad2Deg;
             float steerLimit=Mathf.Lerp(vehicle.lowSpeedSteer,vehicle.highSpeedSteer,vehicle.SpeedKph/90f);
             float steering=Mathf.Clamp(angle/steerLimit,-1,1);
@@ -270,6 +293,13 @@ namespace Driving
                 demand = vehicle.ForwardSpeed < -.5f ? -demand : 0f;
             vehicle.SetInput(demand,steering,target<0.1f&&vehicle.SpeedKph<1f);
         }
+        float EdgeDistance(int i, int side)
+        {
+            float width = streetWidths[i];
+            float offset = streetOffsets != null ? streetOffsets[i] : width >= 5.6f ? width * .25f : 0;
+            return width * .5f - side * offset;
+        }
+
         void TryPass(PhysicsScene world, Collider blocker, float distance)
         {
             var axis = (waypoints[waypoint] - waypoints[waypoint-1]).normalized;
@@ -281,17 +311,17 @@ namespace Driving
                 Mathf.Abs(axis.x)*bounds.extents.x + Mathf.Abs(axis.z)*bounds.extents.z;
             float end = Mathf.Max(distance + 4f, far) + 3f;
             // A straight passing corridor must fit all the way through the merge.
-            float width = streetWidths[waypoint-1];
+            float leftRoom = EdgeDistance(waypoint-1, -1), rightRoom = EdgeDistance(waypoint-1, 1);
             for (int i = waypoint; i < waypoints.Length; i++)
             {
-                width = Mathf.Min(width, streetWidths[i]);
+                leftRoom = Mathf.Min(leftRoom, EdgeDistance(i, -1));
+                rightRoom = Mathf.Min(rightRoom, EdgeDistance(i, 1));
                 var delta = waypoints[i] - lane;
                 float along = Vector3.Dot(delta,axis);
                 if (Mathf.Abs(Vector3.Dot(delta,right)) > .45f) return;
                 if (along >= end + 6f) break;
                 if (i == waypoints.Length - 1) return;
             }
-            float centre = width >= 5.6f ? width * .25f : 0;
             var rotation = Quaternion.LookRotation(axis);
             bool Clear(float offset, float from, float to, float halfWidth)
             {
@@ -305,7 +335,7 @@ namespace Driving
             }
             for (int side = -1; side <= 1; side += 2)
             {
-                float room = width * .5f - side * centre - 1.05f;
+                float room = (side < 0 ? leftRoom : rightRoom) - 1.05f;
                 for (float shift = 1.6f; shift < room + .4f; shift += .4f)
                 {
                     float offset = side * Mathf.Min(shift, room);
@@ -363,6 +393,7 @@ namespace Driving
             routeDistance = Vector3.Distance(projection, waypoints[end]);
 
             float lookAhead = Mathf.Lerp(5f, 8f, Mathf.Clamp01(vehicle.SpeedKph / 55f));
+            if (bus) lookAhead += 5f;
             var goal = projection;
             for (int step = 0; step < waypoints.Length; step++)
             {

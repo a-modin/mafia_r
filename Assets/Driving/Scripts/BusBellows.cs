@@ -2,6 +2,7 @@ using UnityEngine;
 
 namespace Driving
 {
+    [DefaultExecutionOrder(100)] // Follow VehicleSnowCover visibility and erosion.
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public sealed class BusBellows : MonoBehaviour
     {
@@ -16,61 +17,109 @@ namespace Driving
             new(FrameHalfWidth, 0), new(FrameHalfWidth, .89f), new(.053f, 1),
             new(-.053f, 1), new(-FrameHalfWidth, .89f), new(-FrameHalfWidth, 0)
         };
-        static int RearStart => HalfPanels + FrameSection.Length - 1;
+        const int RearStart = HalfPanels + 1;
         const float Panel = .111f;
-        // CCW perimeter of the inner pleat, relative to the pivot (0.93 m above ground).
+        // The skirt follows the body sill, independently of the passenger deck.
+        const float Sill = -.60f, Deck = .105f, InnerWidth = 1.115f;
         static readonly Vector3[] Profile =
         {
-            new(1.115f, .20f, 0), new(1.115f, 1.89f, 0), new(1.02f, 1.985f, 0),
-            new(-1.02f, 1.985f, 0), new(-1.115f, 1.89f, 0), new(-1.115f, .20f, 0),
-            new(-1.02f, .105f, 0), new(1.02f, .105f, 0)
+            new(InnerWidth, Sill + .035f, 0), new(InnerWidth, 1.89f, 0), new(1.02f, 1.985f, 0),
+            new(-1.02f, 1.985f, 0), new(-InnerWidth, 1.89f, 0), new(-InnerWidth, Sill + .035f, 0),
+            new(-1.08f, Sill, 0), new(1.08f, Sill, 0)
         };
-        static readonly Vector3[] FrameLip =
+        // Right half, from the sill to the roof centre. XY follows the octagonal
+        // fabric seat. ZW follows the rolled eave and crown of the FBX sections.
+        static readonly Vector4[] FrameSide =
         {
-            new(1.24f, .135f, 0), new(1.24f, 2.03f, 0), new(1.13f, 2.14f, 0),
-            new(-1.13f, 2.14f, 0), new(-1.24f, 2.03f, 0), new(-1.24f, .135f, 0),
-            new(-1.13f, .025f, 0), new(1.13f, .025f, 0)
+            new(1.080f, Sill, 1.175f, Sill),
+            new(InnerWidth, Sill + .035f, 1.203f, -.565f),
+            new(InnerWidth, -.320f, 1.227f, -.320f),
+            new(InnerWidth, .825f, 1.231f, .825f),
+            new(InnerWidth, 1.840f, 1.161f, 1.930f),
+            new(InnerWidth, 1.890f, 1.157f, 2.025f),
+            new(1.100f, 1.905f, 1.151f, 2.051f),
+            new(1.080f, 1.925f, 1.134f, 2.078f),
+            new(1.060f, 1.945f, 1.105f, 2.099f),
+            new(1.040f, 1.965f, 1.067f, 2.110f),
+            new(1.020f, 1.985f, 1.030f, 2.116f),
+            new(.940f, 1.985f, .980f, 2.116f),
+            new(.710f, 1.985f, .735f, 2.1335f),
+            new(.470f, 1.985f, .490f, 2.146f),
+            new(.235f, 1.985f, .245f, 2.1535f),
+            new(0, 1.985f, 0, 2.156f)
         };
+        static int FramePoints => 2 * FrameSide.Length - 1;
+
+        static Vector3[] MakeFrame()
+        {
+            // Share vertices along the curved perimeter, split across the bevel.
+            // The final strip joins the two seats on the passenger side.
+            int n = FramePoints;
+            var frame = new Vector3[FrameSection.Length * 2 * n];
+            for (int i = 0; i < FrameSection.Length; i++)
+            for (int k = 0; k < 2; k++)
+            for (int j = 0; j < n; j++)
+            {
+                Vector2 section = FrameSection[(i+k) % FrameSection.Length];
+                bool left = j >= FrameSide.Length;
+                Vector4 p = FrameSide[left ? n-1-j : j];
+                float x = Mathf.Lerp(p.x, p.z, section.y);
+                frame[(2*i+k)*n+j] = new Vector3(left ? -x : x, Mathf.Lerp(p.y,p.w,section.y), section.x);
+            }
+            return frame;
+        }
+        static readonly Vector3[] Frame = MakeFrame();
         static readonly Vector3[] Outward =
         {
-            new(1, -.4f, 0), new(1, .4f, 0), new(.4f, 1, 0), new(-.4f, 1, 0),
-            new(-1, .4f, 0), new(-1, -.4f, 0), new(-.4f, -1, 0), new(.4f, -1, 0)
+            Vector3.right, new(.49f, 1, 0), new(.4f, 1, 0), new(-.4f, 1, 0),
+            new(-.49f, 1, 0), Vector3.left, Vector3.left, Vector3.right
         };
         readonly Vector3[] rings = new Vector3[(RearStart + HalfPanels + 1) * Profile.Length];
-        // Split vertices at the creases for sharp alternating highlights.
-        readonly Vector3[] vertices = new Vector3[4 * (RearStart + HalfPanels) * Profile.Length];
+        // Opposite winding and independent normals on the passenger side.
+        static int SkinSize => 2 * HalfPanels * Profile.Length * 4;
+        static int FrameStart => SkinSize * 2 + 8; // two deck quads
+        readonly Vector3[] vertices = new Vector3[FrameStart + Frame.Length];
         Mesh mesh;
+        SnowBridge snow;
 
         void Awake()
         {
             mesh = new Mesh { name = "Ikarus • bellows" };
             mesh.MarkDynamic();
             GetComponent<MeshFilter>().sharedMesh = mesh;
-            var indices = new int[vertices.Length / 4 * 6];
-            for (int v = 0, t = 0; v < vertices.Length; v += 4)
-            {
-                indices[t++] = v; indices[t++] = v+1; indices[t++] = v+2;
-                indices[t++] = v; indices[t++] = v+2; indices[t++] = v+3;
-            }
+            var fabric = new int[FrameStart / 4 * 6];
             var relief = new Color32[vertices.Length];
-            for (int v = 0; v < relief.Length; v += 4)
+            Color32 valley = new(65,65,65,255);
+            for (int v = 0, t = 0; v < FrameStart; v += 4)
             {
-                int strip = v / (4 * Profile.Length);
-                bool rising = (strip < HalfPanels ? strip : strip - RearStart) % 2 == 0;
-                Color valley = new Color32(65, 65, 65, 255);
-                relief[v] = relief[v+3] = rising ? valley : Color.white;
-                relief[v+1] = relief[v+2] = rising ? Color.white : valley;
+                bool inside = v >= SkinSize && v < 2 * SkinSize;
+                int b = inside ? v+3 : v+1, d = inside ? v+1 : v+3;
+                fabric[t++] = v; fabric[t++] = b; fabric[t++] = v+2;
+                fabric[t++] = v; fabric[t++] = v+2; fabric[t++] = d;
+                bool rising = (v / (4 * Profile.Length)) % 2 == 0;
+                relief[v] = relief[v+3] = rising != inside ? valley : Color.white;
+                relief[v+1] = relief[v+2] = rising != inside ? Color.white : valley;
+            }
+            for (int v = 2 * SkinSize; v < vertices.Length; v++) relief[v] = Color.white;
+            int n = FramePoints;
+            var hoop = new int[FrameSection.Length * n * 6];
+            int index = 0;
+            for (int i = 0; i < FrameSection.Length; i++)
+            for (int j = 0; j < n; j++)
+            {
+                int start = FrameStart + 2*i*n;
+                int a = start+j, b = start+(j+1)%n;
+                hoop[index++] = a; hoop[index++] = a+n; hoop[index++] = b+n;
+                hoop[index++] = a; hoop[index++] = b+n; hoop[index++] = b;
             }
             mesh.vertices = vertices;
             mesh.colors32 = relief;
-            // Keep both fabric sections in one draw, with the body paint on the hoop.
-            int half = HalfPanels * Profile.Length * 6;
-            var fabric = new int[2 * half];
-            System.Array.Copy(indices, fabric, half);
-            System.Array.Copy(indices, indices.Length - half, fabric, half, half);
             mesh.subMeshCount = 2;
             mesh.SetTriangles(fabric, 0);
-            mesh.SetTriangles(indices, half, indices.Length - 2 * half, 1);
+            mesh.SetTriangles(hoop, 1);
+            var cover = GetComponentInParent<VehicleSnowCover>();
+            if (cover && cover.transform.Find("Body/Снег · Body") is Transform roof)
+                snow = new SnowBridge(transform, cover, roof.GetComponent<MeshRenderer>());
             LateUpdate();
         }
 
@@ -90,24 +139,34 @@ namespace Driving
             ShapeHalf(0, Vector3.zero, Quaternion.identity, HalfGap, pivot, middle, FrameHalfWidth);
             ShapeHalf(RearStart, pivot, middle, -FrameHalfWidth, offset, bend, -HalfGap);
 
-            // The seats share the end rings of the fabric. The outer lip stands
-            // slightly proud of the ribs and follows the roof and sill heights.
-            for (int i = 1; i < FrameSection.Length - 1; i++)
-            for (int j = 0; j < n; j++)
-            {
-                Vector2 section = FrameSection[i];
-                rings[(HalfPanels+i)*n+j] = pivot + middle *
-                    (Vector3.Lerp(Profile[j], FrameLip[j], section.y) + Vector3.forward * section.x);
-            }
+            for (int i = 0; i < Frame.Length; i++)
+                vertices[FrameStart+i] = pivot + middle * Frame[i];
 
             int v = 0;
-            for (int i = 0; i < RearStart + HalfPanels; ++i)
+            for (int half = 0; half < 2; half++)
+            for (int i = 0; i < HalfPanels; ++i)
             for (int j = 0; j < n; ++j)
             {
-                int a = i*n+j, b = i*n+(j+1)%n;
+                int start = (half * RearStart + i) * n;
+                int a = start+j, b = start+(j+1)%n;
                 vertices[v++] = rings[a]; vertices[v++] = rings[a+n];
                 vertices[v++] = rings[b+n]; vertices[v++] = rings[b];
             }
+            System.Array.Copy(vertices, 0, vertices, v, v);
+            v *= 2;
+
+            // Both deck halves share the centre seam and meet the floors above the drawbar.
+            Vector3 right = new(InnerWidth, Deck, 0), left = new(-InnerWidth, Deck, 0);
+            Vector3 front = Vector3.forward * HalfGap;
+            vertices[v++] = right + front;
+            vertices[v++] = pivot + middle * right;
+            vertices[v++] = pivot + middle * left;
+            vertices[v++] = left + front;
+            vertices[v++] = pivot + middle * right;
+            vertices[v++] = offset + bend * (right - front);
+            vertices[v++] = offset + bend * (left - front);
+            vertices[v] = pivot + middle * left;
+            snow?.Update(offset, bend, rings);
         }
 
         void ShapeHalf(int start, Vector3 from, Quaternion first, float z0,
@@ -142,8 +201,206 @@ namespace Driving
         internal Vector3 Point(bool trailer, int ring, int corner) =>
             rings[((trailer ? RearStart : 0) + ring) * Profile.Length + corner];
 
+        // The editor generator and the moving joint share the very same edge
+        // vertices. Both the thick drift and the residual film must meet.
+        public const int SnowColumns = 40;
+        public static Vector3 RoofSnowEdge(int column, bool thin)
+        {
+            float u = Mathf.Sin(Mathf.PI * (column/(float)SnowColumns - .5f));
+            float side = 1 - Mathf.Sqrt(Mathf.Max(0, 1 - Mathf.Pow(u, 16)));
+            float x = u * (thin ? 1.154f : 1.168f);
+            float crown = 2.156f - .04f * Mathf.Min(1, x*x/.9604f);
+            float y = crown + (thin ? .014f - .086f*side*side*side : .135f - .185f*side);
+            return new Vector3(x,y,0);
+        }
+
+        // A fresh drift bridges the roofs. After the first bend its strips ride
+        // the same solved edge vertices as the rubber, including under pitch/roll.
+        sealed class SnowBridge
+        {
+            const int Stride = SnowColumns + 3;
+            const float BreakAngle = 7f;
+            // Each panel runs between a crest and a valley. Separate the two
+            // skirts at the middle of the panel so each strip ends on the fabric.
+            static readonly float[] Along = { 0, .28f, .46f, .493f, .507f, .54f, .72f };
+            static readonly float[] Rib = { 1, 1.14f, .99f, 0 };
+            static readonly float[] Pocket = { 1, .60f, .23f, 0 };
+            const int RowsPerPanel = 7;
+            const int FabricRows = HalfPanels * RowsPerPanel;
+            const int HalfRows = FabricRows + 1;
+            const int Count = (2 * HalfRows + 1) * Stride;
+            readonly Vector3[] full = new Vector3[Count], thin = new Vector3[Count], points = new Vector3[Count];
+            readonly Vector2[] thickness = new Vector2[Count];
+            readonly (int corner, float fraction)[] across = new (int, float)[Stride];
+            readonly int[] continuous, strips;
+            readonly MeshFilter filter;
+            bool broken;
+            int initialPercent;
+            readonly VehicleSnowCover cover;
+            readonly MeshRenderer roof, surface;
+            readonly MaterialPropertyBlock block = new();
+            public readonly Mesh mesh = new() { name = "Ikarus • bellows snow" };
+            float lastLoss = -1;
+            Vector3 lastOffset;
+            Quaternion lastBend;
+
+            public SnowBridge(Transform parent, VehicleSnowCover cover, MeshRenderer roof)
+            {
+                this.cover = cover;
+                this.roof = roof;
+                // A live scene copy can already contain the source bus's frozen
+                // snow child. Reuse its renderer but always give it its own mesh.
+                var child = parent.Find("Снег · Bellows");
+                if (!child)
+                {
+                    child = new GameObject("Снег · Bellows", typeof(MeshFilter), typeof(MeshRenderer)).transform;
+                    child.gameObject.layer = parent.gameObject.layer;
+                    child.SetParent(parent, false);
+                }
+                filter = child.GetComponent<MeshFilter>();
+                filter.sharedMesh = mesh;
+                surface = child.GetComponent<MeshRenderer>();
+                surface.sharedMaterial = roof.sharedMaterial;
+                continuous = new int[2 * HalfRows * (Stride - 1) * 6];
+                strips = new int[2 * (HalfRows - HalfPanels) * (Stride - 1) * 6];
+                for (int i = 0; i < Stride; ++i)
+                {
+                    float x = InnerWidth * Mathf.Sin(Mathf.PI * (Mathf.Clamp(i-1, 0, SnowColumns)/(float)SnowColumns - .5f));
+                    int corner = x > Profile[2].x ? 1 : x < Profile[3].x ? 3 : 2;
+                    across[i] = (corner, Mathf.InverseLerp(Profile[corner].x, Profile[corner+1].x, x));
+                }
+                int index = 0, splitIndex = 0;
+                for (int j = -HalfRows; j <= HalfRows; j++)
+                {
+                    int row = Mathf.Abs(j) - 1;
+                    int panel = Mathf.Max(0, row) / RowsPerPanel;
+                    int sample = Mathf.Max(0, row) % RowsPerPanel;
+                    float along = (panel + Along[sample]) / HalfPanels;
+                    int nearest = panel + (sample > 3 ? 1 : 0);
+                    int edge = Mathf.Min(sample, RowsPerPanel - sample);
+                    bool rib = (nearest & 1) != 0;
+                    bool cut = j > 0 ? sample == 4 : sample == 3;
+                    float z = row < 0 ? 0 : Mathf.Lerp(FrameHalfWidth, HalfGap, along);
+                    float sag = Mathf.Sin(Mathf.PI * along);
+                    float valley = Mathf.Abs(Mathf.PingPong(along * HalfPanels, 2f) - 1f);
+                    for (int i = 0; i < Stride; i++)
+                    {
+                        int k = (j + HalfRows) * Stride + i;
+                        int column = Mathf.Clamp(i-1, 0, SnowColumns);
+                        var top = RoofSnowEdge(column, false);
+                        var seat = RoofSnowEdge(column, true);
+                        float u = top.x / 1.168f;
+                        float roll = i == 0 || i == Stride-1 ? 1 : 0;
+                        // Ease into each roof, then roll the side down into the pleats.
+                        float dip = sag*sag;
+                        top.x -= u*(.035f*dip + .096f*roll);
+                        float topDip = dip * (.049f + .002f * valley);
+                        float seatDip = dip * (.046f + .015f * valley) * (1 - .55f*u*u*u*u);
+                        top.y -= topDip + .15f*roll;
+                        seat.x -= u*(.016f*dip + .095f*roll);
+                        seat.y -= seatDip + .16f*roll;
+                        top.z = seat.z = Mathf.Sign(j)*z;
+                        full[k] = top;
+                        thin[k] = seat;
+                        // The top spans corners 3..2, then wraps over the
+                        // bevels to corners 4 and 1. The last row tucks inside.
+                        float variation = .009f * Mathf.Sin(11f*u + 19f*top.z) +
+                                          .006f * Mathf.Sin(21f*u - 43f*top.z);
+                        float weight = (rib ? Rib[edge] : Pocket[edge]) * (1f - .4f*u*u*u*u);
+                        thickness[k] = roll > 0 || edge == 3 ? new Vector2(-.005f, -.005f) :
+                            new Vector2(weight * ((rib ? .114f : .092f) + variation),
+                                        weight * ((rib ? .019f : .012f) + .3f*variation));
+                        if (i == 0 || j == -HalfRows) continue;
+                        continuous[index++] = k-Stride-1; continuous[index++] = k-1; continuous[index++] = k;
+                        continuous[index++] = k-Stride-1; continuous[index++] = k; continuous[index++] = k-Stride;
+                        if (!cut)
+                        {
+                            System.Array.Copy(continuous, index-6, strips, splitIndex, 6);
+                            splitIndex += 6;
+                        }
+                    }
+                }
+                mesh.MarkDynamic();
+                mesh.vertices = full;
+                mesh.SetUVs(0, full);
+                mesh.triangles = continuous;
+            }
+
+            void PlaceStrip(Vector3[] rings, int row, int first, bool rear, Vector3 up, float loss)
+            {
+                int panel = row / RowsPerPanel;
+                float t = Along[row % RowsPerPanel];
+                // ShapeHalf traverses the front half from body to hoop, and
+                // the rear half from hoop to body. Follow the actual diagonal
+                // of each pair of triangles, even when the quad twists.
+                if (!rear) t = 1f - t;
+                int start = (rear ? RearStart + panel : HalfPanels - 1 - panel) * Profile.Length;
+                for (int i = 0; i < Stride; ++i)
+                {
+                    var (corner, s) = across[i];
+                    int a = start + corner, b = a + Profile.Length;
+                    Vector3 foot = t >= s
+                        ? rings[a] * (1f-t) + rings[b] * (t-s) + rings[b+1] * s
+                        : rings[a] * (1f-s) + rings[a+1] * (s-t) + rings[b+1] * t;
+                    int k = first + i;
+                    Vector2 h = thickness[k];
+                    points[k] = foot + up * Mathf.LerpUnclamped(h.x, h.y, loss);
+                }
+            }
+
+            public void Update(Vector3 offset, Quaternion bend, Vector3[] rings)
+            {
+                // Keep the dynamic buffer bound even if another script accessed MeshFilter.mesh.
+                if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
+                surface.enabled = cover.isActiveAndEnabled && roof.enabled;
+                if (!surface.enabled)
+                {
+                    if (cover.RemainingPercent == 0) initialPercent = 0;
+                    return;
+                }
+                // A straightened joint cannot put the broken drift back together.
+                // A fresh layer can. Ignore pitch and roll over bumps.
+                bool wasBroken = broken;
+                if (initialPercent != cover.InitialPercent) broken = false;
+                initialPercent = cover.InitialPercent;
+                var forward = bend * Vector3.forward;
+                if (Mathf.Abs(Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg) >= BreakAngle) broken = true;
+                roof.GetPropertyBlock(block);
+                surface.SetPropertyBlock(block);
+                float loss = cover.ThicknessLoss;
+                if (broken == wasBroken && loss == lastLoss && offset == lastOffset && bend.Equals(lastBend)) return;
+                lastLoss = loss;
+                lastOffset = offset;
+                lastBend = bend;
+                if (broken != wasBroken) mesh.triangles = broken ? strips : continuous;
+                for (int j = -HalfRows; j <= HalfRows; j++)
+                {
+                    int row = Mathf.Abs(j) - 1;
+                    int first = (j + HalfRows) * Stride;
+                    float along = row <= 0 ? 0f : (row / RowsPerPanel + Along[row % RowsPerPanel]) / HalfPanels;
+                    float t = .5f - .5f * Mathf.Sign(j) * along;
+                    var rotation = Quaternion.Slerp(Quaternion.identity, bend, t);
+                    if (broken && row > 0 && row < FabricRows)
+                    {
+                        PlaceStrip(rings, row, first, j < 0, rotation * Vector3.up, loss);
+                        continue;
+                    }
+                    var origin = offset * t;
+                    for (int k = first; k < first + Stride; k++)
+                        points[k] = origin + rotation * Vector3.LerpUnclamped(full[k], thin[k], loss);
+                }
+                mesh.vertices = points;
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+            }
+        }
+
         void OnDestroy()
         {
+            if (snow != null && snow.mesh)
+            {
+                if (Application.isPlaying) Destroy(snow.mesh); else DestroyImmediate(snow.mesh);
+            }
             if (mesh) Destroy(mesh);
         }
     }

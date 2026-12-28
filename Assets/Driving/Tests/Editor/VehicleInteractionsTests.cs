@@ -150,6 +150,7 @@ namespace Driving.Tests
 
         [TestCase("VAZ2107/VAZ2107 Legacy")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
+        [TestCase("VAZ2107/VAZ2107 Parked")]
         public void MovingDilutesExhaustWithoutBuildingASolidTrail(string model)
         {
             var prefab=UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/"+model+".prefab");
@@ -174,21 +175,23 @@ namespace Driving.Tests
                 effects.UpdateEffects(.02f);
                 return effects.exhaust.emission.rateOverTime.constant;
             }
-            Assert.That(Rate(.05f),Is.EqualTo(10f));
+            Assert.That(Rate(.05f),Is.EqualTo(30f));
+            Assert.That(plume.emission.rateOverTime.constant,Is.EqualTo(27f));
             Assert.That(plume.emission.rateOverDistance.constant,Is.Zero);
-            Assert.That(Rate(2f),Is.EqualTo(10f));
+            Assert.That(Rate(2f),Is.EqualTo(30f));
             Assert.That(plume.emission.rateOverDistance.constant,Is.Positive);
             vehicle.SetInput(1f,0f,false);
             var tick=typeof(VehicleController).GetMethod("FixedUpdate",BindingFlags.Instance|BindingFlags.NonPublic);
             for(int i=0;i<20;i++) tick.Invoke(vehicle,null);
-            Assert.That(Rate(0),Is.EqualTo(21f));
-            Assert.That(Rate(5),Is.EqualTo(21f));
-            Assert.That(Rate(-5),Is.EqualTo(21f));
+            Assert.That(Rate(0),Is.EqualTo(63f));
+            Assert.That(Rate(5),Is.EqualTo(63f));
+            Assert.That(Rate(-5),Is.EqualTo(63f));
             Assert.That(plume.emission.rateOverDistance.constant,Is.Positive);
             float accelerating=plume.emission.rateOverTime.constant;
+            Assert.That(accelerating,Is.GreaterThan(39f));
             effects.UpdateEffects(1f);
-            Assert.That(plume.emission.rateOverTime.constant,Is.LessThan(accelerating));
-            Assert.That(Rate(25),Is.EqualTo(21f));
+            Assert.That(plume.emission.rateOverTime.constant,Is.EqualTo(39f));
+            Assert.That(Rate(25),Is.EqualTo(63f));
             Assert.That(plume.main.startSize.constantMax,Is.InRange(.85f,1.2f));
             // At 90 km/h the cloud should stay close at first, then disperse
             // within a short puff even for the slowest inherited speed.
@@ -203,10 +206,10 @@ namespace Driving.Tests
             Assert.That(distance,Is.InRange(.6f,1.6f));
             Assert.That(plume.main.startColor.color.a,Is.LessThan(.5f));
             float perMetre=plume.emission.rateOverDistance.constant;
-            Assert.That(25f*perMetre,Is.InRange(0f,11f),"Distance emission should stay sparse at highway speed");
+            Assert.That(25f*perMetre,Is.EqualTo(30f).Within(.01f),"Distance emission should stay capped at highway speed");
             float peakCount=(25f*perMetre+accelerating)*plume.main.startLifetime.constantMax;
             Assert.That(plume.main.maxParticles,Is.GreaterThan(peakCount));
-            Assert.That(main.maxParticles,Is.GreaterThanOrEqualTo(Mathf.CeilToInt(21f*main.startLifetime.constantMax)));
+            Assert.That(main.maxParticles,Is.GreaterThanOrEqualTo(Mathf.CeilToInt(63f*main.startLifetime.constantMax)));
             vehicle.SetEngineRunning(false);
             Assert.That(Rate(5),Is.Zero);
             Assert.That(plume.emission.rateOverTime.constant,Is.Zero);

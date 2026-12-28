@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 
 namespace Driving
 {
-    internal sealed class KhrushchevkaWorkshopModel
+    internal sealed partial class KhrushchevkaWorkshopModel
     {
         internal const string BalconyPanelsGroup = "Сплошная обшивка балконов";
         const int Floors = 5;
@@ -57,7 +57,7 @@ namespace Driving
             return result;
         }
         const float Base = .91f;
-        const float Eaves = Base + Floors * FloorHeight;
+        float Eaves => Base + (settings.gazoprovod ? KhrushchevkaWorkshop.NineFloors : Floors) * FloorHeight;
 
         readonly Dictionary<(string group, Material material), Geometry> parts = new();
         Geometry shadow;
@@ -72,9 +72,10 @@ namespace Driving
             this.lighting = lighting;
             this.settings = settings;
             canopies = Canopies(settings.seed, settings.Sections);
+            if (settings.gazoprovod) Array.Fill(canopies, true);
             breaks = new CornerBreak[canopies.Length];
             for (int i = 0; i < breaks.Length; i++)
-                if (canopies[i]) breaks[i] = new CornerBreak(settings.seed, i);
+                if (!settings.gazoprovod && canopies[i]) breaks[i] = new CornerBreak(settings.seed, i);
             this.materials = materials;
             var weather = new System.Random(settings.seed ^ 0x4AB12);
             var offset = new Vector4((float)weather.NextDouble() * 256f, (float)weather.NextDouble() * 256f, 0, 0);
@@ -84,6 +85,7 @@ namespace Driving
             materials.downpipe.SetVector("_WeatherOffset", offset);
             materials.roof.SetVector("_WeatherOffset", offset);
             materials.roofPatch.SetVector("_WeatherOffset", offset);
+            if (settings.gazoprovod) materials.PrepareGazoprovod();
             materials.SetFacadeOffset(offset);
             materials.snow.SetVector("_WeatherOffset", offset);
             interiors = new System.Random(settings.seed ^ 0x4C8AB);
@@ -108,6 +110,7 @@ namespace Driving
 
         internal GameObject Build()
         {
+            if (settings.gazoprovod) return BuildGazoprovod();
             var glazed = Pick(settings.BalconyCount, settings.glazing, settings.seed ^ 0x4517);
             var barred = Pick(settings.EligibleWindowCount, settings.grilles, settings.seed ^ 0x21933);
             var litWindows = Pick(settings.ApartmentWindowCount, settings.litWindows, settings.seed ^ 0x52A1);
@@ -181,7 +184,15 @@ namespace Driving
             Roof();
             Icicles();
 
-            var root = new GameObject(settings.panelFacade ? "Панельная хрущёвка" : "Кирпичная хрущёвка");
+            return Assemble(settings.panelFacade ? "Панельная хрущёвка" : "Кирпичная хрущёвка");
+        }
+
+        float EntranceX(int index) => settings.gazoprovod ? NineX(index == 0 ? 4 : 15) : BayX(1 + index * 4);
+        int EntranceIndex(float x) => Mathf.RoundToInt((x - EntranceX(0)) / (EntranceX(1) - EntranceX(0)));
+
+        GameObject Assemble(string name)
+        {
+            var root = new GameObject(name);
             foreach (var pair in parts)
             {
                 var child = new GameObject(pair.Key.group ?? pair.Key.material.name);
@@ -211,12 +222,11 @@ namespace Driving
             var damageOrder = placeBenches ? BenchDamageOrder(benchSeed) : null;
             int placedBenchIndex = 0;
             var lampRandom = new System.Random(settings.seed ^ 0x5D91AD);
-            for (int bay = 1; bay < Bays; bay += 4)
+            for (int index = 0; index < settings.Sections; index++)
             {
-                int index = bay / 4;
                 var hinge = new GameObject($"Петли подъезда {index + 1}").transform;
                 hinge.SetParent(root.transform, false);
-                hinge.localPosition = new Vector3(BayX(bay) + .696f, 0, -5.368f);
+                hinge.localPosition = new Vector3(EntranceX(index) + .696f, settings.gazoprovod ? StepHeight : 0, -5.368f);
                 var leaf = root.transform.Find($"Дверь подъезда {index + 1}");
                 var handle = root.transform.Find($"Ручка подъезда {index + 1}");
                 leaf.SetParent(hinge, true);
@@ -228,7 +238,7 @@ namespace Driving
                 hinge.gameObject.AddComponent<EntranceDoor>().SetInitialAngle(ajar[index] ? 9f : 0f);
                 var fixture = new GameObject("Свет у подъезда");
                 fixture.transform.SetParent(root.transform, false);
-                fixture.transform.localPosition = new Vector3(BayX(bay), 2.944f, -LampDepth(index));
+                fixture.transform.localPosition = new Vector3(EntranceX(index), 2.944f, -LampDepth(index));
                 var light = fixture.AddComponent<Light>();
                 fixture.transform.localRotation = Quaternion.Euler(70f, 0f, 0f);
                 light.type = LightType.Spot;
@@ -239,7 +249,7 @@ namespace Driving
                 light.shadows = settings.placedInWorld ? LightShadows.None : LightShadows.Soft;
                 light.shadowNearPlane = .06f;
                 light.renderMode = LightRenderMode.ForcePixel;
-                var bulb = root.transform.Find(BulbName(BayX(bay))).GetComponent<MeshRenderer>();
+                var bulb = root.transform.Find(BulbName(EntranceX(index))).GetComponent<MeshRenderer>();
                 fixture.AddComponent<EntranceLamp>().Configure(light, bulb, lampRandom, settings.night);
                 if (placeBenches && !skippedBenches[index])
                 {
@@ -250,7 +260,7 @@ namespace Driving
                     float radius = .5f * Mathf.Sqrt((float)placement.NextDouble());
                     var offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
                     float yaw = Mathf.Lerp(-100f, -80f, (float)placement.NextDouble());
-                    bench.transform.SetLocalPositionAndRotation(CourtyardHouseLayout.BenchPosition(BayX(bay)) + offset,
+                    bench.transform.SetLocalPositionAndRotation(CourtyardHouseLayout.BenchPosition(EntranceX(index)) + offset,
                         Quaternion.Euler(0, yaw, 0));
                     BenchDetail.SetMinimum(bench);
                     int damage = damageOrder[placedBenchIndex++];
@@ -278,11 +288,11 @@ namespace Driving
                 front.center = new Vector3((left + right) / 2, (bottom + Eaves) / 2, (-Depth + recessDepth) / 2);
                 front.size = new Vector3(right - left, Eaves - bottom, recessDepth);
             }
-            for (int bay = 1; bay < Bays; bay += 4)
+            for (int index = 0; index < settings.Sections; index++)
             {
-                float left = BayX(bay) - .364f, right = BayX(bay) + .696f;
+                float left = EntranceX(index) - .364f, right = EntranceX(index) + .696f;
                 FrontCollider(start, left, 0);
-                FrontCollider(left, right, 2.16f);
+                FrontCollider(left, right, settings.gazoprovod ? 2.16f + StepHeight : 2.16f);
                 start = right;
             }
             FrontCollider(start, Length / 2, 0);
@@ -311,20 +321,20 @@ namespace Driving
             foreach (var lamp in house.GetComponentsInChildren<EntranceLamp>(true)) lamp.SetNight(night);
         }
 
-        void FacadeBay(float x, int side, int floor, bool stair, bool entrance, bool balcony, bool grille, bool occupied, float bayWidth = BayWidth, bool openLanding = false)
+        void FacadeBay(float x, int side, int floor, bool stair, bool entrance, bool balcony, bool grille, bool occupied, float bayWidth = BayWidth, bool openLanding = false, int panes = 0)
         {
             float bottom = Base + floor * FloorHeight, z = side * 5.32f;
             bool landing = stair && side < 0 && !entrance;
             bool triple = landing && settings.tripleLandingWindows;
             const float narrow = .65f, divider = .22f;
             float width = entrance ? DoorOpening : triple ? 3 * narrow + 2 * divider :
-                landing ? 1.26f : stair ? .94f : balcony ? 1.92f : 1.62f;
+                landing ? 1.26f : stair ? .94f : balcony ? 1.92f : panes == 2 ? 1.32f : panes == 3 ? 2.04f : 1.62f;
             float low = entrance || balcony ? .025f : triple ? .42f : landing ? .24f : stair ? .91f : .63f;
             float high = entrance ? 2.31f : triple ? 1.54f : landing ? 1.95f : stair ? 2.27f : 2.19f;
             float height = high - low, y = bottom + (low + high) / 2;
             float pier = (bayWidth - width) / 2;
-            var wallMaterial = settings.panelFacade ? materials.panel : materials.brick;
-            if (settings.panelFacade)
+            var wallMaterial = settings.gazoprovod ? materials.mosaic : settings.panelFacade ? materials.panel : materials.brick;
+            if (settings.panelFacade || settings.gazoprovod)
             {
                 var joint = Part(materials.joint, null);
                 float left = x - bayWidth / 2;
@@ -375,7 +385,7 @@ namespace Driving
             }
             else
             {
-                int sashes = !stair && (apartment % 4 == 0 || grille && apartment % 3 == 0) ? 3 : 2;
+                int sashes = panes > 0 ? panes : !stair && (apartment % 4 == 0 || grille && apartment % 3 == 0) ? 3 : 2;
                 Frame(x, y, side * 5.22f, width, height, frame, pane, side, sashes, barred: grille);
                 WindowSill(x, bottom + low, width, side);
                 if (apartment % 3 == 0)
@@ -625,9 +635,9 @@ namespace Driving
         {
             float halfLength = (Length + extraLength) * .5f;
             float left = -halfLength;
-            for (int bay = 1; bay < Bays; bay += 4)
+            for (int index = 0; index < settings.Sections; index++)
             {
-                float center = BayX(bay);
+                float center = EntranceX(index);
                 float right = center - DoorOpening * .5f;
                 Box(material, (left + right) * .5f, y, 0, right - left, height, depth);
                 // Continue the foundation behind the threshold and along the rear facade.
@@ -640,7 +650,7 @@ namespace Driving
             Box(material, (left + halfLength) * .5f, y, 0, halfLength - left, height, depth);
         }
 
-        string BulbName(float x) => $"Плафон подъезда {Mathf.RoundToInt((x - BayX(1)) / (4 * BayWidth)) + 1}";
+        string BulbName(float x) => $"Плафон подъезда {EntranceIndex(x) + 1}";
 
         const float CanopyCenterY = 3.15f, CanopyThickness = .17f;
         const float CanopyCenterDepth = 6.19f, CanopyDepth = 1.75f;
@@ -648,24 +658,26 @@ namespace Driving
         void Entrance(float x, int side)
         {
             const float grade = .02f, doorHeight = 2.12f, panelWidth = .32f, leafWidth = 1.06f;
-            float centerY = grade + doorHeight / 2 + .014f;
+            float lift = settings.gazoprovod ? StepHeight : 0;
+            float centerY = lift + grade + doorHeight / 2 + .014f;
             float doorZ = side * 5.34f;
             // Retain the head and jambs around the opening, with a dark recess behind it.
             Box(materials.iron, x, 2.69f, side * 5.27f, DoorOpening, 1.07f, .10f);
             foreach (int hand in new[] { -1, 1 })
-                Box(materials.iron, x + hand * .718f, 1.08f, side * 5.27f, .044f, 2.16f, .10f);
+                Box(materials.iron, x + hand * .718f, 1.08f + lift, side * 5.27f, .044f, 2.16f, .10f);
             Box(materials.recess, x, 1.63f, side * 5.13f, DoorOpening, 3.21f, .04f);
-            int index = Mathf.RoundToInt((x - BayX(1)) / (4 * BayWidth));
+            int index = EntranceIndex(x);
             int pattern = (int)((uint)settings.seed % 1000) * 5 + index;
             var enamel = materials.entranceDoor ? materials.entranceDoor : materials.iron;
             Part(enamel, $"Дверь подъезда {index + 1}").Panel(new Vector3(x + .166f, centerY, doorZ),
                 new Vector3(leafWidth, doorHeight, .055f), pattern);
             Part(enamel, "Панели под кодовые замки").Panel(new Vector3(x - .536f, centerY, doorZ),
                 new Vector3(panelWidth, doorHeight, .055f), pattern, 2f);
-            Box(materials.zinc, x - .26f, 1.06f, side * 5.398f, .035f, .20f, .073f, $"Ручка подъезда {index + 1}");
+            Box(materials.zinc, x - .26f, 1.06f + lift, side * 5.398f, .035f, .20f, .073f, $"Ручка подъезда {index + 1}");
             // Two fixed, dark transom panes fill the opening above the steel door.
-            foreach (int hand in new[] { -1, 1 })
-                Box(materials.window, x + hand * .34f, 2.58f, doorZ, .635f, .70f, .036f);
+            if (!settings.gazoprovod)
+                foreach (int hand in new[] { -1, 1 })
+                    Box(materials.window, x + hand * .34f, 2.58f, doorZ, .635f, .70f, .036f);
 
             float lampDepth = LampDepth(index);
             if (canopies[index]) Canopy(x, side, breaks[index]);
@@ -820,7 +832,7 @@ namespace Driving
 
         float RoofHalfLength => Length / 2 + .36f;
         const float RoofHalfDepth = 5.83f;
-        const float SoffitBottom = Eaves - .144f;
+        float SoffitBottom => Eaves - .144f;
         const float RoofPitch = .36f;
 
         Vector3 RoofPoint(float x, float z)
@@ -1093,10 +1105,10 @@ namespace Driving
                     along += .25f + Roll() * .79f;
                 }
             }
-            for (int bay = 1; bay < Bays; bay += 4)
+            for (int i = 0; i < settings.Sections; i++)
             {
-                if (!canopies[bay / 4]) continue;
-                var chip = breaks[bay / 4];
+                if (!canopies[i]) continue;
+                var chip = breaks[i];
                 float along = -1.25f + Roll() * .08f + (chip.hand < 0 ? chip.width : 0);
                 const float underside = CanopyCenterY - CanopyThickness / 2;
                 const float lip = CanopyCenterDepth + CanopyDepth / 2 - .022f;
@@ -1104,7 +1116,7 @@ namespace Driving
                 while (along < 1.27f - (chip.hand > 0 ? chip.width : 0))
                 {
                     float length = .19f + .46f * Mathf.Pow(Roll(), 1.35f);
-                    ice.Icicle(new Vector3(BayX(bay) + along, underside + .002f, -lip), length * .5f,
+                    ice.Icicle(new Vector3(EntranceX(i) + along, underside + .002f, -lip), length * .5f,
                         .016f + .044f * length, first ? 0 : Roll() * .47f, Roll() * Mathf.PI,
                         new Vector3(Roll() - .5f, 0, Roll() - .5f) * .015f);
                     along += .078f + Roll() * .093f;

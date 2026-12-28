@@ -37,6 +37,8 @@ namespace Driving
             var side = Vector3.Cross(Vector3.up, away.normalized);
             body.linearVelocity = Vector3.ClampMagnitude(away, 8f) * .55f + away.normalized * 1.15f
                 + side * .65f + Vector3.up * 1.3f;
+            if (owner.TryGetComponent<VehicleController>(out var car) && car.body)
+                body.linearVelocity += car.body.GetPointVelocity(hat.position);
             body.angularVelocity = side * 6f + owner.forward * 3f;
             enabled = true;
         }

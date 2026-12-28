@@ -44,11 +44,26 @@ namespace Driving.Streets
         public bool Outline => mode == DrawMode.Outline;
         public bool curved, symmetric = true;
         public float width, wear = .62f, height = .15f;
+        // Zero keeps the exact metre width of yard roads and pre-lane plans.
+        public const float LaneWidth = 3.5f;
+        [SerializeField] int lanes;
+        public int Lanes => lanes;
+        public int TrafficLanes => lanes != 0 ? lanes : width >= 5.6f ? 2 : 1;
+        public float LaneOffset(int index) => TrafficLanes == 1 ? 0 : (index + .5f) * width / TrafficLanes;
+
+        public void SetLanes(int count)
+        {
+            if (count is not (0 or 2 or 4 or 6)) throw new ArgumentOutOfRangeException(nameof(count));
+            lanes = count;
+            width = count == 0 ? 4 : count * LaneWidth;
+        }
+
         // A snow stroke stores a signed change in metres. Its inner disk
         // gets full strength, with at least one mesh cell of falloff.
         public float hardness, roughness;
         public float CoreRadius => hardness * Mathf.Max(0, Reach - .1f);
         public Verge left, right;
+        public Crosswalk[] crossings = Array.Empty<Crosswalk>();
         public bool manualIron;
         public IronAnchor[] iron = Array.Empty<IronAnchor>();
         public Verge Right => symmetric ? left : right;
@@ -59,7 +74,7 @@ namespace Driving.Streets
             a = start;
             b = end;
             control = (a + b) * .5f;
-            Preset(profile);
+            SetDefaults(profile);
             if (kind == Feature.Snow)
             {
                 mode = DrawMode.Brush;
@@ -71,8 +86,17 @@ namespace Driving.Streets
 
         public void Preset(Profile profile)
         {
+            int previous = lanes;
+            SetDefaults(profile);
+            if (kind == Feature.Road && !Area && profile is Profile.Residential or Profile.Centre)
+                SetLanes(Mathf.Max(2, previous));
+        }
+
+        void SetDefaults(Profile profile)
+        {
             symmetric = true;
             left = right = Verge.Preset(profile);
+            lanes = 0;
             width = kind switch
             {
                 Feature.Kerb => .2f, Feature.Path => 1.5f, Feature.Ramp => 3, Feature.Footpath => .8f,
@@ -85,6 +109,7 @@ namespace Driving.Streets
         public Street CopyProfile()
         {
             var copy = Copy();
+            copy.crossings = Array.Empty<Crosswalk>();
             copy.manualIron = false;
             copy.iron = Array.Empty<IronAnchor>();
             return copy;
@@ -121,6 +146,16 @@ namespace Driving.Streets
                     else second.Add(new IronAnchor(a.grate, (a.t - t) / (1 - t), a.side, a.open));
                 iron = first.ToArray();
                 tail.iron = second.ToArray();
+            }
+            if (crossings is { Length: > 0 } && t > 0 && t < 1)
+            {
+                var before = new List<Crosswalk>();
+                var after = new List<Crosswalk>();
+                foreach (var c in crossings)
+                    if (c.t < t) before.Add(new Crosswalk(c.t / t, c.width));
+                    else after.Add(new Crosswalk((c.t - t) / (1 - t), c.width));
+                crossings = before.ToArray();
+                tail.crossings = after.ToArray();
             }
             tail.a = At(t);
             tail.control = Vector2.Lerp(control, b, t);
@@ -266,9 +301,13 @@ namespace Driving.Streets
 
         public bool Valid()
         {
+            if (lanes != 0 && (kind != Feature.Road || Area || lanes is not (2 or 4 or 6) ||
+                width != lanes * LaneWidth)) return false;
             if (branches is { Count: > 0 } && (kind != Feature.BootTrail ||
                 !branches.TrueForAll(branch => branch.points is { Length: > 0 } &&
                     Array.TrueForAll(branch.points, StreetPlan.Inside)))) return false;
+            if (crossings is { Length: > 0 } && (kind != Feature.Road || Area ||
+                !Array.TrueForAll(crossings, c => c.Valid))) return false;
             if (manualIron && (kind != Feature.Road || Area || iron == null ||
                 !Array.TrueForAll(iron, a => a.Valid))) return false;
             if (kind == Feature.Snow)
@@ -285,7 +324,7 @@ namespace Driving.Streets
             if (IsTrail)
                 return stroke is { Length: > 0 } && a == stroke[0] && b == stroke[^1] &&
                     width >= (kind == Feature.BootTrail ? MinBootWidth : GroundEdit.MinFootpathWidth) && width <= 4 && Array.TrueForAll(stroke, StreetPlan.Inside);
-            if ((uint)kind > (uint)Feature.Ramp || !(width >= .1f && width <= 20 && wear >= 0 && wear <= 1 &&
+            if ((uint)kind > (uint)Feature.Ramp || !(width >= .1f && (lanes != 0 || width <= 20) && wear >= 0 && wear <= 1 &&
                 height >= 0 && height <= .3f && (a - b).sqrMagnitude >= .25f)) return false;
             for (int i = 0; i <= 32; i++)
                 if (!StreetPlan.Inside(At(i / 32f))) return false;
@@ -428,12 +467,15 @@ namespace Driving.Streets
 
         public static StreetPlan Example()
         {
+            var avenue = new Street(Feature.Road, new(0,-47), new(0,47));
+            avenue.SetLanes(2);
+            var cross = new Street(Feature.Road, new(-43,-12), new(43,-12), Profile.Centre) { wear = .85f };
+            cross.SetLanes(2);
             var bend = new Street(Feature.Road, new(0, 10), new(36, 33), Profile.Yard);
             bend.BendThrough(new(24, 14));
             return new StreetPlan { items = new()
             {
-                new(Feature.Road, new(0,-47), new(0,47)),
-                new(Feature.Road, new(-43,-12), new(43,-12), Profile.Centre) { wear = .85f },
+                avenue, cross,
                 bend,
                 new(Feature.Road, new(-28,-12), new(-28,38), Profile.Shoulder),
                 new(Feature.Path, new(-5,5), new(-17,5)),

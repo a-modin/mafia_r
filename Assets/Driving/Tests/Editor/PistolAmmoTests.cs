@@ -140,8 +140,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return SparringArenaTests.WaitForWeapon(arena);
+            yield return SparringArenaTests.EquipAndAim(arena);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var aim = arena.Pistol;
             var weapon = aim.Weapon;
@@ -212,8 +211,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return SparringArenaTests.WaitForWeapon(arena);
+            yield return SparringArenaTests.EquipAndAim(arena);
             var shots = arena.Shots;
             var slide = arena.Pistol.Weapon.Find("Slide");
             var sound = arena.transform.Find("Перезарядка ТТ").GetComponent<AudioSource>();

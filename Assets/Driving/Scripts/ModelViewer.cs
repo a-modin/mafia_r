@@ -34,6 +34,9 @@ namespace Driving
         float foliageDensity = 1f;
         bool inspectBark;
         KioskPreview kioskPreview;
+        TrafficLightModel trafficLight;
+        bool signalCloseUp;
+        TrafficLightModel.Settings signalSettings = TrafficLightModel.Settings.Default;
         MetalGarage garage;
         ShellGarage shell;
         GarageDents dents;
@@ -42,7 +45,8 @@ namespace Driving
         float propSnowDepth;
         bool showCrateSnow;
         float crateSnowDepth = .03f;
-        float SnowDepth => marketCrate ? (showCrateSnow ? crateSnowDepth : 0f) : propSnowDepth;
+        float signalSnowDepth = .035f;
+        float SnowDepth => trafficLight ? signalSnowDepth : marketCrate ? (showCrateSnow ? crateSnowDepth : 0f) : propSnowDepth;
         VehicleGrime grime;
         VehicleSnowCover snow;
         Animator animator;
@@ -110,7 +114,8 @@ namespace Driving
             var entry = entries[index];
             sandboxDamage = null;
             marketCrate = null;
-            if (spruce) orbit.SetAngles(135, 18);
+            if (spruce || trafficLight) orbit.SetAngles(135, 18);
+            trafficLight = null;
             spruce = null;
             kioskPreview?.Release();
             kioskPreview = null;
@@ -133,7 +138,9 @@ namespace Driving
             current.name = entry.label;
             current.transform.position = Vector3.zero;
             current.transform.rotation = Quaternion.identity;
-            foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover || behaviour is VehicleLightbar;
+            foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover || behaviour is BusBellows || behaviour is VehicleLightbar || behaviour is TrafficLightModel;
+            trafficLight = current.GetComponent<TrafficLightModel>();
+            if (trafficLight) trafficLight.Apply(signalSettings, trafficLight.Signal);
             shell = current.GetComponent<ShellGarage>();
             if (current.TryGetComponent(out garage))
             {
@@ -183,7 +190,7 @@ namespace Driving
             animator = current.GetComponentInChildren<Animator>();
             foreach (var renderer in current.GetComponentsInChildren<Renderer>(true))
             {
-                if (renderer is ParticleSystemRenderer) continue;
+                if (renderer is ParticleSystemRenderer || (trafficLight && renderer == trafficLight.halo)) continue;
                 if (entry.label == "Герой" && heroMaterial && renderer is SkinnedMeshRenderer)
                     renderer.sharedMaterial = heroMaterial;
                 modelRenderers.Add(renderer); originalMaterials.Add(renderer.sharedMaterials);
@@ -196,7 +203,44 @@ namespace Driving
             ApplyDisplayMode();
             if (animator) { animator.runtimeAnimatorController = null; animator.applyRootMotion = false; }
             SetHeadlights(false);
-            Frame();
+            if (trafficLight) FocusSignal();
+            else Frame();
+        }
+        void FocusSignal()
+        {
+            signalCloseUp = true;
+            orbit.SetAngles(-24, 10);
+            float aspect = Mathf.Max(.1f, (Screen.width - PanelWidth * 2f) / Screen.height);
+            float distance = Mathf.Max(.55f, .34f / aspect) / Mathf.Tan(viewCamera.fieldOfView * .5f * Mathf.Deg2Rad);
+            orbit.SetTarget(trafficLight.lenses[1].transform.position + Vector3.right * .085f, distance);
+            viewCamera.nearClipPlane = .01f;
+        }
+        void DrawTrafficLight()
+        {
+            if (GUILayout.Button("Светофор целиком", button)) { signalCloseUp = false; orbit.SetAngles(-24, 4); Frame(); }
+            if (GUILayout.Button("Крупный план", button)) FocusSignal();
+            GUILayout.Space(8);
+            GUILayout.Label("СИГНАЛ", small);
+            for (int i = 0; i < TrafficLightModel.Labels.Length; i++)
+            {
+                var colour = (SignalColour)i;
+                if (!GUILayout.Button(TrafficLightModel.Labels[i], trafficLight.Signal == colour ? selectedButton : button)) continue;
+                trafficLight.SetSignal(colour);
+                if (displayMode == DisplayMode.Textured) continue;
+                displayMode = DisplayMode.Textured;
+                ApplyDisplayMode();
+            }
+            GUILayout.Space(8);
+            if (signalSettings.Draw(small, button, out var next)) ApplySignalSettings(next);
+        }
+        internal void ApplySignalSettings(TrafficLightModel.Settings next)
+        {
+            int height = signalSettings.heightCm;
+            trafficLight.Apply(next, trafficLight.Signal);
+            signalSettings = trafficLight.Current;
+            if (height == signalSettings.heightCm) return;
+            if (signalCloseUp) orbit.OffsetTarget(Vector3.up * ((signalSettings.heightCm - height) * .01f));
+            else Frame();
         }
         void Frame()
         {
@@ -205,7 +249,7 @@ namespace Driving
             var renderers = current.GetComponentsInChildren<Renderer>();
             Bounds bounds = new Bounds(current.transform.position, Vector3.one);
             bool found = false;
-            foreach (var r in renderers) if (r.enabled && !(r is ParticleSystemRenderer)) { if (!found) { bounds = r.bounds; found = true; } else bounds.Encapsulate(r.bounds); }
+            foreach (var r in renderers) if (r.enabled && !(r is ParticleSystemRenderer) && (!trafficLight || r != trafficLight.halo)) { if (!found) { bounds = r.bounds; found = true; } else bounds.Encapsulate(r.bounds); }
             float usableWidth = Mathf.Max(100, Screen.width - PanelWidth * 2f);
             float baseDistance = FitDistance(bounds.size, viewCamera.fieldOfView, usableWidth / Mathf.Max(1f, Screen.height));
             orbit.SetTarget(bounds.center, baseDistance);
@@ -265,6 +309,12 @@ namespace Driving
         void ApplyDisplayMode()
         {
             if (!viewCamera) return;
+            if (trafficLight)
+            {
+                bool lit = displayMode == DisplayMode.Textured;
+                trafficLight.halo.enabled = trafficLight.glow.enabled = lit;
+                if (trafficLight.spill) trafficLight.spill.enabled = lit;
+            }
             float depth = displayMode == DisplayMode.Textured ? SnowDepth : 0f;
             if (propSnow) propSnow.SetDepth(depth);
             if (spruce) spruce.SetSnow(depth, displayMode == DisplayMode.Solid);
@@ -418,7 +468,8 @@ namespace Driving
             controlsScroll = GUILayout.BeginScrollView(controlsScroll);
             GUILayout.Label(selected >= 0 ? entries[selected].label : "Просмотр", heading);
             GUILayout.Space(8); GUILayout.Label("Мышь или правый стик — вращение\nКолесо — масштаб", small);
-            if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(spruce ? -5 : 135, spruce ? 0 : 18); Frame(); }
+            if (trafficLight) DrawTrafficLight();
+            else if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(spruce ? -5 : 135, spruce ? 0 : 18); Frame(); }
             if (spruce) DrawSpruce();
             if (kioskPreview != null) DrawKioskPreview();
             if (shell && shell.DrawWear(small, out float shellWear))
@@ -493,7 +544,7 @@ namespace Driving
                     propSnow.SetDepth(SnowDepth);
                 }
                 GUILayout.Label($"Снег · {SnowDepth * 100f:0.0} см", small);
-                float depth = GUILayout.HorizontalSlider(SnowDepth, 0f, BenchSnow.MaxDepth);
+                float depth = GUILayout.HorizontalSlider(SnowDepth, 0f, trafficLight ? TrafficLightModel.MaxSnowDepth : BenchSnow.MaxDepth);
                 if (!Mathf.Approximately(depth, SnowDepth))
                 {
                     if (marketCrate)
@@ -501,6 +552,7 @@ namespace Driving
                         showCrateSnow = depth > 0;
                         if (showCrateSnow) crateSnowDepth = depth;
                     }
+                    else if (trafficLight) signalSnowDepth = depth;
                     else propSnowDepth = depth;
                     if (spruce) spruce.SetSnow(depth);
                     else propSnow.SetDepth(depth);
@@ -516,24 +568,47 @@ namespace Driving
                     for (int i = 0; i < modelRenderers.Count; i++)
                         originalMaterials[i] = modelRenderers[i].sharedMaterials;
                 }
+                if (paint && paint.HasRemovableBeacon)
+                    paint.SetBeaconInstalled(GUILayout.Toggle(paint.Lightbar != null, "Мигалка на крыше"));
                 if (paint && paint.Lightbar)
                 {
                     var bar = paint.Lightbar;
-                    bar.SetFlashing(GUILayout.Toggle(bar.Flashing, "Мигалки"));
+                    bar.SetFlashing(GUILayout.Toggle(bar.Flashing, paint.HasRemovableBeacon ? "Включить мигание" : "Мигалки"));
                 }
                 else if (current.TryGetComponent<VehicleEffects>(out var effects) && effects.taxiSign)
                     effects.TaxiSignOn = GUILayout.Toggle(effects.TaxiSignOn, "Шашка");
+                if (interactions && interactions.ikarus)
+                {
+                    GUILayout.Label($"Снег на стёклах и днище {grime.BusSnowPercent}%", small);
+                    grime.BusSnowPercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.BusSnowPercent, 0, 100));
+                }
                 GUILayout.Label($"Грязь {grime.Percent}%", small);
                 grime.Percent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.Percent, 0, 100));
                 GUILayout.Label($"Копоть {grime.SootPercent}%", small);
                 grime.SootPercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.SootPercent, 0, 100));
             }
-            if (snow && GUILayout.Button(snow.covered ? "Снежная шапка · вкл" : "Снежная шапка · выкл", button))
+            if (snow && interactions && interactions.ikarus)
+            {
+                int currentLayer = snow.InitialPercent;
+                GUILayout.Label($"Шапка снега {currentLayer}%", small);
+                int next = Mathf.RoundToInt(GUILayout.HorizontalSlider(currentLayer, 0, 100));
+                if (next != currentLayer) snow.SetInitialPercent(next);
+            }
+            else if (snow && GUILayout.Button(snow.covered ? "Снежная шапка · вкл" : "Снежная шапка · выкл", button))
                 snow.covered = !snow.covered;
             if (interactions)
             {
                 GUILayout.Space(8); GUILayout.Label("ДЕТАЛИ", small);
-                GUILayout.Label("Клик по двери, капоту или багажнику открывает и закрывает их.", small);
+                if (interactions.ikarus)
+                {
+                    var doors = interactions.ikarus;
+                    if (GUILayout.Button(doors.AllOpen ? "Закрыть все двери" : "Открыть все двери", button))
+                        doors.SetAll(!doors.AllOpen);
+                    for (int i = 0; i < IkarusEquipment.DoorCount; i++)
+                        if (GUILayout.Button($"Дверь {i+1}" + (doors.IsOpen(i) ? "  ·  открыто" : ""), button))
+                            doors.SetDoor(i, !doors.IsOpen(i));
+                }
+                else GUILayout.Label("Клик по двери, капоту или багажнику открывает и закрывает их.", small);
                 string[] names = { "Передняя левая дверь", "Передняя правая дверь", "Задняя левая дверь", "Задняя правая дверь", "Капот", "Багажник" };
                 for (int i=0; i<interactions.panels.Length && i<names.Length; i++) if (interactions.panels[i])
                     if (GUILayout.Button(names[i] + (interactions.IsPanelOpen(i) ? "  ·  открыто" : ""), button)) interactions.SetPanelOpen(i, !interactions.IsPanelOpen(i));

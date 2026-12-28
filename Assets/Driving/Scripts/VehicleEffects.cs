@@ -56,16 +56,16 @@ namespace Driving
             EnsureEmission(brakeLenses); EnsureEmission(reverseLenses);
             block.SetColor(Emission,Color.Lerp(new Color(2.3f,0.018f,0.007f)*brakeRunning,brakeEmission,glow));
             block.SetColor(Tint,Color.Lerp(brakeLensTint,new Color(1f,0.055f,0.025f),glow));
-            if(brakeLenses!=null) foreach(var lens in brakeLenses) if(lens) { if(damage&&damage.IsLampBroken(lens)) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
+            if(brakeLenses!=null) foreach(var lens in brakeLenses) if(lens) { if(!lens.enabled || (damage&&damage.IsLampBroken(lens))) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
             if(brakeLights!=null) for(int i=0;i<brakeLights.Length;i++) if(brakeLights[i])
-                brakeLights[i].intensity=(damage&&brakeLenses!=null&&i<brakeLenses.Length&&damage.IsLampBroken(brakeLenses[i]))?0f:Mathf.Lerp(running*0.48f,2.8f,glow);
+                brakeLights[i].intensity=!brakeLights[i].enabled || (damage&&brakeLenses!=null&&i<brakeLenses.Length&&damage.IsLampBroken(brakeLenses[i]))?0f:Mathf.Lerp(running*0.48f,2.8f,glow);
             float reverse=!vehicle.EquipmentDisabled && vehicle.ForwardSpeed < -0.15f ? 1f : 0f;
             block.SetColor(Emission,Color.white*reverse*.85f);
             block.SetColor(Tint,Color.Lerp(reverseLensTint,Color.white,reverse));
             if(reverseLenses!=null) foreach(var lens in reverseLenses) if(lens)
-            { if(damage&&damage.IsLampBroken(lens)) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
+            { if(!lens.enabled || (damage&&damage.IsLampBroken(lens))) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
             if(reverseLights!=null) for(int i=0;i<reverseLights.Length;i++) if(reverseLights[i])
-                reverseLights[i].intensity=(damage&&reverseLenses!=null&&i<reverseLenses.Length&&damage.IsLampBroken(reverseLenses[i]))?0:reverse*.35f;
+                reverseLights[i].intensity=!reverseLights[i].enabled || (damage&&reverseLenses!=null&&i<reverseLenses.Length&&damage.IsLampBroken(reverseLenses[i]))?0:reverse*.35f;
             if(exhaust) UpdateExhaust(deltaTime);
         }
         static void EnsureEmission(Renderer[] lenses)

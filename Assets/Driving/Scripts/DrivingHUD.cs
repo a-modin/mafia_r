@@ -127,7 +127,7 @@ namespace Driving
                     GUI.Label(new Rect(30,h-70,w-280,28), gun.Selected ? "Достаёт пистолет" : "Убирает пистолет", small);
                 else if (gun && gun.HoldingPistol)
                     GUI.Label(new Rect(30,h-70,w-280,28), gun.CanAimPistol
-                        ? "ЛКМ / RT — выстрел · R / X — перезарядка · G — убрать ТТ · E — сесть"
+                        ? "Зажми ПКМ / L2 — прицел · ЛКМ / R2 — выстрел · R / □ — перезарядка · G — убрать ТТ"
                         : "Стрельба доступна шагом и стоя в виде сверху · G — убрать ТТ", small);
                 else GUI.Label(new Rect(30,h-70,w-280,28),GamepadControls.Connected?(vehicle?"L — руль · R2/L2 — газ/тормоз · ✕ — ручник · △ — выйти":"L — движение · ✕ — бег · L2 — блок · □ — удар · ○ — выйти из стойки · △ — сесть · Options — вернуть героя"):vehicle?"WASD — ехать  W+S — буксовать  SPACE — ручник  E — выйти  R — ремонт  TAB — авто":"WASD — движение · Shift — бег · ЛКМ — удар · ПКМ — блок · Space — уклонение · E — сесть",small);
                 string hint = driver && !string.IsNullOrEmpty(driver.Hint) ? driver.Hint :
@@ -152,7 +152,8 @@ namespace Driving
             {
                 if(!car||!car.gameObject.activeInHierarchy) continue;
                 var controls=car.GetComponent<VehicleInteractions>(); if(!controls) continue;
-                float d=Vector3.Distance(car.transform.position,origin.position);
+                float d=controls.ikarus ? car.GetComponent<ArticulatedBus>().BodyDistance(origin.position)
+                    : Vector3.Distance(car.transform.position,origin.position);
                 if(d<distance) { nearest=controls; distance=d; }
             }
             return nearest;
@@ -237,18 +238,56 @@ namespace Driving
             }
             if(!controls) { GUI.Label(new Rect(15,55,310,30),"Подойди к машине для управления"); return; }
             var panel=new Rect(0,44,340,212);
-            GUI.Label(new Rect(panel.x+15,panel.y+8,310,24),driver.vehicle&&controls.gameObject==driver.vehicle.gameObject?"Управление машиной":"Управление машиной рядом");
+            GUI.Label(new Rect(panel.x+15,panel.y+8,310,24),controls.ikarus ? "Икарус-280" :
+                driver.vehicle&&controls.gameObject==driver.vehicle.gameObject?"Управление машиной":"Управление машиной рядом");
             bool enabled=GUI.enabled; GUI.enabled=enabled&&!driver.IsTransitioning&&!SceneModeSwitch.IsPaused;
-            if (controls.TryGetComponent<VehiclePaint>(out var paint) && paint.palette?.Length > 1 &&
+            if (controls.TryGetComponent<VehiclePaint>(out var paint) && !controls.ikarus && paint.palette?.Length > 1 &&
                 GUI.Button(new Rect(184,49,141,24), paint.ColourName + "  ›"))
                 paint.Apply(paint.colourIndex + 1);
-            for(int i=0;i<6;i++)
+            if (controls.ikarus)
             {
-                bool open=controls.IsPanelOpen(i);
-                if(GUI.Button(Button(panel,i%2,i/2),DoorLabels[i]+(open?": закрыть":": открыть"))) controls.SetPanelOpen(i,!open);
+                var doors = controls.ikarus;
+                bool canControl = GUI.enabled;
+                GUI.enabled = canControl && controls.EngineRunning;
+                if (GUI.Button(new Rect(184,49,141,24), controls.WipersEnabled ? "Дворники · вкл" : "Дворники · выкл"))
+                    controls.SetWipersEnabled(!controls.WipersEnabled);
+                GUI.enabled = canControl;
+                if (controls.TryGetComponent<VehicleSnowCover>(out var cover))
+                {
+                    var row = Button(panel, 0, 3);
+                    int current = cover.RemainingPercent;
+                    GUI.Label(row, $"Шапка снега {current}%");
+                    int next = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(row.x + 160, row.y + 7, 150, 15), current, 0, 100));
+                    if (next != current) cover.SetRemainingPercent(next);
+                }
+                if (controls.TryGetComponent<VehicleGrime>(out var finish))
+                {
+                    var row = Button(panel, 0, 6);
+                    GUI.Label(row, $"Низ и стёкла {finish.BusSnowPercent}%");
+                    finish.BusSnowPercent = Mathf.RoundToInt(GUI.HorizontalSlider(
+                        new Rect(row.x + 160, row.y + 7, 150, 15), finish.BusSnowPercent, 0, 100));
+                }
+                var all = Button(panel, 0, 0);
+                all.width = 310;
+                if (GUI.Button(all, doors.AllOpen ? "Закрыть все двери" : "Открыть все двери"))
+                    doors.SetAll(!doors.AllOpen);
+                for (int i = 0; i < IkarusEquipment.DoorCount; i++)
+                {
+                    bool open = doors.IsOpen(i);
+                    if (GUI.Button(Button(panel, i%2, 1+i/2), $"Дверь {i+1} · " + (open ? "закрыть" : "открыть")))
+                        doors.SetDoor(i, !open);
+                }
             }
-            if(GUI.Button(Button(panel,0,3),controls.WindowsOpen?"Стёкла: поднять":"Стёкла: опустить")) controls.SetWindowsOpen(!controls.WindowsOpen);
-            if(controls.vents.Length>0 && GUI.Button(Button(panel,1,3),controls.VentsOpen?"Форточки: закрыть":"Форточки: открыть")) controls.SetVentsOpen(!controls.VentsOpen);
+            else
+            {
+                for(int i=0;i<6;i++)
+                {
+                    bool open=controls.IsPanelOpen(i);
+                    if(GUI.Button(Button(panel,i%2,i/2),DoorLabels[i]+(open?": закрыть":": открыть"))) controls.SetPanelOpen(i,!open);
+                }
+                if(GUI.Button(Button(panel,0,3),controls.WindowsOpen?"Стёкла: поднять":"Стёкла: опустить")) controls.SetWindowsOpen(!controls.WindowsOpen);
+                if(controls.vents.Length>0 && GUI.Button(Button(panel,1,3),controls.VentsOpen?"Форточки: закрыть":"Форточки: открыть")) controls.SetVentsOpen(!controls.VentsOpen);
+            }
             string lamps=controls.Headlights==VehicleInteractions.HeadlightMode.Auto?"авто":controls.Headlights==VehicleInteractions.HeadlightMode.On?"вкл":"выкл";
             if(GUI.Button(Button(panel,0,4),"Фары: "+lamps)) controls.CycleHeadlights();
             if(GUI.Button(Button(panel,1,4),"Аварийка: "+(controls.HazardsEnabled?"вкл":"выкл"))) controls.SetHazards(!controls.HazardsEnabled);

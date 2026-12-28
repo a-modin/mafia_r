@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Driving
 {
     // One projection in pane-local space for picking, tint, snow film and drift.
-    // Only punctured laminates own a texture. R = crushed glass, G = missing film.
+    // Only damaged laminates own a texture. R = crushed glass, G = missing film.
     internal sealed class PaneFracture
     {
         static readonly int Mask = Shader.PropertyToID("_FractureMask");
@@ -22,6 +22,8 @@ namespace Driving
         readonly int width, height;
         readonly float density;
         Texture2D mask;
+        Vector4 web;
+        bool Crazed => web.x > 0;
 
         public PaneFracture(Renderer view)
         {
@@ -105,6 +107,11 @@ namespace Driving
             Bind(new Vector4(1, 1f / Mathf.Max(.01f, cellSize), centre.x, centre.y));
         }
 
+        public void CrackWindshield(Vector3 point, float load)
+        {
+            if (!Crazed) DrawFracture(point, 0, 0, 0, 0, false, Mathf.Clamp01(load));
+        }
+
         // A polar outline keeps the impact inside the hole. Stagger the size
         // and aspect of successive tears so nearby shots read differently at a distance.
         int BuildTear(System.Random random, int hit, float radius, out float extent)
@@ -145,7 +152,10 @@ namespace Driving
             return Mathf.Lerp(rim[i], rim[(i + 1) % count], index - i);
         }
 
-        public void Puncture(Vector3 point, float radius, float reach, float haze, int hit, bool torn)
+        public void Puncture(Vector3 point, float radius, float reach, float haze, int hit, bool torn) =>
+            DrawFracture(point, radius, reach, haze, hit, torn, -1);
+
+        void DrawFracture(Vector3 point, float radius, float reach, float haze, int hit, bool torn, float collision)
         {
             if (!mask)
             {
@@ -155,8 +165,8 @@ namespace Driving
                     filterMode = FilterMode.Trilinear, hideFlags = HideFlags.DontSave
                 };
                 mask.GetPixelData<byte>(0).AsSpan().Clear();
-                punctured[pane] = this;
             }
+            if (collision < 0) punctured[pane] = this;
             var centre = Project(point) * density;
             var pixels = mask.GetPixelData<byte>(0);
             int seed = unchecked(pane.GetInstanceID() + hit * 7919);
@@ -185,6 +195,50 @@ namespace Driving
                             Whiten(k, j, strength * (1f - 1.15f * (dx*dx + dy*dy)));
                         }
                 }
+            }
+
+            if (collision >= 0)
+            {
+                // A broad load produces several crushed patches. Long cracks kink
+                // and fork away from the contact and the stressed lower seal.
+                Vector2 Jitter() => new(Sample()-.5f, Sample()-.5f);
+                void BreakLine(Vector2 pos, float heading, float length, float strength, bool fork)
+                {
+                    float curve = (Sample()-.5f)*.10f;
+                    while (length > 0 && pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height)
+                    {
+                        heading += curve + (Sample()-.5f)*.34f;
+                        float step = density * (.011f + .029f*Sample());
+                        var next = pos + new Vector2(Mathf.Cos(heading), Mathf.Sin(heading))*step;
+                        Line(pos, next, strength*(.6f+.5f*Sample()));
+                        if (fork && Sample() < .24f)
+                            BreakLine(next,heading+(Sample()<.5f?-1:1)*(.35f+Sample()),density*(.04f+.21f*Sample()),strength*.68f,false);
+                        length -= step;
+                        pos = next;
+                    }
+                }
+                for (int i=0; i<38+collision*36; i++)
+                {
+                    var origin = new Vector2(Sample()*width,Sample()*height);
+                    BreakLine(origin, Sample()*Mathf.PI*2, (.12f+.55f*Sample())*density, .3f+.44f*Sample(), true);
+                }
+                for (int i=0; i<4; i++)
+                {
+                    var patch = centre + Jitter()*density*(i==0 ? .045f : .52f);
+                    patch.x = Mathf.Clamp(patch.x, .06f*width,.94f*width);
+                    patch.y = Mathf.Clamp(patch.y, .06f*height,.94f*height);
+                    for (int j=0; j<24+collision*25; j++)
+                    {
+                        var origin = patch + Vector2.Scale(Jitter(), new Vector2(.18f,.095f))*density;
+                        float heading = Sample()*Mathf.PI*2;
+                        float length = .035f + Sample()*Sample()*(j%4==0 ? 1f : .22f);
+                        BreakLine(origin, heading, length*density, .56f+.52f*Sample(), true);
+                    }
+                }
+                mask.Apply();
+                web = new Vector4(2, 1+collision, centre.x/width, centre.y/height);
+                Bind(web);
+                return;
             }
 
             float hole = radius * density;
@@ -234,7 +288,7 @@ namespace Driving
                     Whiten(x, y, torn ? frost : frost * .48f);
                 }
             mask.Apply();
-            Bind(new Vector4(1, 0, haze, 0));
+            Bind(Crazed ? web : new Vector4(1, 0, haze, 0));
         }
 
         void Bind(Vector4 state)
@@ -271,6 +325,7 @@ namespace Driving
             punctured.Remove(pane);
             var old = mask;
             mask = null;
+            web = default;
             if (pane) Bind(Vector4.zero);
             if (!old) return;
             if (Application.isPlaying) Object.Destroy(old);

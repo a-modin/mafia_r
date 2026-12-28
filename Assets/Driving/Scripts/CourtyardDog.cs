@@ -13,10 +13,11 @@ namespace Driving
         const float RunSpeed = 3.2f;
         const float MaxSink = .46f; // Keep the head above unusually high drifts.
         readonly Vector3[] previousPads = new Vector3[4];
-        bool sampledPads;
+        bool sampledPads, calmWalk;
         const float AlertRadius = 3f, SafeRadius = 5.5f;
         [SerializeField] CourtyardObjectEditor editor;
         [SerializeField] StreetWorkshop streets;
+        SparringArena arena;
         [SerializeField] AnimationClip walk, run, sniff;
         readonly Collider[] obstacles = new Collider[8];
         readonly bool[] lifted = new bool[4];
@@ -39,10 +40,13 @@ namespace Driving
             streets = ground;
         }
 
+        internal void Initialize(SparringArena owner) => arena = owner;
+
         void StartWalking()
         {
             home = transform.position;
             startRotation = transform.rotation;
+            calmWalk = editor && editor.BesideTaxi(home);
             transform.position = Ground(home);
             heading = target = startRotation.eulerAngles.y;
             yawRate = speed = scanIn = 0;
@@ -79,7 +83,7 @@ namespace Driving
 
         void LateUpdate()
         {
-            if (!editor || !editor.isActiveAndEnabled || editor.EditingYard)
+            if (!arena && (!editor || !editor.isActiveAndEnabled || editor.EditingYard))
             {
                 StopWalking();
                 return;
@@ -91,6 +95,11 @@ namespace Driving
 
         Vector3 Ground(Vector3 point)
         {
+            if (arena)
+            {
+                point.y = arena.GroundHeight(point);
+                return point;
+            }
             point.y = streets.HeightAt(point);
             var snow = streets.Banks;
             if (snow && snow.HasStreetSnow)
@@ -148,7 +157,9 @@ namespace Driving
             changeIn = 2;
         }
 
-        void ScheduleSniff() => sniffIn = 7 + (float)random.NextDouble() * 7;
+        void ScheduleSniff() => sniffIn = calmWalk
+            ? 3f + (float)random.NextDouble() * 3f
+            : 7f + (float)random.NextDouble() * 7f;
 
         WalkingPlayer ClosestPerson()
         {
@@ -197,7 +208,7 @@ namespace Driving
         void Scan()
         {
             bool fleeing = threat;
-            var closest = ClosestPerson();
+            var closest = calmWalk ? null : ClosestPerson();
             if (closest && (closest != threat ||
                 FlatDistanceSquared(closest.transform.position - lastThreatPosition) >= .75f * .75f))
             {
@@ -252,6 +263,7 @@ namespace Driving
             mixer.GetInput(1).SetSpeed(stride);
             graph.Evaluate(dt);
 
+            if (arena) return;
             var snow = streets.Banks;
             bool press = moving && snow && snow.HasStreetSnow && !WorldAtmosphere.SnowTracksOff;
             var forward = transform.forward;
@@ -288,6 +300,8 @@ namespace Driving
         {
             if (dt <= 0) return;
             if (!graph.IsValid()) StartWalking();
+            // The range's snow slider can change the floor height in a single frame.
+            if (arena) transform.position = Ground(transform.position);
             scanIn -= dt;
             if (threat) calmIn -= dt;
             if (sniffLeft > 0) sniffLeft -= dt;
@@ -304,8 +318,9 @@ namespace Driving
             heading = Mathf.SmoothDampAngle(heading, target, ref yawRate,
                 threat ? .14f : .38f, threat ? 380 : 85, dt);
             float turn = Mathf.Abs(Mathf.DeltaAngle(heading, target));
+            float walkPace = calmWalk ? WalkSpeed * .65f : WalkSpeed;
             float pace = threat ? RunSpeed * Mathf.InverseLerp(85, 15, turn)
-                : WalkSpeed * Mathf.Lerp(1, .27f, Mathf.InverseLerp(20, 125, turn));
+                : walkPace * Mathf.Lerp(1, .27f, Mathf.InverseLerp(20, 125, turn));
             speed = Mathf.MoveTowards(speed, sniffLeft > 0 ? 0 : pace, dt * (threat ? 11 : 2.4f));
             var forward = Direction(heading);
             if (threat && Vector3.Dot(forward, transform.position - threat.transform.position) < -.001f)

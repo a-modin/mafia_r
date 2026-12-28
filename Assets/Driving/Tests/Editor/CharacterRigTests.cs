@@ -15,6 +15,7 @@ namespace Driving.Tests
         [TestCase("BoxingGrandma")]
         [TestCase("WalkingGrandmother")]
         [TestCase("ElderlyMan")]
+        [TestCase("MilitiaOfficer")]
         [TestCase("FsbOfficer")]
         [TestCase("FsbCoat")]
         [TestCase("WinterWoman/Winter Woman.prefab", false)]

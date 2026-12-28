@@ -39,7 +39,7 @@ namespace Driving
 
         Vector3 Ground(Vector3 p)
         {
-            if (arena) p.y = arena.PigeonGround(p);
+            if (arena) p.y = arena.GroundHeight(p);
             else
             {
                 p.y = streets.HeightAt(p);
@@ -67,6 +67,7 @@ namespace Driving
                 walking = true;
             }
             float dt = Time.deltaTime;
+            if (dt <= 0) return;
             var here = Ground(transform.position);
             var towardHome = home - here;
             towardHome.y = 0;

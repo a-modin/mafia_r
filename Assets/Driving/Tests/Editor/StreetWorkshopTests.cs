@@ -1395,6 +1395,60 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void RoadToolOffersLanesOnlyForLinesAndKeepsYardSettingsSeparate()
+        {
+            var root = new GameObject("Road tool");
+            try
+            {
+                var workshop = root.AddComponent<StreetWorkshop>();
+                workshop.SetTool((int)Feature.Road + 1);
+                var road = workshop.Current;
+                Assert.AreEqual(2, road.Lanes);
+                road.left.walk = 2.8f;
+                road.SetLanes(6);
+                var copy = road.CopyProfile();
+                Assert.AreEqual(6, copy.Lanes);
+                copy.SetLanes(0);
+                Assert.AreEqual(4f, copy.width);
+                Assert.AreEqual(2.8f, copy.left.walk);
+                Assert.AreEqual(21f, road.width);
+                road.Preset(Profile.Centre);
+                Assert.AreEqual(6, road.Lanes);
+                road.Preset(Profile.Yard);
+                Assert.AreEqual(0, road.Lanes);
+                Assert.AreEqual(4f, road.width);
+                road.Preset(Profile.Residential);
+                Assert.AreEqual(2, road.Lanes);
+                foreach (var mode in new[] { DrawMode.Brush, DrawMode.Outline })
+                {
+                    workshop.BeginPaving(Feature.Road, mode);
+                    Assert.AreEqual(0, workshop.Current.Lanes);
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void OldMetreWidthsSurviveAndOnlySixLanesMayExceedTwentyMetres()
+        {
+            var plan = new StreetPlan { items = { Road() } };
+            plan.items[0].width = 8.6f;
+            string legacy = plan.Save().Replace("\"lanes\":0,", "");
+            Assert.IsFalse(legacy.Contains("\"lanes\""));
+            var loaded = StreetPlan.Read(legacy).items.Single();
+            Assert.AreEqual(0, loaded.Lanes);
+            Assert.AreEqual(8.6f, loaded.width);
+            Assert.AreEqual(2, loaded.TrafficLanes);
+            loaded.width = 21;
+            Assert.IsFalse(loaded.Valid());
+            loaded.SetLanes(6);
+            Assert.IsTrue(loaded.Valid());
+            loaded.width = 14;
+            Assert.IsFalse(loaded.Valid());
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => loaded.SetLanes(3));
+        }
+
+        [Test]
         public void PlanRoundTripAndSnap()
         {
             var plan = StreetPlan.Example();

@@ -7,6 +7,19 @@ namespace Driving.Tests
 {
     public sealed class FsbOfficerTests
     {
+        [Test]
+        public void WalkwayPassesOutsideOfficerOnTheParkedVolgaSide()
+        {
+            var officer = new Vector3(-14.65f,.16f,-7.59f);
+            var car = new Vector3(-16.02f,.28f,-9.06f);
+            var forward = Quaternion.Euler(0,1,0) * Vector3.forward;
+            Assert.IsTrue(CourtyardObjectEditor.OfficerWalkway(officer,car,forward,out var from,out var to));
+            var passing = Vector3.MoveTowards(from,to,4 * 1.35f);
+            Assert.That(Vector3.Distance(officer,passing), Is.EqualTo(.9f).Within(.01f));
+            Assert.That(passing.x, Is.InRange(-13.85f,-13.65f));
+            Assert.IsFalse(CourtyardObjectEditor.OfficerWalkway(officer,car + forward * 20,forward,out _,out _));
+        }
+
         [UnityTest]
         public System.Collections.IEnumerator CoatSpectatorTakesSeveralDrawsBeforeDiscardingOneButt()
         {
@@ -33,6 +46,7 @@ namespace Driving.Tests
             Assert.Greater(smoker.Exhale.emission.rateOverTime.constant, 0);
             Assert.Greater(Vector3.Distance(lit.position, smoker.Lips), .3f);
             At(12);
+            Assert.Less(Vector3.Distance(lit.position, smoker.Lips), .003f);
             Assert.AreEqual(0, smoker.Exhale.emission.rateOverTime.constant);
             At(22);
             Assert.Less(Vector3.Distance(lit.position, smoker.Lips), .003f);

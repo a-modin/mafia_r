@@ -10,6 +10,8 @@ Shader "Driving/Street Lab"
         _Footpaths ("Painted paths", 2D) = "black" {}
         _SoleRelief ("Packed footpath prints", 2D) = "gray" {}
         _SnowNoise ("Snow grains", 2D) = "gray" {}
+        [HideInInspector] _RoadPaint ("Crosswalks", 2D) = "black" {}
+        [HideInInspector] _PaintMap ("Paint coordinates", Vector) = (0,0,0,0)
         _Traffic ("Earlier traffic", 2D) = "black" {}
         _BootTrail ("Painted boot prints", 2D) = "black" {}
         _Tracks ("Tyres and boots", 2D) = "black" {}
@@ -43,6 +45,8 @@ Shader "Driving/Street Lab"
         sampler2D _SnowRelief;
         float4 _ReliefMap;
         float _SnowTextureBlend;
+        sampler2D _RoadPaint;
+        float4 _PaintMap;
         sampler2D _VehicleSoot;
         float4 _SootMap;
         struct Input { float3 worldPos; float3 geoNormal; float4 layers; float4 detail; float bootProfile; };
@@ -468,6 +472,14 @@ Shader "Driving/Street Lab"
                 asphalt=lerp(asphalt,gravel,pit)-.121*lip-.061*wall*smoothstep(.35,.72,damage);
                 asphalt+=float3(.38,.349,.28)*chip*band*(1-.72*smoothstep(.25,.68,damage));
                 asphalt+=.19*smoothstep(.41,.63,rubble)*band;
+            }
+            // Paint lies below slush, soot and snow, and breaks away in potholes.
+            UNITY_BRANCH if (_PaintMap.z > 0)
+            {
+                float paint=tex2D(_RoadPaint,(p-_PaintMap.xy)*_PaintMap.z).r;
+                float chips=smoothstep(.15,.55,.49*fine+.31*medium+.20*rubble+grain*.18);
+                float3 white=float3(.82,.804,.746)+.13*grain+.07*(fine-.5);
+                asphalt=lerp(asphalt,white,paint*(1-pit)*(.96-wear*(.55-.48*chips)));
             }
             ground=lerp(ground,asphalt,road);
 

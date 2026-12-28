@@ -396,6 +396,14 @@ namespace Driving
             mesh.RecalculateNormals();
             return mesh;
         }
+        internal bool PacksTyre(Vector3 contact)
+        {
+            if (streets != null) return streets.SnowDepth(contact) > 0;
+            // A packed white lane still coats the rubber. Exclude exposed paving and dirty ruts.
+            return network == null || (!network.DirtyAt(contact.x, contact.z) &&
+                network.RenderLayerAt(contact.x, contact.z) > 0);
+        }
+
         internal bool OnSnowRoad(Vector3 point) => streets != null
             ? BankProfile(Vector2Int.RoundToInt(new Vector2(point.x,point.z) / CutStep)).y <= 0
             : network!=null && network.OnCarriageway(point.x,point.z);

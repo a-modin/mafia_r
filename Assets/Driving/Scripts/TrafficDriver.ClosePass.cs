@@ -37,8 +37,7 @@ namespace Driving
 
         float RightRoom(int end)
         {
-            float width = Mathf.Min(streetWidths[end-1],streetWidths[end]);
-            return width*(width >= 5.6f ? .25f : .5f) - 1f;
+            return Mathf.Min(EdgeDistance(end-1, 1), EdgeDistance(end, 1)) - 1f;
         }
 
         bool CanFollowClose(PhysicsScene world, float offset, float metres, bool avoidCrates = false)

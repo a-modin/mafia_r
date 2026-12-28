@@ -54,7 +54,7 @@ namespace Driving.Streets
             {
                 street = s;
                 // Castings are keyed per tile, independently of the traffic bake.
-                stamp = JsonUtility.ToJson(s.manualIron ? s.CopyProfile() : s);
+                stamp = JsonUtility.ToJson(s.manualIron || s.crossings is { Length: > 0 } ? s.CopyProfile() : s);
                 if (s.Area || s.kind == Feature.BootTrail)
                 {
                     range = s.Reach + (s.kind == Feature.Snow ? 0 : s.kind == Feature.BootTrail ? .32f : 2);

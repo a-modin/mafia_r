@@ -157,6 +157,7 @@ namespace Driving
                 model = item.model, damage = item.damage, crate = item.crate, pile = item.pile, kiosk = item.kiosk, garage = item.garage,
                 dentSeed = item.dentSeed, dentCount = item.dentCount,
                 shellWear = item.shellWear, sandboxSeed = item.sandboxSeed,
+                signal = item.signal, signalSettings = item.signalSettings, signalSnowDepth = item.signalSnowDepth,
                 grandmotherOutfit = item.grandmotherOutfit, noCollisions = item.noCollisions,
                 Angles = selected.space ? (selected.space.rotation * item.Rotation).eulerAngles : item.Angles,
                 source = string.IsNullOrEmpty(item.source) ? item.original : item.source

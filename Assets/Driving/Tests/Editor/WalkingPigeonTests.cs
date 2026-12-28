@@ -52,6 +52,15 @@ namespace Driving.Tests
             var start = bird.transform.position;
             for (float elapsed = 0; elapsed < .25f; elapsed += Time.deltaTime) yield return null;
             Assert.Greater(Vector3.Distance(bird.transform.position, start), .025f);
+            var player = Object.FindFirstObjectByType<VehicleInput>().walker;
+            var wing = bird.GetComponentInChildren<SkinnedMeshRenderer>().bones.Single(b => b.name == "WingL");
+            var folded = wing.localRotation;
+            start = bird.transform.position;
+            player.SetWalking(true, start + Vector3.back + Vector3.up * .05f);
+            for (float elapsed = 0; elapsed < .45f; elapsed += Time.deltaTime) yield return null;
+            Assert.That(bird.transform.position.y, Is.EqualTo(start.y).Within(.15f));
+            Assert.Less(Quaternion.Angle(folded, wing.localRotation), .1f);
+            Assert.That(Vector3.Distance(start, bird.transform.position), Is.InRange(.025f, .5f));
             string key = TestYard.Key;
             bool existed = PlayerPrefs.HasKey(key);
             string previous = PlayerPrefs.GetString(key);
@@ -67,6 +76,12 @@ namespace Driving.Tests
                 Assert.AreEqual("Голубь", bird.name);
                 for (float elapsed = 0; elapsed < .25f; elapsed += Time.deltaTime) yield return null;
                 Assert.Greater(bird.transform.position.z, -64.98f);
+                player = Object.FindFirstObjectByType<VehicleInput>().walker;
+                start = bird.transform.position;
+                player.SetWalking(true, start + Vector3.forward + Vector3.up * .05f);
+                for (float elapsed = 0; elapsed < .4f; elapsed += Time.deltaTime) yield return null;
+                Assert.That(bird.transform.position.y, Is.EqualTo(start.y).Within(.15f));
+                Assert.Less(Vector3.Distance(start, bird.transform.position), .5f);
                 Object.FindFirstObjectByType<CourtyardObjectEditor>().SetPlacement(true);
                 yield return null;
                 Assert.That(bird.transform.position.z, Is.EqualTo(-65f).Within(.001f));

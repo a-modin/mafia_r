@@ -222,6 +222,7 @@ namespace Driving.Tests
             var bus = driver.vehicles.Single(c => c.TryGetComponent<ArticulatedBus>(out _));
             Assert.IsTrue(bus.HandbrakeApplied);
             Assert.IsFalse(bus.EngineRunning);
+            Assert.That(bus.transform.position.x, Is.EqualTo(7f).Within(.1f));
             Assert.That(camera.isActiveAndEnabled, Is.True);
             Assert.That(camera.target, Is.SameAs(driver.walker.transform));
             Assert.That(camera.Driver, Is.SameAs(driver));

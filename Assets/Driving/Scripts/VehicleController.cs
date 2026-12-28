@@ -6,6 +6,9 @@ namespace Driving
     [RequireComponent(typeof(Rigidbody))]
     public sealed partial class VehicleController : MonoBehaviour
     {
+        internal ShotReaction DriverTarget { get; set; }
+        internal bool DriverDown => DriverTarget && DriverTarget.Dead;
+
         [Header("References · FL, FR, RL, RR")]
         public Rigidbody body;
         public WheelCollider[] wheels = new WheelCollider[4];
@@ -339,6 +342,11 @@ namespace Driving
             }
             PreventSecondaryRebound();
             if (normal == Vector3.zero) return;
+            // Use the change in chassis velocity so a light prop cannot dislodge the cap.
+            if (DriverTarget && DriverTarget.gameObject.activeInHierarchy &&
+                Mathf.Abs(Vector3.Dot(impact.impulse, normal)) / body.mass >= 6f &&
+                DriverTarget.Rig.TryGetComponent<LooseHat>(out var hat))
+                hat.Drop(-normal * strongest);
             // Use this contact's impulse so a light object or a fast passing car cannot eject the driver.
             if (velocitySampleTime == Time.fixedTime && ShouldEjectDriver(
                 transform.InverseTransformDirection(velocityBeforePhysics), transform.InverseTransformPoint(contactPoint).z,
@@ -456,6 +464,11 @@ namespace Driving
             if (!GetComponent<VehicleLod>()) gameObject.AddComponent<VehicleLod>();
         }
         ArticulatedBus articulatedBus;
+        // The regular controller exposes the tractor's four wheels for driving.
+        // Ground effects also need the independently steered trailer axle.
+        internal const int MaxTrackWheels = 6;
+        internal WheelCollider[] TrackWheels => articulatedBus ? articulatedBus.wheels : wheels;
+        internal float TwinOffset(int index) => articulatedBus ? ArticulatedBus.TwinOffset(index) : 0f;
         void Initialize()
         {
             if (!body) body = GetComponent<Rigidbody>();
@@ -463,7 +476,7 @@ namespace Driving
             articulatedBus = GetComponent<ArticulatedBus>();
             // Suspension raycasts treat light debris as road support and can
             // launch it with the full wheel load. Keep physical chassis contacts.
-            var axles = articulatedBus ? articulatedBus.wheels : wheels;
+            var axles = TrackWheels;
             if (axles != null)
                 foreach (var wheel in axles)
                     if (wheel) wheel.excludeLayers |= CrateImpact.CrateMask;
@@ -581,7 +594,7 @@ namespace Driving
                     handbrake, serviceBrakeDemand, Time.fixedDeltaTime);
                 Gear = throttleDemand < 0 ? -1 : Mathf.Clamp(1 + (int)(SpeedKph / 13), 1, 5);
                 EngineRpm = EngineRunning ? Mathf.Lerp(700, 2100, Mathf.Repeat(SpeedKph, 13) / 13) : 0;
-                BrakeAmount = Mathf.Max(serviceBrakeDemand, handbrake ? 1 : 0);
+                BrakeAmount = articulatedBus.ServiceBrake;
                 return;
             }
             if (wheels == null || wheels.Length != 4 || !body) return;
@@ -778,6 +791,8 @@ namespace Driving
             var effects=GetComponent<VehicleEffects>(); if(effects) effects.ClearExhaust();
             if (TryGetComponent<VehicleDamage>(out var damage)) damage.Restore();
             else RepairEngine();
+            if (articulatedBus)
+                foreach (var section in GetComponentsInChildren<IkarusDamage>(true)) section.Restore();
             // Restore clears EquipmentDisabled, which determines the starting gear.
             ResetTransmission();
             GetComponentInChildren<VehicleAntenna>()?.ResetMotion();

@@ -4,10 +4,12 @@ namespace Driving.Streets
 {
     public sealed partial class StreetWorkshop
     {
-        static readonly string[] Tools = { "Выбор", "Дорога", "Бордюр", "Тротуар", "Понижение", "Тропинка", "Снег" };
+        static readonly string[] Tools = { "Выбор", "Дорога", "Бордюр", "Тротуар", "Понижение", "Тропинка", "Снег", "Зебра" };
         static int ToolIndex(Feature kind) => (int)(kind == Feature.BootTrail ? Feature.Footpath : kind) + 1;
         static readonly string[] Modes = { "Линия", "Кисть", "Контур" };
         static readonly string[] Profiles = { "Жилая", "Центр", "Двор", "Обочина" };
+        static readonly string[] RoadTypes = { "Улица", "Дворовый проезд" };
+        static readonly string[] LaneOptions = { "2 полосы", "4 полосы", "6 полос" };
         static readonly string[] Snow = { "Без снега", "Свежий снег", "Накатано", "После уборки" };
         static readonly Color Ink = new(.075f,.101f,.137f), Gold = new(1,.77f,.33f), Mint = new(.29f,.9f,.81f);
         float Header => (SceneModeSwitch.ControlsBottom + 6) / Scale;
@@ -120,6 +122,7 @@ namespace Driving.Streets
         void Overlay()
         {
             if (Event.current.type != EventType.Repaint) return;
+            if (editingCrosswalks) { CrosswalkOverlay(); return; }
             if (editingIron)
             {
                 for (int i = 0; i < ground.Iron.Count; i++)
@@ -162,7 +165,8 @@ namespace Driving.Streets
             if (tool != 0) Preview();
             var colour = tool == 0 && handle < 0 ? Gold : Mint;
             int n = s.curved ? 40 : 1;
-            Vector2 last = s.a, l = default, r = default;
+            Vector2 last = s.a, lastSide = default, l = default, r = default;
+            var guide = new Color(colour.r, colour.g, colour.b, .55f);
             for (int i = 0; i <= n; i++)
             {
                 float t = (float)i / n;
@@ -174,13 +178,19 @@ namespace Driving.Streets
                 if (i > 0)
                 {
                     Line(last, a, colour);
+                    for (int j = 1; j <= s.Lanes / 2; j++)
+                    {
+                        float offset = j * Street.LaneWidth;
+                        Line(last - lastSide * offset, a - side * offset, guide, 1);
+                        Line(last + lastSide * offset, a + side * offset, guide, 1);
+                    }
                     if (tool != 0 || handle >= 0 || dirty)
                     {
                         Line(l, left, colour, 1);
                         Line(r, right, colour, 1);
                     }
                 }
-                last = a; l = left; r = right;
+                last = a; lastSide = side; l = left; r = right;
             }
             Mark(s.a, Mint);
             Mark(s.b, Gold);
@@ -253,12 +263,21 @@ namespace Driving.Streets
             }
             else if (s.kind == Feature.Road)
             {
-                Section("ПРОФИЛЬ УЛИЦЫ");
+                Section("ПРОФИЛЬ ДОРОГИ");
                 GUILayout.BeginHorizontal();
                 for (int i = 0; i < Profiles.Length; i++)
                     if (Button(Profiles[i])) { s.Preset((Profile)i); GUI.changed = true; }
                 GUILayout.EndHorizontal();
-                s.width = Slide("Проезжая часть", s.width, 3, 20);
+                int type = s.Lanes == 0 ? 1 : 0;
+                int next = GUILayout.SelectionGrid(type, RoadTypes, 2, button);
+                if (next != type) s.SetLanes(next == 0 ? 2 : 0);
+                if (s.Lanes > 0)
+                {
+                    int count = 2 * (1 + GUILayout.SelectionGrid(s.Lanes / 2 - 1, LaneOptions, 3, button));
+                    if (count != s.Lanes) s.SetLanes(count);
+                    GUILayout.Label($"{s.width:0.#} м   ·   по {s.Lanes / 2} в каждую сторону", label);
+                }
+                else s.width = Slide("Ширина проезда", s.width, 3, 20);
                 s.wear = Slide("Изношенность", s.wear, 0, 1, 1);
                 bool sym = GUILayout.Toggle(s.symmetric, "Симметричные стороны", toggle);
                 if (!sym && s.symmetric) s.right = s.left;
@@ -332,9 +351,13 @@ namespace Driving.Streets
                 if (GUI.changed) dirty = true;
             }
             Section("ИНСТРУМЕНТЫ");
-            int active = tool == 0 ? 0 : ToolIndex(draft.kind);
+            int active = editingCrosswalks ? Tools.Length - 1 : tool == 0 ? 0 : ToolIndex(draft.kind);
             int choice = GUILayout.SelectionGrid(active, Tools, 3, button);
-            if (choice != active) SetTool(choice);
+            if (choice != active)
+            {
+                if (choice == Tools.Length - 1) BeginCrosswalks();
+                else SetTool(choice);
+            }
             if (tool != 0 && (draft.kind == Feature.Road || draft.kind == Feature.Path))
             {
                 GUILayout.Space(4);
@@ -357,7 +380,7 @@ namespace Driving.Streets
                 bool curve = GUILayout.Toggle(curved, "Изогнутый участок", toggle);
                 if (curved != curve) { clicks = 0; curved = curve; }
             }
-            if (!editingIron && !Painting && !Outlining)
+            if (!editingCrosswalks && !editingIron && !Painting && !Outlining)
             {
                 GUILayout.BeginHorizontal();
                 if (courtyard && courtyard.GridSnap) GUILayout.Label("По сетке · 0,5 м");
@@ -366,7 +389,8 @@ namespace Driving.Streets
                 GUILayout.EndHorizontal();
             }
             scroll = GUILayout.BeginScrollView(scroll);
-            if (editingIron) IronControls();
+            if (editingCrosswalks) CrosswalkControls();
+            else if (editingIron) IronControls();
             else if (Current != null)
             {
                 var s = Current;
@@ -413,8 +437,12 @@ namespace Driving.Streets
                 var item = plan.items[i];
                 string measurement = item.kind == Feature.Snow ? $"{item.height * 100:+0;-0} см · Ø {item.width:0.#} м" :
                     item.Outline ? $"Контур · {item.stroke.Length} т." :
+                    item.Lanes > 0 ? $"{LaneOptions[item.Lanes / 2 - 1]} · {item.width:0.#} м" :
                     (item.Area ? "Кисть · " : "") + $"{item.width:0.##} м";
-                if (!Button($"{i+1}   {Tools[ToolIndex(item.kind)]}   ·   {measurement}", item == selected)) continue;
+                string name = item.kind == Feature.Road && !item.Area
+                    ? RoadTypes[item.Lanes == 0 ? 1 : 0] : Tools[ToolIndex(item.kind)];
+                if (!Button($"{i+1}   {name}   ·   {measurement}", item == selected)) continue;
+                SetTool(0);
                 selected = item;
                 focus = item.At(.5f);
                 if (courtyard)
@@ -424,7 +452,6 @@ namespace Driving.Streets
                     if (camera.forward.y > -.1f) camera.rotation = Quaternion.Euler(55, camera.eulerAngles.y, 0);
                     camera.position = World(focus) - camera.forward * Mathf.Clamp(distance, 5, 155);
                 }
-                SetTool(0);
             }
             GUILayout.EndScrollView();
         }
@@ -432,6 +459,7 @@ namespace Driving.Streets
         string Instruction()
         {
             if (Time.unscaledTime < noticeUntil) return notice;
+            if (editingCrosswalks) return "Клик по дороге — поставить зебру  ·  Тяни для переноса  ·  Delete — удалить  ·  Esc — выйти";
             if (editingIron) return ironMode == 0
                 ? "Тяни метку мышью  ·  Delete — удалить  ·  Esc — выйти"
                 : ironMode == 1 ? "ЛКМ на тротуаре выбранной дороги — поставить люк  ·  Минимальная ширина 1,1 м"

@@ -23,7 +23,7 @@ namespace Driving
         const float Grasp = .26f;
         internal bool InHand => hero.Gun.DrawAmount >= Grasp;
         internal bool TurningToAim { get; private set; }
-        internal bool ReadyToAim => hero.Gun.CanAimPistol && !hero.Gun.SwitchingWeapon && !TurningToAim && lowered == 0f;
+        internal bool ReadyToAim => hero.Gun.WantsAim && !hero.Gun.SwitchingWeapon && !TurningToAim && lowered == 0f;
         readonly Transform hips, spine, leftShoulder, rightShoulder, head;
         readonly Quaternion headRest;
         readonly int layer;
@@ -64,7 +64,7 @@ namespace Driving
         bool stick;
         internal bool AimAhead { get; private set; }
 
-        internal void BeginDraw()
+        internal void ResetSight()
         {
             AimAhead = true;
             stick = true;
@@ -182,7 +182,8 @@ namespace Driving
                     distance >= hit.distance - .25f) Target = ray.GetPoint(distance);
             }
             // Aim at the visible pose, including limbs outside the movement capsule.
-            var people = Trace.Sweep(ray, Vector3.Distance(ray.origin, Target), root, peopleOnly: true);
+            var aimedCar = hit.collider ? hit.collider.GetComponentInParent<VehicleController>() : null;
+            var people = Trace.Sweep(ray, Vector3.Distance(ray.origin, Target), root, peopleOnly: true, aimedCar: aimedCar);
             if (people.Count != 0) Target = people[0].hit.point;
             // Empty terrain sets the heading only. Intersect at gun height so the
             // sight line passes through the cursor even with a tilted camera.
@@ -233,7 +234,7 @@ namespace Driving
         void FaceSight(Vector3 sight, float dt)
         {
             var facing = Vector3.ProjectOnPlane(sight, Vector3.up);
-            if (facing.sqrMagnitude > .001f && (hero.Gun.SwitchingWeapon || TurningToAim))
+            if (facing.sqrMagnitude > .001f && (hero.Gun.SwitchingWeapon || lowered > 0f || TurningToAim))
             {
                 // Keep the arms in front of the turning torso even when the reticle is behind it.
                 // Finish a late change of heading before allowing a shot.
@@ -338,9 +339,9 @@ namespace Driving
                 blendDuration = 0f;
                 localSight = Vector3.zero;
             }
-            bool running = !hero.Gun.CanAimPistol;
-            if (!active || running || !hero.Gun.Selected) TurningToAim = false;
-            lowered = active ? Mathf.MoveTowards(lowered, running ? 1f : 0f, dt / (running ? .16f : .2f)) : 0f;
+            bool lower = !hero.Gun.WantsAim;
+            if (lower) TurningToAim = false;
+            lowered = active ? Mathf.MoveTowards(lowered, lower ? 1f : 0f, dt / (lower ? .16f : .2f)) : 0f;
             if (!animator.isActiveAndEnabled || !animator.isInitialized) return;
             // Fade to the exact same base layer as unarmed locomotion.
             float weight = active ? Ease(.18f, .9f) * (1f - Mathf.SmoothStep(0f, 1f, lowered)) : 0f;
@@ -505,7 +506,7 @@ namespace Driving
             var lift = Quaternion.Euler(-13f * kick, 0f, 0f);
             gripTarget += rotation * new Vector3(0f, .041f * kick + .032f * armKick, -.065f * armKick);
             rotation *= lift;
-            // Let both arms swing with the run clip. Only orient the grip at the right wrist.
+            // Let both arms swing with the locomotion clip. Only orient the grip at the right wrist.
             var forearm = hand.position - animator.GetBoneTransform(RightLowerArm).position;
             float swing = Mathf.Clamp(Vector3.Dot(forearm.normalized, root.forward), 0f, 1f);
             var carryRotation = root.rotation * Quaternion.Euler(78f - 35f * swing, 8f, -8f);

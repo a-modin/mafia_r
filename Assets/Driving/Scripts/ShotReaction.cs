@@ -23,9 +23,10 @@ namespace Driving
         WalkingPlayer walker;
         int spectatorHP = WalkingPlayer.DefaultHealth;
         WalkerRagdoll spectatorFall;
+        float slump;
         HeroPunch recovery;
         internal Animator Rig => rig;
-        internal bool Dead => walker ? walker.IsDead : spectatorFall != null;
+        internal bool Dead => walker ? walker.IsDead : spectatorHP == 0;
         internal float Health => walker ? walker.HealthFraction : (float)spectatorHP / WalkingPlayer.DefaultHealth;
         internal Transform HeadBone => bones?[(int)Head];
         internal Zone LastZone { get; private set; }
@@ -71,6 +72,14 @@ namespace Driving
         {
             spectatorHP = Mathf.Max(0, spectatorHP - damage);
             if (spectatorHP > 0) return;
+            // The frozen driving pose rides with the car. A free ragdoll would
+            // collide with the enclosing chassis and push the vehicle around.
+            if (GetComponentInParent<VehicleController>() is { } car && car.DriverTarget == this)
+            {
+                // A seated driver skips the ragdoll that normally releases headwear.
+                if (rig.TryGetComponent<LooseHat>(out var hat)) hat.Drop(direction);
+                return;
+            }
             if (TryGetComponent<Collider>(out var capsule)) capsule.enabled = false;
             rig.enabled = false;
             spectatorFall = new WalkerRagdoll(this, rig, direction * (shot ? .65f : 2.1f), point, supportFeet: true);
@@ -141,7 +150,7 @@ namespace Driving
             {
                 count = savedCount = 0;
                 System.Array.Clear(touched, 0, touched.Length);
-                enabled = spectatorFall != null;
+                enabled = !walker;
                 return;
             }
 
@@ -198,6 +207,19 @@ namespace Driving
         {
             if (spectatorFall != null) { spectatorFall.ApplyPose(); return; }
             if (!rig || (walker && walker.IsFallen)) { ResetPose(); return; }
+            if (Dead && !walker)
+            {
+                // Start after wound projection so entry and exit use the struck pose.
+                float previous = slump;
+                slump = Mathf.MoveTowards(slump, 1f, Time.deltaTime / .42f);
+                float turn = Mathf.SmoothStep(0, 1, slump) - Mathf.SmoothStep(0, 1, previous);
+                var axis = transform.right;
+                var spine = bones[(int)Spine];
+                spine.rotation = Quaternion.AngleAxis(24f * turn, axis) * spine.rotation;
+                HeadBone.rotation = Quaternion.AngleAxis(32f * turn, axis) * HeadBone.rotation;
+                if (slump >= 1f) enabled = false;
+                return;
+            }
             Advance(Time.deltaTime);
         }
 

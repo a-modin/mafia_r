@@ -17,6 +17,8 @@ namespace Driving
             baseDistance = distance = initialDistance;
         }
 
+        internal void OffsetTarget(Vector3 offset) => target += offset;
+
         internal void SetAngles(float yaw, float pitch)
         {
             this.yaw = yaw;

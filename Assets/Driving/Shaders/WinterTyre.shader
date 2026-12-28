@@ -5,6 +5,8 @@ Shader "Driving/Winter tyre"
         _Color ("Rubber", Color) = (.14,.15,.16,1)
         _Tread ("Tread relief (RG slopes, B height)", 2D) = "gray" {}
         [HideInInspector] _TreadSnow ("Packed snow", Range(0,1)) = 0
+        [HideInInspector] _TreadRadius ("Rolling radius", Float) = .31
+        _TwinSpacing ("Dual tyre spacing", Float) = 0
         _Glossiness ("Rubber smoothness", Range(0,1)) = .24
     }
     SubShader
@@ -16,6 +18,7 @@ Shader "Driving/Winter tyre"
         sampler2D _Tread;
         fixed4 _Color;
         half _Glossiness, _TreadSnow;
+        float _TreadRadius, _TwinSpacing;
         struct Input { float3 wheel; };
         void vert(inout appdata_full v, out Input o)
         {
@@ -30,7 +33,10 @@ Shader "Driving/Winter tyre"
         {
             float2 radial = IN.wheel.yz;
             float radius = max(length(radial), .001);
-            float across = IN.wheel.x / radius;
+            // Both driven tyres on the bus share a mesh and a wheel collider.
+            float x = IN.wheel.x;
+            if (_TwinSpacing > 0) x -= round(x / _TwinSpacing) * _TwinSpacing;
+            float across = x / radius;
             float2 uv = float2(.5 + across * 1.4, atan2(radial.y,radial.x) * (36.0 / 6.2831853));
             // Differentiate the continuous circular coordinate across its wrap seam.
             float2 angularGradient = float2(-radial.y,radial.x) * (36.0 / 6.2831853) / (radius*radius);
@@ -44,9 +50,15 @@ Shader "Driving/Winter tyre"
             // Packed grooves hold snow longer than the raised rubber blocks.
             float flecks = .5 + .25*sin(dot(IN.wheel,float3(157,93,61)))
                               + .25*sin(dot(IN.wheel,float3(81,-121,179)));
-            float threshold = .04 + .48*tread.b + .30*flecks;
-            half snow = shoulder * smoothstep(threshold,threshold+.21,_TreadSnow);
-            o.Albedo = lerp(o.Albedo,half3(.82,.86,.9)*(.81+.19*flecks),snow);
+            float patch = .5 + .25*sin(dot(IN.wheel,float3(37,23,-31)) + 1.7*flecks)
+                             + .25*sin(dot(IN.wheel,float3(-53,42,18)));
+            float band = radius / _TreadRadius;
+            half crown = smoothstep(.87,.98,band);
+            half side = smoothstep(.67,.91,band + .17*(patch-.5) + .08*(flecks-.5));
+            half threshold = lerp(.55-.28*patch, .04+.41*tread.b, crown) + .30*flecks;
+            half snow = lerp(side*(.60+.38*patch),1,crown) *
+                smoothstep(threshold,threshold+.22,_TreadSnow);
+            o.Albedo = lerp(o.Albedo,half3(.82,.86,.9)*(.72+.16*flecks+.12*patch),snow);
             o.Normal = normalize(lerp(o.Normal,half3(0,0,1),snow*.52));
             o.Smoothness = lerp(o.Smoothness,.18,snow);
             o.Occlusion = lerp(o.Occlusion,1,snow*.8);

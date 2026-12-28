@@ -53,6 +53,7 @@ namespace Driving
             internal Transform anchor;
             internal Renderer surface;
             internal VehicleDamage glassOwner;
+            internal IkarusDamage busOwner;
             internal int glassRevision;
             internal Vector3 position;
             internal Quaternion rotation;
@@ -60,6 +61,7 @@ namespace Driving
             internal void Update()
             {
                 bool visible = anchor && anchor.gameObject.activeInHierarchy &&
+                    (!busOwner || busOwner.GlassRevision == glassRevision) &&
                     (!glassOwner || glassOwner.GlassRevision == glassRevision &&
                         (!glassOwner.IsGlassBroken(surface) || PaneFracture.Retained(surface))) &&
                     (ReferenceEquals(surface, null) || (surface && surface.enabled && !surface.forceRenderingOff));
@@ -139,6 +141,8 @@ namespace Driving
             DeformableSnow ground = null;
             kind = skin ? Kind.Person : doorPart ? VehicleSurface(doorPart) :
                 Resolve(ref anchor, ref point, ref normal, direction, out surface, out ground);
+            var busSection = kind is Kind.Metal or Kind.Glass ? anchor.GetComponentInParent<IkarusDamage>() : null;
+            if (busSection && kind == Kind.Metal) busSection.RegisterBulletHit();
             if (surface && surface.name == "Headlight" &&
                 surface.GetComponentInParent<VehicleDamage>() is VehicleDamage lampOwner && lampOwner.TryBreakHeadlightGlass(surface))
             {
@@ -157,11 +161,12 @@ namespace Driving
             }
             else if (kind == Kind.Glass)
             {
-                if (surface && surface.name.StartsWith("Glass_"))
+                if (surface && (busSection || surface.name.StartsWith("Glass_")))
                 {
                     if (!surface.enabled) return point;
                     glassOwner = surface.GetComponentInParent<VehicleDamage>();
-                    var result = glassOwner ? glassOwner.HitGlassWithBullet(surface, point, direction) : VehicleDamage.GlassHit.Decal;
+                    var result = busSection ? busSection.HitGlassWithBullet(surface, point, direction) :
+                        glassOwner ? glassOwner.HitGlassWithBullet(surface, point, direction) : VehicleDamage.GlassHit.Decal;
                     if (result == VehicleDamage.GlassHit.Miss) return point;
                     if (result == VehicleDamage.GlassHit.Fractured)
                     {
@@ -211,7 +216,8 @@ namespace Driving
             mark.anchor = anchor;
             mark.surface = surface;
             mark.glassOwner = glassOwner;
-            mark.glassRevision = glassOwner ? glassOwner.GlassRevision : 0;
+            mark.busOwner = busSection;
+            mark.glassRevision = busSection ? busSection.GlassRevision : glassOwner ? glassOwner.GlassRevision : 0;
             var rotation = Quaternion.FromToRotation(Vector3.back, normal) *
                 Quaternion.AngleAxis(next * 137.5f, Vector3.forward);
             float grazing = 0f;
@@ -260,7 +266,7 @@ namespace Driving
             {
                 var toMark = Matrix4x4.TRS(point, rotation, mark.renderer.transform.localScale).inverse *
                     surface.transform.localToWorldMatrix;
-                if (glassOwner) PaneFracture.BindDecal(surface, toMark, properties);
+                if (glassOwner || busSection) PaneFracture.BindDecal(surface, toMark, properties);
                 if (panel.sharedMesh.isReadable)
                 {
                     mark.projected = projection.Project(panel.sharedMesh, toMark, mark.projected);
@@ -432,6 +438,8 @@ namespace Driving
             if (anchor.GetComponentInParent<WalkingPlayer>()) return Kind.Person;
 
             Component assembly = anchor.GetComponentInParent<VehicleDamage>();
+            if (!assembly) assembly = anchor.GetComponentInParent<ArticulatedBus>();
+            bool vehicle = assembly;
             if (!assembly) assembly = anchor.GetComponentInParent<WindowVents>();
             if (!assembly) assembly = anchor.GetComponentInParent<MetalGarage>();
             if (!assembly) assembly = anchor.GetComponentInParent<ShellGarage>();
@@ -440,12 +448,12 @@ namespace Driving
             {
                 // At a shallow angle the bullet may cross most of the bonnet
                 // between entering the chassis box and reaching the painted panel.
-                if (assembly is VehicleDamage) nearest = 3.1f;
+                if (vehicle) nearest = 3.1f;
                 assembly.GetComponentsInChildren(parts);
                 foreach (var part in parts)
                 {
                     // The clipped snow film spans even the clear pixels of each window.
-                    if (part.forceRenderingOff || (assembly is VehicleDamage && IsGlassFilm(part))) continue;
+                    if (part.forceRenderingOff || (vehicle && IsGlassFilm(part))) continue;
                     if (!MeshPick.Closer(part, ray, ref nearest, out var facing)) continue;
                     point = ray.GetPoint(nearest);
                     normal = facing;
@@ -455,7 +463,7 @@ namespace Driving
                 if (anchor.TryGetComponent<BulletSurface>(out var partSetting)) return partSetting.surface;
             }
 
-            if (assembly is VehicleDamage && surface) return VehicleSurface(surface);
+            if (vehicle && surface) return VehicleSurface(surface);
             if (anchor.name.StartsWith("Glass_")) return Kind.Glass;
             var type = surface && surface.sharedMaterial ? Named(surface.sharedMaterial.name) : Kind.Solid;
             if (type == Kind.Glass) return type;

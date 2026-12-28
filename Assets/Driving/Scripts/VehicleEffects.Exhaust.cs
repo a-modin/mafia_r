@@ -5,12 +5,21 @@ namespace Driving
 {
     public sealed partial class VehicleEffects
     {
+        const float ExhaustIntensity = 3f;
         const string PlumeName = "Exhaust plume";
         ParticleSystem plume;
+        ArticulatedBus dieselBus;
+        IkarusDamage frontSection, rearSection;
         float previousLoad, surge;
 
         void ConfigureExhaust()
         {
+            dieselBus = GetComponent<ArticulatedBus>();
+            if (dieselBus)
+            {
+                frontSection = dieselBus.tractor.GetComponent<IkarusDamage>();
+                rearSection = dieselBus.trailer.GetComponent<IkarusDamage>();
+            }
             // Traffic cars can be cloned from a running vehicle. Reuse its second layer.
             var child = exhaust.transform.Find(PlumeName);
             if (!child)
@@ -26,7 +35,7 @@ namespace Driving
             UpdateExhaust(0f);
         }
 
-        static void ConfigureLayer(ParticleSystem system, Material material, bool jet)
+        void ConfigureLayer(ParticleSystem system, Material material, bool jet)
         {
             var main = system.main;
             // Keep a soft wisp at the mouth even while accelerating or turning.
@@ -43,6 +52,16 @@ namespace Driving
             shape.shapeType = ParticleSystemShapeType.Cone;
             shape.radius = jet ? .015f : .035f;
             shape.angle = jet ? 26f : 42f;
+            if (dieselBus)
+            {
+                // A low side outlet needs enough outward velocity to clear the skirt.
+                shape.radius = jet ? .035f : .048f;
+                shape.angle = jet ? 13f : 21f;
+                main.startSpeed = jet ? new ParticleSystem.MinMaxCurve(.42f,.72f)
+                                      : new ParticleSystem.MinMaxCurve(1.05f,1.78f);
+                main.gravityModifier = jet ? -.025f : -.105f;
+                if (!jet) system.transform.localRotation = Quaternion.Euler(-9, -18, 0);
+            }
 
             // Match the car at release, then let drag build as the vapour disperses.
             var inherit = system.inheritVelocity;
@@ -52,7 +71,8 @@ namespace Driving
             if (!jet)
             {
                 inherit.mode = ParticleSystemInheritVelocityMode.Initial;
-                inherit.curve = new ParticleSystem.MinMaxCurve(.90f, .98f);
+                inherit.curve = dieselBus ? new ParticleSystem.MinMaxCurve(.54f, .78f)
+                                          : new ParticleSystem.MinMaxCurve(.90f, .98f);
                 velocity.speedModifier = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
                     new Keyframe(0, 1), new Keyframe(.2f, 1), new Keyframe(1, .52f)));
             }
@@ -88,21 +108,25 @@ namespace Driving
         void UpdateExhaust(float dt)
         {
             bool running = vehicle && vehicle.EngineRunning;
-            float load = running ? vehicle.EngineLoad : 0f;
+            float load = running ? (dieselBus ? dieselBus.EngineLoad : vehicle.EngineLoad) : 0f;
             float speed = running ? vehicle.SpeedKph : 0f;
             bool moving = speed >= .3f; // Ignore suspension movement at rest.
             float pulse = running ? vehicle.Combustion : 0f;
+            float emission = ExhaustIntensity * pulse * (dieselBus ? 1.55f : 1f);
+            if (running && dieselBus && vehicle.Fault == EngineFault.None &&
+                !(frontSection && frontSection.Damaged) && !(rearSection && rearSection.Damaged))
+                emission *= .60f;
             var jet = exhaust.emission;
-            jet.rateOverTime = pulse * Mathf.Lerp(10f, 21f, load);
+            jet.rateOverTime = emission * Mathf.Lerp(10f, 21f, load);
             if (!plume) return;
 
             // A quick press of the pedal adds a short, denser puff.
             surge = running ? Mathf.Clamp01(surge + load - previousLoad - dt * 1.25f) : 0f;
             previousLoad = load;
             var cloud = plume.emission;
-            cloud.rateOverTime = pulse * (9f + load * 4f + surge * 12f);
+            cloud.rateOverTime = emission * (9f + load * 4f + surge * 12f);
             // Limit extra puffs per second so fast cars do not draw a solid line.
-            cloud.rateOverDistance = moving ? pulse * Mathf.Min(1.5f, 36f / speed) : 0f;
+            cloud.rateOverDistance = moving ? emission * Mathf.Min(1.5f, 36f / speed) : 0f;
             if (!running) return;
 
             // Let the wake spread and dilute as the car picks up speed.
@@ -117,6 +141,14 @@ namespace Driving
             // Tint only newly emitted particles so a puff keeps its colour when the pedal lifts.
             Color tint = Color.white;
             var soot = new Color(.02f, .02f, .025f);
+            if (dieselBus)
+            {
+                float fuel = Mathf.Clamp01(.82f * load + .7f * surge);
+                tint = Color.Lerp(new Color(.255f, .265f, .28f), new Color(.096f, .095f, .093f), fuel);
+                opacity *= 1.10f + .35f * fuel;
+                width *= 1.48f + .18f * fuel;
+                turbulence.strength = Mathf.Lerp(.24f,.45f,flow);
+            }
             switch (vehicle.Fault)
             {
                 case EngineFault.Worn:
@@ -147,6 +179,7 @@ namespace Driving
             main.startColor = new Color(tint.r, tint.g, tint.b, tint.a * Mathf.Lerp(.46f, .22f, travel));
 
             float life = Mathf.Min(Mathf.Lerp(1.65f, .58f, travel), 16f / Mathf.Max(speed, 1f));
+            if (dieselBus) life = Mathf.Lerp(2.15f, 1.18f, travel) * Mathf.Lerp(1f, .72f, flow);
             main = plume.main;
             main.startLifetime = new ParticleSystem.MinMaxCurve(.75f * life, life);
             main.startSize = new ParticleSystem.MinMaxCurve(width * .82f, width * 1.16f);

@@ -110,6 +110,23 @@ namespace Driving.Tests
             Assert.That(Vector3.Distance(bus.tractor.position, bus.trailer.position), Is.LessThan(.04f));
         }
 
+        [TestCase(0)]
+        [TestCase(ArticulatedBus.MaxFold)]
+        [TestCase(-ArticulatedBus.MaxFold)]
+        public void BellowsReachTheBodySillOnBothSides(float yaw)
+        {
+            var bellows = bus.GetComponentInChildren<BusBellows>();
+            bellows.Shape(Vector3.zero, Quaternion.Euler(0, yaw, 0));
+            foreach (bool rear in new[] { false, true })
+            for (int ring = 0; ring <= BusBellows.HalfPanels; ring++)
+            {
+                for (int corner = 6; corner <= 7; corner++)
+                    Assert.That(bellows.Point(rear, ring, corner).y, Is.EqualTo(-.60f).Within(.001f));
+                Assert.That(bellows.Point(rear, ring, 0).y, Is.LessThan(-.55f));
+                Assert.That(bellows.Point(rear, ring, 5).y, Is.LessThan(-.55f));
+            }
+        }
+
         [TestCase(0, 0, 0)]
         [TestCase(6, -40, 2)]
         [TestCase(-6, 40, -2)]

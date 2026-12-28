@@ -5,10 +5,11 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor
     {
         const string CatalogViewKey = "Driving.CityCatalog.List";
-        static Texture2D catalog;
+        internal const string GazoprovodSource = "gazoprovod-9k1";
+        static Texture2D catalog, ninePreview;
         static Texture2D grandmotherPreview, youngWomanPreview, elderlyManPreview, friendPreview, dogPreview, blackDogPreview, pigeonPreview;
         static Texture2D fsbOfficerPreview, fsbCoatPreview;
-        static Texture2D garagePreview;
+        static Texture2D garagePreview, hockeyRinkPreview, trafficLightPreview;
         static Texture2D shellPreview;
         static Texture2D lilacPreview;
         static Texture2D sprucePreview, largeSprucePreview;
@@ -19,18 +20,21 @@ namespace Driving
         // Indices refer to the 5 × 4 thumbnail atlas, top row first.
         static readonly (Model type, string source, string caption, int image)[] CatalogItems =
         {
-            (Model.House, null, "Дом", 0),
+            (Model.House, null, "Хрущёвка", 0),
+            (Model.House, GazoprovodSource, "9 этажей", -18),
             (Model.Tree, null, "Дерево", 1),
             (Model.Lilac, null, "Сирень", -4),
             (Model.Spruce, null, "Ель", -5),
             (Model.LargeSpruce, null, "Большая ель", -9),
             (Model.StreetLamp, null, "Фонарь", 2),
+            (Model.TrafficLight, null, "Светофор", -19),
             (Model.Bench, null, "Скамейка", 3),
             (Model.Crate, null, "Ящик", 4),
             (Model.Dome, null, "Паутинка", 5),
             (Model.Sandbox, null, "Песочница", 6),
             (Model.Slide, null, "Горка", 7),
             (Model.Swing, null, "Качели", 8),
+            (Model.HockeyRink, null, "Коробка", -17),
             (Model.Kiosk, null, "Ларёк", 9),
             (Model.MetalGarage, null, "Гараж", -2),
             (Model.ShellGarage, null, "Ракушка", -3),
@@ -122,7 +126,8 @@ namespace Driving
                 bool clicked;
                 if (listView || !catalog)
                 {
-                    string label = item.type == Model.Car ? item.caption : ModelNames[(int)item.type];
+                    string label = item.source == GazoprovodSource ? "Девятиэтажка · Газопровод, 9к1" :
+                        item.type is Model.Car or Model.House ? item.caption : ModelNames[(int)item.type];
                     clicked = GUILayout.Button(label, FlatButtons.Style(active));
                 }
                 else
@@ -152,7 +157,22 @@ namespace Driving
             var uv = new Rect((image % 5 * 288 + 144 - width) / (float)catalog.width,
                 ((3 - image / 5) * 192 + 96 - height) / (float)catalog.height,
                 width * 2f / catalog.width, height * 2f / catalog.height);
-            if (image == -16)
+            if (image == -19)
+            {
+                if (!trafficLightPreview) trafficLightPreview = Resources.Load<Texture2D>("TrafficLightPreview");
+                GUI.DrawTexture(preview, trafficLightPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == -18)
+            {
+                if (!ninePreview) ninePreview = Resources.Load<Texture2D>("GazoprovodPreview");
+                GUI.DrawTexture(preview, ninePreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == -17)
+            {
+                if (!hockeyRinkPreview) hockeyRinkPreview = Resources.Load<Texture2D>("HockeyRinkPreview");
+                GUI.DrawTexture(preview, hockeyRinkPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == -16)
             {
                 if (!pigeonPreview) pigeonPreview = Resources.Load<Texture2D>("CityPigeonPreview");
                 GUI.DrawTexture(preview, pigeonPreview, ScaleMode.ScaleToFit);

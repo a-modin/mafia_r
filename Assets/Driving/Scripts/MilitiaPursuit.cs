@@ -144,6 +144,7 @@ namespace Driving
                 wheel.forwardFriction = grip;
             }
             editor.RegisterVehicle(vehicle);
+            TrafficOccupant.Seat(root.transform, true);
             var unit = root.AddComponent<MilitiaPursuit>();
             unit.normalTorque = vehicle.rearWheelTorque;
             return unit;
@@ -255,6 +256,7 @@ namespace Driving
 
         internal void DriveStep(float dt)
         {
+            if (car.DriverDown) { car.ParkWithCurrentSteering(); return; }
             var target = player ? Target(player) : null;
             if (target && player.isActiveAndEnabled && TryRejoin(target, dt)) return;
             if (!target || !player.isActiveAndEnabled || !car.EngineRunning)

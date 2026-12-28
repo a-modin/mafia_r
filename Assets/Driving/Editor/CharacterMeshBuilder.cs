@@ -66,7 +66,11 @@ namespace Driving.Editor
                 mat = new Material(original);
                 AssetDatabase.CreateAsset(mat, path);
             }
-            else mat.CopyPropertiesFromMaterial(original);
+            else
+            {
+                mat.shader = original.shader;
+                mat.CopyPropertiesFromMaterial(original);
+            }
             mat.mainTexture = color;
             // Tangent-space maps from the old chart layout cannot be reused.
             mat.SetTexture("_BumpMap", null);

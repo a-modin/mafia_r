@@ -11,6 +11,7 @@ namespace Driving
         {
             internal RaycastHit hit, exit;
             internal MeshRenderer part;
+            internal LooseHat headwear;
             internal SkinnedMeshRenderer skin;
             internal Component person;
             internal int slot;
@@ -67,6 +68,7 @@ namespace Driving
         internal static Component Assembly(Collider shape)
         {
             Component assembly = shape.GetComponentInParent<VehicleDamage>();
+            if (!assembly) assembly = shape.GetComponentInParent<ArticulatedBus>();
             if (!assembly) assembly = shape.GetComponentInParent<PhysicalLid>();
             if (!assembly) assembly = shape.GetComponentInParent<WindowVents>();
             // The lamp's traffic capsule is wider than its tapered shaft.
@@ -103,6 +105,18 @@ namespace Driving
                 if (!MeshPick.Closer(pose, skin.transform, ray, ref distance, out var facing)) continue;
                 closest = skin;
                 normal = facing;
+            }
+            // A grazing shot can touch just the cap. Keep it separate from the skin
+            // so the shot can continue without inflicting a wound on the wearer.
+            var cap = person.GetComponentInChildren<LooseHat>();
+            if (cap && !cap.Dropped && cap.hat && cap.hat.TryGetComponent<MeshRenderer>(out var hat) &&
+                !hat.forceRenderingOff && MeshPick.Closer(hat, ray, ref distance, out var face))
+            {
+                contacts.Add(new Contact {
+                    part = hat, headwear = cap,
+                    hit = new RaycastHit { point = ray.GetPoint(distance), normal = face, distance = distance }
+                });
+                if (aiming) return;
             }
             if (closest) contacts.Add(new Contact
             {
@@ -143,7 +157,25 @@ namespace Driving
             if (entry.distance > 0f) contacts.Add(new Contact { person = person, skin = skin, hit = entry, exit = exit });
         }
 
-        internal List<Contact> Sweep(Ray ray, float length, Transform shooter, bool peopleOnly = false, bool reusePose = false)
+        // Only live rounds call this, after clipping the travel segment to the first obstacle.
+        internal void NotifyNearMisses(Ray ray, float length, Component hit)
+        {
+            foreach (var candidate in visited)
+            {
+                if (candidate == hit || candidate is not WalkingPlayer walker) continue;
+                var bounds = walker.controller.bounds;
+                float along = Vector3.Dot(bounds.center - ray.origin, ray.direction);
+                if (along < 0f || along > length) continue;
+                var point = ray.GetPoint(along);
+                var axis = bounds.center;
+                axis.y = Mathf.Clamp(point.y, bounds.min.y, bounds.max.y);
+                if ((point - axis).sqrMagnitude <= .65f * .65f)
+                    walker.ReactToGunfire(ray.direction);
+            }
+        }
+
+        internal List<Contact> Sweep(Ray ray, float length, Transform shooter, bool peopleOnly = false,
+            bool reusePose = false, VehicleController aimedCar = null)
         {
             if (!reusePose) ResetPose();
             contacts.Clear();
@@ -173,6 +205,18 @@ namespace Driving
                         continue;
                     }
                 }
+                var body = shape.attachedRigidbody;
+                if (body && body.TryGetComponent<VehicleController>(out var vehicle))
+                {
+                    var driver = vehicle.DriverTarget;
+                    if (driver && driver.gameObject.activeInHierarchy && visited.Add(driver))
+                    {
+                        // Only the camera ray can look beyond the first chassis
+                        // contact. A round still has to cross each actual panel.
+                        float limit = peopleOnly && vehicle == aimedCar ? float.PositiveInfinity : length;
+                        TracePerson(driver, ray, limit, peopleOnly);
+                    }
+                }
                 if (peopleOnly) continue;
                 if (shape.isTrigger)
                 {
@@ -190,6 +234,8 @@ namespace Driving
                         if (part.forceRenderingOff || BulletMarks.IsGlassFilm(part)) continue;
                         float distance = length + .00001f;
                         if (!MeshPick.Closer(part, ray, ref distance, out var normal, out int slot)) continue;
+                        // The driver's hat was traced with the occupant, not the chassis.
+                        if (part.GetComponentInParent<LooseHat>() is { } cap && cap.hat == part.transform) continue;
                         contacts.Add(new Contact
                         {
                             part = part,

@@ -418,6 +418,7 @@ namespace Driving
                     break;
                 }
                 if (found) length = first.hit.distance;
+                pistol.Trace.NotifyNearMisses(ray, length, first.person);
                 float used = step * Mathf.Clamp01(length / span);
                 round.MoveTo(found ? first.hit.point : ray.GetPoint(length));
                 round.velocity += acceleration * used;
@@ -527,6 +528,12 @@ namespace Driving
 
         bool HitObject(Round round, BulletTrace.Contact contact, Vector3 direction)
         {
+            if (contact.headwear)
+            {
+                round.panes.Add(contact.Target);
+                contact.headwear.Drop(direction);
+                return false;
+            }
             var kind = BulletSurface.Kind.Solid;
             var point = contact.TryPunctureTyre() ? contact.hit.point :
                 marks.Place(contact.hit, direction, out kind, round.ImpactDelay(), contact.part);

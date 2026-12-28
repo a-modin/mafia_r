@@ -11,6 +11,17 @@ namespace Driving
 
         static bool IsDog(Model type) => type is Model.Dog or Model.BlackDog;
 
+        internal bool BesideTaxi(Vector3 point)
+        {
+            foreach (var placed in objects)
+            {
+                if (placed.item.source != TaxiSource || !placed.root || !placed.root.activeInHierarchy) continue;
+                var delta = point - placed.root.transform.position;
+                if (delta.x * delta.x + delta.z * delta.z <= 4f * 4f) return true;
+            }
+            return false;
+        }
+
         // Give each dog its own stable ID so moving or removing one survives a reload.
         void RestoreGarageDogs(Layout saved)
         {

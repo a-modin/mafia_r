@@ -18,6 +18,9 @@ namespace Driving.Editor
             var editor = camera.GetComponent<CourtyardObjectEditor>();
             if (!editor) editor = camera.gameObject.AddComponent<CourtyardObjectEditor>();
             editor.ConfigureGopnik(AssetDatabase.LoadAssetAtPath<GameObject>(GopnikInstaller.PrefabPath));
+            editor.ConfigureTrafficMercedes(
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 Parked.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 Clean.prefab"));
             editor.ConfigureBus(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Ikarus/Ikarus 280.prefab"));
             editor.ConfigureCars(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2106/VAZ2106 Parked.prefab"),

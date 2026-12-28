@@ -89,11 +89,14 @@ namespace Driving.Editor
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(Folder + "Textures/WinterWoman_BaseColor.jpg");
             if (!model || !texture) throw new InvalidOperationException("Model or supplied texture is missing.");
             var material = AssetDatabase.LoadAssetAtPath<Material>(Folder + "WinterWoman.mat");
+            var shader = Resources.Load<Shader>("CharacterFade");
             if (!material)
             {
-                material = new Material(Shader.Find("Standard")) { name = "Winter woman · original texture" };
+                material = new Material(shader) { name = "Winter woman · original texture" };
                 AssetDatabase.CreateAsset(material, Folder + "WinterWoman.mat");
             }
+            material.shader = shader;
+            material.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
             material.mainTexture = texture;
             material.color = Color.white;
             material.SetFloat("_Glossiness", .12f);

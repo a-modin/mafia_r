@@ -15,6 +15,84 @@ namespace Driving.Tests
         string previousSave;
 
         [Test]
+        public void GazoprovodPlacementAndFiveStoreyPlacementKeepSeparateDefaultsAfterRestore()
+        {
+            var editor = CreateEditor(out _);
+            editor.Place(CourtyardObjectEditor.Model.House, Vector3.zero, CourtyardObjectEditor.GazoprovodSource);
+            var nine = ((Transform)Get(editor, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true);
+            Assert.That(nine.gazoprovod && nine.flatRoof && nine.panelFacade, Is.True);
+            nine.glazing = .5f;
+            nine.seed = 919;
+            editor.Place(CourtyardObjectEditor.Model.House, Vector3.right * 90);
+            Invoke(editor, "Save");
+            var restarted = CreateEditor(out _);
+            Invoke(restarted, "Restore");
+            var houses = ((Transform)Get(restarted, "courtyard")).GetComponentsInChildren<KhrushchevkaWorkshop>(true);
+            Assert.That(houses.Length, Is.EqualTo(2));
+            var restored = Array.Find(houses, h => h.gazoprovod);
+            Assert.That(restored.Sections, Is.EqualTo(2));
+            Assert.That(restored.seed, Is.EqualTo(919));
+            Assert.That(restored.glazing, Is.EqualTo(.5f));
+            Assert.That(Array.Find(houses, h => !h.gazoprovod).Sections, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void WorkshopSwitchPreservesEachHouseAndGazoprovodHasHalfWidthLoggias()
+        {
+            var house = Root("Workshop").AddComponent<KhrushchevkaWorkshop>();
+            house.entrances = 6;
+            house.SwitchFamily(true);
+            house.seed = 123;
+            house.SwitchFamily(false);
+            Assert.That(house.Sections, Is.EqualTo(6));
+            Assert.That(house.seed, Is.EqualTo(447));
+            house.SwitchFamily(true);
+            Assert.That(house.seed, Is.EqualTo(123));
+            Assert.That(house.BalconyCount, Is.EqualTo(14));
+            house.glazing = 1f;
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/KhrushchevkaWorkshop/Courtyard House.prefab");
+            var palette = prefab.GetComponent<KhrushchevkaWorkshop>().palette.CreatePreview(.5f, 0, .3f);
+            var lights = new ApartmentLights(house.seed);
+            GameObject model = null;
+            try
+            {
+                model = new KhrushchevkaWorkshopModel(house, palette, lights).Build();
+                lights.SetTarget(1);
+                lights.SetTarget(0);
+                Assert.That(model.GetComponentsInChildren<EntranceDoor>().Length, Is.EqualTo(2));
+                Assert.That(model.GetComponentsInChildren<EntranceLamp>().Length, Is.EqualTo(2));
+                Assert.That(palette.nineAddress.mainTexture, Is.Not.Null);
+                Assert.That(UnityEditor.ShaderUtil.ShaderHasError(palette.mosaic.shader), Is.False);
+                var vents = model.GetComponent<WindowVents>().Leaves;
+                var floors = new HashSet<int>();
+                foreach (var vent in vents) floors.Add(Mathf.FloorToInt((vent.hinge.y - .91f) / 2.75f));
+                Assert.That(floors, Is.EquivalentTo(new[] {0,1,2,3,4,5,6,7,8}));
+                Bounds BoundsOf(string group) => model.transform.Find(group).GetComponent<MeshRenderer>().bounds;
+                var loggias = BoundsOf("Торцевые лоджии");
+                Assert.That(loggias.min.z, Is.EqualTo(0).Within(.01f));
+                Assert.That(loggias.max.z, Is.EqualTo(5.5f).Within(.01f));
+                Assert.That(loggias.max.x, Is.GreaterThan(house.HouseLength / 2 + 1));
+                Assert.That(BoundsOf("Остекление балконов").max.z, Is.LessThan(-5));
+                foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>())
+                    if (renderer.sharedMaterial == palette.balconyGlass)
+                        Assert.That(renderer.bounds.max.z, Is.LessThan(-5), renderer.name);
+                Assert.That(BoundsOf("Парные балконы").min.y, Is.EqualTo(.91f + 2 * 2.75f - .145f).Within(.01f));
+                Assert.That(BoundsOf("Парные балконы").max.z, Is.LessThan(-5));
+            }
+            finally
+            {
+                if (model)
+                {
+                    foreach (var filter in model.GetComponentsInChildren<MeshFilter>())
+                        UnityEngine.Object.DestroyImmediate(filter.sharedMesh);
+                    UnityEngine.Object.DestroyImmediate(model);
+                }
+                foreach (var material in palette.PreviewInstances()) UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
         public void LegacyHouseUsesBrickAndMetal()
         {
             var house = Root("Legacy house").AddComponent<KhrushchevkaWorkshop>();
@@ -527,7 +605,7 @@ namespace Driving.Tests
             var item = Activator.CreateInstance(itemType, true);
             itemType.GetField("model").SetValue(item, 7);
             itemType.GetField("copyId").SetValue(item, "test-house-copy");
-            Invoke(editor, "SpawnHouse", item);
+            Invoke(editor, "SpawnHouse", item, false);
             return ((Transform)Get(editor, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true);
         }
 

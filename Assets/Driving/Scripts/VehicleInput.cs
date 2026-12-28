@@ -20,9 +20,10 @@ namespace Driving
         public float Steering {get;private set;}
         public bool Handbrake {get;private set;}
         public string Hint {get;private set;}
-        public bool IsTransitioning=>accessCar;
+        public bool IsTransitioning => accessCar || busMotion != null;
         public VehicleController TransitionVehicle=>accessCar;
         VehicleController accessCar;
+        BusStairMotion busMotion;
         VehicleInteractions accessPanels;
         int accessDoor,accessPhase;
         bool accessEntering, enteringOpenDoor, accessDoorMissing;
@@ -236,6 +237,13 @@ namespace Driving
             position=Vector3.zero;
             if(!vehicle||!walker) return false;
             if(vehicle.SpeedKph>5f) { Hint="Остановись, чтобы выйти"; return false; }
+            if (vehicle.TryGetComponent<IkarusEquipment>(out var doors))
+            {
+                var point = vehicle.transform.TransformPoint(BusStairMotion.LandingX, 0, doors.FrontDoorCentre.z);
+                if (FindGroundBesideCar(vehicle, point, out position)) return true;
+                Hint = "Освободи место у передней двери автобуса";
+                return false;
+            }
             Vector3[] directions={-vehicle.transform.right,vehicle.transform.right,-vehicle.transform.forward,vehicle.transform.forward};
             foreach(var direction in directions)
             {
@@ -255,10 +263,23 @@ namespace Driving
         }
         public bool EnterNearestVehicle()
         {
-            if(vehicle||!walker||vehicles==null) return false;
+            if(IsTransitioning||vehicle||!walker||vehicles==null) return false;
             var nearest=NearestVehicle();
-            if(!nearest) { Hint="Подойди к остановившейся машине и нажми E"; return false; }
+            if(!nearest) { ShowEntryHint(); return false; }
+            if (nearest.TryGetComponent<IkarusEquipment>(out var doors)) return BeginBusAccess(nearest, doors, true, walker.transform.position);
             Enter(nearest); return true;
+        }
+        void ShowEntryHint()
+        {
+            Hint = "Подойди к остановившейся машине и нажми E";
+            if (vehicles == null) return;
+            foreach (var car in vehicles)
+                if (car && car.gameObject.activeInHierarchy && car.TryGetComponent<ArticulatedBus>(out var bus)
+                    && bus.BodyDistance(walker.transform.position) < 3.2f)
+                {
+                    Hint = "Подойди к передней двери автобуса";
+                    return;
+                }
         }
         static bool UnsafeToBoard(VehicleController car) =>
             car.TryGetComponent<VehicleDamage>(out var damage) && (damage.HasExploded || damage.BurningPercent > 0f);
@@ -273,8 +294,8 @@ namespace Driving
             foreach (var car in vehicles)
             {
                 if (!car || !car.gameObject.activeInHierarchy || car.SpeedKph > 5f || UnsafeToBoard(car)) continue;
-                bool isBus = car.TryGetComponent<ArticulatedBus>(out var bus);
-                float distance = isBus ? bus.BoardingDistance(point) : Vector3.Distance(car.transform.position, point);
+                bool isBus = car.TryGetComponent<IkarusEquipment>(out var doors);
+                float distance = isBus ? doors.FrontDoorDistance(point) : Vector3.Distance(car.transform.position, point);
                 if (distance >= range) continue;
                 if (!isBus && car.TryGetComponent<VehicleInteractions>(out var panels))
                 {
@@ -284,7 +305,7 @@ namespace Driving
                         if (distance < fallback) { wrongSide = car; fallback = distance; }
                         continue;
                     }
-                    // Compare the door with the bus surface, not the car's centre.
+                    // Compare the door with the bus entrance, not the car's centre.
                     if (panels.panels.Length > 0 && panels.panels[0])
                     {
                         var offset = panels.panels[0].position - point;
@@ -299,6 +320,7 @@ namespace Driving
         {
             if(IsTransitioning || !FindExitPosition(out var position)) return false;
             var panels=vehicle.GetComponent<VehicleInteractions>();
+            if (panels && panels.ikarus) return BeginBusAccess(vehicle, panels.ikarus, false, position);
             if (!panels)
             {
                 CompleteExit(position);
@@ -311,13 +333,26 @@ namespace Driving
         {
             if(IsTransitioning || vehicle || !walker) return false;
             var nearest=NearestVehicle();
-            if(!nearest) { Hint="Подойди к остановившейся машине и нажми E"; return false; }
-            if (nearest.TryGetComponent<ArticulatedBus>(out _)) { Enter(nearest); return true; }
+            if(!nearest) { ShowEntryHint(); return false; }
+            if (nearest.TryGetComponent<IkarusEquipment>(out var doors)) return BeginBusAccess(nearest, doors, true, walker.transform.position);
             var panels=nearest.GetComponent<VehicleInteractions>();
             if(!panels) { PressDriverSeat(nearest); Enter(nearest); return true; }
             if(panels.AccessDoor(walker.transform.position)!=0) { Hint="Подойди к левой передней двери"; return false; }
             BeginAccess(nearest,panels,true,walker.transform.position); return true;
         }
+        bool BeginBusAccess(VehicleController car, IkarusEquipment doors, bool entering, Vector3 landing)
+        {
+            accessCar = car;
+            accessPanels = car.GetComponent<VehicleInteractions>();
+            accessEntering = entering;
+            accessDoor = accessPhase = 0;
+            car.ParkWithCurrentSteering();
+            busMotion = new BusStairMotion(walker, doors, entering, landing);
+            doors.SetDoor(0, true);
+            Hint = entering ? "Садимся в автобус…" : "Выходим из автобуса…";
+            return true;
+        }
+
         void BeginAccess(VehicleController car,VehicleInteractions panels,bool entering,Vector3 position)
         {
             accessCar=car; accessPanels=panels; accessEntering=entering;
@@ -507,6 +542,29 @@ namespace Driving
                 accessCar.ParkWithCurrentSteering();
                 if(accessCar.SpeedKph>5f) { Hint="Остановись, чтобы открыть дверь"; CancelAccess(); return; }
             }
+            if (busMotion != null)
+            {
+                bool wasOnStairs = busMotion.OnStairs;
+                if (busMotion.Advance(deltaTime))
+                {
+                    // A car or a pedestrian may have moved into the landing meanwhile.
+                    Vector3 landing = default;
+                    if (!accessEntering && !FindExitPosition(out landing)) { CancelAccess(); return; }
+                    busMotion.Stop(true);
+                    busMotion = null;
+                    if (accessEntering) Enter(accessCar);
+                    else CompleteExit(landing);
+                    CancelAccess();
+                }
+                else if (busMotion.Cancelled)
+                {
+                    CancelAccess();
+                    Hint = accessEntering ? "Подойди к передней двери автобуса" : "";
+                }
+                else if (!accessEntering && !wasOnStairs && busMotion.OnStairs)
+                    SetView(walker.transform, null);
+                return;
+            }
             if (accessEntering && wantsToWalk && !DriverAtSeat && !seatLoadApplied &&
                 (enteringOpenDoor || accessPanels.IsPanelOpen(accessDoor)) && TryWalkAwayFromEntry())
                 return;
@@ -623,8 +681,20 @@ namespace Driving
             car.body.WakeUp();
             car.body.AddForceAtPosition(-car.transform.up * (car.body.mass * .52f),seat,ForceMode.Impulse);
         }
+        void LateUpdate() => busMotion?.ApplyPose();
+
         void CancelAccess(bool leaveDoorOpen = false)
         {
+            if (busMotion != null)
+            {
+                busMotion.Stop(false);
+                if (!accessEntering && busMotion.OnStairs && walker && !walker.IsFallen && vehicle)
+                {
+                    walker.SitIn(vehicle, null);
+                    SetView(vehicle.transform, vehicle.body);
+                }
+                busMotion = null;
+            }
             if (exitPlayback != null)
             {
                 exitPlayback.RestoreSeat();

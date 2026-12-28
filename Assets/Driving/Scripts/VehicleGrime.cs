@@ -9,6 +9,24 @@ namespace Driving
         [SerializeField, Range(0, 100), InspectorName("Грязь (%)")]
         int percent = 100;
 
+        internal const int DefaultBusSnow = 35;
+        [SerializeField, Range(0, 100), InspectorName("Снег на автобусе (%)")]
+        int busSnowPercent;
+        static readonly int CoachSnow = Shader.PropertyToID("_CoachSnow");
+        static readonly int CoachFinish = Shader.PropertyToID("_CoachFinish");
+        readonly List<MeshRenderer> chassis = new();
+        bool coach;
+        int appliedSnow;
+        public int BusSnowPercent
+        {
+            get => busSnowPercent;
+            set
+            {
+                busSnowPercent = Mathf.Clamp(value, 0, 100);
+                if (isActiveAndEnabled && appliedSnow != busSnowPercent) Apply(percent);
+            }
+        }
+
         [SerializeField, Range(0, 100), InspectorName("Копоть (%)")]
         int sootPercent;
         static readonly int Soot = Shader.PropertyToID("_BodySoot");
@@ -121,8 +139,12 @@ namespace Driving
             block = new MaterialPropertyBlock();
             panels.Clear();
             windows.Clear();
+            var bus = GetComponent<ArticulatedBus>();
+            coach = bus;
+            chassis.Clear();
             foreach (var panel in GetComponentsInChildren<MeshRenderer>(true))
             {
+                if (coach && panel.name == "Chassis") chassis.Add(panel);
                 var materials = panel.sharedMaterials;
                 for (int i = 0; i < materials.Length; i++)
                 {
@@ -134,7 +156,19 @@ namespace Driving
                     panels.Add(panel);
                     // Capture the closed panel pose so dirt follows doors as they swing.
                     panel.GetPropertyBlock(block);
-                    block.SetMatrix(PanelToCar, transform.worldToLocalMatrix * panel.localToWorldMatrix);
+                    var closed = transform.worldToLocalMatrix * panel.localToWorldMatrix;
+                    if (bus)
+                    {
+                        // Both FBX sections have unit scale and identity rotations at rest.
+                        // Use the rest pose even if the trailer is bent or doors are open
+                        // when the parking row is shown again. The sill is 60 cm below the pivot.
+                        Vector3 origin = Vector3.up * .60f;
+                        for (var t = panel.transform; t != transform && t != bus.trailer.transform; t = t.parent)
+                            origin += t.localPosition;
+                        closed = Matrix4x4.Translate(origin);
+                    }
+                    block.SetMatrix(PanelToCar, closed);
+                    if (coach) block.SetFloat(CoachFinish, 1f);
                     block.SetFloat("_IsTrunk", panel.name == "Trunk" ? 1f : 0f);
                     panel.SetPropertyBlock(block);
                     break;
@@ -178,7 +212,7 @@ namespace Driving
 
         void Update()
         {
-            if (applied != percent) Apply(percent);
+            if (applied != percent || appliedSnow != busSnowPercent) Apply(percent);
             if (appliedSoot != sootPercent) ApplySoot(sootPercent);
         }
 
@@ -187,11 +221,22 @@ namespace Driving
         void Apply(int value)
         {
             applied = value;
+            appliedSnow = isActiveAndEnabled ? busSnowPercent : 0;
+            float snow = appliedSnow * .01f;
+            foreach (var bottom in chassis)
+            {
+                if (!bottom) continue;
+                bottom.GetPropertyBlock(block);
+                block.SetFloat(CoachSnow, snow);
+                block.SetMatrix(PanelToCar, Matrix4x4.Translate(Vector3.up * .60f));
+                bottom.SetPropertyBlock(block);
+            }
             foreach (var (pane, index) in windows)
             {
                 if (!pane) continue;
                 pane.GetPropertyBlock(block, index);
                 block.SetFloat(WindowAmount, value * .01f);
+                if (coach) block.SetFloat(CoachSnow, snow);
                 pane.SetPropertyBlock(block, index);
             }
             foreach (var panel in panels)
@@ -199,6 +244,7 @@ namespace Driving
                 if (!panel) continue;
                 panel.GetPropertyBlock(block);
                 block.SetFloat(Amount, value * .01f);
+                if (coach) block.SetFloat(CoachSnow, snow);
                 panel.SetPropertyBlock(block);
             }
         }

@@ -336,16 +336,20 @@ namespace Driving
                 return 0;
             }
 
+            internal void InterruptRoute()
+            {
+                LeaveBench();
+                overtaking = null;
+                wait = passing = blocked = 0;
+                rejoin = -1;
+                path.Clear();
+            }
+
             internal void Tick(float dt)
             {
                 if (fighter.Retaliating)
                 {
-                    LeaveBench();
-                    overtaking = null;
-                    wait = 0;
-                    rejoin = -1;
-                    blocked = 0;
-                    path.Clear();
+                    InterruptRoute();
                     return;
                 }
                 var p = Position;

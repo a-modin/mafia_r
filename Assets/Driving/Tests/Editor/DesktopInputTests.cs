@@ -7,6 +7,36 @@ namespace Driving.Tests
 {
     public class DesktopInputTests : InputTestFixture
     {
+        [Test]
+        public void PauseKeyTogglesAfterScriptReloadRestoresEmptyScenePaths()
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var root = new GameObject("Pause after script reload");
+            var controls = root.AddComponent<SceneModeSwitch>();
+            try
+            {
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic;
+                foreach (string field in new[] { "loadingPath", "requestedPath" })
+                    typeof(SceneModeSwitch).GetField(field, flags).SetValue(controls, string.Empty);
+                root.SendMessage("OnEnable");
+                foreach (bool paused in new[] { true, false })
+                {
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.P));
+                    InputSystem.Update();
+                    root.SendMessage("Update");
+                    Assert.AreEqual(paused, SceneModeSwitch.IsPaused);
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    InputSystem.Update();
+                }
+            }
+            finally
+            {
+                root.SendMessage("OnDisable");
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [TestCase(Key.LeftCtrl)]
         [TestCase(Key.RightCtrl)]
         [TestCase(Key.LeftCommand)]

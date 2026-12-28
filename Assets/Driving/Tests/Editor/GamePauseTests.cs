@@ -116,8 +116,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return SparringArenaTests.WaitForWeapon(arena);
+            yield return SparringArenaTests.EquipAndAim(arena);
             var controls = Object.FindFirstObjectByType<SceneModeSwitch>();
             var camera = Camera.main.GetComponent<TopDownCamera>();
             var rig = arena.GetComponent<VehicleInput>().walker.animator;

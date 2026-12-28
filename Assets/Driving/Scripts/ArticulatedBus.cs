@@ -16,6 +16,8 @@ namespace Driving
         VehicleController controller;
         float pressure, cooldown;
         public WheelCollider[] wheels; // left/right pairs, front to back
+        // Inner tyre centre relative to the driven wheel collider (complete.py).
+        internal static float TwinOffset(int index) => index == 2 ? .299f : index == 3 ? -.299f : 0f;
         public const float Wheelbase = 5.4f, Track = 2.12f, Radius = .51f;
         public const float PivotOffset = 1.7f, Drawbar = 6.2f - PivotOffset;
         public const float MaxFold = 46f;
@@ -29,9 +31,13 @@ namespace Driving
             }
         }
 
+        // Match the fixed cab in the Ikarus mesh, relative to the tractor pivot.
+        internal static readonly Vector3 DriverSeat = new(-.69f, .96f, 8.53f);
+        internal static readonly Vector3 SteeringHub = new(-.69f, 1.30f, 8.96f);
+
         Collider[] boardingColliders;
 
-        internal float BoardingDistance(Vector3 point)
+        internal float BodyDistance(Vector3 point)
         {
             boardingColliders ??= GetComponentsInChildren<Collider>();
             float distance = float.PositiveInfinity;
@@ -66,13 +72,14 @@ namespace Driving
         internal void SetPose(Vector3 position, Quaternion rotation)
         {
             Silence();
+            if (TryGetComponent<TireMarks>(out var marks)) marks.BreakTrails();
             tractor.position = trailer.position = position;
             tractor.rotation = trailer.rotation = rotation;
             tractor.transform.SetPositionAndRotation(position, rotation);
             trailer.transform.SetPositionAndRotation(position, rotation);
             foreach (var body in new[] { tractor, trailer })
                 if (!body.isKinematic) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
-            steer = drive = 0;
+            steer = drive = EngineLoad = 0;
             foreach (var wheel in wheels)
                 wheel.steerAngle = wheel.motorTorque = wheel.brakeTorque = 0;
         }
@@ -208,13 +215,18 @@ namespace Driving
             return Mathf.Atan(tangent / (1f - x * tangent / length)) * Mathf.Rad2Deg;
         }
 
+        internal float ServiceBrake { get; private set; }
+        internal float EngineLoad { get; private set; }
+
         internal void Drive(float pedal, float turn, bool parking, float brake, float dt)
         {
             float speed = Speed;
             VehiclePedals.Resolve(pedal, speed, out float demand, out float service);
             service = Mathf.Max(service, brake);
+            ServiceBrake = service;
             drive = Mathf.MoveTowards(drive, demand, dt * 2f);
-            Sound(speed, parking ? 1f : service, parking || service > 0 ? 0 : Mathf.Abs(drive), dt);
+            EngineLoad = parking || service > 0 ? 0 : Mathf.Abs(drive);
+            Sound(speed, parking ? 1f : service, EngineLoad, dt);
             float limit = Mathf.Lerp(43f, 7f, Mathf.InverseLerp(4f, 17f, Mathf.Abs(speed)));
             steer = Mathf.MoveTowards(steer, turn * limit, dt * 42f);
 

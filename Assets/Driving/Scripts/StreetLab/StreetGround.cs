@@ -80,7 +80,7 @@ namespace Driving.Streets
             public List<(Rect bounds, float spacing)> patches;
             public float[] refinement;
             public MeshRenderer renderer;
-            public Texture2D marks, soot, bootTrail, displacement;
+            public Texture2D marks, soot, bootTrail, displacement, roadPaint;
             public List<(Vector2 point, Vector2 axis, float depth)> steps;
             public bool bakeTrail;
             public bool dirty;
@@ -148,6 +148,7 @@ namespace Driving.Streets
         {
             foreach (var tile in tiles)
             {
+                if (tile.roadPaint) Release(tile.roadPaint);
                 if (tile.bootTrail) Release(tile.bootTrail);
                 if (tile.renderer) Release(tile.renderer.gameObject);
                 if (tile.marks) Release(tile.marks);
@@ -249,6 +250,7 @@ namespace Driving.Streets
                 count = 0;
             }
             if (count > 0) Flush(count);
+            UpdateCrosswalks(plan);
             if (!changed) return;
             count = 0;
             foreach (var tile in tiles)
@@ -293,9 +295,9 @@ namespace Driving.Streets
             foreach (var tile in tiles)
             {
                 if (!tile.bakeTrail || !tile.bootTrail) continue;
-                tile.renderer.SetPropertyBlock(null);
                 Release(tile.bootTrail);
                 tile.bootTrail = null;
+                BindBase(tile);
                 tile.steps = null;
             }
             if (HasSnow)
@@ -312,16 +314,20 @@ namespace Driving.Streets
                 tile.bakeTrail = false;
                 if (!tile.bootTrail) continue;
                 tile.bootTrail.Apply(true, true);
-                BindTrail(tile);
+                BindBase(tile);
             }
         }
 
-        void BindTrail(Tile tile)
+        void BindBase(Tile tile)
         {
             block.Clear();
-            block.SetTexture("_BootTrail", tile.bootTrail);
-            block.SetVector("_TrackOrigin", new Vector4(tile.origin.x, tile.origin.y, 1f / Size, 1));
-            tile.renderer.SetPropertyBlock(block);
+            if (tile.roadPaint) BindPaint(tile);
+            if (tile.bootTrail)
+            {
+                block.SetTexture("_BootTrail", tile.bootTrail);
+                block.SetVector("_TrackOrigin", new Vector4(tile.origin.x, tile.origin.y, 1f / Size, 1));
+            }
+            tile.renderer.SetPropertyBlock(block.isEmpty ? null : block);
         }
 
         void WalkTrail(Street street)
@@ -416,8 +422,7 @@ namespace Driving.Streets
             if (tile.melted || tile.marks || tile.soot || tile.displacement)
             {
                 tile.melted = false;
-                if (tile.bootTrail) BindTrail(tile);
-                else tile.renderer.SetPropertyBlock(null);
+                BindBase(tile);
             }
             if (tile.marks) Release(tile.marks);
             if (tile.soot) Release(tile.soot);

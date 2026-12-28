@@ -329,7 +329,7 @@ namespace Driving
         internal void Advance(float dt)
         {
             var player = Player;
-            if (!player || (fighter && fighter.passer != null && !Retaliating)) return;
+            if (!player || (fighter && (fighter.Fleeing || (fighter.passer != null && !Retaliating)))) return;
             if (dt <= 0f) return;
             var hero = player.transform;
             if (driver && driver.vehicle && Retaliating) wasDriving = true;

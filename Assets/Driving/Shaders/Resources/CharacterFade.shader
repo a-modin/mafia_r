@@ -2,6 +2,7 @@ Shader "Driving/Character Fade"
 {
     Properties
     {
+        [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
         _Color ("Color", Color) = (1,1,1,1)
         _MainTex ("Albedo", 2D) = "white" {}
         _Cutoff ("Alpha cutoff", Range(0,1)) = .5
@@ -15,6 +16,7 @@ Shader "Driving/Character Fade"
     SubShader
     {
         Tags { "RenderType"="Opaque" }
+        Cull [_Cull]
         CGPROGRAM
         #pragma target 3.0
         #pragma surface surf Standard fullforwardshadows addshadow dithercrossfade
@@ -24,7 +26,7 @@ Shader "Driving/Character Fade"
         sampler2D _MainTex, _BumpMap, _MetallicGlossMap;
         fixed4 _Color;
         half _Cutoff, _Metallic, _Glossiness, _GlossMapScale, _BumpScale;
-        struct Input { float2 uv_MainTex; };
+        struct Input { float2 uv_MainTex; float facing : VFACE; };
         void surf(Input IN, inout SurfaceOutputStandard o)
         {
             fixed4 color = tex2D(_MainTex, IN.uv_MainTex) * _Color;
@@ -35,6 +37,7 @@ Shader "Driving/Character Fade"
             #ifdef _NORMALMAP
                 o.Normal = UnpackScaleNormal(tex2D(_BumpMap, IN.uv_MainTex), _BumpScale);
             #endif
+            if (IN.facing < 0) o.Normal = -o.Normal;
             #ifdef _METALLICGLOSSMAP
                 half4 metal = tex2D(_MetallicGlossMap, IN.uv_MainTex);
                 o.Metallic = metal.r;

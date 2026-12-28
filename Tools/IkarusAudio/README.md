@@ -37,3 +37,9 @@ python Tools/ZhiguliAudio/import_bank.py $bank --vehicle Ikarus --impulse "$tool
 
 Для повторной обработки передайте clean_release.py полное превью, декодированное в WAV mono PCM16 48 кГц. Оба файла создаются вместе.
 
+
+## Пневматические двери
+
+[Bus Ikarus inside](https://freesound.org/people/MaciekKubera/sounds/733916/) записал MaciekKubera в Варшаве. Лицензия [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Автор указал марку автобуса, модификацию не уточнил.
+
+Для повторной обработки скачай [MP3 высокого качества](https://cdn.freesound.org/previews/733/733916_2332564-hq.mp3) и передай его в `python3 Tools/IkarusAudio/doors.py 733916_2332564-hq.mp3`. Нужен FFmpeg. Скрипт берёт открывание с 183,485 с и закрывание с 190,185 с, ослабляет гул двигателя и подгоняет ход пневматики к створкам без изменения высоты звука. Получаются два монофайла PCM16 48 кГц. На каждой двери используется свой пространственный источник группы Doors.

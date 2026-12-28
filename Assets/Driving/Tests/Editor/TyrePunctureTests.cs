@@ -84,6 +84,48 @@ namespace Driving.Tests
             return (car.SpeedKph, Vector3.Dot(car.transform.position - start, right));
         }
 
+        [TestCase("VAZ2106/VAZ2106 Parked")]
+        [TestCase("VAZ2107/VAZ2107 Parked")]
+        [TestCase("VAZ2109/VAZ2109 Parked")]
+        [TestCase("GAZ3102/GAZ3102 Parked")]
+        [TestCase("GAZ3102/GAZ3102 Taxi")]
+        [TestCase("MercedesW140/MercedesW140 Parked")]
+        [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
+        [TestCase("Ikarus/Ikarus 280")]
+        public void TyresPackSnowSeparatelyAndKeepItAcrossBarePatches(string model)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/" + model + ".prefab");
+            var root = Object.Instantiate(prefab);
+            var tracks = root.GetComponent<SnowWheelTracks>();
+            Tick(tracks, "Awake");
+            var wheels = root.GetComponent<VehicleVisuals>().visuals;
+            var block = new MaterialPropertyBlock();
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var wheel = wheels[i].GetComponent<MeshRenderer>();
+                Assert.IsTrue(wheel.sharedMaterials.Any(m => m.HasProperty("_TreadSnow")), wheel.name);
+                float Snow()
+                {
+                    wheel.GetPropertyBlock(block);
+                    return block.GetFloat("_TreadSnow");
+                }
+                Assert.Zero(Snow());
+                tracks.UpdateTreadSnow(i, true, 10, .3f);
+                Assert.AreEqual(1, Snow());
+                Assert.That(block.GetFloat("_TreadRadius"), Is.InRange(.27f,.52f));
+                tracks.UpdateTreadSnow(i, false, 25, 2);
+                Assert.AreEqual(1, Snow());
+                tracks.UpdateTreadSnow(i, false, 10, 2.1f);
+                Assert.That(Snow(), Is.EqualTo(.5f).Within(.001f));
+            }
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                tracks.UpdateTreadSnow(i, false, 10, 3);
+                wheels[i].GetComponent<MeshRenderer>().GetPropertyBlock(block);
+                Assert.Zero(block.GetFloat("_TreadSnow"));
+            }
+        }
+
         [TestCase("VAZ2107/VAZ2107 Parked", 0)]
         [TestCase("VAZ2107/VAZ2107 Parked", 3)]
         [TestCase("VAZ2109/VAZ2109 Parked", 1)]
@@ -419,8 +461,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return SparringArenaTests.WaitForWeapon(arena);
+            yield return SparringArenaTests.EquipAndAim(arena);
             var car = Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None)
                 .First(v => v.name.Contains("Mercedes"));
             var views = car.GetComponent<VehicleVisuals>();

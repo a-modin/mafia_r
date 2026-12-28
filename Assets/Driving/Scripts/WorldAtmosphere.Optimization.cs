@@ -10,7 +10,27 @@ namespace Driving
         internal bool TrafficOff => trafficOff;
         internal bool PedestriansOff { get; private set; }
         internal static bool SnowTracksOff { get; private set; }
-        Vector2Int originalScreen;
+        const string ScreenHeightKey = "Graphics.ScreenHeight";
+        const string EdgeFilterKey = "Graphics.EdgeFilter";
+        static readonly string[] EdgeFilters = { "Выкл", "Лёгкое", "FXAA" };
+        internal static int EdgeFilter { get; private set; } = 2;
+
+        internal static void LoadEdgeFilter(string key = EdgeFilterKey)
+        {
+            int value = PlayerPrefs.GetInt(key, 2);
+            EdgeFilter = value is 0 or 1 ? value : 2;
+            Shader.SetGlobalFloat("_DrivingEdgeFilter", EdgeFilter);
+        }
+
+        internal static void SelectEdgeFilter(int value, string key = EdgeFilterKey)
+        {
+            if (value == 2) PlayerPrefs.DeleteKey(key);
+            else PlayerPrefs.SetInt(key, value);
+            PlayerPrefs.Save();
+            LoadEdgeFilter(key);
+        }
+
+        static Vector2Int originalScreen;
         internal static bool PhysicsOff { get; private set; }
 
         internal void SetShadowsOff(bool off)
@@ -52,33 +72,61 @@ namespace Driving
             ApplySnowfall();
         }
 
-        internal void ResetOptimization()
+        void RestoreTemporaryOverrides()
         {
             SetPhysicsOff(false);
             SetShadowsOff(false);
             SetTrafficOff(false);
             SetSnowfallOff(false);
             PedestriansOff = lampsOff = reflectionsOff = SnowTracksOff = false;
+        }
+
+        internal void ResetOptimization()
+        {
+            RestoreTemporaryOverrides();
+            SelectEdgeFilter(2);
+            if (follow) follow.SelectRenderScale(0);
+            if (PlayerPrefs.HasKey(ScreenHeightKey))
+            {
+                PlayerPrefs.DeleteKey(ScreenHeightKey);
+                PlayerPrefs.Save();
+            }
             if (originalScreen.x > 0)
             {
                 Screen.SetResolution(originalScreen.x, originalScreen.y, Screen.fullScreenMode);
                 originalScreen = default;
             }
-            if (follow) follow.ManualScale = 0;
         }
 
         static bool Check(int column, int row, string label, bool value, bool available = true)
         {
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && available;
-            bool result = GUI.Toggle(new Rect(15 + column * 158, 95 + row * 26, 155, 23), value, label);
+            bool result = GUI.Toggle(new Rect(15 + column * 158, 86 + row * 23, 155, 23), value, label);
             GUI.enabled = enabled;
             return result;
         }
 
-        void ScreenPreset(float x, int height)
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void LoadScreenPreset()
+        {
+            originalScreen = default;
+            LoadEdgeFilter();
+            if (Application.isEditor) return;
+            int height = PlayerPrefs.GetInt(ScreenHeightKey);
+            if (height is 720 or 1080 or 1440) ApplyScreenPreset(height);
+        }
+
+        static void ScreenPreset(float x, int height)
         {
             if (!GUI.Button(new Rect(x,284,79,24), $"{height}p")) return;
+            PlayerPrefs.SetInt(ScreenHeightKey, height);
+            PlayerPrefs.Save();
+            ApplyScreenPreset(height);
+        }
+
+        static void ApplyScreenPreset(int height)
+        {
             if (originalScreen.x == 0) originalScreen = new Vector2Int(Screen.width, Screen.height);
             int width = Mathf.RoundToInt((float)originalScreen.x / originalScreen.y * height);
             Screen.SetResolution(width, height, Screen.fullScreenMode);
@@ -87,8 +135,8 @@ namespace Driving
         void DrawOptimization(CourtyardObjectEditor yard)
         {
             float fps = follow ? follow.DisplayFPS : 0;
-            GUI.Label(new Rect(15,44,310,24), fps > 0 ? $"{fps:0} FPS     ·     {1000f / fps:0.0} мс / кадр" : "Замер FPS…");
-            GUI.Label(new Rect(15,69,310,23), "Отметь, чтобы отключить");
+            GUI.Label(new Rect(15,37,310,24), fps > 0 ? $"{fps:0} FPS     ·     {1000f / fps:0.0} мс / кадр" : "Замер FPS…");
+            GUI.Label(new Rect(15,60,310,23), "Отметь, чтобы отключить");
             SetShadowsOff(Check(0,0,"Тени",savedShadows.HasValue));
             SetTrafficOff(Check(1,0,"Трафик",trafficOff,traffic || yard));
             SetPhysicsOff(Check(0,1,"Физика 3D",savedSimulation.HasValue));
@@ -99,22 +147,30 @@ namespace Driving
 
             SnowTracksOff = Check(1,3,"Следы на снегу",SnowTracksOff);
 
+            if (cameraFinish && cameraFinish.finish)
+            {
+                GUI.Label(new Rect(15,181,108,24), "Сглаживание");
+                int selectedFilter = GUI.Toolbar(new Rect(123,180,202,24), EdgeFilter, EdgeFilters);
+                if (selectedFilter != EdgeFilter) SelectEdgeFilter(selectedFilter);
+            }
+
             if (follow)
             {
                 float width = ScalableBufferManager.widthScaleFactor;
                 float height = ScalableBufferManager.heightScaleFactor;
-                GUI.Label(new Rect(15,202,310,23),
+                GUI.Label(new Rect(15,207,310,23),
                     $"Рендер  {Mathf.RoundToInt(Screen.width * width)} × {Mathf.RoundToInt(Screen.height * height)}   ·   {width:P0}");
-                bool auto = GUI.Toggle(new Rect(15,229,75,22), follow.ManualScale == 0, "Авто");
-                float scale = follow.ManualScale > 0 ? follow.ManualScale : width;
+                bool auto = GUI.Toggle(new Rect(15,230,75,22), follow.ManualScale == 0, "Авто");
+                float scale = follow.ManualScale > 0 ? follow.ManualScale : Mathf.Clamp(width, .25f, 1f);
                 float selected = GUI.HorizontalSlider(new Rect(95,235,230,18), scale, .25f, 1f);
-                if (selected != scale || !auto)
-                    follow.ManualScale = Mathf.Round(Mathf.Clamp(selected,.25f,1f) * 20) / 20;
-                else follow.ManualScale = 0;
+                if (auto != (follow.ManualScale == 0))
+                    follow.SelectRenderScale(auto ? 0 : scale);
+                else if (selected != scale)
+                    follow.SelectRenderScale(selected);
 
                 for (int i = 1; i <= 4; i++)
                     if (GUI.Button(new Rect(15+(i-1)*79,256,74,24), $"{i*25}%"))
-                        follow.ManualScale = i * .25f;
+                        follow.SelectRenderScale(i * .25f);
             }
             if (Application.isEditor)
                 GUI.Label(new Rect(15,282,310,24), PhysicsOff ? "Физика остановлена. Машины замрут." : "Интерфейс остаётся в полном разрешении.");

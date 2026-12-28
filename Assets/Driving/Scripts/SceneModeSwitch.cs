@@ -33,7 +33,7 @@ namespace Driving
         public static bool IsPaused { get; private set; }
         internal static event System.Action Paused, Resumed;
         static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, SoundPath };
-        static readonly string[] Labels = { "Город", "Модели", "Хрущёвки", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон", "Звуки" };
+        static readonly string[] Labels = { "Город", "Модели", "Дома", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон", "Звуки" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         string loadingPath;
         string requestedPath;
@@ -105,6 +105,9 @@ namespace Driving
 
         void OnEnable()
         {
+            // Unity restores null strings as empty strings on script reload in Play Mode.
+            if (loadingPath == string.Empty) loadingPath = null;
+            if (requestedPath == string.Empty) requestedPath = null;
             SceneManager.sceneLoaded += OnSceneLoaded;
             if (!Application.isBatchMode) SceneManager.activeSceneChanged += OnActiveSceneChanged;
             triangles = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");

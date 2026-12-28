@@ -16,6 +16,7 @@ namespace Driving
         MeshRenderer cover;
         float currentDepth;
         internal Mesh CoverMesh => mesh;
+        internal Renderer CoverRenderer => cover;
         internal float VisibleDepth => cover && cover.enabled ? currentDepth : 0f;
         float skirtDepth;
         bool pitchedRoof;
@@ -26,6 +27,7 @@ namespace Driving
 
         [SerializeField] MeshFilter accumulationSurface;
         [SerializeField] bool automaticSnow;
+        [SerializeField] bool hockeyRink;
         [SerializeField] float automaticMaxDepth = .025f;
         WorldAtmosphere weather;
 
@@ -70,6 +72,7 @@ namespace Driving
             bool substation = accumulationSurface && GetComponentInChildren<SubstationApron>(true);
             var garage = GetComponent<MetalGarage>();
             var shell = GetComponent<ShellGarage>();
+            var signal = GetComponent<TrafficLightModel>();
             if (!cover)
             {
                 var visual = new GameObject("Снег на объекте");
@@ -99,7 +102,7 @@ namespace Driving
                 });
             }
             // Close the gap between the raised seams and the lower canopy rim.
-            skirtDepth = shell ? .072f : kiosk ? .042f : substation ? .025f : 0f;
+            skirtDepth = signal ? .005f : shell ? .072f : kiosk ? .042f : substation ? .025f : 0f;
             int Vertex(Vector3 p, float thickness = 1f)
             {
                 var key = Vector3Int.RoundToInt(p * 10000f);
@@ -107,7 +110,7 @@ namespace Driving
                 index = surface.Count;
                 welded.Add(key, index);
                 var point = origin + p;
-                accumulation.Add(kiosk || substation || garage || shell ? thickness : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
+                accumulation.Add(kiosk || substation || garage || shell || signal ? thickness : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
                 surface.Add(toLocal.MultiplyPoint3x4(point));
                 return index;
             }
@@ -148,7 +151,9 @@ namespace Driving
                 for (int i = 2; i < n; i++) Triangle(strip[0], strip[i - 1], strip[i]);
             }
 
-            if (TryGetComponent<MarketCrate>(out var crate))
+            if (hockeyRink) RinkSnow.Build(transform, Vertex, Triangle);
+            else if (signal) signal.BuildSnow(Vertex, Triangle);
+            else if (TryGetComponent<MarketCrate>(out var crate))
                 crate.BuildSnow(Vertex, Triangle);
             else if (garage || shell) MetalGarageSnow.Build(transform, shell, !garage || garage.padlock.activeSelf, Vertex, Triangle, garageLevels);
             else if (kiosk || substation) BuildRoof(kiosk ? kiosk.transform : transform, substation, origin, Vertex, Triangle);

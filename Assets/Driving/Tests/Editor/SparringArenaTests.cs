@@ -1,5 +1,6 @@
 using System.Collections;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.InputSystem.DualShock;
 using UnityEngine.InputSystem.DualShock.LowLevel;
 using NUnit.Framework;
@@ -20,6 +21,102 @@ namespace Driving.Tests
             var up = TopDownCamera.AimLead(rect, rect.center + Vector2.up * 225f, 5f, 90f);
             Assert.That(up.x, Is.EqualTo(.8f).Within(.001f));
             Assert.That(TopDownCamera.AimLead(rect, rect.max, 10f, 0f).magnitude, Is.EqualTo(5f).Within(.001f));
+        }
+
+        internal static IEnumerator EquipAndAim(SparringArena arena)
+        {
+            HoldAim(arena);
+            arena.SelectPistol(true);
+            yield return WaitForWeapon(arena);
+        }
+
+        static Gamepad HoldAim(Component owner)
+        {
+            var pad = InputSystem.AddDevice<Gamepad>();
+            owner.GetComponent<PistolController>().destroyCancellationToken.Register(() =>
+            {
+                if (pad.added) InputSystem.RemoveDevice(pad);
+            });
+            InputSystem.QueueStateEvent(pad, new GamepadState { leftTrigger = 1f });
+            return pad;
+        }
+
+        [UnityTest]
+        public IEnumerator PistolRequiresHeldAimAndUsesCurrentMousePosition()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var gun = Object.FindFirstObjectByType<PistolController>();
+            gun.ToggleShooting();
+            yield return WaitForWeapon(gun);
+            var view = Camera.main;
+            var aim = gun.Pistol;
+            int ammo = gun.Shots.Ammo.Total;
+            Assert.IsFalse(gun.WantsAim);
+            Assert.IsNull(gun.CameraReticle);
+            Assert.Less(aim.Weapon.forward.y, -.55f);
+            gun.Shots.Fire();
+            Assert.AreEqual(ammo, gun.Shots.Ammo.Total);
+
+            var pad = HoldAim(gun);
+            float deadline = Time.time + 2f;
+            while (!gun.CameraReticle.HasValue && Time.time < deadline) yield return null;
+            Assert.IsTrue(gun.AimingPistol);
+            Assert.IsTrue(aim.AimAhead);
+            Assert.IsNotNull(gun.CameraReticle);
+            InputSystem.QueueStateEvent(pad, new GamepadState { leftTrigger = 1f, rightTrigger = 1f });
+            yield return null;
+            yield return null;
+            Assert.AreEqual(ammo - 1, gun.Shots.Ammo.Total);
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            yield return null;
+            Assert.IsFalse(gun.WantsAim);
+            Assert.IsNull(gun.CameraReticle);
+            deadline = Time.time + .25f;
+            while (Time.time < deadline) yield return null;
+            Assert.Less(aim.Weapon.forward.y, -.55f);
+
+            yield return CheckMouseAim(gun, view, ammo - 1);
+            yield return new ExitPlayMode();
+        }
+
+        static IEnumerator CheckMouseAim(PistolController gun, Camera view, int ammo)
+        {
+            // Feed the game input buffer directly so the editor cannot consume mouse events.
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var state = new MouseState();
+            void FeedMouse()
+            {
+                if (InputState.currentUpdateType != InputUpdateType.Dynamic) return;
+                InputState.Change(mouse, state);
+                mouse.MakeCurrent();
+            }
+            InputSystem.onAfterUpdate += FeedMouse;
+            try
+            {
+                Vector2 pixel = view.pixelRect.center + Vector2.right * view.pixelWidth * .16f;
+                var sight = new MouseState { position = pixel }.WithButton(MouseButton.Right);
+                state = sight;
+                float deadline = Time.time + 2f;
+                while (!gun.CameraReticle.HasValue && Time.time < deadline) yield return null;
+                Assert.AreEqual(pixel, gun.CameraReticle);
+                state = sight.WithButton(MouseButton.Left);
+                yield return null;
+                yield return null;
+                Assert.AreEqual(ammo - 1, gun.Shots.Ammo.Total);
+                state = new MouseState { position = pixel };
+                yield return null;
+                yield return null;
+                Assert.IsNull(gun.CameraReticle);
+                gun.Shots.Fire();
+                Assert.AreEqual(ammo - 1, gun.Shots.Ammo.Total);
+            }
+            finally
+            {
+                InputSystem.onAfterUpdate -= FeedMouse;
+                InputSystem.RemoveDevice(mouse);
+            }
         }
 
         internal static IEnumerator WaitForWeapon(Component owner)
@@ -96,7 +193,7 @@ namespace Driving.Tests
             Assert.IsFalse(gun.Selected);
             gun.HandleWeaponInput(up, false, 0, .1f);
             yield return WaitForWeapon(gun);
-            Assert.IsTrue(gun.Selected && gun.AimingPistol);
+            Assert.IsTrue(gun.Selected && !gun.AimingPistol);
             gun.HandleWeaponInput(down, false, 0, 1f);
             gun.HandleWeaponInput(new GamepadControls.Frame { CameraLookHeld = true, Look = Vector2.left }, false, 0, 1.05f);
             gun.HandleWeaponInput(up, false, 0, 1.1f);
@@ -179,7 +276,6 @@ namespace Driving.Tests
             var hero = arena.GetComponent<VehicleInput>().walker;
             var root = hero.transform;
             var view = Camera.main;
-            var follow = view.GetComponent<TopDownCamera>();
             float oldStep = Time.captureDeltaTime;
             const float dt = 1f / 60f;
             try
@@ -187,7 +283,7 @@ namespace Driving.Tests
                 Time.captureDeltaTime = dt;
                 // Supply both inputs explicitly, independent of the editor's mouse and keyboard.
                 hero.enabled = false;
-                if (!follow.CursorMode) follow.ToggleCursorMode();
+                HoldAim(gun);
                 var cameraRotation = view.transform.rotation;
                 var up = Vector3.Cross(cameraRotation * Vector3.right, Vector3.up).normalized;
                 root.rotation = Quaternion.LookRotation(-up);
@@ -235,6 +331,7 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var gun = arena.GetComponent<PistolController>();
             var hero = arena.GetComponent<VehicleInput>().walker;
+            HoldAim(gun);
             var hips = hero.animator.GetBoneTransform(HumanBodyBones.Hips);
             var hand = hero.animator.GetBoneTransform(HumanBodyBones.RightHand);
             var support = hero.animator.GetBoneTransform(HumanBodyBones.LeftHand);
@@ -343,7 +440,7 @@ namespace Driving.Tests
             Assert.IsTrue(hero.FacingOpponent);
             gun.HandleWeaponInput(shoulder, false, 0, 1f);
             yield return WaitForWeapon(gun);
-            Assert.IsTrue(gun.AimingPistol);
+            Assert.IsFalse(gun.AimingPistol);
             Assert.IsFalse(hero.FacingOpponent);
             Assert.AreEqual(total - 1, gun.Shots.Ammo.Total);
             hero.TakePunch(hero.Opponent.Fighter, hero.transform.position + Vector3.up);
@@ -361,8 +458,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var gun = hero.Gun;
             hero.walkSpeed = 1.5f;
@@ -432,6 +528,7 @@ namespace Driving.Tests
             Assert.IsFalse(gun.Selected);
             Assert.IsTrue(gun.CanEquip);
             camera.SetThirdPersonMode(true);
+            HoldAim(gun);
             gun.ToggleShooting();
             yield return WaitForWeapon(gun);
             Assert.IsTrue(camera.OverheadView);
@@ -476,8 +573,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             arena.SetSnow(0);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var aim = arena.Pistol;
@@ -546,8 +642,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var aim = arena.Pistol;
             var view = Camera.main;
@@ -594,8 +689,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var camera = Camera.main.transform;
             var origin = arena.Pistol.Muzzle;
             camera.position = origin + Vector3.up * 5f;
@@ -631,8 +725,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var smoke = arena.transform.Find("Дымок ТТ").GetComponent<ParticleSystem>();
             Assert.AreEqual(0, smoke.particleCount);
@@ -661,8 +754,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var shots = arena.Shots;
             var burst = aim.Weapon.Find("Muzzle/Вспышка ТТ");
@@ -700,8 +792,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var hero = arena.GetComponent<VehicleInput>().walker;
             var view = Camera.main;
@@ -762,8 +853,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var aim = arena.Pistol;
             var view = Camera.main;
@@ -823,8 +913,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var rig = hero.animator;
             rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -865,8 +954,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var rig = hero.animator;
             int layer = rig.GetLayerIndex("Pistol");
@@ -923,8 +1011,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             int tested = 0;
             foreach (var parked in Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None))
             {
@@ -990,8 +1077,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var view = Camera.main;
             var hero = arena.GetComponent<VehicleInput>().walker.transform;
@@ -1043,13 +1129,71 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator PistolShotThroughWindowWoundsDriverAndStainsGlass()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            yield return EquipAndAim(arena);
+            var aim = arena.Pistol;
+            var view = Camera.main;
+            var point = arena.GetComponent<VehicleInput>().walker.transform.position + view.transform.right * 6f;
+            aim.Aim(view, Vector2.zero, view.WorldToScreenPoint(point), true, true, .02f);
+            aim.Pose();
+            var ray = new Ray(aim.Muzzle, aim.ShotDirection);
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var car = Object.Instantiate(prefab, Vector3.zero, Quaternion.FromToRotation(Vector3.right, ray.direction));
+            var state = Random.state;
+            var saved = UseDefaultBloodControls();
+            bool show = FightSettings.ShowBlood;
+            try
+            {
+                Random.InitState(72);
+                FightSettings.ShowBlood = true;
+                TrafficOccupant.Seat(car.transform, true);
+                var driver = car.GetComponent<VehicleController>().DriverTarget;
+                car.transform.position += ray.GetPoint(1.6f) - driver.HeadBone.position - car.transform.up * .065f;
+                Physics.SyncTransforms();
+                var pane = System.Array.Find(car.GetComponentsInChildren<MeshRenderer>(), r => r.name == "Glass_FL_Main");
+                arena.Shots.Fire();
+                arena.Shots.Advance(.1f);
+                Assert.AreSame(driver, arena.Shots.LastHit);
+                Assert.IsTrue(driver.Dead);
+                var cap = driver.Rig.GetComponent<LooseHat>();
+                Assert.IsTrue(cap.Dropped);
+                Assert.IsFalse(cap.hat.IsChildOf(car.transform));
+                var wound = System.Array.Find(Object.FindObjectsByType<MeshFilter>(FindObjectsSortMode.None),
+                    f => f.name == "След пули" && Vector3.Distance(f.transform.position, driver.HeadBone.position) < .20f);
+                Assert.IsNotNull(wound);
+                Assert.Greater(wound.sharedMesh.vertexCount, 4);
+                var blood = arena.Shots.Blood;
+                Assert.Positive(blood.Airborne);
+                blood.Advance(.15f);
+                int stains = blood.SurfaceStains;
+                var damage = car.GetComponent<VehicleDamage>();
+                for (int i = 0; i < damage.temperedShatterHits; i++)
+                    damage.HitGlassWithBullet(pane, pane.bounds.center, ray.direction);
+                blood.SendMessage("LateUpdate");
+                Assert.Less(blood.SurfaceStains, stains, "Breaking the side window removes its blood stains");
+            }
+            finally
+            {
+                FightSettings.ShowBlood = show;
+                RestoreBloodControls(saved);
+                Random.state = state;
+                Object.Destroy(car);
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator RepeatedShotsShatterBothWindowsWithDebrisAndBreakSound()
         {
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var view = Camera.main;
             var point = arena.GetComponent<VehicleInput>().walker.transform.position + view.transform.right * 6f;
@@ -1101,8 +1245,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var car = System.Array.Find(Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None),
                 v => v.name.Contains("Mercedes"));
             var hood = car.GetComponent<VehicleInteractions>().panels[4].GetComponent<MeshRenderer>();
@@ -1153,8 +1296,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var view = Camera.main;
             var direction = view.transform.right;
@@ -1195,8 +1337,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var view = Camera.main;
             var hero = arena.GetComponent<VehicleInput>().walker.transform;
@@ -1274,8 +1415,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var hero = arena.GetComponent<VehicleInput>().walker;
             var view = Camera.main;
             var aim = arena.Pistol;
@@ -1430,8 +1570,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var driver = arena.GetComponent<VehicleInput>();
             var car = System.Array.Find(driver.vehicles, c => c.name.Contains("Mercedes"));
             var hero = driver.walker;
@@ -1487,7 +1626,7 @@ namespace Driving.Tests
             foreach (var car in driver.vehicles)
             {
                 var door = car.TryGetComponent<ArticulatedBus>(out _)
-                    ? car.transform.TransformPoint(-1.8f, 0f, 5f)
+                    ? car.transform.TransformPoint(1.6f, 0f, 8.5f)
                     : car.transform.TransformPoint(-1.35f, 0f, .3f);
                 door.y = .02f;
                 hero.SetWalking(true, door);
@@ -2091,8 +2230,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             arena.SetSnow(0);
             var npc = arena.transform.Find("Зритель");
             var rig = npc.GetComponentInChildren<Animator>();
@@ -2177,8 +2315,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             arena.SetSnow(0);
             var aim = arena.Pistol;
             var npc = arena.transform.Find("Зритель");
@@ -2321,8 +2458,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var npc = arena.transform.Find("Зритель");
             var aim = arena.Pistol;
             // Thicken the fixture uniformly to force a long, closed passage.
@@ -2377,8 +2513,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var npc = arena.transform.Find("Зритель");
             var rig = npc.GetComponentInChildren<Animator>();
             var bones = new BulletBones();
@@ -2456,8 +2591,7 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
-            arena.SelectPistol(true);
-            yield return WaitForWeapon(arena);
+            yield return EquipAndAim(arena);
             var aim = arena.Pistol;
             var npc = arena.transform.Find("Зритель");
             var contact = AimThroughSoftTissue(aim, npc, out var ray);
@@ -2934,6 +3068,42 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator GrazingShotKnocksOffMilitiaCapWithoutWoundingOfficer()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            var officer = arena.transform.Find("Милиционер").GetComponent<ShotReaction>();
+            Assert.IsNotNull(officer);
+            var cap = officer.Rig.GetComponent<LooseHat>();
+            Assert.IsNotNull(cap);
+            yield return EquipAndAim(arena);
+            var aim = arena.Pistol;
+            var view = Camera.main;
+            var point = arena.GetComponent<VehicleInput>().walker.transform.position + view.transform.right * 6f;
+            aim.Aim(view, Vector2.zero, view.WorldToScreenPoint(point), true, true, .02f);
+            aim.Pose();
+            var ray = new Ray(aim.Muzzle, aim.ShotDirection);
+            officer.transform.rotation = Quaternion.LookRotation(-ray.direction);
+            officer.transform.position += ray.GetPoint(1.6f) - cap.hat.TransformPoint(new Vector3(.104f, 0, 0));
+            Physics.SyncTransforms();
+            var hits = aim.Trace.Sweep(ray, 2f, aim.Shooter);
+            bool hitHat = false;
+            foreach (var hit in hits)
+            {
+                if (hit.headwear == cap) hitHat = true;
+                Assert.IsFalse(hit.skin && hit.skin.transform.IsChildOf(officer.transform));
+            }
+            Assert.IsTrue(hitHat);
+            Assert.IsFalse(cap.Dropped);
+            arena.Shots.Fire();
+            arena.Shots.Advance(.05f);
+            Assert.IsTrue(cap.Dropped);
+            Assert.AreEqual(1f, officer.Health);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator NpcRowAndLooseHatReactToHitsAndFalls()
         {
             yield return SceneModeSwitchTests.EnterSparring();
@@ -2942,9 +3112,16 @@ namespace Driving.Tests
             var hero = arena.GetComponent<VehicleInput>().walker;
             Assert.AreSame(arena.heroPrefab.GetComponentInChildren<Animator>().avatar, hero.animator.avatar);
             arena.SetSnow(0);
-            Assert.AreEqual(11, arena.PracticeTargets.Count);
+            Assert.AreEqual(15, arena.PracticeTargets.Count);
+            for (int i = 1; i <= 3; i++)
+            {
+                var extra = arena.transform.Find($"Гопник слева {i}");
+                Assert.Less(extra.position.x, arena.transform.Find("Зритель 3").position.x);
+                Assert.Contains(extra.GetComponent<ShotReaction>(), arena.PracticeTargets);
+                Assert.IsNull(extra.GetComponent<OpponentPistol>());
+            }
             var names = new[] { "Гопник", "Гопник в кожанке", "Девушка", "Женщина", "Бабушка", "Дедушка",
-                "ФСБ · пиджак", "ФСБ · пальто" };
+                "ФСБ · пиджак", "ФСБ · пальто", "Милиционер" };
             float last = arena.transform.Find("Зритель").position.x;
             foreach (var name in names)
             {
@@ -2963,6 +3140,12 @@ namespace Driving.Tests
             var friend = arena.transform.Find("Гопник в кожанке").GetComponent<ShotReaction>();
             Assert.AreNotSame(arena.transform.Find("Гопник").GetComponent<ShotReaction>().Rig.avatar, friend.Rig.avatar);
             Assert.AreSame(friend.Rig.avatar, arena.transform.Find("Зритель 2").GetComponent<ShotReaction>().Rig.avatar);
+            var officer = arena.transform.Find("Милиционер").GetComponent<ShotReaction>();
+            var peak = officer.Rig.GetComponent<LooseHat>();
+            Assert.IsTrue(peak.hat.IsChildOf(officer.HeadBone));
+            officer.TakeStrike(hero, officer.HeadBone.position, true);
+            Assert.IsTrue(peak.Dropped && !officer.Dead);
+            Assert.IsNotNull(peak.hat.GetComponent<Rigidbody>());
             var elder = arena.transform.Find("Дедушка").GetComponent<ShotReaction>();
             var cap = elder.Rig.GetComponent<LooseHat>();
             var hat = cap.hat;

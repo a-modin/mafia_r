@@ -18,6 +18,7 @@ Shader "Driving/Vehicle Glass"
         [HideInInspector] _WiperContactMap ("Blade contact", 2D) = "white" {}
         [HideInInspector] _GlassWipeTimes ("Last contact per sweep angle", 2D) = "black" {}
         [HideInInspector] _GlassMelt ("Melted snow", Range(0,1)) = 0
+        [HideInInspector] _CoachSnow ("Coach snow", Range(0,1)) = 0
         [HideInInspector] _WindowGrime ("Window grime", Range(0,1)) = 0
     }
     SubShader

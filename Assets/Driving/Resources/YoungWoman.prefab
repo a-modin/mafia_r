@@ -78,6 +78,7 @@ MonoBehaviour:
   legs: []
   arms: []
   stationaryPedestrian: 1
+  gunfireCry: {fileID: 8300000, guid: 7b391e04399b48a789931ef3a018c26f, type: 3}
   patrolOffset: {x: 0, y: 0}
   patrolWaypoints: []
   walkSpeed: 1.35

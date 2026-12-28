@@ -16,7 +16,8 @@ namespace Driving.Streets
             public readonly float[] metres;
             public float Length => metres[^1];
             public float start, end;
-            public bool TwoLanes => street.width >= 5.6f;
+            public bool TwoWay => street.TrafficLanes > 1;
+            public int LanesPerDirection => Mathf.Max(1, street.TrafficLanes / 2);
 
             public Road(Street street)
             {
@@ -101,6 +102,8 @@ namespace Driving.Streets
                 }
 
                 float radius = Mathf.Clamp((a.street.width + b.street.width) * .48f, 4.5f, 9);
+                if (a.street.Lanes > 2 || b.street.Lanes > 2)
+                    radius = Mathf.Max(radius, Mathf.Max(a.street.width, b.street.width) * .5f + 3);
                 radius = Mathf.Max(radius, Mathf.Max(gapA, gapB) + 1.5f);
                 var armsA = Approaches(a, da, b.street.width * .5f, radius);
                 var armsB = Approaches(b, db, a.street.width * .5f, radius);
@@ -153,17 +156,17 @@ namespace Driving.Streets
             public readonly Vector2 centre, direction;
             public readonly float gauge, strength;
 
-            public Pass(Road road, float t, int travel, int index)
+            public Pass(Road road, float t, int travel, int laneIndex, int index)
             {
                 Vector2 p = road.street.At(t);
                 direction = road.street.Direction(t) * travel;
-                int laneSign = road.TwoLanes ? travel : 1;
+                int laneSign = road.TwoWay ? travel : 1;
                 if (travel != laneSign) index = 5 - index;
-                float lane = road.TwoLanes ? road.street.width * .25f : 0;
-                int seed = laneSign > 0 ? 21 : 45;
+                float lane = road.street.LaneOffset(laneIndex);
+                int seed = (laneSign > 0 ? 21 : 45) + laneIndex * 17;
                 float phase = seed + index * 31;
                 gauge = .64f + .025f * ((seed + index * 3) % 7);
-                float room = Mathf.Max(0, road.street.width * .5f - lane - gauge - .16f);
+                float room = Mathf.Max(0, road.street.width * .5f / road.street.TrafficLanes - gauge - .16f);
                 float drift = (index - 2.5f) * .38f + SnowRoadNetwork.TrafficWander(p, phase);
                 centre = p + Right(direction) * (travel * laneSign * (lane + Mathf.Clamp(drift, -room, room)));
                 strength = (.99f - .085f * ((index * 5) % 6))
@@ -211,17 +214,18 @@ namespace Driving.Streets
                 {
                     float along = Mathf.Lerp(road.start, road.end, (float)k / steps);
                     float t = road.Parameter(along);
+                    for (int lane = 0; lane < road.LanesPerDirection; lane++)
                     for (int pass = 0; pass < 6; pass++)
                     {
-                        Pair(new Pass(road, t, 1, pass), pass == 5 ? along : -1);
-                        if (road.TwoLanes) Pair(new Pass(road, t, -1, pass), pass == 5 ? road.Length - along : -1);
+                        Pair(new Pass(road, t, 1, lane, pass), pass == 5 ? along : -1);
+                        if (road.TwoWay) Pair(new Pass(road, t, -1, lane, pass), pass == 5 ? road.Length - along : -1);
                     }
                 }
             }
             foreach (var (a, b) in turns)
             {
                 Turn(a, b);
-                if (a.road.TwoLanes || b.road.TwoLanes) Turn(b, a);
+                if (a.road.TwoWay || b.road.TwoWay) Turn(b, a);
             }
             map.Apply(true, !keepReadable);
             return map;
@@ -248,8 +252,8 @@ namespace Driving.Streets
                     if (crossing && pass != 1 && pass != 4) continue;
                     // Enter right turns close to the kerb, left turns close to the middle.
                     if (fork && (pass >= 3) != rightTurn) continue;
-                    var a = new Pass(from.road, start, -from.outward, pass);
-                    var b = new Pass(to.road, end, to.outward, pass);
+                    var a = new Pass(from.road, start, -from.outward, rightTurn ? from.road.LanesPerDirection - 1 : 0, pass);
+                    var b = new Pass(to.road, end, to.outward, rightTurn ? to.road.LanesPerDirection - 1 : 0, pass);
                     // Cubic handles follow the approach tangents. A different
                     // radius for each driver avoids six concentric rail lines.
                     float span = Vector2.Distance(a.centre, b.centre);

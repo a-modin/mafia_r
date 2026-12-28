@@ -14,7 +14,7 @@ namespace Driving
         internal MeshRenderer RearUnderlay => rearUnderlay;
         Vector4 wipeProgress;
         const int ContactBins = 254; // One timestamp for each painted blade-contact code, 0..253.
-        Texture2D glassWipeTimes;
+        Texture2D glassWipeTimes, coachContactMap;
         float[] lastGlassContact;
         static readonly int WipeTimes = Shader.PropertyToID("_GlassWipeTimes");
         static readonly int GlassClock = Shader.PropertyToID("_GlassSnowClock");
@@ -34,6 +34,7 @@ namespace Driving
         Layer[] layers;
         SettlingMesh[] settling;
         float lastSettle = -1f;
+        internal float ThicknessLoss => Mathf.Max(0, lastSettle);
 
         // Each car owns only the meshes that actually start settling.
         internal SettlingMesh FindSettling(Mesh mesh)
@@ -95,14 +96,14 @@ namespace Driving
                 SceneMeshView.RefreshVertices(instance, current);
             }
 
-            public void Bend(Matrix4x4 toCar, VehicleDamage.PanelPart part, VehicleDamage.EndCrush impact)
+            public void Bend(Matrix4x4 toCar, System.Func<Vector3, Vector3, Vector3> bend)
             {
                 dents ??= new Vector3[start.Length];
                 var fromCar = toCar.inverse;
                 for (int i = 0; i < dents.Length; i++)
                 {
                     var foot = surface.Count == start.Length ? surface[i] : start[i];
-                    var bent = impact.Bend(part, toCar.MultiplyPoint3x4(foot), toCar.MultiplyVector(dents[i]));
+                    var bent = bend(toCar.MultiplyPoint3x4(foot), toCar.MultiplyVector(dents[i]));
                     dents[i] = fromCar.MultiplyVector(bent);
                 }
                 SetThicknessLoss(thicknessLoss);
@@ -176,9 +177,15 @@ namespace Driving
         Rigidbody body;
         ParticleSystem powder;
         const int StreamCount = 3;
-        readonly int[] roofAnchors = new int[StreamCount * 2];
-        MeshRenderer roof;
-        Vector3[] roofPoints;
+        sealed class RoofSource
+        {
+            public MeshRenderer cap;
+            public Rigidbody section;
+            public Vector3[] points;
+            public int[] anchors;
+        }
+        readonly List<RoofSource> roofs = new();
+        int nextRoof;
         float gustPhase;
         float lost, emissionRemainder;
         bool traffic;
@@ -187,11 +194,18 @@ namespace Driving
 
         int initialPercent = 100;
         internal int InitialPercent => covered ? initialPercent : 0;
+        internal int RemainingPercent => covered ? Mathf.RoundToInt((1f - lost) * 100f) : 0;
 
         internal void SetInitialPercent(int percent)
         {
             percent = Mathf.Clamp(percent, 0, 100);
             if (percent == InitialPercent) return;
+            SetRemainingPercent(percent);
+        }
+
+        internal void SetRemainingPercent(int percent)
+        {
+            percent = Mathf.Clamp(percent, 0, 100);
             covered = percent > 0;
             initialPercent = covered ? percent : 100;
             lost = (100 - initialPercent) * .01f;
@@ -304,8 +318,23 @@ namespace Driving
             // Some cars have just the drift. Project fresh snow on the real pane even without a contact film.
             if (rearDrift >= 0 && rearFilm < 0 && panels[rearDrift])
                 BindGlassPowder(panels[rearDrift], false, rearDrift);
+            // The coach has two upright panes. Fresh flakes are independent
+            // of the roof slider and use the same exposure clock as the cars.
+            if (Application.IsPlaying(gameObject) && TryGetComponent<IkarusEquipment>(out _))
+            {
+                if (!coachContactMap) coachContactMap = IkarusWipers.ContactMap();
+                BindCoachWindshield("Windshield L");
+                BindCoachWindshield("Windshield R");
+            }
             if (initialPercent < 100 && settling == null) ApplyInitialSnow();
             else UpdateVisibility();
+        }
+
+        void BindCoachWindshield(string paneName)
+        {
+            var pane = transform.Find(paneName).GetComponent<MeshRenderer>();
+            BindGlassPowder(pane, false, -1);
+            BindGlassWipeTimes(pane);
         }
 
         void BindGlassPowder(MeshRenderer pane, bool side, int cap)
@@ -313,7 +342,7 @@ namespace Driving
             var toCar = transform.worldToLocalMatrix * pane.transform.localToWorldMatrix;
             Vector4 u = toCar.GetRow(side ? 2 : 0);
             Vector4 v = toCar.GetRow(1);
-            if (!side)
+            if (!side && cap >= 0)
             {
                 // Project along the slope of the front or rear glass in car-local metres.
                 float towardsRear = pane.name == "Glass_Windshield" ? -1f : 1f;
@@ -340,8 +369,8 @@ namespace Driving
             {
                 if (!materials[slot] || !materials[slot].HasProperty(PowderU)) continue;
                 pane.GetPropertyBlock(finish, slot);
-                heatedGlass.Add((pane, slot, cap));
-                finish.SetFloat(GlassMelt, MeltFor(cap));
+                if (cap >= 0) heatedGlass.Add((pane, slot, cap));
+                finish.SetFloat(GlassMelt, cap >= 0 ? MeltFor(cap) : 0f);
                 finish.SetVector(PowderU, u);
                 finish.SetVector(PowderV, v);
                 finish.SetVector(PowderBounds, new Vector4(minimum.x, minimum.y, maximum.x, maximum.y));
@@ -380,7 +409,15 @@ namespace Driving
             {
                 if (!materials[slot] || !materials[slot].HasProperty(WipeTimes)) continue;
                 pane.GetPropertyBlock(finish, slot);
-                SetContactProjection(pane.transform);
+                if (coachContactMap)
+                {
+                    var toBus = transform.worldToLocalMatrix * pane.transform.localToWorldMatrix;
+                    IkarusWipers.Projection(toBus, pane.name == "Windshield L", out var u, out var v);
+                    finish.SetVector(WiperU, u);
+                    finish.SetVector(WiperV, v);
+                    finish.SetTexture(WiperMap, coachContactMap);
+                }
+                else SetContactProjection(pane.transform);
                 finish.SetTexture(WipeTimes, glassWipeTimes);
                 pane.SetPropertyBlock(finish, slot);
             }
@@ -525,8 +562,23 @@ namespace Driving
                 if (part != VehicleDamage.PanelPart.Hood && part != VehicleDamage.PanelPart.Trunk && !cap.name.StartsWith("Bumper snow ", System.StringComparison.Ordinal)) continue;
                 settling ??= new SettlingMesh[caps.Length];
                 settling[i] ??= new SettlingMesh(cap.GetComponent<MeshFilter>());
-                settling[i].Bend(transform.worldToLocalMatrix * cap.transform.localToWorldMatrix, part, impact);
+                settling[i].Bend(transform.worldToLocalMatrix * cap.transform.localToWorldMatrix,
+                    (foot, previous) => impact.Bend(part, foot, previous));
             }
+        }
+
+        internal SettlingMesh BumperOn(Transform section)
+        {
+            if (caps == null) return null;
+            for (int i = 0; i < caps.Length; i++)
+            {
+                var cap = caps[i];
+                if (!cap || cap.transform.parent.parent != section ||
+                    !cap.name.StartsWith("Bumper snow ", System.StringComparison.Ordinal)) continue;
+                settling ??= new SettlingMesh[caps.Length];
+                return settling[i] ??= new SettlingMesh(cap.GetComponent<MeshFilter>());
+            }
+            return null;
         }
 
         internal void RepairDents()
@@ -608,21 +660,33 @@ namespace Driving
         // Store vertex indices so each stream follows the roof as the snow cap settles.
         void FindRoofAnchors()
         {
+            roofs.Clear();
+            var bus = GetComponent<ArticulatedBus>();
+            nextRoof = 0;
             for (int i = 0; i < caps.Length; i++)
             {
                 var cap = caps[i];
                 if (!cap || layers[i] != Layer.Body || cap.transform.parent.name != "Body" ||
                     !cap.name.StartsWith("Снег · ", System.StringComparison.Ordinal)) continue;
-                roof = cap;
-                roofPoints = settling?[i]?.Points ?? cap.GetComponent<MeshFilter>().sharedMesh.vertices;
-                var toCar = transform.worldToLocalMatrix * cap.transform.localToWorldMatrix;
+                var source = new RoofSource {
+                    cap = cap,
+                    section = cap.GetComponentInParent<Rigidbody>(),
+                    points = settling?[i]?.Points ?? cap.GetComponent<MeshFilter>().sharedMesh.vertices
+                };
+                roofs.Add(source);
+                var roofPoints = source.points;
+                // The long trailer needs a second row at the trailing lip.
+                bool trailer = bus && source.section == bus.trailer;
+                var roofAnchors = source.anchors = new int[StreamCount * (trailer ? 3 : 2)];
+                var section = source.section ? source.section.transform : transform;
+                var toCar = section.worldToLocalMatrix * cap.transform.localToWorldMatrix;
                 var bounds = new Bounds(toCar.MultiplyPoint3x4(roofPoints[0]), Vector3.zero);
                 foreach (var point in roofPoints) bounds.Encapsulate(toCar.MultiplyPoint3x4(point));
                 for (int j = 0; j < roofAnchors.Length; j++)
                 {
                     float lane = j % StreamCount - 1;
-                    var target = bounds.center + Vector3.Scale(bounds.extents,
-                        new Vector3(.72f * lane, 1f, j < StreamCount ? -.38f : .38f));
+                    float along = j >= 2 * StreamCount ? -.94f : j < StreamCount ? -.38f : .38f;
+                    var target = bounds.center + Vector3.Scale(bounds.extents, new Vector3(.72f * lane, 1f, along));
                     float nearest = float.PositiveInfinity;
                     for (int k = 0; k < roofPoints.Length; k++)
                     {
@@ -632,7 +696,6 @@ namespace Driving
                         roofAnchors[j] = k;
                     }
                 }
-                return;
             }
         }
 
@@ -674,9 +737,10 @@ namespace Driving
                 powder.Play();
                 FindRoofAnchors();
             }
-            if (!roof || !roof.enabled) return;
-            var sideways = Vector3.Cross(Vector3.up, direction);
+            if (roofs.Count == 0) return;
             int bank = Vector3.Dot(direction, transform.forward) >= 0f ? 0 : StreamCount;
+            // Keep the density of a normal car's plume on each roof.
+            count *= roofs.Count;
             float trailSpeed = Mathf.Min(speed, SnowTrailPeakSpeed);
             float airSpeed = Mathf.Min(.70f * trailSpeed + .45f, 12f);
             float lifetime = Mathf.Clamp((2.5f + .30f * trailSpeed) / airSpeed, .52f, 1.3f);
@@ -684,18 +748,38 @@ namespace Driving
             float phaseStep = dt * Mathf.Lerp(3f, 7f, Mathf.Clamp01(speed / 15f));
             for (int i = 0; i < count; i++)
             {
+                // Alternate grains, even in frames with a single particle left.
+                var roof = roofs[nextRoof];
+                nextRoof = (nextRoof + 1) % roofs.Count;
+                if (!roof.cap || !roof.cap.enabled) continue;
                 int lane = Random.Range(0, StreamCount);
                 float fraction = (i + Random.value) / count;
                 float phase = gustPhase + phaseStep * fraction + .85f * lane;
                 float curl = Mathf.Sin(phase) + .28f * Mathf.Sin(phase * 1.67f + lane);
                 // Neighbouring grains share a gust. Small differences fray the edges.
-                var origin = roof.transform.TransformPoint(roofPoints[roofAnchors[bank + lane]]);
-                origin -= direction * (speed * dt * (1f - fraction));
+                int row = bank;
+                if (row == 0 && roof.anchors.Length > 2 * StreamCount && Random.value < .72f)
+                    row = 2 * StreamCount;
+                var origin = roof.cap.transform.TransformPoint(roof.points[roof.anchors[row + lane]]);
+                var motion = direction * speed;
+                var wind = direction;
+                if (roof.section && roof.section != body)
+                {
+                    // A turning trailer can travel sideways relative to the tractor.
+                    var trailerMotion = Vector3.ProjectOnPlane(roof.section.GetPointVelocity(origin), Vector3.up);
+                    if (trailerMotion.sqrMagnitude > .01f)
+                    {
+                        motion = trailerMotion;
+                        wind = motion.normalized;
+                    }
+                }
+                var sideways = Vector3.Cross(Vector3.up, wind);
+                origin -= motion * (dt * (1f - fraction));
                 origin += sideways * (.10f * curl + Random.Range(-.06f, .06f));
                 bool grain = Random.value < .48f;
                 var flake = new ParticleSystem.EmitParams {
                     position = origin + Vector3.up * Random.Range(.025f, .065f),
-                    velocity = direction * (speed - airSpeed * Random.Range(.94f, 1.06f))
+                    velocity = motion - wind * (airSpeed * Random.Range(.94f, 1.06f))
                                + sideways * (.42f * curl + Random.Range(-.14f, .14f))
                                + Vector3.up * (.30f + .18f * Mathf.Cos(phase) + Random.Range(-.1f, .1f)),
                     startColor = new Color(1f, 1f, 1f, grain ? .50f : .29f),
@@ -785,6 +869,7 @@ namespace Driving
         void OnDestroy()
         {
             if (glassWipeTimes) Destroy(glassWipeTimes);
+            if (coachContactMap) Destroy(coachContactMap);
             if (settling != null)
                 foreach (var mesh in settling) mesh?.Release();
         }

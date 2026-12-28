@@ -9,6 +9,57 @@ namespace Driving.Tests
     public sealed class PedestrianPopulationTests
     {
         [Test]
+        public void YoungWomanFleesLiveGunfireAndUsesOneSpatialVoice()
+        {
+            WithPavement((population, root) =>
+            {
+                var obj = Object.Instantiate(Resources.Load<GameObject>("YoungWoman"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                var start = Vector3.up * 150.02f;
+                actor.SetWalking(true, start);
+                Physics.SyncTransforms();
+                var shooter = new GameObject("Shooter").transform;
+                shooter.SetParent(root);
+                var ray = new Ray(start + new Vector3(-4, 1, .55f), Vector3.right);
+                var trace = new BulletTrace();
+                try
+                {
+                    trace.Sweep(ray, 8, shooter);
+                    Assert.IsFalse(actor.Fleeing, "Aiming alone");
+                    trace.NotifyNearMisses(ray, 2, null);
+                    Assert.IsFalse(actor.Fleeing, "Round stopped before reaching her");
+                    trace.NotifyNearMisses(ray, 8, null);
+                    Assert.IsTrue(actor.Fleeing);
+                    for (int i = 0; i < 40; i++) actor.FixedUpdate();
+                    Assert.IsTrue(actor.IsRunning);
+                    Assert.Greater(actor.transform.position.x, 1f);
+                    actor.TakeShot(null, 2, actor.transform.position, Vector3.right);
+                    var voice = obj.GetComponentsInChildren<AudioSource>()
+                        .Single(a => a.clip && a.clip.name == "YoungWomanCallMilitia");
+                    Assert.AreEqual(1f, voice.spatialBlend);
+                    Assert.AreEqual(AudioRolloffMode.Linear, voice.rolloffMode);
+                    Assert.Greater(voice.maxDistance, voice.minDistance);
+                    Assert.AreEqual(actor.transform.position + Vector3.up * 1.55f, voice.transform.position);
+                    var before = voice.transform.position;
+                    actor.FixedUpdate();
+                    Assert.Greater(voice.transform.position.x, before.x);
+                    Assert.AreEqual(actor.transform.position + Vector3.up * 1.55f, voice.transform.position);
+                    Assert.That(voice.clip.length, Is.InRange(4f, 4.3f));
+                    actor.SetWalking(true, start);
+                    Assert.IsFalse(actor.Fleeing);
+                    actor.TakeShot(null, 2, start, Vector3.right);
+                    Assert.IsTrue(actor.Fleeing);
+                    var man = Object.Instantiate(Resources.Load<GameObject>("ElderlyMan"), root)
+                        .GetComponent<WalkingPlayer>();
+                    man.SetWalking(true, start + Vector3.forward * 3);
+                    man.TakeShot(null, 2, start, Vector3.right);
+                    Assert.IsFalse(man.Fleeing);
+                }
+                finally { trace.Dispose(); }
+            });
+        }
+
+        [Test]
         public void ElderlyManUsesSharedWalkAndFollowsPavement()
         {
             WithPavement((population, root) =>

@@ -29,6 +29,23 @@ namespace Driving
         float vehicleHeightScale=1f,walkingHeightScale=1f;
         const float WalkHeightMetres = 20f, RunHeightMetres = 25f;
         const float HighSpeedHeightMetres = 35f;
+        const float BusHeightMetres = 40f;
+        Rigidbody trackedBody;
+        bool followingBus;
+        float busHeightScale;
+        float MaxHeightScale => followingBus && DrivingTopDown ? Mathf.Max(2f, BusScale) : 1.4f;
+        float BusScale => BusHeightMetres / Mathf.Max(.01f, heightDistance * Mathf.Sin(topDownPitch*Mathf.Deg2Rad));
+
+        void TrackVehicle()
+        {
+            if (trackedBody == targetBody && (targetBody || !followingBus)) return;
+            trackedBody = targetBody;
+            followingBus = targetBody && targetBody.TryGetComponent<ArticulatedBus>(out _);
+            if (followingBus) busHeightScale = BusScale;
+            drivingLead = Vector3.zero;
+            speedHeightBlend = 0f;
+        }
+
         Vector3 drivingLead;
         float speedHeightBlend;
         bool DrivingTopDown => targetBody && !Boarding && !OrbitMode && !CloseView && !FirstPersonMode;
@@ -37,14 +54,14 @@ namespace Driving
         const float ZoomRate = 10f;
         float baseScale = 1f, runLift = 1f, unscaledSize, highSpeedLift;
         float displayedScale => baseScale * runLift;
-        float SpeedLift => DrivingTopDown ? Mathf.Lerp(1f, highSpeedLift, speedHeightBlend) : 1f;
+        float SpeedLift => DrivingTopDown && !followingBus ? Mathf.Lerp(1f, highSpeedLift, speedHeightBlend) : 1f;
         float TopDownDistance => heightDistance * SpeedLift * displayedScale;
         internal bool Boarding {get;set;}
         bool WalkingTopDown=>target && (!targetBody || Boarding) && !OrbitMode;
         readonly FightCamera fightCamera = new();
         bool FightView => OverheadView && !targetBody && fightCamera.Active;
         float heightScale => FightView ? fightCamera.Distance / heightDistance :
-            WalkingTopDown ? walkingHeightScale : vehicleHeightScale;
+            WalkingTopDown ? walkingHeightScale : followingBus && DrivingTopDown ? busHeightScale : vehicleHeightScale;
         public bool startInThirdPerson;
         public float orbitDistance=9f;
         public float orbitSensitivity=3f;
@@ -73,7 +90,7 @@ namespace Driving
         internal const string ArmedHint = "Колесо — оружие · Ctrl + колесо — зум";
         static bool CursorRequested => DesktopInput.Held(Key.LeftAlt) || DesktopInput.Held(Key.RightAlt);
         bool PointerInWorld => view && view.pixelRect.Contains(DesktopInput.Position) && !PointerOverControls();
-        internal bool GameplayMouse => !FreeMode && !SceneModeSwitch.IsPaused && Application.isFocused &&
+        internal bool GameplayMouse => !FreeMode && !SceneModeSwitch.IsPaused && (Application.isFocused || Application.isBatchMode) &&
             !CursorMode && !CursorRequested && !DesktopInput.Pressed(Key.Escape) &&
             (OverheadView ? !captured && !DesktopInput.MiddleHeld && PointerInWorld
                           : captured && Cursor.lockState == CursorLockMode.Locked);
@@ -164,6 +181,7 @@ namespace Driving
             vehicleHeightScale=Mathf.Clamp(startingHeightMetres/baseHeight,.2f,1.4f);
             walkingHeightScale=Mathf.Clamp(WalkHeightMetres/baseHeight,.2f,1.4f);
             highSpeedLift = Mathf.Max(1f, HighSpeedHeightMetres / (baseHeight * vehicleHeightScale));
+            TrackVehicle();
             baseScale = heightScale;
             runLift = 1f;
             unscaledSize = WalkingTopDown ? walkingSize : restingSize;
@@ -186,12 +204,12 @@ namespace Driving
                 Mathf.Abs(pad.Throttle)>.02f || pad.Handbrake;
             if (FreeMode && SceneModeSwitch.ChoosingView) return;
             if(DesktopInput.Pressed(Key.F)) SetFreeMode(!FreeMode);
-            if(FreeMode) { UpdateFreeCamera(pad); return; }
+            if(FreeMode) { UpdateTake(pad); return; }
             if(SceneModeSwitch.IsPaused) { ReleaseCursor(); return; }
             if(pad.OrbitPressed) SetOrbitMode(!OrbitMode);
             if(!target) { ReleaseCursor(); return; }
             var gun = Driver && Driver.walker ? Driver.walker.Gun : null;
-            var cameraLook = pad.CameraLook(gun && gun.HoldingPistol && OverheadView);
+            var cameraLook = pad.CameraLook(gun && gun.AimRequested(pad));
             RotateOrbit(cameraLook * (120f * Time.deltaTime / Mathf.Max(.01f, orbitSensitivity)));
             if (DesktopInput.Pressed(Key.Escape)) ToggleCursorMode();
             // Unity can release the pointer independently when the Game view loses focus.
@@ -262,7 +280,7 @@ namespace Driving
 
         void LateUpdate()
         {
-            if(FreeMode || !target) { LeaveEyeView(); idleTarget=null; if (FreeMode) ApplyBlastShake(); return; }
+            if(FreeMode || !target) { LeaveEyeView(); idleTarget=null; if (FreeMode && !playerOpen) ApplyBlastShake(); return; }
             if(SceneModeSwitch.IsPaused) return;
             float dt=Time.deltaTime;
             FollowStep(dt);
@@ -296,6 +314,7 @@ namespace Driving
         public void SetHeightScale(float value) {
             if (FightView) fightCamera.Distance = heightDistance * Mathf.Clamp(value,.2f,1.4f);
             else if(WalkingTopDown) walkingHeightScale=Mathf.Clamp(value,.2f,1.4f);
+            else if (followingBus && DrivingTopDown) busHeightScale = Mathf.Clamp(value,.2f,MaxHeightScale);
             else vehicleHeightScale=Mathf.Clamp(value,.2f,1.4f);
         }
         public void SetThirdPersonMode(bool enabled)
@@ -333,6 +352,7 @@ namespace Driving
             if(!view) view=GetComponent<Camera>();
             ReleaseCursor();
             focusDistance = 0;
+            if (enabled) LoadTake(); else StopTake();
             FreeMode=enabled; FreeCameraActive=enabled;
             if(enabled)
             {
@@ -504,6 +524,7 @@ namespace Driving
         }
         void EnableRenderScale()
         {
+            LoadRenderScale();
             originalDynamicResolution=view.allowDynamicResolution;
             originalRenderWidth=ScalableBufferManager.widthScaleFactor;
             originalRenderHeight=ScalableBufferManager.heightScaleFactor;
@@ -512,7 +533,26 @@ namespace Driving
             renderScaleActive=true; view.allowDynamicResolution=true;
             UpdateRenderScale();
         }
+        const string RenderScaleKey = "Graphics.ManualRenderScale";
         internal float ManualScale { get; set; }
+
+        internal void LoadRenderScale(string key = RenderScaleKey)
+        {
+            float scale = PlayerPrefs.GetFloat(key, 0f);
+            ManualScale = scale >= .25f && scale <= 1f ? scale : 0f;
+        }
+
+        internal void SelectRenderScale(float scale, string key = RenderScaleKey)
+        {
+            // Zero means automatic. Never persist the transient scale chosen by the GPU budget.
+            scale = scale == 0 ? 0 : Mathf.Round(Mathf.Clamp(scale, .25f, 1f) * 20) / 20;
+            if (ManualScale == scale) return;
+            ManualScale = scale;
+            if (scale == 0) PlayerPrefs.DeleteKey(key);
+            else PlayerPrefs.SetFloat(key, scale);
+            PlayerPrefs.Save();
+        }
+
         internal float DisplayFPS => navigation ? navigation.DisplayFPS : 0f;
 
         void UpdateRenderScale()
@@ -572,6 +612,7 @@ namespace Driving
 
         public void FollowStep(float deltaTime)
         {
+            TrackVehicle();
             if(!target || !view || FreeMode) { LeaveEyeView(); return; }
             if (!DrivingTopDown)
             {
@@ -654,7 +695,9 @@ namespace Driving
             {
                 // Keep follow lag from cancelling the view down the road at highway speeds.
                 focus = desired + Vector3.ClampMagnitude(focus - desired, 1.15f);
-                var desiredLead = Vector3.ClampMagnitude(motion * (lookAheadSeconds * 1.15f), 7f);
+                // Keep the 7 m limit, reach it near 25 km/h on the articulated bus.
+                float seconds = lookAheadSeconds * 1.15f * (followingBus ? 2.5f : 1f);
+                var desiredLead = Vector3.ClampMagnitude(motion * seconds, 7f);
                 drivingLead = Vector3.Lerp(drivingLead, desiredLead, 1f - Mathf.Exp(-3f * deltaTime));
                 speedHeightBlend = Mathf.Lerp(speedHeightBlend, speedBlend, 1f - Mathf.Exp(-2f * deltaTime));
             }
@@ -863,6 +906,7 @@ namespace Driving
         void OnDisable()
         {
             if (pitchLimitsDirty) SavePitchLimits();
+            StopTake();
             SceneModeSwitch.Resumed -= ResumeControls;
             ReleaseCursor();
             if (FreeMode) FreeMode = FreeCameraActive = false;
@@ -898,11 +942,24 @@ namespace Driving
 
         internal void DrawCameraSettings()
         {
+            if (FreeMode) DrawTake();
+            else DrawFollowSettings();
+            var sceneCamera=view ? view : GetComponent<Camera>();
+            if(sceneCamera)
+            {
+                var meshView=SceneMeshView.For(sceneCamera);
+                int choice=GUI.Toolbar(new Rect(15,265,310,25),(int)meshView.Current,SceneModeSwitch.MeshModes);
+                if(choice!=(int)meshView.Current) meshView.SetMode((SceneMeshView.Mode)choice);
+            }
+        }
+
+        void DrawFollowSettings()
+        {
             var panel=new Rect(0,44,340,146);
             float height=OrbitMode?orbitDistance*(.5f+.5f*heightScale)*Mathf.Sin(orbitPitch*Mathf.Deg2Rad):TopDownDistance*Mathf.Sin(topDownPitch*Mathf.Deg2Rad);
             GUI.Label(new Rect(15,46,175,24),FirstPersonMode?"Камера на уровне глаз":CloseView?"Дистанция камеры: "+ThirdPersonDistance.ToString("0.0")+" м":"Высота камеры: "+height.ToString("0.0")+" м");
-            bool cameraControlsEnabled=GUI.enabled; GUI.enabled=cameraControlsEnabled && !FreeMode && !CloseView && !FirstPersonMode;
-            float scale = GUI.HorizontalSlider(new Rect(190,52,135,18),heightScale,.2f,1.4f);
+            bool cameraControlsEnabled=GUI.enabled; GUI.enabled=cameraControlsEnabled && !CloseView && !FirstPersonMode;
+            float scale = GUI.HorizontalSlider(new Rect(190,52,135,18),heightScale,.2f,MaxHeightScale);
             if (GUI.enabled) SetHeightScale(scale);
             GUI.enabled = cameraControlsEnabled && OverheadView;
             GUI.Label(new Rect(15,73,150,22), $"Наклон от {minPitch}°");
@@ -916,7 +973,7 @@ namespace Driving
                 ApplyPitchLimits(minimum, maximum);
                 pitchLimitsDirty = true;
             }
-            GUI.enabled=cameraControlsEnabled && !FreeMode;
+            GUI.enabled=cameraControlsEnabled;
             if(GUI.Button(new Rect(panel.x+15,panel.y+77,150,30),OrbitMode?"Вокруг: ВКЛ":"Вокруг: ВЫКЛ"))
                 SetOrbitMode(!OrbitMode);
             bool oldEnabled=GUI.enabled; GUI.enabled=oldEnabled && !OrbitMode && !CloseView && !FirstPersonMode;
@@ -926,30 +983,16 @@ namespace Driving
             bool onFoot = Driver && !Driver.vehicle && Driver.walker && Driver.walker.Gun;
             GUI.Label(new Rect(panel.x+15,panel.y+113,310,24),GamepadControls.Connected ? "Правый стик — обзор · R3 — режим" : OverheadView ? (onFoot ? ArmedHint : OverheadHint) : "Мышь — обзор · Alt — курсор");
             GUI.enabled=cameraControlsEnabled;
-            var freePanel=new Rect(5,185,320,FreeMode?98:44);
-            GUI.enabled=cameraControlsEnabled && !FreeMode;
+            var freePanel=new Rect(5,185,320,44);
+            GUI.enabled=cameraControlsEnabled;
             if(GUI.Button(new Rect(15,freePanel.y+7,150,30),ThirdPersonMode?"3-е лицо: ВКЛ":"3-е лицо: ВЫКЛ"))
                 SetThirdPersonMode(!ThirdPersonMode);
-            SetFirstPersonMode(GUI.Toggle(new Rect(15,300,310,26), FirstPersonMode, "Вид от первого лица"));
+            SetFirstPersonMode(GUI.Toggle(new Rect(15,300,160,26), FirstPersonMode, "Вид от первого лица"));
+            if (GUI.Button(new Rect(175,298,150,29),"Анимации камеры")) SetFreeMode(true);
             GUI.enabled=cameraControlsEnabled;
-            if(GUI.Button(new Rect(175,freePanel.y+7,150,30),FreeMode?"Вернуть камеру · F":"Свободная камера · F")) SetFreeMode(!FreeMode);
-            if(!FreeMode)
-            {
-                GUI.Label(new Rect(15,224,310,22),"Покачивание в покое · "+idleSwayPercent+"%");
-                idleSwayPercent=Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,248,310,16),idleSwayPercent,0,100));
-            }
-            var sceneCamera=view ? view : GetComponent<Camera>();
-            if(sceneCamera)
-            {
-                var meshView=SceneMeshView.For(sceneCamera);
-                int choice=GUI.Toolbar(new Rect(15,265,310,25),(int)meshView.Current,SceneModeSwitch.MeshModes);
-                if(choice!=(int)meshView.Current) meshView.SetMode((SceneMeshView.Mode)choice);
-            }
-            if(FreeMode)
-            {
-                GUI.Label(new Rect(freePanel.x+10,freePanel.y+34,280,22),"WASD — полёт · Q/E — высота");
-                GUI.Label(new Rect(freePanel.x+10,freePanel.y+55,280,22),"ПКМ — обзор · Shift / ✕ — скорость ×5");
-            }
+            if(GUI.Button(new Rect(175,freePanel.y+7,150,30),"Свободная камера · F")) SetFreeMode(true);
+            GUI.Label(new Rect(15,224,310,22),"Покачивание в покое · "+idleSwayPercent+"%");
+            idleSwayPercent=Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(15,248,310,16),idleSwayPercent,0,100));
         }
     }
 }

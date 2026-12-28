@@ -72,6 +72,19 @@ Shader "Driving/Workshop Facade"
                 // Break up the tiled concrete while retaining fine mineral grain.
                 baseTone = lerp(baseTone,half3(.81,.8,.77),.74) +
                     (grain-.5)*.11 + (grit-.5)*.048 + (patch-.5)*.035;
+                // 48 mm ceramic squares with a 2 mm mortar joint. Fade the grid at distance.
+                float grout = 0;
+                if (_Surface < -.5)
+                {
+                    float2 cell = IN.metres * 20;
+                    float2 edgeUV = abs(frac(cell) - .5);
+                    float footprint = max(pixel * 20, .002);
+                    float visible = 1 - smoothstep(.20, .90, footprint);
+                    grout = visible * smoothstep(.48 - .5 * footprint, .48 + .5 * footprint, max(edgeUV.x, edgeUV.y));
+                    float tile = (hashCell(floor(cell)) - .5) * visible;
+                    baseTone = half3(.61,.49,.34) * (1 + tile*.16 + (patch-.5)*.11 + (grain-.5)*.055);
+                    baseTone *= 1 - grout * .56;
+                }
                 float4 win = IN.opening;
                 float2 d = float2(abs(win.x)-win.z, abs(win.y-win.w*.5)-win.w*.5);
                 float reveal = length(max(d,0));
@@ -104,7 +117,7 @@ Shader "Driving/Workshop Facade"
                     smoothstep(.56,.75,hashCell(floor(float2(IN.metres.x-win.x, IN.metres.y-t)*3)
                         + sign(win.x)*14 + _WeatherOffset.xy) + age*.18) * age;
                 baseTone *= 1-.73*crack;
-                relief = -.006*flake*exposure - .004*stone*exposure - .003*crack;
+                relief = -.002*grout - .006*flake*exposure - .004*stone*exposure - .003*crack;
                 roughness = .10 + age*.12;
             }
             // Project the height gradient onto the material axes, independent of camera roll.

@@ -5,6 +5,7 @@ float4 _FractureMask_TexelSize;
 fixed4 _Color;
 half _Glossiness, _Metallic, _WindowGrime, _GlassMelt, _PowderRetention;
 
+half _CoachSnow;
 float _GlassSnowClock;
 float4 _WiperU, _WiperV, _GlassPowderU, _GlassPowderV;
 float4 _GlassPowderBounds, _GlassPowderDiagonalBounds;
@@ -22,6 +23,7 @@ void vert(inout appdata_full v, out Input o)
     if (any(_GlassPowderU.xyz))
         o.snowPane = float2(dot(_GlassPowderU, v.vertex), dot(_GlassPowderV, v.vertex));
     o.pane = v.vertex.xy + v.vertex.z * float2(.63,.84);
+    if (_CoachSnow > 0) o.pane = v.texcoord1.xy;
 }
 
 float hash(float2 cell)
@@ -78,7 +80,6 @@ half settledPowder(Input IN)
 }
 void surf(Input IN, inout SurfaceOutputStandard o)
 {
-    o.Emission = 0;
     o.Normal = half3(0, 0, IN.facing >= 0 ? 1 : -1);
     float2 p = IN.pane;
     half smudges = smoothstep(.32,.83,noise(p*7)*.65 + noise(p*21)*.35);
@@ -92,7 +93,7 @@ void surf(Input IN, inout SurfaceOutputStandard o)
     UNITY_BRANCH if (_FractureState.x > 0)
     {
         half frost, opacity;
-        UNITY_BRANCH if (_FractureState.y > 0)
+        UNITY_BRANCH if (_FractureState.y > 0 && _FractureState.x < 1.5)
         {
             float2 cell = (IN.fracture - _FractureState.zw) * _FractureState.y;
             float2 pieces = shards(cell, 1.37);
@@ -115,20 +116,43 @@ void surf(Input IN, inout SurfaceOutputStandard o)
             half fissure = fracture.r * lerp(.95, 2.45, smoothstep(1,7,max(footprint.x,footprint.y)));
             frost = .43 * veil + fissure;
             opacity = veil + 1.25 * fissure;
+            if (_FractureState.x > 1.5)
+            {
+                float2 uv = IN.fracture;
+                float field = .57*noise(uv*8) + .28*noise(uv*27) + .15*noise(uv*95);
+                float2 delta = uv - _FractureState.zw;
+                float crush = 1 - smoothstep(.04,.44,length(delta * float2(.88,1.3)) + .2*(field-.5));
+                half milk = .08 + .115*_FractureState.y + .44*crush + .33*(field-.5);
+                frost = milk + fissure;
+                opacity = .34 + .67*milk + 1.1*fissure;
+            }
         }
         frost = saturate(frost);
+        // Crushed glass scatters incident light, even the whitest cracks stay dark at night.
         o.Albedo = lerp(o.Albedo, half3(.82,.91,.94), frost);
         o.Smoothness = lerp(o.Smoothness,.34,frost);
         o.Metallic *= 1-frost;
-        o.Emission = half3(.19,.21,.23) * frost;
         haze = lerp(haze,1,saturate(opacity));
     }
     half snow = settledPowder(IN) * (1 - _GlassMelt);
+    if (_CoachSnow > 0)
+    {
+        // Per-opening UV2, retained even on the narrow hinged door panes.
+        float2 edge = min(p,1-p);
+        float2 seal = p + .27*IN.snowPane;
+        float clouds = noise(seal*float2(9,18)+.6);
+        float flakes = powderNoise(seal,127,max(length(ddx(seal)),length(ddy(seal))));
+        float ridge = .013+.088*_CoachSnow+(.058*clouds+.036*flakes-.047);
+        float sill = 1-smoothstep(ridge-.016,ridge+.025,p.y);
+        float rim = 1-smoothstep(.002,.012+.034*_CoachSnow*clouds,min(edge.x,edge.y));
+        float mass = max(sill,.62*rim)*(.44+.48*flakes);
+        snow = max(snow, mass * sqrt(_CoachSnow) * (1-_GlassMelt));
+    }
     half glassAlpha = lerp(_Color.a,1,haze) * (1-snow);
     o.Alpha = glassAlpha + snow;
     half3 powder = half3(.91,.95,1);
     o.Albedo = (o.Albedo * glassAlpha + powder * snow) / max(o.Alpha,.0001h);
-    o.Emission = lerp(o.Emission, powder * .055h, snow);
+    o.Emission = powder * (.055h * snow);
     o.Smoothness = lerp(o.Smoothness, .26, snow);
     o.Metallic *= 1-snow;
 }

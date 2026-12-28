@@ -63,6 +63,7 @@ namespace Driving
         public float SnowfallRate => currentSnowfallRate;
         public TrafficPopulation traffic;
         public float NightAmount { get; private set; }
+        internal float RinkLightLevel => lampsOff ? 0f : NightAmount;
         bool clearDayLights;
         public bool VehicleLightsOn => Mathf.Sin((hour-6)*Mathf.PI/12f)<0.15f;
         public VehicleEffects[] vehicleEffects;
@@ -272,7 +273,7 @@ namespace Driving
         }
         void OnDisable()
         {
-            ResetOptimization();
+            RestoreTemporaryOverrides();
 #if UNITY_EDITOR
             frameLog?.Dispose();
             frameLog = null;
@@ -340,7 +341,11 @@ namespace Driving
         public void RegisterVehicle(VehicleController car)
         {
             ApplyWindowFinish(car);
-            if (car.TryGetComponent<VehicleInteractions>(out var controls)) controls.SetClearDay(ClearWeather && !VehicleLightsOn);
+            if (car.TryGetComponent<VehicleInteractions>(out var controls))
+            {
+                controls.SetClearDay(ClearWeather && !VehicleLightsOn);
+                if (controls.ikarus) controls.ikarus.lighting = this;
+            }
             var effects=new System.Collections.Generic.List<VehicleEffects>(vehicleEffects); effects.Add(car.GetComponent<VehicleEffects>()); vehicleEffects=effects.ToArray();
             var lamps=new System.Collections.Generic.List<Light>(headlights); var lenses=new System.Collections.Generic.List<Renderer>(headlightLenses);
             foreach(var lamp in car.GetComponentsInChildren<Light>(true)) if(lamp.name=="Headlight beam")
@@ -576,7 +581,7 @@ namespace Driving
                 var damage=lamp.GetComponentInParent<VehicleDamage>();
                 var controls=lamp.GetComponentInParent<VehicleInteractions>();
                 bool lightsOn=controls?controls.ResolveHeadlights(automaticLights):automaticLights;
-                bool broken=damage&&lens&&damage.IsLampBroken(lens);
+                bool broken=lens && (!lens.enabled || (damage && damage.IsLampBroken(lens)));
                 bool playerLamp = playerBody && lamp.transform.IsChildOf(playerBody.transform);
                 bool lit = lightsOn && !broken;
                 float beamWeight = 1f;

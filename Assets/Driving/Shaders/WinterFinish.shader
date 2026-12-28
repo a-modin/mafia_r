@@ -9,10 +9,33 @@ Shader "Hidden/Driving/WinterFinish"
             sampler2D _MainTex;
             float4 _MainTex_TexelSize;
             float Luma(float3 c) { return dot(c,float3(0.299,0.587,0.114)); }
-            float4 frag(v2f_img i):SV_Target
+            float _DrivingEdgeFilter;
+
+            // Estimate the edge tangent from diagonal samples, then reject
+            // the wider filter if it crosses the local luminance bounds.
+            float3 Fxaa(float2 uv, float2 p, float3 c)
             {
-                float2 p=_MainTex_TexelSize.xy;
-                float3 c=tex2D(_MainTex,i.uv).rgb;
+                float nw = Luma(tex2D(_MainTex, uv + p*float2(-1,1)).rgb);
+                float ne = Luma(tex2D(_MainTex, uv + p).rgb);
+                float sw = Luma(tex2D(_MainTex, uv - p).rgb);
+                float se = Luma(tex2D(_MainTex, uv + p*float2(1,-1)).rgb);
+                float lo = min(Luma(c), min(min(nw,ne), min(sw,se)));
+                float hi = max(Luma(c), max(max(nw,ne), max(sw,se)));
+                if (hi-lo < max(.015, hi*.125)) return c;
+
+                float2 dir = float2(sw+se-nw-ne, ne+se-nw-sw);
+                float bias = max((nw+ne+sw+se)/32, 1.0/128);
+                dir = clamp(dir/(min(abs(dir.x),abs(dir.y))+bias), -8, 8)*p;
+                float3 narrow = .5*(tex2D(_MainTex,uv-dir/6).rgb + tex2D(_MainTex,uv+dir/6).rgb);
+                float3 wide = .5*narrow + .25*(tex2D(_MainTex,uv-dir*.5).rgb + tex2D(_MainTex,uv+dir*.5).rgb);
+                float luma = Luma(wide);
+                return luma < lo || luma > hi ? narrow : wide;
+            }
+
+            float3 FilterEdges(v2f_img i, float2 p, float3 c)
+            {
+                if (_DrivingEdgeFilter < .5) return c;
+                if (_DrivingEdgeFilter > 1.5) return Fxaa(i.uv,p,c);
                 float3 n=tex2D(_MainTex,i.uv+float2(0,p.y)).rgb;
                 float3 s=tex2D(_MainTex,i.uv-float2(0,p.y)).rgb;
                 float3 e=tex2D(_MainTex,i.uv+float2(p.x,0)).rgb;
@@ -20,7 +43,13 @@ Shader "Hidden/Driving/WinterFinish"
                 float lo=min(Luma(c),min(min(Luma(n),Luma(s)),min(Luma(e),Luma(w))));
                 float hi=max(Luma(c),max(max(Luma(n),Luma(s)),max(Luma(e),Luma(w))));
                 float edge=saturate((hi-lo-0.055)*3);
-                float3 colour=lerp(c,(n+s+e+w)*0.25,edge*0.45);
+                return lerp(c,(n+s+e+w)*0.25,edge*0.45);
+            }
+
+            float4 frag(v2f_img i):SV_Target
+            {
+                float2 p=_MainTex_TexelSize.xy;
+                float3 colour=FilterEdges(i,p,tex2D(_MainTex,i.uv).rgb);
                 float3 glow=0;
                 for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++)
                     glow+=max(0,tex2D(_MainTex,i.uv+float2(x,y)*p*4).rgb-1);

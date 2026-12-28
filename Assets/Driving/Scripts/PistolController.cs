@@ -26,7 +26,7 @@ namespace Driving
 
         internal PistolAim Pistol { get; private set; }
         internal PistolShots Shots { get; private set; }
-        bool pistolSelected, drawReticle, alignPointer;
+        bool pistolSelected, drawReticle, resetSight, aimedWithMouse;
         internal bool Selected => pistolSelected;
         internal float DrawAmount { get; private set; }
         internal bool SwitchingWeapon => DrawAmount != (Selected ? 1f : 0f);
@@ -39,7 +39,12 @@ namespace Driving
         internal bool HoldingPistol => SceneModeSwitch.IsPaused ? pistolPoseActive : UsingHands;
 
         internal bool CanAimPistol => HoldingPistol && follow.OverheadView && !hero.RunningWithPistol;
-        internal bool AimingPistol => CanAimPistol && Pistol.ReadyToAim;
+        bool MouseAimHeld => DesktopInput.RightHeld && follow.GameplayMouse;
+        bool aimHeld;
+        bool AimAllowed => Selected && CanAimPistol && !follow.CursorMode && !SceneModeSwitch.IsPaused;
+        internal bool WantsAim => aimHeld && AimAllowed;
+        internal bool AimRequested(GamepadControls.Frame pad) => AimAllowed && (pad.AimHeld || MouseAimHeld);
+        internal bool AimingPistol => HoldingPistol && Pistol.ReadyToAim;
         internal Vector2? CameraReticle => drawReticle && AimingPistol ? Pistol.Reticle : null;
 
         internal void SelectPistol(bool selected)
@@ -48,8 +53,8 @@ namespace Driving
             if (selected && Pistol == null) CreateWeapon();
             if (selected && !pistolSelected)
             {
-                Pistol.BeginDraw();
-                alignPointer = true;
+                Pistol.ResetSight();
+                resetSight = aimedWithMouse = false;
             }
             pistolSelected = selected;
             previousTapUntil = float.NegativeInfinity;
@@ -104,10 +109,12 @@ namespace Driving
 
         void Update()
         {
+            var pad = GamepadControls.Current;
             if (Application.isFocused && CanEquip)
-                HandleWeaponInput(GamepadControls.Current, DesktopInput.Pressed(Key.G),
+                HandleWeaponInput(pad, DesktopInput.Pressed(Key.G),
                     follow.GameplayMouse && UsesWeaponWheel ? DesktopInput.Scroll : 0f, Time.unscaledTime);
             else previousTapUntil = float.NegativeInfinity;
+            aimHeld = AimRequested(pad);
             if (Pistol != null && !SceneModeSwitch.IsPaused)
             {
                 // Reverse the same motion in place if the player switches again mid-draw.
@@ -153,12 +160,13 @@ namespace Driving
             bool active = HoldingPistol;
             if (!SceneModeSwitch.IsPaused)
             {
+                if (!active) resetSight = true;
                 if (!active && Shots.Ammo.Reloading) Shots.InterruptReload();
                 if (active && !SwitchingWeapon && !Shots.Ammo.Chambered && !Shots.Ammo.Reloading) Shots.Ammo.BeginReload();
                 Shots.Advance(Time.deltaTime);
             }
             Pistol.Weapon.gameObject.SetActive(active && Pistol.InHand);
-            drawReticle = AimingPistol && !SceneModeSwitch.IsPaused && !follow.CursorMode && Application.isFocused;
+            drawReticle = false;
             if (active && SceneModeSwitch.IsPaused)
             {
                 for (int i = 0; i < poseBones.Length; i++)
@@ -166,29 +174,22 @@ namespace Driving
             }
             else if (active)
             {
-                bool mouse = follow.GameplayMouse;
                 var pad = GamepadControls.Current;
                 if (Application.isFocused && !SwitchingWeapon) HandleReloadInput(pad);
-                bool click = mouse && DesktopInput.LeftPressed;
-                if (Selected && CanAimPistol)
+                bool aiming = WantsAim;
+                bool mouse = aiming && MouseAimHeld;
+                if (aiming)
                 {
-                    // Ignore the old mouse position until the sight first appears.
-                    bool mouseAim = !Pistol.AimAhead ? click || DesktopInput.LookDelta != Vector2.zero :
-                        !alignPointer && DesktopInput.LookDelta != Vector2.zero;
-                    Pistol.Aim(view, click ? Vector2.zero : pad.PistolLook, DesktopInput.Position,
-                        mouseAim, mouse, Time.deltaTime);
+                    if (resetSight || (aimedWithMouse && !mouse)) Pistol.ResetSight();
+                    Pistol.Aim(view, mouse ? Vector2.zero : pad.PistolLook, DesktopInput.Position,
+                        mouse, mouse, Time.deltaTime);
                 }
-                if (alignPointer && drawReticle && mouse)
-                {
-                    // Align the hidden OS pointer once so the first small mouse
-                    // movement starts at the sight instead of the old cursor.
-                    if (Pistol.AimAhead && view.pixelRect.Contains(Pistol.Reticle))
-                        UnityEngine.InputSystem.Mouse.current?.WarpCursorPosition(Pistol.Reticle);
-                    alignPointer = false;
-                }
+                // Reacquire straight ahead on the next L2 hold, including a handoff from the mouse.
+                resetSight = !aiming;
+                aimedWithMouse = mouse;
                 Pistol.Pose();
-                drawReticle &= Pistol.ShowReticle(mouse);
-                if (drawReticle && (click || pad.FirePressed)) Shots.Fire();
+                drawReticle = AimingPistol && Pistol.ShowReticle(mouse);
+                if (drawReticle && (mouse ? DesktopInput.LeftPressed : pad.FirePressed)) Shots.Fire();
             }
             follow.HidePointerForAim(drawReticle && follow.GameplayMouse);
         }

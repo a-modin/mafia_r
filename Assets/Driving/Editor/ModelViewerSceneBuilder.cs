@@ -47,6 +47,8 @@ namespace Driving.Editor
             if (sandbox != null) sandbox.supportsSandboxDamage = true;
             var swing = Add(list,"Окружение","Качели-лодочка",CourtyardPlaygroundBuilder.SwingPath);
             if (swing != null) swing.supportsPropSnow = true;
+            var signal = Add(list,"Окружение","Светофор Т.1","Assets/Driving/Resources/TrafficLight.prefab");
+            if (signal != null) signal.supportsPropSnow = true;
             var kiosk = Add(list,"Окружение","Ларёк Продукты","Assets/KioskModel/Refined/Продукты.prefab");
             if (kiosk != null) kiosk.supportsPropSnow = true;
             var garage = Add(list,"Окружение","Металлический гараж","Assets/Driving/Resources/MetalGarage.prefab");

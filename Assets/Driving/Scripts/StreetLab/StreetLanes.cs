@@ -10,16 +10,23 @@ namespace Driving.Streets
         internal readonly struct Lane
         {
             internal readonly Road road;
-            internal readonly int sign;
-            internal Lane(Road road, int sign) { this.road = road; this.sign = sign; }
+            internal readonly int sign, index;
+            internal Lane(Road road, int sign, int index)
+            {
+                this.road = road;
+                this.sign = sign;
+                this.index = index;
+            }
+            internal float Offset => road.street.LaneOffset(index);
             internal float Length => road.Length;
             float Parameter(float distance) => road.Parameter(sign > 0 ? distance : Length - distance);
             internal Vector2 Direction(float distance) => road.street.Direction(Parameter(distance)) * sign;
-            internal Vector2 Point(float distance)
+            internal Vector2 Point(float distance) => Point(distance, Offset);
+            internal Vector2 Point(float distance, float offset)
             {
                 var p = road.street.At(Parameter(distance));
                 var axis = Direction(distance);
-                return road.TwoLanes ? p + new Vector2(axis.y, -axis.x) * (road.street.width * .25f) : p;
+                return p + new Vector2(axis.y, -axis.x) * offset;
             }
         }
 
@@ -30,9 +37,11 @@ namespace Driving.Streets
             {
                 if (street.Area || street.kind != Feature.Road || street.width < 3f) continue;
                 var road = new Road(street);
-                lanes.Add(new Lane(road, 1));
-                // Single-file roads have one direction, following the drawing order.
-                if (road.TwoLanes) lanes.Add(new Lane(road, -1));
+                for (int i = 0; i < road.LanesPerDirection; i++)
+                {
+                    lanes.Add(new Lane(road, 1, i));
+                    if (road.TwoWay) lanes.Add(new Lane(road, -1, i));
+                }
             }
         }
 
@@ -46,6 +55,7 @@ namespace Driving.Streets
             foreach (var candidate in lanes)
             {
                 if (candidate.road == current.road) continue;
+                if (candidate.index != Mathf.Min(current.index, candidate.road.LanesPerDirection - 1)) continue;
                 float gap = candidate.road.street.Closest(end, out float t);
                 if (gap > candidate.road.street.width * .5f) continue;
                 var metres = candidate.road.metres;
@@ -63,16 +73,18 @@ namespace Driving.Streets
             return next.road != null;
         }
 
-        internal Vector3[] Route(Lane lane, float start, List<float> widths = null)
+        internal Vector3[] Route(Lane lane, float start, List<float> widths = null, List<float> offsets = null)
         {
             widths?.Clear();
+            offsets?.Clear();
             var points = new List<Vector3>();
-            void Add(Vector2 p)
+            void Add(Vector2 p, float offset)
             {
                 var point = new Vector3(p.x, 0, p.y);
                 if (points.Count > 0 && (points[^1] - point).sqrMagnitude <= .16f) return;
                 points.Add(point);
                 widths?.Add(lane.road.street.width);
+                offsets?.Add(offset);
             }
             for (int hop = 0; hop < 48 && points.Count < 180; hop++)
             {
@@ -83,8 +95,7 @@ namespace Driving.Streets
                 {
                     // Both directions use the same centreline arc. Leave room for
                     // the inner lane's offset and the car's minimum steering radius.
-                    float offset = Mathf.Max(lane.road.TwoLanes ? lane.road.street.width * .25f : 0f,
-                                             next.road.TwoLanes ? next.road.street.width * .25f : 0f);
+                    float offset = Mathf.Max(lane.Offset, next.Offset);
                     float tangent = (4.6f + offset) * Mathf.Tan(angle * .5f);
                     trim = Mathf.Min(tangent, Mathf.Min(lane.Length, next.Length - entry) * .45f);
                     // A late spawn must not compress the bend into a hairpin.
@@ -92,13 +103,23 @@ namespace Driving.Streets
                     trim = Mathf.Min(trim, lane.Length - start);
                 }
                 float end = lane.Length - trim;
+                // Move out of a disappearing lane while the wider pavement is still available.
+                float exitOffset = joined && lane.index > next.index ? next.Offset : lane.Offset;
+                float merge = Mathf.Max(0, lane.Offset - exitOffset) * 4;
+                if (merge > 0 && end - start < merge && hop == 0) return System.Array.Empty<Vector3>();
+                merge = Mathf.Min(merge, end - start);
                 int steps = Mathf.CeilToInt((end - start) / 3f);
-                for (int i = 0; i < steps; i++) Add(lane.Point(Mathf.Lerp(start, end, i / (float)steps)));
-                Add(lane.Point(end));
+                for (int i = 0; i < steps; i++)
+                {
+                    float at = Mathf.Lerp(start, end, i / (float)steps);
+                    float offset = merge > 0 ? Mathf.SmoothStep(exitOffset, lane.Offset, (end - at) / merge) : lane.Offset;
+                    Add(lane.Point(at, offset), offset);
+                }
+                var a = lane.Point(end, exitOffset);
+                Add(a, exitOffset);
                 if (!joined) break;
                 if (trim > 0)
                 {
-                    var a = lane.Point(end);
                     var b = next.Point(entry + trim);
                     // Cubic circular-arc approximation from each lane's own chord.
                     float cos = Mathf.Cos(angle * .25f);
@@ -109,7 +130,7 @@ namespace Driving.Streets
                     for (int i = 1; i < samples; i++)
                     {
                         float t = (float)i / samples, u = 1 - t;
-                        Add(u*u*u*a + 3*u*u*t*c + 3*u*t*t*d + t*t*t*b);
+                        Add(u*u*u*a + 3*u*u*t*c + 3*u*t*t*d + t*t*t*b, exitOffset);
                     }
                 }
                 lane = next;

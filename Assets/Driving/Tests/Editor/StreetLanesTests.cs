@@ -6,6 +6,67 @@ namespace Driving.Tests
 {
     public sealed class StreetLanesTests
     {
+        [TestCase(2)]
+        [TestCase(4)]
+        [TestCase(6)]
+        public void StreetWidthLanesAndTracksAgreeAfterReload(int count)
+        {
+            var road = new Street(Feature.Road, new(0, -30), new(0, 30));
+            road.SetLanes(count);
+            var plan = StreetPlan.Read(new StreetPlan { items = { road }, cover = Cover.Packed }.Save());
+            var loaded = plan.items[0];
+            Assert.AreEqual(count, loaded.Lanes);
+            Assert.AreEqual(3.5f * count, loaded.width);
+            var surface = new StreetSurface(plan);
+            Assert.That(surface.Sample(new(loaded.width / 2 - .3f, 0)).asphalt, Is.GreaterThan(.9f));
+            Assert.That(surface.Sample(new(loaded.width / 2 + .1f, 0)).kerb, Is.GreaterThan(.9f));
+            var network = new StreetLanes(plan);
+            Assert.AreEqual(count, network.lanes.Count);
+            var map = StreetTraffic.Bake(plan, out float span, true);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int sign = i % 2 == 0 ? 1 : -1;
+                    float x = sign * (i / 2 + .5f) * 3.5f;
+                    var lane = network.lanes[i];
+                    Assert.AreEqual(new Vector2(x, 0), lane.Point(30));
+                    Assert.AreEqual(Vector2.up * sign, lane.Direction(30));
+                    float tracks = 0;
+                    for (int k = -30; k <= 30; k++)
+                        tracks += map.GetPixelBilinear(.5f + (x + k * .05f) / span, .5f).r;
+                    Assert.Greater(tracks, 3f);
+                }
+            }
+            finally { Object.DestroyImmediate(map); }
+        }
+
+        [Test]
+        public void OuterLaneContinuesAcrossSplitAndMergesBeforeNarrowing()
+        {
+            var road = new Street(Feature.Road, new(0, -90), new(0, 30));
+            road.SetLanes(6);
+            var middle = road.Split(.375f);
+            var end = middle.Split(.6f);
+            end.SetLanes(2);
+            Assert.AreEqual(6, middle.Lanes);
+            var network = new StreetLanes(new StreetPlan { items = { road, middle, end } });
+            var widths = new System.Collections.Generic.List<float>();
+            var offsets = new System.Collections.Generic.List<float>();
+            var route = network.Route(network.lanes[4], 0, widths, offsets);
+            Assert.AreEqual(route.Length, offsets.Count);
+            Assert.AreEqual(1.75f, widths[0] * .5f - offsets[0]);
+            Assert.AreEqual(new Vector3(1.75f, 0, 30), route[^1]);
+            for (int i = 1; i < route.Length; i++)
+            {
+                Assert.AreEqual(route[i].x, offsets[i]);
+                if (route[i].z < -30) Assert.AreEqual(8.75f, route[i].x);
+                if (route[i].z >= 0) Assert.AreEqual(1.75f, route[i].x);
+                Assert.That(route[i].z, Is.GreaterThan(route[i-1].z));
+                Assert.That(Mathf.Abs(route[i].x - route[i-1].x), Is.LessThan(1.3f));
+            }
+        }
+
         [UnityEngine.TestTools.UnityTest]
         public System.Collections.IEnumerator CityStartsFollowingThePlayer()
         {

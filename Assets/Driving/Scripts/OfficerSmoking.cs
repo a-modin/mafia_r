@@ -10,7 +10,11 @@ namespace Driving
     {
         [SerializeField] GameObject cigarettePrefab, buttPrefab;
         const float Finish = 300f;
-        static readonly float[] Draws = { 1.2f, 20, 44, 61, 86, 108, 128, 150, 175, 195, 216, 239, 258, 278, 293 };
+        static readonly float[] Draws =
+        {
+            1.2f, 10, 20, 28, 37, 47, 55, 64, 74, 83, 91, 101, 110, 118, 127, 137,
+            146, 154, 164, 173, 181, 190, 200, 208, 217, 227, 236, 244, 254, 263, 272, 283, 293
+        };
         static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
         Animator rig;
         WalkingPlayer walker;

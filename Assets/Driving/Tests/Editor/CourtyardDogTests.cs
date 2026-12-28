@@ -10,6 +10,30 @@ namespace Driving.Tests
     public sealed class CourtyardDogTests
     {
         [UnityTest]
+        public IEnumerator BothDogsWalkOnTheRangeAndFollowSnowHeight()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SetSnow(0);
+            var dogs = arena.GetComponentsInChildren<CourtyardDog>();
+            Assert.AreEqual(2, dogs.Length);
+            Assert.AreNotSame(dogs[0].GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial,
+                dogs[1].GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial);
+            var starts = dogs.Select(d => d.transform.position).ToArray();
+            for (float elapsed = 0; elapsed < .5f; elapsed += Time.deltaTime) yield return null;
+            for (int i = 0; i < dogs.Length; i++)
+                Assert.Greater(Vector3.Distance(starts[i], dogs[i].transform.position), .05f);
+            arena.SetSnow(25);
+            yield return null;
+            foreach (var dog in dogs) Assert.AreEqual(.25f, dog.transform.position.y, .01f);
+            arena.SetSnow(0);
+            yield return null;
+            foreach (var dog in dogs) Assert.AreEqual(0, dog.transform.position.y, .01f);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator PawTracksAndSniffInterruptedByApproachingWalker()
         {
             yield return SceneModeSwitchTests.EnterSparring();

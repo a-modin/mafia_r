@@ -10,9 +10,60 @@ namespace Driving
         [SerializeField, HideInInspector] List<TrafficDriver> streetCars = new();
         StreetLanes streetLanes;
         readonly List<(StreetLanes.Lane lane, float at)> carStarts = new();
-        readonly List<float> routeWidths = new();
+        readonly List<float> routeWidths = new(), routeOffsets = new();
         Vector2 startCentre;
         float nextCar;
+        [SerializeField] GameObject standardMercedes, cleanMercedes;
+        internal void ConfigureTrafficMercedes(GameObject standard, GameObject clean)
+        {
+            standardMercedes = standard;
+            cleanMercedes = clean;
+        }
+
+        internal readonly struct TrafficModel
+        {
+            internal readonly GameObject prefab;
+            internal readonly bool patrol;
+            internal TrafficModel(GameObject prefab, bool patrol = false)
+            {
+                this.prefab = prefab;
+                this.patrol = patrol;
+            }
+
+            internal TrafficDriver Create(Vector3 position, Quaternion rotation, Transform parent)
+            {
+                var root = Instantiate(prefab, position, rotation, parent);
+                root.name = prefab.name + (patrol ? " · Милиция" : " · traffic");
+                if (root.TryGetComponent<ParkedVehicle>(out var parked)) parked.enabled = false;
+                if (root.TryGetComponent<VehicleSnowCover>(out var snow)) snow.covered = false;
+                if (root.TryGetComponent<VehiclePaint>(out var paint))
+                {
+                    if (paint.HasRemovableBeacon) paint.SetBeaconInstalled(false);
+                    if (patrol) paint.ApplyLightbarPaint();
+                }
+                var ai = root.AddComponent<TrafficDriver>();
+                ai.vehicle = root.GetComponent<VehicleController>();
+                return ai;
+            }
+        }
+
+        List<TrafficModel> fleet;
+        internal List<TrafficModel> TrafficFleet
+        {
+            get
+            {
+                if (fleet != null) return fleet;
+                fleet = new()
+                {
+                    new(vazPrefab), new(vaz2109Prefab), new(volgaPrefab), new(vaz2106Prefab, true),
+                    new(mercedesPrefab), new(vaz2106Prefab), new(taxiPrefab), new(vaz2109Prefab, true),
+                    new(standardMercedes), new(cleanMercedes)
+                };
+                fleet.RemoveAll(model => !model.prefab);
+                return fleet;
+            }
+        }
+        int nextModel;
 
         void ClearTraffic()
         {
@@ -52,16 +103,26 @@ namespace Driving
             }
 
             int count = 0;
-            TrafficDriver free = null;
             foreach (var ai in streetCars)
             {
                 if (!ai) continue;
+                if (!ai.enabled || ai.vehicle == driver.vehicle) continue;
                 if (ai.gameObject.activeSelf && (ai.Arrived || (ai.transform.position - focus).sqrMagnitude > 155 * 155))
                     ai.gameObject.SetActive(false);
                 if (ai.gameObject.activeSelf) count++;
-                else if (!free) free = ai;
             }
             if (carStarts.Count == 0 || count >= Mathf.Clamp(carStarts.Count / 5, 1, MaxStreetCars)) return;
+            // Rotate through the full fleet even when a small map only fits one car.
+            int slot = nextModel;
+            for (int n = 0; n < TrafficFleet.Count; n++)
+            {
+                if (slot >= streetCars.Count || !streetCars[slot] || !streetCars[slot].gameObject.activeSelf) break;
+                slot = (slot + 1) % TrafficFleet.Count;
+            }
+            var model = TrafficFleet[slot];
+            var free = slot < streetCars.Count ? streetCars[slot] : null;
+            if (free && free.gameObject.activeSelf) return;
+            bool bus = model.prefab == busPrefab;
             int first = Random.Range(0, carStarts.Count);
             // Prefer a long approach, but keep short streets usable on small maps.
             int attempts = Mathf.Min(12, carStarts.Count);
@@ -74,25 +135,28 @@ namespace Driving
                 if ((point - centre).sqrMagnitude < minDistance * minDistance || axis.sqrMagnitude < .5f) continue;
                 var spawn = new Vector3(point.x, 0, point.y);
                 var rotation = Quaternion.LookRotation(new Vector3(axis.x, 0, axis.y));
-                spawn.y = streets.HeightAt(spawn) + .1f;
-                if (Physics.CheckBox(spawn + Vector3.up * .86f, new Vector3(1.15f, .65f, 6f),
+                spawn.y = streets.HeightAt(spawn) + (bus ? ArticulatedBus.GroundOffset : .1f);
+                if (Physics.CheckBox(spawn + Vector3.up * .86f,
+                    bus ? new Vector3(1.4f, 1.3f, 10f) : new Vector3(1.15f, .65f, 6f),
                     rotation, ~0, QueryTriggerInteraction.Ignore)) continue;
-                var route = streetLanes.Route(lane, at, routeWidths);
+                var route = streetLanes.Route(lane, at, routeWidths, routeOffsets);
                 if (route.Length < 6) continue;
+                if (bus)
+                {
+                    // The articulated bus needs a straight, wide run and room for both sections.
+                    int end = 0;
+                    while (end < route.Length && routeWidths[end] >= 6f &&
+                        Mathf.Abs(Vector3.Dot(route[end] - route[0], rotation * Vector3.right)) < .75f) end++;
+                    if (end < 2 || Vector3.Distance(route[0], route[end - 1]) < 36f) continue;
+                    System.Array.Resize(ref route, end);
+                    routeWidths.RemoveRange(end, routeWidths.Count - end);
+                    routeOffsets.RemoveRange(end, routeOffsets.Count - end);
+                }
                 if (!free)
                 {
-                    var model = (streetCars.Count % 3) switch
-                    {
-                        1 when vaz2109Prefab => vaz2109Prefab,
-                        2 when vaz2106Prefab => vaz2106Prefab,
-                        _ => vazPrefab
-                    };
-                    var root = Instantiate(model, spawn, rotation, streets.transform);
-                    root.GetComponent<ParkedVehicle>().enabled = false;
-                    root.GetComponent<VehicleSnowCover>().covered = false;
-                    free = root.AddComponent<TrafficDriver>();
-                    free.vehicle = root.GetComponent<VehicleController>();
-                    streetCars.Add(free);
+                    free = model.Create(spawn, rotation, streets.transform);
+                    while (streetCars.Count <= slot) streetCars.Add(null);
+                    streetCars[slot] = free;
                     RegisterVehicle(free.vehicle);
                 }
                 else
@@ -107,7 +171,7 @@ namespace Driving
                 }
                 var car = free.vehicle;
                 var speeds = TrafficDriver.StreetSpeeds(route, routeWidths, Random.value);
-                free.FollowStreet(route, speeds[0], speeds, routeWidths.ToArray());
+                free.FollowStreet(route, speeds[0], speeds, routeWidths.ToArray(), routeOffsets.ToArray());
                 // Parked prefabs can start with lights explicitly off. Restore the
                 // normal driving mode on both first spawn and pool reuse.
                 car.SpawnWithRunningEngine();
@@ -115,9 +179,13 @@ namespace Driving
                 car.SetInput(0, 0, false);
                 float speed = free.SpawnSpeedMps();
                 car.body.linearVelocity = free.transform.forward * speed;
+                if (bus) free.GetComponent<ArticulatedBus>().trailer.linearVelocity = car.body.linearVelocity;
                 car.MatchRollingGear(speed);
+                nextModel = (slot + 1) % TrafficFleet.Count;
                 return;
             }
+            // A street too narrow for the bus must not block subsequent spawns.
+            if (bus) nextModel = (slot + 1) % TrafficFleet.Count;
         }
     }
 }

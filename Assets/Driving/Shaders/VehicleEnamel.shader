@@ -1,6 +1,8 @@
 Shader "Driving/Vehicle enamel"
 {
     Properties {
+        [HideInInspector] _CoachFinish ("Coach projection", Float) = 0
+        [HideInInspector] _CoachSnow ("Coach snow", Range(0,1)) = 0
         [HideInInspector] _RoadGrime ("Road grime", Range(0,1)) = 0
         [HideInInspector] _BodySoot ("Body soot", Range(0,1)) = 0
         _WetMudColor ("Wet road mud", Color) = (.285,.19,.132,1)
@@ -28,6 +30,8 @@ Shader "Driving/Vehicle enamel"
         fixed4 _StripeColor;
         half _WrapStripe, _IsTrunk, _SideSpan;
         #endif
+        #include "CoachSnow.cginc"
+        half _CoachFinish;
         fixed4 _Color;
         half _Glossiness, _Pearl;
         float4x4 _GrimePanelToCar;
@@ -69,8 +73,10 @@ Shader "Driving/Vehicle enamel"
             o.Occlusion = 1;
             #endif
             float2 p=IN.panel.xz+IN.panel.y*float2(.37,.81);
+            if (_CoachFinish > .5) p = coachSurface(IN.car,IN.upward);
             float film=enamelGrain(p*2.8+11)*.7+enamelGrain(p*10)*.3;
             float salt=(1-smoothstep(.15,.9,IN.upward))*smoothstep(.34,.85,film);
+            if (_CoachFinish > .5) salt *= 1-smoothstep(.4,1.15,IN.car.y);
             fixed3 enamel = _Color.rgb;
             #ifdef _SIDE_LIVERY
             // Project both sides in closed-panel space, under the dust and soot.
@@ -107,6 +113,7 @@ Shader "Driving/Vehicle enamel"
                 float3 car = IN.car;
                 // A thin dusty film dulls exposed paint even above the road spray.
                 float2 surface = car.xz + car.y * float2(.37,.81);
+                if (_CoachFinish > .5) surface = p;
                 float dust = _RoadGrime * lerp(.09,.30,film);
                 bool deck = IN.upward > .8;
                 float rub = enamelGrain(surface * (deck ? float2(38,38) : float2(50,5)) + film);
@@ -148,8 +155,13 @@ Shader "Driving/Vehicle enamel"
                 o.Smoothness = lerp(o.Smoothness,.18,coverage);
                 o.Specular = lerp(o.Specular,.03,coverage * _Pearl);
             }
+            if (_CoachSnow > 0) {
+                half amount = coachDeposit(IN.car, IN.upward, o.Albedo, o.Smoothness);
+                o.Specular = lerp(o.Specular,.035,amount);
+            }
             if (_BodySoot > 0) {
                 float2 surface = IN.car.xz + IN.car.y * float2(.43,.72);
+                if (_CoachFinish > .5) surface = p;
                 float mottling = enamelGrain(surface*3.1)*.7 + enamelGrain(surface*17)*.3;
                 // The soot front travels from the engine towards the boot in car space.
                 float distanceFromEngine = saturate((2.1-IN.car.z)/4.2);

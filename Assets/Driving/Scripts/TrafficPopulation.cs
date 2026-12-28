@@ -11,7 +11,7 @@ namespace Driving
         public bool useRingTraffic;
         List<TrafficDriver> pool=new List<TrafficDriver>();
         VehicleController previousPlayer;
-        GameObject prototype;
+        CourtyardObjectEditor catalog;
         float nextRetry;
         readonly Collider[] spawnObstacles=new Collider[32];
         public int ActiveCount
@@ -113,8 +113,9 @@ namespace Driving
 
         bool TryPlace(TrafficDriver ai, Vector3 point, Quaternion rotation)
         {
-            var probe = point + Vector3.up * .8f;
-            int count = Physics.OverlapBoxNonAlloc(probe, new Vector3(1.25f, .6f, 2.8f),
+            bool articulated = ai.TryGetComponent<ArticulatedBus>(out var bus);
+            var probe = point + Vector3.up * (articulated ? 1.65f : .8f);
+            int count = Physics.OverlapBoxNonAlloc(probe, articulated ? new Vector3(1.4f, 1.4f, 10f) : new Vector3(1.25f, .6f, 2.8f),
                 spawnObstacles, rotation, ~0, QueryTriggerInteraction.Ignore);
             if (count == spawnObstacles.Length) return false;
             for (int i = 0; i < count; i++)
@@ -128,17 +129,20 @@ namespace Driving
             car.transform.SetPositionAndRotation(position, rotation);
             car.body.position = position;
             car.body.rotation = rotation;
+            if (articulated) bus.SetPose(position, rotation);
+            if (car.TryGetComponent<VehicleInteractions>(out var controls)) controls.StartEngineWithHeadlights();
             car.CaptureSpawnPose();
             Physics.SyncTransforms();
             return true;
         }
-        static float SpawnHeight(VehicleController car)=>car.GetComponent<VehicleInteractions>() ? .08f : .8f;
+        static float SpawnHeight(VehicleController car)=>car.GetComponent<ArticulatedBus>() ? ArticulatedBus.GroundOffset : car.GetComponent<VehicleInteractions>() ? .08f : .8f;
         public void SetCount(int count)
         {
             if (SoloDriving || TrafficPaused) return;
             desiredCount=Mathf.Clamp(count,0,20);
             if(pool.Count==0&&seeds!=null)
             {
+                catalog = FindFirstObjectByType<CourtyardObjectEditor>(FindObjectsInactive.Include);
                 pool.AddRange(seeds);
                 foreach (var seed in pool)
                 {
@@ -157,17 +161,28 @@ namespace Driving
                     }
             }
             if(pool.Count==0) return;
-            if(!prototype)
-            {
-                prototype=Instantiate(pool[0].gameObject); prototype.name="Pristine traffic template"; prototype.SetActive(false); prototype.transform.SetParent(transform);
-            }
             int wanted=desiredCount;
             foreach(var ai in pool) if(driver&&ai.vehicle==driver.vehicle) { wanted++; break; }
             while(pool.Count<wanted)
             {
-                var clone=Instantiate(prototype,transform); clone.name=pool[0].name.Split('·')[0].Trim()+" · traffic "+pool.Count;
-                var paint=clone.GetComponent<VehiclePaint>(); if(paint) paint.Apply(pool.Count+2);
-                var ai=clone.GetComponent<TrafficDriver>(); var car=ai.vehicle; car.SetInput(0,0,false);
+                TrafficDriver ai;
+                if (catalog && catalog.TrafficFleet.Count > 0)
+                {
+                    var fleet = catalog.TrafficFleet;
+                    // The scene seeds already supply the 2107.
+                    int slot = (pool.Count - seeds.Length + 1) % fleet.Count;
+                    ai = fleet[slot].Create(Vector3.zero, Quaternion.identity, transform);
+                    ai.gameObject.SetActive(false);
+                    ai.waypoints = pool[0].waypoints;
+                    ai.stopLines = pool[0].stopLines;
+                }
+                else
+                {
+                    ai = Instantiate(pool[0], transform);
+                    ai.gameObject.SetActive(false);
+                }
+                var car = ai.vehicle;
+                car.SetInput(0,0,false);
                 if (useRingTraffic)
                 {
                     ai.waypoints = RingRoad.TrafficRoute(pool.Count % 2 == 1);

@@ -10,6 +10,11 @@ namespace Driving
         public Animator animator;
         public Transform[] legs,arms;
         public bool stationaryPedestrian;
+        [SerializeField] AudioClip gunfireCry;
+        AudioSource crySource;
+        float escapeTime;
+        Vector3 escapeDirection;
+        internal bool Fleeing => escapeTime > 0f;
         [Tooltip("Horizontal offset from spawn to each end of the patrol route, in metres.")]
         public Vector2 patrolOffset;
         [Tooltip("Optional world-space patrol points. Two or more points replace the offset patrol.")]
@@ -230,8 +235,12 @@ namespace Driving
             transform.SetParent(vehicle.transform, true);
             if (vehicle.TryGetComponent<ArticulatedBus>(out _))
             {
-                transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
-                if (visual) visual.gameObject.SetActive(false);
+                transform.SetLocalPositionAndRotation(ArticulatedBus.DriverSeat, Quaternion.identity);
+                if (animator && animator.isHuman && animator.runtimeAnimatorController)
+                {
+                    if (Gun) Gun.Pistol?.ReleasePose();
+                    TrafficOccupant.Pose(vehicle.transform, transform, animator);
+                }
                 return;
             }
             if (importedEntry)
@@ -286,6 +295,7 @@ namespace Driving
         }
         public void SetWalking(bool walking,Vector3 position)
         {
+            StopEscape();
             passer?.LeaveBench();
             if (TryGetComponent<ShotReaction>(out var reaction)) reaction.ResetPose();
             punch = finishingPose = null;
@@ -317,7 +327,12 @@ namespace Driving
             {
                 transform.SetParent(walkingParent, true);
                 transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
-                if (animator) { animator.enabled = true; animator.Play("Idle", 0, 0f); }
+                if (walking && visual) visual.gameObject.SetActive(true);
+                if (animator)
+                {
+                    animator.enabled = true;
+                    if (animator.isActiveAndEnabled) animator.Play("Idle", 0, 0f);
+                }
                 seated = false;
                 if (breath) breath.gameObject.SetActive(true);
             }
@@ -344,6 +359,7 @@ namespace Driving
 
         void MarkDead()
         {
+            StopEscape();
             IsDead = true;
             if (TryGetComponent<OpponentPistol>(out var pistol)) pistol.Drop();
             if (breath)
@@ -407,7 +423,11 @@ namespace Driving
         {
             if (IsDead || !IsWalking) return;
             HitsTaken = Mathf.Min(MaxHealth, HitsTaken + damage);
-            if (HitsTaken < MaxHealth && !IsFallen) return;
+            if (HitsTaken < MaxHealth && !IsFallen)
+            {
+                ReactToGunfire(direction);
+                return;
+            }
             if (!IsFallen)
                 Fall(GroundVelocity + direction * .65f, point, 0f, recover: false, cause: FallCause.Shot);
             if (!IsDead) MarkDead();
@@ -494,7 +514,7 @@ namespace Driving
             }
             if (Gun && Gun.HoldingPistol)
             {
-                bool aimStrafe = Gun.CanAimPistol && !pad.RunHeld;
+                bool aimStrafe = (Gun.AimRequested(pad) || (!Gun.Selected && Gun.CanAimPistol)) && !pad.RunHeld;
                 MoveWithStick(keyboard ? input : pad.Move, camera.transform.rotation, Time.deltaTime,
                     pad.RunHeld, aimStrafe || (follow && follow.EyeView && follow.target == transform));
                 return;
@@ -691,6 +711,54 @@ namespace Driving
             if (opponentAttack) punch.PrepareOpponentStrike(kind);
         }
 
+        internal void ReactToGunfire(Vector3 direction)
+        {
+            if (!gunfireCry || !IsWalking || IsFallen || IsDead || ControlsLocked) return;
+            var away = Vector3.ProjectOnPlane(direction, Vector3.up).normalized;
+            escapeDirection = away == Vector3.zero ? transform.forward : away;
+            bool starting = !Fleeing;
+            escapeTime = 6f;
+            if (!starting) return;
+            passer?.InterruptRoute();
+
+            route?.Reset();
+            if (TryGetComponent<BoxingOpponent>(out var opponent)) opponent.Retaliating = false;
+            if (!crySource)
+            {
+                var voice = new GameObject("Крик о помощи");
+                voice.transform.SetParent(transform, false);
+                voice.transform.localPosition = Vector3.up * 1.55f;
+                crySource = voice.AddComponent<AudioSource>();
+                GameAudio.Route(crySource, SoundGroup.Combat);
+                crySource.playOnAwake = false;
+                crySource.clip = gunfireCry;
+                crySource.spatialBlend = 1f;
+                crySource.dopplerLevel = 0f;
+                crySource.rolloffMode = AudioRolloffMode.Linear;
+                crySource.minDistance = 5f;
+                crySource.maxDistance = 60f;
+            }
+            crySource.Play();
+        }
+
+        void StopEscape()
+        {
+            escapeTime = 0f;
+            if (crySource) crySource.Stop();
+        }
+
+        void RunFromGunfire(float dt)
+        {
+            var step = RouteStep(transform.position + escapeDirection * 5f, null, dt);
+            var heading = new Vector2(step.x, step.z).normalized;
+            MoveWithStick(heading, Quaternion.identity, dt, true);
+            escapeTime -= dt;
+            if (Fleeing) return;
+            route?.Reset();
+
+            if (!HasPatrol) MoveWithStick(Vector2.zero, Quaternion.identity, dt, false);
+        }
+
         void WalkPatrol(float dt)
         {
             var offset = new Vector3(patrolOffset.x, 0, patrolOffset.y);
@@ -757,7 +825,7 @@ namespace Driving
             else if (strafe || (!runHeld && (FacingOpponent || InGuard)) || movement.sqrMagnitude <= .0001f)
             {
                 // The sight advances the same turn in LateUpdate after the camera moves.
-                if (!(Gun && Gun.CanAimPistol && Gun.Pistol.TurningToAim)) angularSpeed = 0f;
+                if (!(Gun && Gun.WantsAim && Gun.Pistol.TurningToAim)) angularSpeed = 0f;
             }
             else if (stationaryPedestrian || HasPatrol)
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(movement), 540f * deltaTime);
@@ -801,6 +869,9 @@ namespace Driving
             stopTime -= elapsed;
             return average;
         }
+
+        // VehicleInput owns the direction while manual controls are locked.
+        internal void WalkToBus(Vector3 movement, float dt) => ApplyMovement(movement, dt, false);
 
         void ApplyMovement(Vector3 movement,float deltaTime,bool runHeld, bool finishStep = false)
         {
@@ -1028,7 +1099,8 @@ namespace Driving
                 return;
             }
             if (getUp != null) return;
-            if (passer != null) passer.Tick(Time.fixedDeltaTime);
+            if (Fleeing) RunFromGunfire(Time.fixedDeltaTime);
+            else if (passer != null) passer.Tick(Time.fixedDeltaTime);
             else if (HasPatrol) WalkPatrol(Time.fixedDeltaTime);
         }
 

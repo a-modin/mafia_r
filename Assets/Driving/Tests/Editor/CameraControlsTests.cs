@@ -24,6 +24,32 @@ namespace Driving.Tests
         }
         void Step(int count=200) { for(int i=0;i<count;i++) follow.FollowStep(.02f); }
         [Test]
+        public void BusEntersAtFortyMetresAndLooksAheadEarlierWithoutChangingCarZoom()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Ikarus/Ikarus 280.prefab");
+            var bus = Object.Instantiate(prefab).GetComponent<ArticulatedBus>();
+            follow.SetHeightScale(.8f);
+            car.linearVelocity = Vector3.forward * 5;
+            Step();
+            float Lead() => (view.transform.position + view.transform.forward *
+                ((follow.target.position.y-view.transform.position.y)/view.transform.forward.y) - follow.target.position).z;
+            float standard = Lead();
+            follow.target = bus.transform;
+            follow.targetBody = bus.tractor;
+            Step();
+            Assert.That(view.transform.position.y-bus.tractor.position.y,Is.EqualTo(40f).Within(.1f));
+            bus.tractor.linearVelocity = Vector3.forward * 5;
+            Step();
+            Assert.That(Lead(),Is.GreaterThan(standard*2f).And.LessThanOrEqualTo(7f));
+            follow.SetHeightScale(1.1f);
+            follow.target = car.transform;
+            follow.targetBody = car;
+            Step();
+            Assert.That(follow.HeightScale,Is.EqualTo(.8f).Within(.001f));
+            Assert.That(Lead(),Is.EqualTo(standard).Within(.05f));
+        }
+
+        [Test]
         public void SustainedSlowFramesAlsoReduceWorkInASmallGameView()
         {
             var budget = new TopDownCamera.RenderBudget();

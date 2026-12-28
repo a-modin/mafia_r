@@ -8,7 +8,7 @@ using UnityEngine;
 namespace Driving.Tests
 {
     [InitializeOnLoad]
-    internal sealed class TestYard : ICallbacks
+    internal sealed class TestYard : IErrorCallbacks
     {
         static TestYard() => TestRunnerApi.RegisterTestCallback(new TestYard());
 
@@ -29,7 +29,11 @@ namespace Driving.Tests
         public void TestStarted(ITestAdaptor test) { }
         public void TestFinished(ITestResultAdaptor result) { }
 
-        public void RunFinished(ITestResultAdaptor result)
+        // The runner can abort without sending RunFinished, leaving the editor on an empty test map.
+        public void OnError(string message) => EndTestYard();
+        public void RunFinished(ITestResultAdaptor result) => EndTestYard();
+
+        static void EndTestYard()
         {
             var key = CourtyardObjectEditor.YardKey;
             if (key == CourtyardObjectEditor.LiveYardKey) return;

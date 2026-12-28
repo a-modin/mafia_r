@@ -17,18 +17,36 @@ namespace Driving.Editor
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("panelFacade"), new GUIContent("Панельная хрущёвка", "Выключено — кирпичная"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("flatRoof"), new GUIContent("Плоская крыша из рубероида", "Выключено — скатная металлическая"));
-            var windowsAboveEntrance = serializedObject.FindProperty("tripleLandingWindows");
-            windowsAboveEntrance.boolValue = EditorGUILayout.Popup("Окна над подъездами",
-                windowsAboveEntrance.boolValue ? 1 : 0, KhrushchevkaWorkshop.LandingWindowLabels) == 1;
+            var settings = (KhrushchevkaWorkshop)target;
+            if (!settings.placedInWorld)
+            {
+                bool nine = GUILayout.Toolbar(settings.gazoprovod ? 1 : 0, KhrushchevkaWorkshop.Families) == 1;
+                if (nine != settings.gazoprovod)
+                {
+                    Undo.RecordObject(settings, "Сменить тип дома");
+                    settings.SwitchFamily(nine);
+                    serializedObject.Update();
+                    EditorUtility.SetDirty(settings);
+                    KhrushchevkaWorkshopEditor.Refresh(settings);
+                    KhrushchevkaWorkshopEditor.FrameHouse(nine);
+                }
+            }
+            if (settings.gazoprovod) EditorGUILayout.LabelField("Газопровод, 9к1 · I-515-178/9М");
+            else
+            {
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("panelFacade"), new GUIContent("Панельная хрущёвка", "Выключено — кирпичная"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("flatRoof"), new GUIContent("Плоская крыша из рубероида", "Выключено — скатная металлическая"));
+                var windowsAboveEntrance = serializedObject.FindProperty("tripleLandingWindows");
+                windowsAboveEntrance.boolValue = EditorGUILayout.Popup("Окна над подъездами",
+                    windowsAboveEntrance.boolValue ? 1 : 0, KhrushchevkaWorkshop.LandingWindowLabels) == 1;
+                EditorGUILayout.IntSlider(serializedObject.FindProperty("entrances"), 3, 8, new GUIContent("Подъезды"));
+                var pipeWear = serializedObject.FindProperty("downpipeWear");
+                pipeWear.floatValue = EditorGUILayout.IntSlider("Износ водостоков (%)", Mathf.RoundToInt(pipeWear.floatValue * 100), 0, 100) / 100f;
+            }
             EditorGUILayout.PropertyField(serializedObject.FindProperty("seed"), new GUIContent("Seed"));
-            EditorGUILayout.IntSlider(serializedObject.FindProperty("entrances"), 3, 8, new GUIContent("Подъезды"));
             EditorGUILayout.Slider(serializedObject.FindProperty("glazing"), 0, 1, new GUIContent("Остекление балконов"));
             EditorGUILayout.Slider(serializedObject.FindProperty("grilles"), 0, 1, new GUIContent("Решётки на окнах"));
             EditorGUILayout.Slider(serializedObject.FindProperty("roofWear"), 0, 1, new GUIContent("Износ крыши"));
-            var pipeWear = serializedObject.FindProperty("downpipeWear");
-            pipeWear.floatValue = EditorGUILayout.IntSlider("Износ водостоков (%)", Mathf.RoundToInt(pipeWear.floatValue * 100), 0, 100) / 100f;
             EditorGUILayout.Slider(serializedObject.FindProperty("snowAmount"), 0, 1, new GUIContent("Снег"));
             EditorGUILayout.Slider(serializedObject.FindProperty("icicleAmount"), 0, 1, new GUIContent("Сосульки"));
             var wear = serializedObject.FindProperty("wear");
@@ -36,20 +54,19 @@ namespace Driving.Editor
             var lit = serializedObject.FindProperty("litWindows");
             lit.floatValue = EditorGUILayout.IntSlider("Свет в окнах (%)", Mathf.RoundToInt(lit.floatValue * 100), 0, 100) / 100f;
             EditorGUILayout.Slider(serializedObject.FindProperty("night"), 0, 1, new GUIContent("День / ночь"));
-            var settings = (KhrushchevkaWorkshop)target;
             if (serializedObject.ApplyModifiedProperties()) KhrushchevkaWorkshopEditor.Refresh(settings);
 
             var balconies = Mathf.RoundToInt(settings.BalconyCount * settings.glazing);
             var windows = Mathf.RoundToInt(settings.EligibleWindowCount * settings.grilles);
-            EditorGUILayout.LabelField($"5 этажей · Подъезды {settings.Sections} · Балконы {balconies}/{settings.BalconyCount} · Решётки {windows}/{settings.EligibleWindowCount}");
+            EditorGUILayout.LabelField($"{(settings.gazoprovod ? 9 : 5)} этажей · Подъезды {settings.Sections} · Балконы {balconies}/{settings.BalconyCount} · Решётки {windows}/{settings.EligibleWindowCount}");
             if (GUILayout.Button("Новый вариант"))
             {
-                Undo.RecordObject(settings, "Новый вариант хрущёвки");
+                Undo.RecordObject(settings, "Новый вариант дома");
                 settings.seed = Guid.NewGuid().GetHashCode();
                 EditorUtility.SetDirty(settings);
                 KhrushchevkaWorkshopEditor.Refresh(settings);
             }
-            if (GUILayout.Button("Навести камеру Scene на дом")) KhrushchevkaWorkshopEditor.FrameHouse();
+            if (GUILayout.Button("Навести камеру Scene на дом")) KhrushchevkaWorkshopEditor.FrameHouse(settings.gazoprovod);
             if (GUILayout.Button("Сохранить prefab"))
                 KhrushchevkaWorkshopEditor.Export(settings);
         }
@@ -89,7 +106,7 @@ namespace Driving.Editor
             var scene = File.Exists(ScenePath) ? EditorSceneManager.OpenScene(ScenePath) : CreateScene();
             var settings = FindSettings(scene);
             Selection.activeGameObject = settings.gameObject;
-            FrameHouse();
+            FrameHouse(settings.gazoprovod);
         }
 
         static KhrushchevkaWorkshop FindSettings(Scene scene)
@@ -163,15 +180,15 @@ namespace Driving.Editor
             return palette.CreatePreview(settings.wear, settings.night, settings.roofWear, settings.snowAmount, settings.icicleAmount, settings.downpipeWear, settings.houseNumber);
         }
 
-        internal static void FrameHouse()
+        internal static void FrameHouse(bool nine = false)
         {
-            SceneView.lastActiveSceneView?.LookAt(new Vector3(0, 7.5f, 0),
-                Quaternion.LookRotation(new Vector3(.40f, -.14f, 1)), 29f, false, true);
+            SceneView.lastActiveSceneView?.LookAt(new Vector3(0, nine ? 13.5f : 7.5f, 0),
+                Quaternion.LookRotation(new Vector3(.40f, -.14f, 1)), nine ? 38f : 29f, false, true);
         }
 
         internal static void Export(KhrushchevkaWorkshop settings)
         {
-            var path = EditorUtility.SaveFilePanelInProject("Сохранить вариант", $"{(settings.panelFacade ? "Panel" : "Brick")} Khrushchevka {settings.seed}",
+            var path = EditorUtility.SaveFilePanelInProject("Сохранить вариант", settings.gazoprovod ? $"Gazoprovod 9k1 {settings.seed}" : $"{(settings.panelFacade ? "Panel" : "Brick")} Khrushchevka {settings.seed}",
                 "prefab", "Выбери место для нового prefab.");
             if (!string.IsNullOrEmpty(path)) SavePrefab(settings, AssetDatabase.GenerateUniqueAssetPath(path));
         }

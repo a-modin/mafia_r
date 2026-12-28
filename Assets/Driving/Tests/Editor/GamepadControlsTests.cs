@@ -3,6 +3,8 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.InputSystem.DualShock;
+using UnityEngine.InputSystem.DualShock.LowLevel;
 namespace Driving.Tests
 {
     public class GamepadControlsTests : InputTestFixture
@@ -122,6 +124,23 @@ namespace Driving.Tests
             State(square);
             Assert.That(GamepadControls.Read(pad).AttackPressed, Is.True);
         }
+        [Test] public void DualSenseL2SwitchesFromCameraToSightAndBack()
+        {
+            var dualSense = InputSystem.AddDevice<DualSenseGamepadHID>();
+            foreach (bool aim in new[] { false, true, true, false })
+            {
+                InputSystem.QueueStateEvent(dualSense, new DualSenseHIDInputReport {
+                    leftStickX = 128, leftStickY = 128, rightStickX = 255, rightStickY = 128,
+                    buttons0 = 8, leftTrigger = (byte)(aim ? 255 : 0)
+                });
+                InputSystem.Update();
+                var frame = GamepadControls.Read(dualSense);
+                Assert.AreEqual(aim, frame.AimHeld);
+                Assert.Greater(frame.Look.x, .95f);
+                Assert.AreEqual(aim ? Vector2.zero : frame.Look, frame.CameraLook(frame.AimHeld));
+            }
+        }
+
         [Test] public void LeftShoulderRoutesRightStickToCameraOnlyWhileHeld()
         {
             var stick = new GamepadState { rightStick = Vector2.right };

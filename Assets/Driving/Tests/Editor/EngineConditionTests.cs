@@ -56,7 +56,7 @@ namespace Driving.Tests
             Assert.That(Sample().r, Is.GreaterThan(.2f));
             damage.UpdateEngineDamage(.16f);
             Assert.That(Sample().r, Is.EqualTo(1f));
-            Assert.That(plume.emission.rateOverTime.constant, Is.GreaterThan(12f));
+            Assert.That(plume.emission.rateOverTime.constant, Is.GreaterThan(36f));
             damage.Restore();
             Assert.That(Sample(), Is.EqualTo(healthy));
         }
@@ -78,7 +78,7 @@ namespace Driving.Tests
                 low = Mathf.Min(low, car.Combustion);
                 high = Mathf.Max(high, car.Combustion);
                 Assert.That(car.wheels[2].motorTorque, Is.LessThan(torque * .5f));
-                Assert.That(effects.exhaust.emission.rateOverTime.constant, Is.EqualTo(21f * car.Combustion).Within(.01f));
+                Assert.That(effects.exhaust.emission.rateOverTime.constant, Is.EqualTo(63f * car.Combustion).Within(.01f));
             }
             Assert.That(low, Is.LessThan(.1f));
             Assert.That(high, Is.GreaterThan(.9f));

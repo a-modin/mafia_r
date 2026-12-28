@@ -31,7 +31,7 @@ namespace Driving
         bool snowChanged;
         DeformableSnow snow;
         internal int SnowCm { get; private set; }
-        internal float PigeonGround(Vector3 point) => SnowCm > 0 && snow
+        internal float GroundHeight(Vector3 point) => SnowCm > 0 && snow
             ? Mathf.Max(0, snow.SnowHeight - snow.SampleDepth(point)) : 0;
         internal bool CarsVisible { get; private set; } = true;
         internal bool Gopniks => rivals[0];
@@ -39,7 +39,7 @@ namespace Driving
         [SerializeField] BoxingOpponent gopnikPrefab;
         BoxingOpponent friendPrefab;
         readonly BoxingOpponent[] rivals = new BoxingOpponent[3];
-        internal readonly List<ShotReaction> PracticeTargets = new(9);
+        internal readonly List<ShotReaction> PracticeTargets = new(15);
         BoxingOpponent.StrikeEffects practiceEffects;
         internal SparringGroup Group { get; private set; }
         bool endlessWaves;
@@ -331,7 +331,6 @@ namespace Driving
             var pigeon = Instantiate(Resources.Load<GameObject>("CityPigeon"),
                 new Vector3(1.1f, 0, 1.65f), Quaternion.Euler(0, -75, 0), transform);
             pigeon.name = "Голубь";
-            pigeon.AddComponent<WalkingPigeon>().Initialize(this);
 
             var light = Child("Свет").AddComponent<Light>();
             light.type = LightType.Directional;
@@ -350,6 +349,9 @@ namespace Driving
 
             hero = Child("Игрок").AddComponent<WalkingPlayer>();
             hero.Arena = this;
+            pigeon.AddComponent<WalkingPigeon>().Initialize(this);
+            PlaceDog("CourtyardDog", "Бездомная собака", new Vector3(3.6f, 0, .6f), 145f);
+            PlaceDog("BlackCourtyardDog", "Чёрная собака", new Vector3(5.8f, 0, -.75f), -145f);
             hero.walkSpeed = 1.1f;
             hero.runSpeed = 5f;
             hero.controller = hero.GetComponent<CharacterController>();
@@ -383,6 +385,12 @@ namespace Driving
             PlaceInRow("Дедушка", "ElderlyMan", 5);
             PlaceInRow("ФСБ · пиджак", "FsbOfficer", 6);
             PlaceInRow("ФСБ · пальто", "FsbCoat", 7);
+            PlaceInRow("Милиционер", "MilitiaOfficer", 8);
+
+            var friend = friendPrefab.GetComponent<WalkingPlayer>();
+            PlaceSpectator("Гопник слева 1", gopnik, new Vector3(-6.5f, 0, 2.55f), yaw: 195f);
+            PlaceSpectator("Гопник слева 2", friend, new Vector3(-7.65f, 0, 1.65f), yaw: 95f);
+            PlaceSpectator("Гопник слева 3", gopnik, new Vector3(-6.25f, 0, 1f), yaw: -35f);
 
             // SceneModeSwitch keeps other modes loaded. Only use cars on this arena.
             var cars = new List<VehicleController>();
@@ -398,6 +406,7 @@ namespace Driving
                 var vehicle = bus.GetComponent<VehicleController>();
                 vehicle.ParkWithCurrentSteering();
                 vehicle.SetEngineRunning(false);
+                bus.GetComponent<VehicleInteractions>().SetParkedHeadlights(false);
                 cars.Add(vehicle);
             }
             foreach (var car in cars)
@@ -424,12 +433,19 @@ namespace Driving
 
         internal void ArmOpponent(GameObject owner, Animator rig) => OpponentPistol.Equip(owner, rig, pistolPrefab);
 
-        void PlaceSpectator(string spectatorName, WalkingPlayer source, Vector3 offset, bool armed = false)
+        void PlaceDog(string resource, string label, Vector3 position, float yaw)
+        {
+            var dog = Instantiate(Resources.Load<GameObject>(resource), position, Quaternion.Euler(0, yaw, 0), transform);
+            dog.name = label;
+            dog.GetComponent<CourtyardDog>().Initialize(this);
+        }
+
+        void PlaceSpectator(string spectatorName, WalkingPlayer source, Vector3 offset, bool armed = false, float yaw = 180f)
         {
             // Share the character's damage and reactions without registering a fighting AI.
             var spectator = Child(spectatorName);
             spectator.transform.SetPositionAndRotation(offset + Vector3.up * source.controller.skinWidth,
-                armed ? Quaternion.LookRotation(-offset) : Quaternion.LookRotation(Vector3.back));
+                armed ? Quaternion.LookRotation(-offset) : Quaternion.Euler(0, yaw, 0));
             var model = Instantiate(source.visual, spectator.transform, false);
             CharacterMeshes.OnSpawn(model.gameObject);
             var rig = model.GetComponent<Animator>();
@@ -643,8 +659,8 @@ namespace Driving
                 var nearby = driver.NearestVehicle();
                 string hint = $"ЛКМ — удар · ПКМ — блок {FightSettings.BlockWindow:0.00} с · Пробел — рывок · Alt — меню";
                 if (gun.SwitchingWeapon) hint = "Колесо / G / L1 / R1 — сменить оружие";
-                else if (AimingPistol) hint = "ЛКМ / RT — выстрел · R / X — перезарядка";
-                else if (HoldingPistol) hint = follow.OverheadView ? "Перейди на шаг, чтобы стрелять" : "Для стрельбы включи вид сверху";
+                else if (AimingPistol) hint = "ЛКМ / R2 — выстрел · R / □ — перезарядка";
+                else if (HoldingPistol) hint = gun.CanAimPistol ? "Зажми ПКМ / L2 для прицеливания" : follow.OverheadView ? "Перейди на шаг, чтобы стрелять" : "Для стрельбы включи вид сверху";
                 else if (!rivals[0] && follow.OverheadView) hint = "G — достать пистолет · Пробел — рывок";
                 if (nearby)
                     hint = nearby.TryGetComponent<VehicleInteractions>(out var doors) && doors.AccessDoor(hero.transform.position) != 0
