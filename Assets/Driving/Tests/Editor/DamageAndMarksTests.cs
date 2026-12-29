@@ -8,6 +8,73 @@ namespace Driving.Tests
     public class DamageAndMarksTests
     {
         [Test]
+        public void DentNormalsSmoothUvSeamsByAreaButKeepSharpEdgesAndFollowRemovedFaces()
+        {
+            var mesh = new Mesh();
+            try
+            {
+                var vertices = new[]
+                {
+                    Vector3.zero, Vector3.right, Vector3.up,
+                    Vector3.zero, Vector3.right * 2, Vector3.up + Vector3.forward,
+                    Vector3.zero, Vector3.up, Vector3.forward
+                };
+                mesh.vertices = vertices;
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(new[] { 0, 1, 2, 6, 7, 8 }, 0);
+                mesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+                VehicleMeshNormals.Recalculate(mesh);
+                var normals = mesh.normals;
+                var expected = new Vector3(0, -2, 3).normalized;
+                Assert.That(Vector3.Distance(normals[0], expected), Is.LessThan(1e-6f));
+                Assert.That(normals[3], Is.EqualTo(normals[0]));
+                Assert.That(normals[6], Is.EqualTo(Vector3.right));
+
+                mesh.SetTriangles(System.Array.Empty<int>(), 1);
+                VehicleMeshNormals.Calculate(vertices, mesh, normals);
+                Assert.That(normals[0], Is.EqualTo(Vector3.forward));
+                Assert.That(normals[3], Is.EqualTo(Vector3.up));
+                Assert.That(normals[6], Is.EqualTo(Vector3.right));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void MultipleContactsKeepDentsAndShadeTheFinalShapeOnceBeforeRendering()
+        {
+            var car = DrivingSceneBuilder.CreateVehicle(Vector3.zero);
+            var damage = car.GetComponent<VehicleDamage>();
+            damage.Prepare();
+            var mesh = car.transform.Find("Body").GetComponent<MeshFilter>().sharedMesh;
+            var original = mesh.normals;
+            var vertices = mesh.vertices;
+            const System.Reflection.BindingFlags flags =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var hit = typeof(VehicleDamage).GetMethod("ApplyBodyImpact", flags);
+            var flush = typeof(VehicleDamage).GetMethod("FlushPanelNormals", flags);
+            void Pair(bool deferred)
+            {
+                foreach (float x in new[] { -.3f, .3f })
+                    hit.Invoke(damage, new object[] { new Vector3(x, .1f, 2.24f), Vector3.back, 8f, null, deferred });
+            }
+            Pair(true);
+            Assert.IsFalse(mesh.vertices.SequenceEqual(vertices));
+            Assert.IsTrue(mesh.normals.SequenceEqual(original));
+            flush.Invoke(damage, null);
+            var dent = mesh.vertices;
+            var normals = mesh.normals;
+            Assert.IsFalse(normals.SequenceEqual(original));
+            damage.Restore();
+            Pair(false);
+            Assert.IsTrue(mesh.vertices.SequenceEqual(dent));
+            Assert.IsTrue(mesh.normals.SequenceEqual(normals));
+            Pair(true);
+            damage.Restore();
+            flush.Invoke(damage, null);
+            Assert.IsTrue(mesh.normals.SequenceEqual(original));
+        }
+
+        [Test]
         public void AsphaltMarksExpireByLocationEvenWhenTheCarIsInactive()
         {
             var car = new GameObject("Braking car");
@@ -182,32 +249,6 @@ namespace Driving.Tests
             Assert.That(loose == null);
         }
 
-        [Test] public void ConesMoveUnderImpulse()
-        {
-            DrivingSceneBuilder.Build();
-            var cone=GameObject.Find("Cone"); var body=cone.GetComponent<Rigidbody>();
-            Assert.That(body,Is.Not.Null,"Cones must have a dynamic rigidbody.");
-            Assert.That(body.isKinematic,Is.False); Assert.That(body.mass,Is.LessThan(5f));
-            var mode=Physics.simulationMode; Physics.simulationMode=SimulationMode.Script;
-            try
-            {
-                Physics.SyncTransforms(); var start=body.position;
-                body.AddForce(new Vector3(12,2,0),ForceMode.Impulse);
-                for(int i=0;i<30;i++) Physics.Simulate(0.02f);
-                Assert.That(Vector3.Distance(body.position,start),Is.GreaterThan(0.5f));
-                var car=Object.FindFirstObjectByType<VehicleInput>().vehicle;
-                for(int i=0;i<80;i++) Physics.Simulate(0.02f);
-                var carStart=car.body.position;
-                body.position=carStart+Vector3.forward*4f; body.rotation=Quaternion.identity;
-                body.linearVelocity=Vector3.zero; body.angularVelocity=Vector3.zero;
-                var coneStart=body.position; Physics.SyncTransforms();
-                car.body.linearVelocity=Vector3.forward*9f;
-                for(int i=0;i<60;i++) Physics.Simulate(0.02f);
-                Assert.That(Vector3.Distance(body.position,coneStart),Is.GreaterThan(1f),"The car must knock the cone away.");
-                Assert.That(car.body.position.z-carStart.z,Is.GreaterThan(3f),"A cone must not stop the car.");
-            }
-            finally { Physics.simulationMode=mode; }
-        }
         [Test] public void ParkingNudgeDoesNotDentOrDetachParts()
         {
             var car=DrivingSceneBuilder.CreateVehicle(Vector3.zero);

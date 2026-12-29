@@ -48,7 +48,7 @@ namespace Driving
         [System.Serializable]
         class Panel
         {
-            public bool preserveCreases, deformed;
+            public bool preserveCreases, deformed, normalsPending;
             public PanelPart part;
             public MeshFilter filter;
             public Mesh mesh,original;
@@ -70,6 +70,7 @@ namespace Driving
             [SerializeReference] public DamagedLid damagedHood, damagedTrunk;
         }
         PanelState panelState = new();
+        bool hasPendingNormals;
         List<Part> parts=new List<Part>();
         int leftHingeVertex, rightHingeVertex;
         int antennaVertex = -1;
@@ -138,6 +139,7 @@ namespace Driving
 
         void OnDisable()
         {
+            FlushPanelNormals();
             HeatCrates(false);
             spreadingFires.Remove(this);
             heatExposure = 0f;
@@ -203,7 +205,7 @@ namespace Driving
         }
 
         void Start() => Prepare();
-        void Prepare()
+        internal void Prepare()
         {
             if(panelState.prepared) return;
             panelState.prepared=true; body=GetComponent<Rigidbody>();
@@ -404,6 +406,9 @@ namespace Driving
         public float LastCollisionImpulse { get; private set; }
         void OnCollisionEnter(Collision collision)
         {
+#if UNITY_EDITOR
+            using var measureCollision = DriveMainTrace.Measure(MainPart.VehicleCollision);
+#endif
             if(collision.contactCount==0) return;
             Prepare();
             var contact = collision.GetContact(0);
@@ -433,7 +438,8 @@ namespace Driving
             if (TryGetComponent<VehicleAudio>(out var audio))
                 audio.PlayCollision(soundSpeed * massFactor, soundContact.point, soundContact.normal, soundContact.otherCollider);
             var controller=GetComponent<VehicleController>(); if(controller) controller.ReactToImpact(speed,contact.point,contact.normal);
-            ApplyBodyImpact(contact.point,contact.normal,speed,contact.otherCollider);
+            ApplyBodyImpact(contact.point, contact.normal, speed, contact.otherCollider,
+                deferNormals: Application.isPlaying && isActiveAndEnabled);
             // A flat barrier can contact both front corners in the same physics step.
             // Use the strongest local contact once per wheel, independent of contact order.
             foreach (var mount in mounts)
@@ -1067,6 +1073,10 @@ namespace Driving
                 return 1f - Mathf.SmoothStep(0f, 1f, gap / .56f);
             }
 
+            public bool InRange(Vector3 rest) =>
+                (rear ? -rest.z > 1.32f : rest.z > 1.10f) &&
+                rest.x > span.x - .56f && rest.x < span.y + .56f;
+
             // Input and result are cumulative displacements in the car's rest frame.
             public Vector3 Bend(PanelPart part, Vector3 rest, Vector3 previous)
             {
@@ -1106,9 +1116,21 @@ namespace Driving
 
         static void UpdatePanelNormals(Panel panel)
         {
+            panel.normalsPending = false;
             // Authored split vertices define the stamped shoulder and arch edges.
             if (panel.preserveCreases) panel.mesh.RecalculateNormals();
-            else VehicleMeshNormals.Recalculate(panel.mesh);
+            else VehicleMeshNormals.Recalculate(panel.mesh, panel.vertices);
+        }
+
+        // Several colliders and physics steps can dent the same panel before
+        // rendering. Keep vertices and bounds current for every hit, but shade
+        // only the final shape. Direct ApplyImpact calls remain synchronous.
+        void FlushPanelNormals()
+        {
+            if (!hasPendingNormals) return;
+            hasPendingNormals = false;
+            foreach (var panel in panelState.panels)
+                if (panel.normalsPending && panel.mesh) UpdatePanelNormals(panel);
         }
 
         // A dent or a detached bumper changes geometry independently of the shared LOD.
@@ -1119,7 +1141,7 @@ namespace Driving
             panel.filter.GetComponentInParent<VehicleLod>(true)?.SetDamaged(panel.filter, deformed);
         }
 
-        static void RefreshPanel(Panel panel)
+        static void RefreshPanel(Panel panel, bool deferNormals = false)
         {
             panel.mesh.vertices = panel.vertices;
             if (panel.badge)
@@ -1128,7 +1150,8 @@ namespace Driving
                 var shift = panel.filter.transform.TransformVector(panel.vertices[i] - panel.rest[i]);
                 panel.badge.localPosition = panel.badgeRest + panel.badge.parent.InverseTransformVector(shift);
             }
-            UpdatePanelNormals(panel);
+            if (deferNormals) panel.normalsPending = true;
+            else UpdatePanelNormals(panel);
             panel.mesh.RecalculateBounds();
             SetDeformed(panel, true);
             SceneMeshView.RefreshVertices(panel.mesh, panel.vertices);
@@ -1175,9 +1198,13 @@ namespace Driving
             }
         }
 
-        void ApplyBodyImpact(Vector3 point,Vector3 direction,float speed, Collider obstacle = null)
+        void ApplyBodyImpact(Vector3 point, Vector3 direction, float speed, Collider obstacle = null,
+            bool deferNormals = false)
         {
             if(speed<2.5f) return;
+#if UNITY_EDITOR
+            using var measureImpact = DriveMainTrace.Measure(MainPart.BodyImpact);
+#endif
             Prepare();
             direction=direction.normalized;
             // Crush grows with impact energy above the elastic range of the bodywork.
@@ -1229,14 +1256,19 @@ namespace Driving
                 bool crushFront = frontHit && (panel.part is PanelPart.Hood or PanelPart.Body or PanelPart.Grille or PanelPart.Fender);
                 bool crushRear = rearHit && (panel.part is PanelPart.Trunk or PanelPart.Body or PanelPart.RearLamp);
                 bool endCrush = (crushFront && panelState.frontSupport != null) || crushRear;
-                var toCar = transform.worldToLocalMatrix * view.localToWorldMatrix;
+                var toWorld = view.localToWorldMatrix;
+                var fromWorld = view.worldToLocalMatrix;
+                var worldToCar = transform.worldToLocalMatrix;
+                var toCar = worldToCar * toWorld;
                 var fromCar = toCar.inverse;
                 var bounds = panel.original.bounds;
+                var carUp = transform.up;
                 for(int i=0;i<panel.vertices.Length;i++)
                 {
                     if (endCrush)
                     {
                         var rest = toCar.MultiplyPoint3x4(panel.rest[i]);
+                        if (!crush.InRange(rest)) continue;
                         var previous = toCar.MultiplyVector(panel.vertices[i] - panel.rest[i]);
                         var bent = crush.Bend(panel.part, rest, previous);
                         if (bent == previous) continue;
@@ -1249,13 +1281,12 @@ namespace Driving
                         changed = true;
                         continue;
                     }
-                    var world=view.TransformPoint(panel.vertices[i]);
-                    float weight=Mathf.Clamp01(1f-Vector3.Distance(world,point)/dentRadius);
+                    float weight;
                     Vector3 buckle = Vector3.zero;
                     if (crushFront)
                     {
                         var rest = panel.rest[i];
-                        var delta = transform.InverseTransformVector(view.TransformPoint(rest) - point);
+                        var delta = worldToCar.MultiplyVector(toWorld.MultiplyPoint3x4(rest) - point);
                         // A bumper hit loads the sheet metal above it. Keep corner impacts asymmetric.
                         float lateral = Mathf.Clamp01(1f - Mathf.Abs(delta.x) / dentRadius);
                         float reach = Mathf.Clamp01(1f - Mathf.Abs(delta.z) / dentRadius);
@@ -1263,30 +1294,36 @@ namespace Driving
                         float along = Mathf.InverseLerp(bounds.min.z, bounds.max.z, rest.z);
                         float ridge = 1f - Mathf.Abs(Mathf.Repeat(along * 2f, 1f) * 2f - 1f);
                         weight = load * along;
-                        buckle = transform.up * (depth * load * ridge * Mathf.SmoothStep(0f, 1f, along * 5f));
+                        buckle = carUp * (depth * load * ridge * Mathf.SmoothStep(0f, 1f, along * 5f));
+                    }
+                    else
+                    {
+                        var world = toWorld.MultiplyPoint3x4(panel.vertices[i]);
+                        weight = Mathf.Clamp01(1f - Vector3.Distance(world, point) / dentRadius);
                     }
                     if(weight<=0 && buckle.sqrMagnitude==0f) continue;
-                    var offset=view.InverseTransformVector(direction*depth*Mathf.SmoothStep(0,1,weight) + buckle);
+                    var offset=fromWorld.MultiplyVector(direction*depth*Mathf.SmoothStep(0,1,weight) + buckle);
                     var candidate=panel.vertices[i]+offset;
-                    var displacement=view.TransformVector(candidate-panel.rest[i]);
+                    var displacement=toWorld.MultiplyVector(candidate-panel.rest[i]);
                     float limit = maximumDent;
                     if (crushCapacity < 1f)
                     {
                         limit *= crushCapacity;
                         // Repeated bumper taps cannot push an existing deep crease farther in.
-                        if (view.TransformVector(panel.vertices[i] - panel.rest[i]).sqrMagnitude >= limit * limit) continue;
+                        if (toWorld.MultiplyVector(panel.vertices[i] - panel.rest[i]).sqrMagnitude >= limit * limit) continue;
                     }
                     if(displacement.magnitude>limit)
-                        candidate=panel.rest[i]+view.InverseTransformVector(displacement.normalized*limit);
+                        candidate=panel.rest[i]+fromWorld.MultiplyVector(displacement.normalized*limit);
                     if (crushFront && panel.part == PanelPart.Hood)
                         hoodDent = Mathf.Max(hoodDent, Mathf.Min(displacement.magnitude, limit));
                     if (panel.part == PanelPart.Hood)
-                        newHoodDent = Mathf.Max(newHoodDent, view.TransformVector(candidate - panel.vertices[i]).magnitude);
+                        newHoodDent = Mathf.Max(newHoodDent, toWorld.MultiplyVector(candidate - panel.vertices[i]).magnitude);
                     panel.vertices[i]=candidate; changed=true;
                 }
                 if (changed)
                 {
-                    RefreshPanel(panel);
+                    RefreshPanel(panel, deferNormals);
+                    if (deferNormals) hasPendingNormals = true;
                     if (endCrush && snowCover) snowCover.BendPanel(view, panel.part, crush);
                     if (panel == panelState.frontSupport && GetComponentInChildren<VehicleAntenna>() is { } antenna)
                     {
@@ -1520,6 +1557,7 @@ namespace Driving
 
         void LateUpdate()
         {
+            FlushPanelNormals();
             AdvanceGlass();
             if (hoodSmoke && !HasExploded)
             {
@@ -1608,6 +1646,7 @@ namespace Driving
 
         public void Restore()
         {
+            hasPendingNormals = false;
             if (TryGetComponent<VehicleVisuals>(out var views)) views.RestoreTyres();
             chainReaction.Clear();
             if (shockwave) Release(shockwave.gameObject);
@@ -1673,7 +1712,12 @@ namespace Driving
                 if(panel.filter)
                 {
                     if (panel.badge) panel.badge.localPosition = panel.badgeRest;
-                    panel.vertices=(Vector3[])panel.rest.Clone(); panel.mesh.vertices=panel.vertices;
+                    // A pooled car usually completed its trip without a collision.
+                    // Its original vertices and normals are already on the GPU.
+                    if (!panel.deformed) continue;
+                    panel.normalsPending = false;
+                    System.Array.Copy(panel.rest, panel.vertices, panel.rest.Length);
+                    panel.mesh.vertices=panel.vertices;
                     if(panel.restNormals.Length==panel.vertices.Length) panel.mesh.normals=panel.restNormals;
                     else UpdatePanelNormals(panel);
                     panel.mesh.RecalculateBounds();

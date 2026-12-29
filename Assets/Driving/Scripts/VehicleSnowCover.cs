@@ -87,10 +87,11 @@ namespace Driving
                 instance.vertices = current;
                 if (dents != null)
                 {
-                    VehicleMeshNormals.Recalculate(instance);
-                    instance.normals.CopyTo(normals, 0);
+                    // Near and distant caps use different subsets of the original vertices.
+                    // Keep the normals valid for both after a dent.
+                    VehicleMeshNormals.Calculate(current, original, normals);
                 }
-                else instance.normals = normals;
+                instance.normals = normals;
                 instance.RecalculateBounds();
                 filter.GetComponentInParent<VehicleLod>()?.SnowChanged(filter, instance, current, normals);
                 SceneMeshView.RefreshVertices(instance, current);
@@ -842,6 +843,9 @@ namespace Driving
 
         void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureVehicleSnow = DriveMainTrace.Measure(MainPart.VehicleSnow);
+#endif
             if (Application.IsPlaying(gameObject) && covered && !traffic && panels != null && damage)
                 MeltSnow(damage.BurningPercent, Time.deltaTime);
             UpdateVisibility();
