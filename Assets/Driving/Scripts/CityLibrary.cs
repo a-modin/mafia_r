@@ -21,6 +21,7 @@ namespace Driving
         sealed class Index
         {
             public string active = Original;
+            public bool macCityImported;
             public List<Entry> cities = new() { new Entry { id = Original, name = "Первый город" } };
         }
 
@@ -81,17 +82,44 @@ namespace Driving
             return name;
         }
 
-        internal Entry Create(string name)
+        internal bool MacCityImported => index.macCityImported;
+
+        internal void ImportMacCity(string json)
+        {
+            if (index.macCityImported) return;
+            const string label = "Город с Mac";
+            string name = label;
+            for (int n = 2; index.cities.Exists(c => string.Equals(c.name, name, StringComparison.OrdinalIgnoreCase)); n++)
+                name = label + " (" + n + ")";
+            Add(name, json, true);
+        }
+
+        internal Entry Create(string name) => Add(name, CourtyardObjectEditor.EmptyCity(), false);
+
+        Entry Add(string name, string json, bool importMacCity)
         {
             var entry = new Entry { id = Guid.NewGuid().ToString("N"), name = CheckedName(name) };
+            string previous = index.active;
+            bool imported = index.macCityImported;
             index.cities.Add(entry);
             try
             {
-                Write(entry.id, CourtyardObjectEditor.EmptyCity());
+                Write(entry.id, json);
+                if (importMacCity)
+                {
+                    index.active = entry.id;
+                    index.macCityImported = true;
+                }
                 Commit();
                 return entry;
             }
-            catch { index.cities.Remove(entry); throw; }
+            catch
+            {
+                index.cities.Remove(entry);
+                index.active = previous;
+                index.macCityImported = imported;
+                throw;
+            }
         }
 
         internal void Rename(Entry entry, string name)

@@ -13,6 +13,41 @@ namespace Driving.Tests
     public sealed class CityLibraryTests
     {
         [Test]
+        public void MacCityOpensOnceWithoutReplacingWindowsSaves()
+        {
+            string key = "CityTransfer." + Guid.NewGuid().ToString("N");
+            string folder = Path.Combine(Application.temporaryCachePath, key);
+            try
+            {
+                PlayerPrefs.SetString(key, "original Windows save");
+                var cities = new CityLibrary(key, folder);
+                var local = cities.Create("Город с Mac");
+                cities.Write(local.id, "yesterday");
+                cities.Select(local.id);
+                cities = new CityLibrary(key, folder);
+                CourtyardObjectEditor.InstallMacCity(cities);
+                string id = cities.Active;
+                Assert.AreEqual("Город с Mac (2)", cities.Find(id).name);
+                Assert.AreEqual(Resources.Load<TextAsset>("MacCity").text, cities.Read(id));
+                Assert.AreEqual("original Windows save", cities.Read(CityLibrary.Original));
+                Assert.AreEqual("yesterday", cities.Read(local.id));
+                cities.Write(id, "edited");
+                cities.Select(local.id);
+                cities = new CityLibrary(key, folder);
+                CourtyardObjectEditor.InstallMacCity(cities);
+                Assert.AreEqual(local.id, cities.Active);
+                Assert.AreEqual("edited", cities.Read(id));
+                Assert.AreEqual(3, cities.Cities.Count);
+            }
+            finally
+            {
+                PlayerPrefs.DeleteKey(key);
+                PlayerPrefs.DeleteKey(key + ".Cities");
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
+        [Test]
         public void NamesAndLayoutsSurviveRestartIndependently()
         {
             string key = TestYard.Key + ".Library";

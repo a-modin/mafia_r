@@ -28,7 +28,26 @@ namespace Driving
         void BindCity()
         {
             library = new CityLibrary(YardKey, Path.Combine(Application.persistentDataPath, "Cities"));
+            if (YardKey == LiveYardKey && Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer)
+                InstallMacCity(library);
             cityId = library.Active;
+        }
+
+        internal static void InstallMacCity(CityLibrary cities)
+        {
+            if (cities.MacCityImported) return;
+            try
+            {
+                var snapshot = Resources.Load<TextAsset>("MacCity");
+                if (!snapshot) throw new InvalidDataException("Нет файла MacCity.json");
+                string json = snapshot.text;
+                if (ReadYard(json) == null) throw new InvalidDataException("Пустая карта");
+                cities.ImportMacCity(json);
+            }
+            catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Debug.LogWarning("Не удалось добавить город с Mac: " + e.Message);
+            }
         }
 
         Layout LoadCity()
