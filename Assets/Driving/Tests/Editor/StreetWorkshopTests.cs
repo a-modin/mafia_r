@@ -11,7 +11,7 @@ namespace Driving.Tests
     public sealed class StreetWorkshopTests
     {
         [Test]
-        public void TrafficAddedAfterSpawnKeepsVisibleAndNearbySnowDetail()
+        public void OnlyVisibleCarsInteractWithSnowRegardlessOfTrafficDriver()
         {
             var car = new GameObject("Street car");
             try
@@ -21,19 +21,120 @@ namespace Driving.Tests
                 eye.transform.SetParent(car.transform);
                 eye.enabled = false;
                 eye.transform.SetPositionAndRotation(new Vector3(150, 20, 0), Quaternion.Euler(90, 0, 0));
-                Assert.IsTrue(tracks.DrawDetail(eye));
+                Assert.IsFalse(tracks.DrawDetail(eye));
                 var driver = car.AddComponent<TrafficDriver>();
                 tracks.BindStreet(null);
                 Assert.IsFalse(tracks.DrawDetail(eye));
                 eye.transform.position = new Vector3(0, 150, 0);
                 Assert.IsTrue(tracks.DrawDetail(eye));
                 eye.transform.position = new Vector3(50, 20, 0);
+                Assert.IsFalse(tracks.DrawDetail(eye));
+                eye.orthographic = true;
+                eye.orthographicSize = 10;
+                eye.aspect = 1;
+                eye.transform.position = new Vector3(10, 20, 0);
                 Assert.IsTrue(tracks.DrawDetail(eye));
                 driver.enabled = false;
                 eye.transform.position = new Vector3(150, 20, 0);
-                Assert.IsTrue(tracks.DrawDetail(eye));
+                Assert.IsFalse(tracks.DrawDetail(eye));
             }
             finally { Object.DestroyImmediate(car); }
+        }
+
+        [Test]
+        public void ParkedSnowShelterCrossesTilesAndLeavesNoHistory()
+        {
+            var root = new GameObject("Parking");
+            var shader = Shader.Find("Driving/Street Lab");
+            var ground = new StreetGround(root.transform, shader, null, null, null);
+            try
+            {
+                ground.Build(new StreetPlan { cover = Cover.Packed });
+                var hull = new GameObject("Car").AddComponent<BoxCollider>();
+                hull.transform.SetParent(root.transform);
+                hull.size = new Vector3(1.8f, 1, 4);
+                hull.transform.rotation = Quaternion.Euler(0, 45, 0);
+                var first = new StreetGround.ParkingSpace(hull);
+                Assert.IsTrue(first.Contains(hull));
+                var tiles = root.GetComponentsInChildren<MeshRenderer>()
+                    .Where(r => r.name == "Покрытие 0 / 0" || r.name == "Покрытие -10 / -10").ToArray();
+                Assert.AreEqual(2, tiles.Length);
+                var props = new MaterialPropertyBlock();
+                void Check(int count)
+                {
+                    foreach (var tile in tiles)
+                    {
+                        tile.GetPropertyBlock(props);
+                        Assert.AreEqual(count, props.GetFloat("_ParkingCount"));
+                    }
+                }
+                ground.SetParking(first, true);
+                Check(1);
+                hull.transform.position = Vector3.right * 2;
+                Assert.IsFalse(first.Contains(hull));
+                var next = new StreetGround.ParkingSpace(hull);
+                ground.SetParking(next, true);
+                Check(2);
+                ground.SetParking(first, false);
+                Check(1);
+                ground.SetParking(next, false);
+                Check(0);
+
+                var car = hull.gameObject;
+                var cover = car.AddComponent<VehicleSnowCover>();
+                var tracks = car.AddComponent<SnowWheelTracks>();
+                car.GetComponent<VehicleController>().body = car.GetComponent<Rigidbody>() ?? car.AddComponent<Rigidbody>();
+                tracks.BindStreet(DeformableSnow.CreateStreetBanks(root.AddComponent<StreetWorkshop>(), ground, null, null));
+                void Invoke(string method) => typeof(SnowWheelTracks).GetMethod(method,
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(tracks, null);
+                Invoke("Awake");
+                Invoke("OnEnable");
+                cover.covered = false;
+                Invoke("LateUpdate");
+                Check(0);
+                cover.covered = true;
+                Invoke("LateUpdate");
+                Check(1);
+                hull.transform.position += Vector3.forward;
+                Invoke("LateUpdate");
+                Check(0);
+                Invoke("LateUpdate");
+                Check(0);
+                tracks.ResetParking();
+                hull.transform.position = Vector3.zero;
+                Invoke("LateUpdate");
+                Check(1);
+                Invoke("OnDisable");
+                Check(0);
+                Assert.IsFalse(ShaderUtil.ShaderHasError(shader));
+            }
+            finally { Object.DestroyImmediate(root); ground.Dispose(); }
+        }
+
+        [Test]
+        public void IncrementalTrackMipsMatchFullRegeneration()
+        {
+            var root = new GameObject("Street track mips");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                ground.Build(new StreetPlan { cover = Cover.Packed });
+                var renderer = root.GetComponentsInChildren<MeshRenderer>().Single(r => r.name == "Покрытие 0 / 0");
+                var block = new MaterialPropertyBlock();
+                foreach (float x in new[] { .01f, 4.77f, 4.93f, 9.99f })
+                {
+                    ground.StampTyre(new(x, x), new(x + .25f, x + .24f));
+                    ground.StampBoot(new(x, 0, x + .1f), Vector3.forward, true);
+                    ground.FlushTracks();
+                    renderer.GetPropertyBlock(block);
+                    var marks = (Texture2D)block.GetTexture("_Tracks");
+                    var incremental = marks.GetRawTextureData<byte>().ToArray();
+                    marks.Apply(true);
+                    Assert.IsTrue(System.MemoryExtensions.SequenceEqual<byte>(incremental, marks.GetRawTextureData<byte>().AsSpan()),
+                        $"Mismatch after contact at {x}");
+                }
+            }
+            finally { Object.DestroyImmediate(root); ground.Dispose(); }
         }
 
         [Test]
@@ -622,6 +723,15 @@ namespace Driving.Tests
                     Assert.IsNotEmpty(contact);
                     Assert.Less(contact.Max(p => p.y), .04f);
                 }
+                var away = Vector3.right * 200;
+                snow.TrimTracks(away, GeometryUtility.CalculateFrustumPlanes(view), forgetMelt: true);
+                Assert.Less(snow.StreetStainHeight(foot), .1f);
+                view.transform.position += away;
+                snow.TrimTracks(away, GeometryUtility.CalculateFrustumPlanes(view), forgetMelt: true);
+                Assert.That(snow.StreetStainHeight(foot), Is.EqualTo(.45f).Within(.001f));
+                foreach (var tile in tiles.Where(t => t.name is "Покрытие -10 / 0" or "Покрытие 0 / 0"))
+                    Assert.IsFalse(tile.HasPropertyBlock());
+                Assert.IsTrue(snow.MeltUnderCrate(foot, 1));
                 snow.ResetStreetBanks();
                 Assert.That(snow.StreetStainHeight(foot), Is.EqualTo(.45f).Within(.001f));
             }

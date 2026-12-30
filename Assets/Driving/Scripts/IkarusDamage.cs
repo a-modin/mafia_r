@@ -118,11 +118,14 @@ namespace Driving
                 bumperSnow ??= GetComponentInParent<VehicleSnowCover>()?.BumperOn(transform);
                 bumperSnow?.Bend(Matrix4x4.identity, Bend);
             }
+            // The displayed mesh may be midway through a distance transition.
+            // Dent the original geometry so a close-up retains the full panel.
+            var lod = GetComponentInParent<VehicleLod>();
             foreach (var panel in panels)
             {
                 var toSection = transform.worldToLocalMatrix * panel.transform.localToWorldMatrix;
                 var toPanel = toSection.inverse;
-                var mesh = panel.sharedMesh;
+                var mesh = lod ? lod.FullMesh(panel) : panel.sharedMesh;
                 if (mesh.bounds.SqrDistance(toPanel.MultiplyPoint3x4(centre)) > (width+span+1)*(width+span+1)) continue;
                 bool existing = skins.TryGetValue(panel,out var skin);
                 var rest = existing ? skin.rest : mesh.vertices;
@@ -137,6 +140,7 @@ namespace Driving
                         skin = new Skin { original = mesh, bent = Instantiate(mesh), rest = rest, points = (Vector3[])rest.Clone() };
                         skin.bent.name = mesh.name + " · impact";
                         skins.Add(panel,skin);
+                        if (lod) lod.SetDamaged(panel, true);
                         panel.sharedMesh = skin.bent;
                     }
                     skin.points[i] = rest[i] + toPanel.MultiplyVector(bent);
@@ -281,9 +285,14 @@ namespace Driving
             GlassRevision++;
             if (bumperSnow?.Instance) bumperSnow.Repair();
             bumperSnow = null;
+            var lod = GetComponentInParent<VehicleLod>();
             foreach (var pair in skins)
             {
-                if (pair.Key) pair.Key.sharedMesh=pair.Value.original;
+                if (pair.Key)
+                {
+                    pair.Key.sharedMesh = pair.Value.original;
+                    if (lod) lod.SetDamaged(pair.Key, false);
+                }
                 Release(pair.Value.bent);
             }
             skins.Clear();

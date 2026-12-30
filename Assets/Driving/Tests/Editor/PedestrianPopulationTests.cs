@@ -9,6 +9,29 @@ namespace Driving.Tests
     public sealed class PedestrianPopulationTests
     {
         [Test]
+        public void DistantWalkerKeepsItsControllerAndRestoresOriginalAnimationSettings()
+        {
+            WithPavement((population, root) =>
+            {
+                var obj = Object.Instantiate(Resources.Load<GameObject>("YoungWoman"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                var walker = new PedestrianPopulation.Walker(population, false);
+                population.Register(walker, actor, obj.GetComponent<BoxingOpponent>());
+                var skins = obj.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                var previous = skins.Select(s => s.updateWhenOffscreen).ToArray();
+                var mode = actor.animator.cullingMode;
+                bool enabled = actor.controller.enabled;
+                walker.SetDetail(false);
+                Assert.AreEqual(AnimatorCullingMode.CullCompletely, actor.animator.cullingMode);
+                Assert.IsTrue(skins.All(s => !s.updateWhenOffscreen));
+                Assert.AreEqual(enabled, actor.controller.enabled);
+                walker.SetDetail(true);
+                Assert.AreEqual(mode, actor.animator.cullingMode);
+                CollectionAssert.AreEqual(previous, skins.Select(s => s.updateWhenOffscreen).ToArray());
+            });
+        }
+
+        [Test]
         public void YoungWomanFleesLiveGunfireAndUsesOneSpatialVoice()
         {
             WithPavement((population, root) =>
@@ -37,6 +60,9 @@ namespace Driving.Tests
                     var voice = obj.GetComponentsInChildren<AudioSource>()
                         .Single(a => a.clip && a.clip.name == "YoungWomanCallMilitia");
                     Assert.AreEqual(1f, voice.spatialBlend);
+                    Assert.AreEqual("Combat", voice.outputAudioMixerGroup.name);
+                    Assert.IsTrue(voice.GetComponent<CourtyardReflections>());
+                    Assert.IsTrue(voice.GetComponent<AudioLowPassFilter>());
                     Assert.AreEqual(AudioRolloffMode.Linear, voice.rolloffMode);
                     Assert.Greater(voice.maxDistance, voice.minDistance);
                     Assert.AreEqual(actor.transform.position + Vector3.up * 1.55f, voice.transform.position);
@@ -57,6 +83,113 @@ namespace Driving.Tests
                 }
                 finally { trace.Dispose(); }
             });
+        }
+
+        [Test]
+        public void FleeingContinuesPastSixSecondsAndTurnsAlongAWall()
+        {
+            WithPavement((population, root) =>
+            {
+                var ground = root.GetChild(0);
+                ground.localScale = new Vector3(120, 1, 120);
+                var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                wall.transform.SetParent(root);
+                wall.transform.position = new Vector3(8, 151, 0);
+                wall.transform.localScale = new Vector3(1, 2, 100);
+                var obj = Object.Instantiate(Resources.Load<GameObject>("YoungWoman"), root);
+                var actor = obj.GetComponent<WalkingPlayer>();
+                var start = Vector3.up * 150.02f;
+                actor.SetWalking(true, start);
+                Physics.SyncTransforms();
+                actor.ReactToGunfire(Vector3.right);
+                int ticks = Mathf.CeilToInt(9f / Time.fixedDeltaTime);
+                for (int i = 0; i < ticks; i++)
+                {
+                    actor.FixedUpdate();
+                    Assert.IsTrue(actor.IsRunning && actor.Fleeing, $"Stopped at tick {i}");
+                }
+                Assert.Less(actor.transform.position.x, 7.5f);
+                Assert.Greater(Mathf.Abs(actor.transform.position.z), 12f);
+                actor.ReactToGunfire(Vector3.left);
+                float x = actor.transform.position.x;
+                for (int i = 0; i < 30; i++) actor.FixedUpdate();
+                Assert.Less(actor.transform.position.x, x);
+                Assert.AreEqual(1, obj.GetComponentsInChildren<CourtyardReflections>().Length);
+                actor.SetWalking(true, start);
+                Assert.IsFalse(actor.Fleeing);
+            });
+        }
+
+        [Test]
+        public void CryLosesPresenceAboveTheCourtyardAndClearsUpNearby()
+        {
+            var actor = new GameObject("Runner");
+            try
+            {
+                var cry = new GunfireCry(actor.transform, null);
+                var voice = actor.GetComponentInChildren<AudioSource>();
+                var filter = voice.GetComponent<AudioLowPassFilter>();
+                var echo = voice.GetComponent<CourtyardReflections>();
+                Assert.IsNull(voice.GetComponent<AudioReverbFilter>());
+                var highPass = voice.GetComponent<AudioHighPassFilter>();
+                var mouth = voice.transform.position;
+                cry.SetPerspective(mouth + Vector3.forward * 26f);
+                float streetCutoff = filter.cutoffFrequency;
+                float streetVolume = voice.volume;
+
+                // Same 26 m path, now from a ninth-floor window.
+                cry.SetPerspective(mouth + new Vector3(0, 24, 10));
+                float windowCutoff = filter.cutoffFrequency;
+                Assert.That(windowCutoff, Is.InRange(950f, 1300f));
+                Assert.Less(windowCutoff, streetCutoff);
+                Assert.Less(voice.volume, streetVolume);
+                Assert.That(voice.volume, Is.InRange(.1f, .16f));
+                Assert.Greater(highPass.cutoffFrequency, 300f);
+                Assert.Greater(echo.mix, .9f);
+
+                var nearby = mouth + Vector3.right * 2f;
+                cry.SetPerspective(nearby, .5f);
+                Assert.That(filter.cutoffFrequency, Is.InRange(windowCutoff + 1f, 15000f));
+                cry.SetPerspective(nearby);
+                Assert.Greater(filter.cutoffFrequency, 20000f);
+                Assert.AreEqual(1f, voice.volume);
+                Assert.Less(highPass.cutoffFrequency, 25f);
+                Assert.AreEqual(0f, echo.mix);
+            }
+            finally { Object.DestroyImmediate(actor); }
+        }
+
+        [TestCase(44100, 1)]
+        [TestCase(48000, 2)]
+        public void WindowReflectionsHaveNoFeedbackOrCarryOver(int sampleRate, int channels)
+        {
+            var obj = new GameObject("Voice");
+            try
+            {
+                CourtyardReflections.Bypassed = false;
+                var echo = obj.AddComponent<CourtyardReflections>();
+                echo.Prepare(sampleRate);
+                echo.mix = 1f;
+                var impulse = new float[channels];
+                System.Array.Fill(impulse, 1f);
+                echo.OnAudioFilterRead(impulse, channels);
+                Assert.AreEqual(1f, impulse[0]);
+                var samples = new float[sampleRate / 4 * channels];
+                echo.OnAudioFilterRead(samples, channels);
+                Assert.AreEqual(6 * channels, samples.Count(x => x != 0f));
+                Assert.IsTrue(samples.Skip(sampleRate * 110 / 1000 * channels).All(x => x == 0f));
+
+                echo.OnAudioFilterRead(impulse, channels);
+                echo.ResetHistory();
+                System.Array.Clear(samples, 0, samples.Length);
+                echo.OnAudioFilterRead(samples, channels);
+                Assert.IsTrue(samples.All(x => x == 0f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(obj);
+                CourtyardReflections.Bypassed = CourtyardReflections.DefaultBypass;
+            }
         }
 
         [Test]

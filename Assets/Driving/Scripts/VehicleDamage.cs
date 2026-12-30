@@ -13,7 +13,7 @@ namespace Driving
         [Min(1f)] public float wheelBreakSpeed = 12f;
         [Range(0f, 1f)] public float wheelBreakChance = .65f;
         public Material brokenLampMaterial;
-        [SerializeField] bool separateHeadlightGlass;
+        [SerializeField] bool separateHeadlightGlass, separateRearGlass;
         VehicleVisuals wheelViews;
         VehicleSnowCover snowCover;
         [System.Serializable]
@@ -44,7 +44,7 @@ namespace Driving
         class Indicator { public Renderer lens; public Light light; public bool lensEnabled,lightEnabled,broken; }
         List<Indicator> indicators=new List<Indicator>();
         public bool IsLampBroken(Renderer lens) { foreach(var lamp in lamps) if(lamp.lens==lens) return lamp.broken; return false; }
-        internal enum PanelPart { None, Hood, Fender, Grille, Body, Trunk, RearLamp }
+        internal enum PanelPart { None, Hood, Fender, Grille, Body, Trunk, RearLamp, TrunkLiner }
         [System.Serializable]
         class Panel
         {
@@ -53,9 +53,16 @@ namespace Driving
             public MeshFilter filter;
             public Mesh mesh,original;
             public Vector3[] rest,vertices,restNormals;
-            public Transform badge;
-            public Vector3 badgeRest;
-            public int badgeMount;
+            public Transform fitting;
+            public Vector3 fittingRest;
+            public int fittingMount;
+
+            public void BindFitting(Transform view, Vector3 bolt)
+            {
+                fitting = view;
+                fittingRest = view.localPosition;
+                fittingMount = ClosestVertex(this, bolt);
+            }
         }
         [System.Serializable]
         class Part { public Transform view, parent; [SerializeReference] public Panel support; public int mountVertex; public bool small; public Vector3 position,scale; public Quaternion rotation; public bool detached; }
@@ -221,6 +228,8 @@ namespace Driving
                         mounts.Add(new WheelMount { wheel = wheel, visual = visual, rest = wheel.transform.localPosition });
                 }
             bool vazFront = transform.Find("VAZ2107 Visual/Fender_FL");
+            var e34 = transform.Find("BMW_E34");
+            isE34 = e34;
             bool panelCrush = vazFront || useW140Panels;
             foreach(var filter in GetComponentsInChildren<MeshFilter>())
             {
@@ -232,6 +241,14 @@ namespace Driving
                     "Hood" => PanelPart.Hood,
                     "Fender_FL" or "Fender_FR" => PanelPart.Fender,
                     "Grille" => PanelPart.Grille,
+                    "Kidney_L" or "Kidney_R" or "Grille_L" or "Grille_R" or "Grille_Carrier" when e34 => PanelPart.Grille,
+                    "Intake_Lower" or "Lamp_Panel_Front" when e34 => PanelPart.Body,
+                    "Hood_Inner" when e34 => PanelPart.Hood,
+                    "Trunk_Inner" when e34 => PanelPart.TrunkLiner,
+                    "Badge_Trunk" when e34 => PanelPart.Trunk,
+                    "Tail_Filler_L" or "Tail_Filler_R" or "Exhaust_Inner" or "Exhaust_Outer" when e34 => PanelPart.Body,
+                    _ when e34 && IsE34RearOptic(name) => PanelPart.RearLamp,
+                    "PositionLamp_L" or "PositionLamp_R" when e34 => PanelPart.None,
                     "VAZ2107 Bay Liner" when vazFront => PanelPart.Body,
                     "FenderFront_L" or "FenderFront_R" when useW140Panels => PanelPart.Fender,
                     "Bumper_Front" or "Bumper_Rear" or "Light_Panel_Rear" or "EngineBay" or "BayAccessories" or
@@ -250,16 +267,19 @@ namespace Driving
                 if(partType!=PanelPart.None||name=="Trim_Fixed"||name=="Body_Inner"||name.EndsWith("_Fittings")||(name=="Headlight" && !panelCrush)||name=="Tail light"||name=="Reverse light"||name=="Body"||name=="Cabin"||name=="Roof"||name=="Hood"||name=="Trunk"||name=="Lower cladding"||name.StartsWith("Door_")||name.StartsWith("Bumper_")||name.Contains("bumper"))
                 {
                     if(!filter.sharedMesh || !filter.sharedMesh.isReadable) continue;
-                    if (partType == PanelPart.Hood)
+                    if (name == "Hood")
                     {
                         var shell = filter.sharedMesh.bounds;
                         // On the VAZ the second submesh contains the two banks of cowl vents.
                         var vent = vazFront && filter.sharedMesh.subMeshCount == 2
                             ? filter.sharedMesh.GetSubMesh(1).bounds.center
                             : shell.center + new Vector3(0f, shell.extents.y, -.65f * shell.extents.z);
-                        // The W140 hinge sits at the cowl and the mesh is Z-up in its own frame.
-                        hoodVentPosition = useW140Panels
-                            ? transform.InverseTransformPoint(filter.transform.position) + Vector3.forward * .12f
+                        // The E34 hinges at the grille. Its local +Y points towards the cowl.
+                        var hinge = transform.InverseTransformPoint(filter.transform.position);
+                        if (useW140Panels && hinge.z > 1.8f)
+                            vent = shell.center + new Vector3(0, shell.extents.y - .12f, shell.extents.z);
+                        hoodVentPosition = useW140Panels && hinge.z <= 1.8f
+                            ? hinge + Vector3.forward * .12f
                             : transform.InverseTransformPoint(filter.transform.TransformPoint(vent));
                     }
                     // Legacy primitive cars need subdivided cubes; imported panels keep their authored topology.
@@ -281,9 +301,7 @@ namespace Driving
                 var badge = grille.filter.transform.parent.Find("Badge_Front");
                 if (badge && badge.TryGetComponent<MeshFilter>(out var emblem) && emblem.sharedMesh)
                 {
-                    grille.badge = badge;
-                    grille.badgeRest = badge.localPosition;
-                    grille.badgeMount = ClosestVertex(grille, badge.TransformPoint(emblem.sharedMesh.bounds.center));
+                    grille.BindFitting(badge, badge.TransformPoint(emblem.sharedMesh.bounds.center));
                 }
             }
             foreach (var part in parts)
@@ -297,7 +315,7 @@ namespace Driving
                 part.mountVertex = ClosestVertex(support, part.view.position);
             }
             panelState.frontSupport = panelState.panels.Find(p => p.part == PanelPart.Body && p.filter.name == "Body");
-            panelState.hoodPanel = panelState.panels.Find(p => p.part == PanelPart.Hood);
+            panelState.hoodPanel = panelState.panels.Find(p => p.filter.name == "Hood");
             if (panelState.frontSupport != null && panelState.hoodPanel != null)
             {
                 var pivot = panelState.hoodPanel.filter.transform;
@@ -308,7 +326,7 @@ namespace Driving
             if (panelState.hoodPanel != null)
             {
                 panelState.bayRear = panelState.panels.Find(p => p.filter.name == "Body");
-                panelState.bayFront = panelState.panels.Find(p => p.filter.name == "Grille") ?? panelState.bayRear;
+                panelState.bayFront = panelState.panels.Find(p => p.filter.name == (e34 ? "Grille_Carrier" : "Grille")) ?? panelState.bayRear;
                 if (panelState.bayRear != null && panelState.bayFront != null)
                 {
                     bayRearVertex = ClosestVertex(panelState.bayRear, transform.TransformPoint(hoodVentPosition));
@@ -334,6 +352,11 @@ namespace Driving
                     var light=i<controls.indicatorLights.Length?controls.indicatorLights[i]:null;
                     if(lens) indicators.Add(new Indicator { lens=lens,light=light,lensEnabled=lens.enabled,lightEnabled=light&&light.enabled });
                 }
+            if (e34)
+            {
+                PrepareE34Front(e34);
+                PrepareE34Rear();
+            }
             if(!brokenLampMaterial)
             {
                 ownedBrokenLampMaterial=new Material(Shader.Find("Standard"));
@@ -580,6 +603,7 @@ namespace Driving
         internal void Explode(int doorIndex)
         {
             if (HasExploded) return;
+            GetComponent<VehicleLod>()?.SetBodyDamaged(true);
             HasExploded = true;
             chainReaction.Clear();
             if (TryGetComponent<VehicleInteractions>(out var doorControls)) doorControls.StopDoorSounds();
@@ -684,11 +708,11 @@ namespace Driving
                     }
                 }
             }
-            var trunkPanel = panelState.panels.Find(p => p.part == PanelPart.Trunk);
+            var trunkPanel = panelState.panels.Find(p => p.filter.name == "Trunk");
             if (panelState.hoodPanel != null)
                 panelState.damagedHood ??= new DamagedLid(panelState.hoodPanel.filter.transform, body, panelState.hoodPanel.mesh.bounds, canTearOff: true);
             if (trunkPanel != null)
-                panelState.damagedTrunk ??= new DamagedLid(trunkPanel.filter.transform, body, trunkPanel.mesh.bounds, canTearOff: false);
+                panelState.damagedTrunk ??= CreateDamagedTrunk(trunkPanel);
             bool hoodAttached = panelState.damagedHood?.Detached == false;
             bool trunkAttached = panelState.damagedTrunk?.Detached == false;
             bool launch = Random.value < blastLidChance;
@@ -996,7 +1020,14 @@ namespace Driving
                 return;
             }
             var shift = wheel.transform.parent.InverseTransformVector(normal * Mathf.Lerp(.035f, .32f, severity));
-            wheel.transform.localPosition = mount.rest + Vector3.ClampMagnitude(wheel.transform.localPosition - mount.rest + shift, .42f);
+            var offset = wheel.transform.localPosition - mount.rest + shift;
+            // Repeated angled hits must not tuck an attached wheel above the chassis.
+            // Limit the accumulated bend along the suspension axis, leaving travel for bumps.
+            var axis = wheel.transform.localRotation * Vector3.up;
+            float bend = Vector3.Dot(offset, axis);
+            float limit = wheel.suspensionDistance * .25f;
+            offset += axis * (Mathf.Clamp(bend, -limit, limit) - bend);
+            wheel.transform.localPosition = mount.rest + Vector3.ClampMagnitude(offset, .42f);
             body.WakeUp();
         }
 
@@ -1048,7 +1079,11 @@ namespace Driving
             var local = transform.InverseTransformPoint(point);
             var span = new Vector2(local.x, local.x);
             // Scripted impacts have no contact geometry. Use a bumper-sized contact patch.
-            if (!obstacle) return new Vector2(local.x - .28f, local.x + .28f);
+            if (!obstacle)
+            {
+                float radius = isE34 ? .1f : .28f;
+                return new Vector2(local.x - radius, local.x + radius);
+            }
             for (int i = -10; i <= 10; i++)
             {
                 float x = i * .1f;
@@ -1065,7 +1100,7 @@ namespace Driving
             public Vector2 span;
             public Vector3 direction;
             public float depth, limit;
-            public bool rear, w140;
+            public bool rear, w140, e34;
 
             public float LateralLoad(float x)
             {
@@ -1090,12 +1125,51 @@ namespace Driving
 
                 // Every panel retreats by the same amount at the leading edge.
                 var motion = new Vector3(direction.x * nose, 0f, (rear ? 2.05f : -1.76f) * nose);
-                if (part is PanelPart.Hood or PanelPart.Trunk)
+                if (e34 && rear)
+                {
+                    // The rear seal, lamp stacks and bumper share the same end face.
+                    // Keep the depth of the reflector bowls as the rear panel moves.
+                    float compression = Mathf.InverseLerp(1.54f, 2.16f, endZ);
+                    float low = 1f - Mathf.InverseLerp(.25f, .66f, rest.y);
+                    motion = new Vector3(direction.x + .14f * rest.x, -.11f - .22f * low, 1.80f + .12f * low) * compression;
+                    // Buckle the deck between the hinge and the vertical plate recess.
+                    float ridge = Mathf.Clamp01(1f - Mathf.Abs(endZ - 1.98f - .07f * rest.x) / .22f);
+                    float deck = Mathf.InverseLerp(.77f, .98f, rest.y);
+                    motion.y += .76f * ridge * deck;
+                    // The tool tray and insulation crush below the folded skin.
+                    if (part == PanelPart.TrunkLiner)
+                    {
+                        motion.y -= (.52f * ridge + .38f * compression) * deck;
+                        motion.z += .32f * compression;
+                    }
+                }
+                else if (part is PanelPart.Hood or PanelPart.Trunk)
                 {
                     float along = w140 ? Mathf.InverseLerp(rear ? 1.94f : 1.14f, rear ? 2.56f : 2.46f, endZ)
                         : Mathf.InverseLerp(rear ? 1.32f : 1.11f, 2.02f, endZ);
                     float ridge = 1f - Mathf.Abs(Mathf.Repeat(along * 2f, 1f) * 2f - 1f);
                     motion.y = ridge * Mathf.SmoothStep(0f, 1f, along * 5f);
+                }
+                else if (e34 && !rear)
+                {
+                    // The bumper, air intake and lamp rail share the same crush line.
+                    // A narrower crease in the grille folds the slats into the radiator.
+                    float height = Mathf.InverseLerp(.25f, .8f, rest.y);
+                    motion.x += Mathf.Sign(rest.x) * .15f * Mathf.SmoothStep(0f, 1f, Mathf.Abs(rest.x) / .7f) * nose;
+                    motion.y = (-.36f + .27f * height) * nose;
+                    if (part == PanelPart.Grille)
+                    {
+                        // Buckle the thin grille around a narrow obstacle. A flat
+                        // wall pushes the full carrier back without this crease.
+                        float width = span.y - span.x;
+                        float centre = (span.x + span.y) * .5f;
+                        float h = Mathf.InverseLerp(.54f, .74f, rest.y);
+                        float ridge = Mathf.Abs(rest.x - centre - .055f * (h - .5f));
+                        float fold = Mathf.Clamp01(1f - ridge / .24f) * Mathf.Clamp01(1f - width);
+                        motion.z += (.10f - .54f * fold) * nose;
+                        motion.y -= (.06f + .46f * fold * h) * nose;
+                        motion.x += .13f * fold * (1f - Mathf.Abs(2f * h - 1f)) * nose;
+                    }
                 }
                 else if (part == PanelPart.Grille)
                 {
@@ -1144,11 +1218,11 @@ namespace Driving
         static void RefreshPanel(Panel panel, bool deferNormals = false)
         {
             panel.mesh.vertices = panel.vertices;
-            if (panel.badge)
+            if (panel.fitting)
             {
-                int i = panel.badgeMount;
+                int i = panel.fittingMount;
                 var shift = panel.filter.transform.TransformVector(panel.vertices[i] - panel.rest[i]);
-                panel.badge.localPosition = panel.badgeRest + panel.badge.parent.InverseTransformVector(shift);
+                panel.fitting.localPosition = panel.fittingRest + panel.fitting.parent.InverseTransformVector(shift);
             }
             if (deferNormals) panel.normalsPending = true;
             else UpdatePanelNormals(panel);
@@ -1182,7 +1256,7 @@ namespace Driving
         void BreakLamp(Lamp lamp)
         {
             lamp.broken = true;
-            if (separateHeadlightGlass && lamp.lens.name == "Headlight")
+            if (lamp.lens.name == "Headlight" ? separateHeadlightGlass : separateRearGlass)
             {
                 var bounds = lamp.lens.bounds;
                 lamp.lens.enabled = false;
@@ -1218,7 +1292,7 @@ namespace Driving
             float frontal = Mathf.Clamp01(-Vector3.Dot(direction, transform.forward));
             float hitZ = transform.InverseTransformPoint(point).z;
             bool frontHit = frontal > .25f && hitZ > .6f;
-            var crush = new EndCrush { direction = transform.InverseTransformDirection(direction), w140 = useW140Panels };
+            var crush = new EndCrush { direction = transform.InverseTransformDirection(direction), w140 = useW140Panels, e34 = isE34 };
             bool rearHit = panelState.frontSupport != null && crush.direction.z > .25f && hitZ < -.6f;
             if (panelState.frontSupport != null && (frontHit || rearHit))
             {
@@ -1231,6 +1305,15 @@ namespace Driving
             {
                 // A rotated lens's world bounds can reach across the grille. Use the
                 // actual contact span for the W140's independently mounted end lights.
+                if (crush.e34 && rearHit)
+                {
+                    var p = transform.InverseTransformPoint(lens.transform.position);
+                    if (p.z < -2f)
+                    {
+                        float load = crush.LateralLoad(p.x);
+                        return load > .2f && load * speed >= 3.5f;
+                    }
+                }
                 if (useW140Panels && (frontHit || rearHit))
                 {
                     var mount = transform.InverseTransformPoint(lens.transform.position);
@@ -1241,20 +1324,15 @@ namespace Driving
                     return crush.LateralLoad(transform.InverseTransformPoint(lens.transform.position).x) > .2f;
                 return Vector3.Distance(lens.bounds.ClosestPoint(point), point) < radius;
             }
-            foreach(var indicator in indicators)
-                if(!indicator.broken && indicator.lens && StruckLens(indicator.lens, dentRadius))
-                {
-                    indicator.broken=true; indicator.lens.enabled=false;
-                    if(indicator.light) indicator.light.enabled=false;
-                }
+            bool hoodDetached = panelState.damagedHood?.Detached == true;
             foreach(var panel in panelState.panels)
             {
                 if(!panel.filter||!panel.filter.transform.IsChildOf(transform)) continue;
-                if (panel.part == PanelPart.Hood && panelState.damagedHood?.Detached == true) continue;
+                if (panel.part == PanelPart.Hood && hoodDetached) continue;
                 var view=panel.filter.transform; bool changed=false;
                 float hoodDent = 0f, newHoodDent = 0f;
                 bool crushFront = frontHit && (panel.part is PanelPart.Hood or PanelPart.Body or PanelPart.Grille or PanelPart.Fender);
-                bool crushRear = rearHit && (panel.part is PanelPart.Trunk or PanelPart.Body or PanelPart.RearLamp);
+                bool crushRear = rearHit && (panel.part is PanelPart.Trunk or PanelPart.TrunkLiner or PanelPart.Body or PanelPart.RearLamp);
                 bool endCrush = (crushFront && panelState.frontSupport != null) || crushRear;
                 var toWorld = view.localToWorldMatrix;
                 var fromWorld = view.worldToLocalMatrix;
@@ -1333,7 +1411,7 @@ namespace Driving
                         antenna.transform.localPosition = VehicleAntenna.Mount + toCar.MultiplyVector(offset);
                     }
                 }
-                if (newHoodDent >= .05f && TryGetComponent<VehicleAudio>(out var hoodAudio))
+                if (panel == panelState.hoodPanel && newHoodDent >= .05f && TryGetComponent<VehicleAudio>(out var hoodAudio))
                     hoodAudio.PlayHoodFold(view.TransformPoint(panel.mesh.bounds.center), newHoodDent);
                 if (Application.isPlaying && body && speed >= 8f && hoodDent >= .14f &&
                     TryGetComponent<VehicleInteractions>(out var controls) && controls.panels.Length > 4 && controls.panels[4] == view)
@@ -1342,12 +1420,28 @@ namespace Driving
                     panelState.damagedHood.Strike(speed, panel.mesh.bounds);
                 }
                 if (Application.isPlaying && changed && body && speed >= detachSpeed && view.name == "Trunk" &&
+                    (!crush.e34 || crush.LateralLoad(0) * speed >= detachSpeed) &&
                     transform.InverseTransformPoint(point).z < -1f && Vector3.Dot(direction, transform.forward) > .45f &&
                     TryGetComponent<VehicleInteractions>(out var rearControls) && rearControls.panels.Length > 5 && rearControls.panels[5] == view)
                 {
-                    panelState.damagedTrunk ??= new DamagedLid(view, body, panel.mesh.bounds, canTearOff: false);
+                    panelState.damagedTrunk ??= CreateDamagedTrunk(panel);
                     panelState.damagedTrunk.Strike(speed, panel.mesh.bounds);
                 }
+            }
+            if (HasE34Front) UpdateE34Front();
+            foreach (var indicator in indicators)
+            {
+                if (indicator.broken || !indicator.lens) continue;
+                if (crush.e34 && rearHit && indicator.lens.name.StartsWith("RearIndicator_") && speed < 5f) continue;
+                bool corner = HasE34Front && indicator.lens.name is ("PositionLamp_L" or "PositionLamp_R");
+                if (corner)
+                {
+                    if (!E34LensStrained(indicator.lens) && (speed < 5f || !StruckLens(indicator.lens, .25f))) continue;
+                }
+                else if (!StruckLens(indicator.lens, dentRadius)) continue;
+                indicator.broken = true;
+                indicator.lens.enabled = false;
+                if (indicator.light) indicator.light.enabled = false;
             }
             if (hoodSmoke) PositionEngineEmitter();
             if (Application.isPlaying && frontHit && panelState.hoodPanel != null && speed > 5f)
@@ -1368,7 +1462,7 @@ namespace Driving
             Glass brokenWindow = null;
             if(speed>=glassImpactSpeed)
                 foreach(var pane in glass)
-                    if(!pane.broken && pane.pane && pane.pane.enabled && pane.pane.gameObject.activeInHierarchy
+                    if(pane.pane && pane.pane.enabled && pane.pane.gameObject.activeInHierarchy && CanDamageGlassInCrash(pane, speed)
                         && Vector3.Distance(pane.pane.bounds.ClosestPoint(point),point)<Mathf.Lerp(.95f,1.65f,Mathf.InverseLerp(7,18,speed)))
                     {
                         var bounds = pane.pane.bounds;
@@ -1384,7 +1478,7 @@ namespace Driving
             foreach (var lamp in lamps)
             {
                 if (!lamp.lens) continue;
-                bool displaced = false;
+                bool displaced = HasE34Front && E34LensStrained(lamp.lens);
                 if (lamp.support != null)
                 {
                     var panel = lamp.support;
@@ -1434,6 +1528,7 @@ namespace Driving
                 }
                 float reach = part.small ? .55f : 1.4f;
                 if (!shifted && (speed < detachSpeed || Vector3.Distance(part.view.position, point) > reach)) continue;
+                GetComponent<VehicleLod>()?.SetBodyDamaged(true);
                 part.detached = true;
                 var velocity = body ? body.GetPointVelocity(part.view.position) : Vector3.zero;
                 part.view.SetParent(null, true);
@@ -1693,6 +1788,7 @@ namespace Driving
             if (smokeMaterial) { Release(smokeMaterial); smokeMaterial = null; }
             if (TryGetComponent<VehicleInteractions>(out var controls)) controls.RestoreDetachedDoors();
             if(!panelState.prepared) return;
+            if (HasE34Front) RestoreE34Front();
             if (snowCover) snowCover.RepairDents();
             foreach (var mount in mounts)
             {
@@ -1711,7 +1807,7 @@ namespace Driving
             foreach(var panel in panelState.panels)
                 if(panel.filter)
                 {
-                    if (panel.badge) panel.badge.localPosition = panel.badgeRest;
+                    if (panel.fitting) panel.fitting.localPosition = panel.fittingRest;
                     // A pooled car usually completed its trip without a collision.
                     // Its original vertices and normals are already on the GPU.
                     if (!panel.deformed) continue;
@@ -1745,6 +1841,7 @@ namespace Driving
                 indicator.broken=false;
             }
             RestoreGlass();
+            GetComponent<VehicleLod>()?.SetBodyDamaged(false);
         }
         GlassDebris GetDebris()
         {

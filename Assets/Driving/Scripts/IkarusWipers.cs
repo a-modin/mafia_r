@@ -49,6 +49,25 @@ namespace Driving
                 name = "Ikarus • blade contact", wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Point, hideFlags = HideFlags.DontSave
             };
+            // The shape of the swept area is fixed. Only the time of the
+            // latest blade contact changes while the bus is in use.
+            string path = CityBake.PathFor("ikarusWipers1", $"{size}|{Inner:R}|{Outer:R}|{Angle:R}|{MapWidth:R}");
+            if (!CityBake.Read(path, reader =>
+            {
+                var bytes = reader.ReadBytes(size * size);
+                if (bytes.Length != size * size) throw new System.IO.InvalidDataException();
+                map.SetPixelData(bytes, 0);
+            }))
+            {
+                BuildContactMap(map, size);
+                CityBake.Write(path, writer => writer.Write(map.GetPixelData<byte>(0).ToArray()));
+            }
+            map.Apply(false, false);
+            return map;
+        }
+
+        static void BuildContactMap(Texture2D map, int size)
+        {
             var data = map.GetPixelData<byte>(0);
             for (int j = 0; j < size; j++)
             for (int i = 0; i < size; i++)
@@ -59,8 +78,6 @@ namespace Driving
                 data[j*size+i] = r2 < Inner*Inner || r2 > Outer*Outer || Mathf.Abs(a) > Angle
                     ? (byte)255 : (byte)Mathf.RoundToInt(253 * Mathf.InverseLerp(-Angle, Angle, a));
             }
-            map.Apply(false, false);
-            return map;
         }
 
         public void Pose(float pose)

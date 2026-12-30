@@ -47,6 +47,8 @@ namespace Driving.Streets
         // Zero keeps the exact metre width of yard roads and pre-lane plans.
         public const float LaneWidth = 3.5f;
         [SerializeField] int lanes;
+        [SerializeField] float dashOffset;
+        public float DashOffset => dashOffset;
         public int Lanes => lanes;
         public int TrafficLanes => lanes != 0 ? lanes : width >= 5.6f ? 2 : 1;
         public float LaneOffset(int index) => TrafficLanes == 1 ? 0 : (index + .5f) * width / TrafficLanes;
@@ -109,6 +111,7 @@ namespace Driving.Streets
         public Street CopyProfile()
         {
             var copy = Copy();
+            copy.dashOffset = 0;
             copy.crossings = Array.Empty<Crosswalk>();
             copy.manualIron = false;
             copy.iron = Array.Empty<IronAnchor>();
@@ -137,6 +140,7 @@ namespace Driving.Streets
         public Street Split(float t)
         {
             var tail = Copy();
+            if (lanes > 0) tail.dashOffset += new StreetTraffic.Road(this).DistanceAt(t);
             if (manualIron && t > 0 && t < 1)
             {
                 var first = new List<IronAnchor>();

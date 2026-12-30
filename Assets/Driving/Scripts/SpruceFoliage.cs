@@ -8,8 +8,8 @@ namespace Driving
     internal sealed class SpruceFoliage
     {
         const int Rows = SpruceBranches.Segments + 1;
-        const int TwigSides = 4;
-        const int TwigSteps = 4;
+        internal const int TwigSides = 4;
+        internal const int TwigSteps = 4;
         System.Random random;
         readonly Surface twigs = new();
         readonly Surface needles = new();

@@ -11,6 +11,7 @@ namespace Driving
         const float ScreenFraction = .105f;
         [SerializeField] LODGroup group;
         [SerializeField] SkinnedMeshRenderer near, far;
+        internal SkinnedMeshRenderer Far => far;
         static readonly Dictionary<Material, Material> fading = new();
 
         // Built-in Standard lacks the LOD_FADE_CROSSFADE variant. Share the
@@ -46,7 +47,7 @@ namespace Driving
                 near.sharedMesh = null;
                 near.sharedMesh = pair.full;
             }
-            materials[0] = dressed ? pair.clothing : pair.body;
+            if (pair.body) materials[0] = dressed ? pair.clothing : pair.body;
             for (int i = 0; i < materials.Length; i++) materials[i] = WithFade(materials[i]);
             near.sharedMaterials = materials;
 
@@ -64,7 +65,7 @@ namespace Driving
             far.reflectionProbeUsage = near.reflectionProbeUsage;
             far.probeAnchor = near.probeAnchor;
             far.motionVectorGenerationMode = near.motionVectorGenerationMode;
-            materials[0] = dressed ? pair.simpleClothing : WithFade(pair.simple);
+            if (pair.simple) materials[0] = dressed ? pair.simpleClothing : WithFade(pair.simple);
             far.sharedMaterials = materials;
             if (near.HasPropertyBlock())
             {

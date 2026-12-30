@@ -17,11 +17,14 @@ namespace Driving
         internal static bool AutoCamera;
         internal static bool ShowHealth;
         internal static bool ShowBlood = true;
+        const string IconKey = Prefix + "WeaponIcons";
+        internal static int IconStyle { get; private set; } = WeaponIcons.DefaultStyle;
         static bool dirty;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Load()
         {
+            LoadIconStyle();
             StaminaCapacity = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "Stamina", DefaultStamina), 1, MaxStamina);
             ShowBlood = PlayerPrefs.GetInt(Prefix + "ShowBlood", 1) != 0;
             ShowHealth = PlayerPrefs.GetInt(Prefix + "ShowHealth", 0) != 0;
@@ -99,18 +102,33 @@ namespace Driving
             if (GUIUtility.hotControl == 0) Save();
         }
 
-        const float CompactWidth = 450f;
-        internal static float PanelHeight(float width) => width < CompactWidth ? 308f : 227f;
+        internal static void LoadIconStyle()
+        {
+            int saved = PlayerPrefs.GetInt(IconKey, WeaponIcons.DefaultStyle);
+            IconStyle = saved >= 0 && saved < WeaponIcons.Count ? saved : WeaponIcons.DefaultStyle;
+        }
+
+        internal static void SetIconStyle(int style)
+        {
+            if (style == IconStyle || style < 0 || style >= WeaponIcons.Count) return;
+            IconStyle = style;
+            PlayerPrefs.SetInt(IconKey, style);
+            dirty = true;
+        }
+
+        internal const float PanelHeight = 308f;
 
         internal static void Draw(Rect area, PistolController gun = null)
         {
             GUI.BeginGroup(area, GUI.skin.box);
+            SetIconStyle(WeaponIcons.DrawSelector(area.width, IconStyle));
+            bool compact = area.width < 450;
             Slider(area.width, 0, "Замах соперника", "Draw", ref DrawTime, .2f, 1.5f);
             Slider(area.width, 1, "Окно блока", "Block", ref BlockWindow, .1f, .6f);
             Slider(area.width, 2, "Разброс паузы", "Spread", ref PauseSpread, 0f, 1.5f);
-            Slider(area.width, 3, "Откат после неудачного блока", "MissRecovery", ref MissRecovery, 0f, 1.5f);
-            Slider(area.width, 4, "Заминка соперника при блоке", "Hesitation", ref BlockHesitation, 0f, 1.5f);
-            int capacity = (int)SliderRow(area.width, 5, "Выносливость (удары)", StaminaCapacity, 1, MaxStamina, whole: true);
+            Slider(area.width, 3, compact ? "Откат блока" : "Откат после неудачного блока", "MissRecovery", ref MissRecovery, 0f, 1.5f);
+            Slider(area.width, 4, compact ? "Заминка при блоке" : "Заминка соперника при блоке", "Hesitation", ref BlockHesitation, 0f, 1.5f);
+            int capacity = (int)SliderRow(area.width, 5, compact ? "Выносливость" : "Выносливость (удары)", StaminaCapacity, 1, MaxStamina, whole: true);
             if (capacity != StaminaCapacity)
             {
                 StaminaCapacity = capacity;
@@ -154,11 +172,10 @@ namespace Driving
 
         static float SliderRow(float width, int row, string label, float value, float min, float max, bool whole = false)
         {
-            bool stacked = width < CompactWidth;
-            float y = 5 + row * (stacked ? 40 : 27);
-            GUI.Label(new Rect(10, y, 210, 23), label);
-            float next = GUI.HorizontalSlider(stacked ? new Rect(10, y + 22, width - 20, 18)
-                : new Rect(220, y + 6, width - 292, 18), value, min, max);
+            float left = width < 450 ? 145 : 220;
+            float y = 90 + row * 26;
+            GUI.Label(new Rect(10, y, left - 10, 23), label);
+            float next = GUI.HorizontalSlider(new Rect(left, y + 5, width - left - 66, 18), value, min, max);
             next = whole ? Mathf.Round(next) : Mathf.Round(next * 20f) / 20f;
             GUI.Label(new Rect(width - 61, y, 58, 23), whole ? $"{next:0}" : $"{next:0.00} с");
             return next;

@@ -280,6 +280,9 @@ namespace Driving
 
         void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureCameraFollow = DriveMainTrace.Measure(MainPart.CameraFollow);
+#endif
             if(FreeMode || !target) { LeaveEyeView(); idleTarget=null; if (FreeMode && !playerOpen) ApplyBlastShake(); return; }
             if(SceneModeSwitch.IsPaused) return;
             float dt=Time.deltaTime;
@@ -855,6 +858,8 @@ namespace Driving
         bool PointerOverControls()
         {
             var pixel = new Vector2(DesktopInput.Position.x, Screen.height - DesktopInput.Position.y);
+            var gun = Driver && Driver.walker ? Driver.walker.Gun : null;
+            if (Cursor.visible && gun && gun.OverWeaponIcon(pixel)) return true;
             if (navigation && navigation.PointerOverControls(pixel)) return true;
             if(!SceneModeSwitch.InterfaceVisible) return false;
             if (PointerOverSceneControls != null) return PointerOverSceneControls(pixel);
@@ -875,7 +880,7 @@ namespace Driving
             }
             else if (!hide && hiddenForAim)
             {
-                Cursor.visible = true;
+                Cursor.visible = !ReelsMode.Active;
                 hiddenForAim = false;
             }
         }
@@ -885,7 +890,7 @@ namespace Driving
             if (captured) return;
             HidePointerForAim(false);
             previousCursorLock = Cursor.lockState;
-            previousCursorVisible = Cursor.visible;
+            previousCursorVisible = ReelsMode.Active || Cursor.visible;
             captured = true;
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
@@ -894,7 +899,7 @@ namespace Driving
         {
             if(!captured) return;
             captured = false;
-            dragging=false; Cursor.lockState=previousCursorLock; Cursor.visible=previousCursorVisible;
+            dragging=false; Cursor.lockState=previousCursorLock; Cursor.visible=previousCursorVisible && !ReelsMode.Active;
         }
         void ResumeControls() => CursorMode = false;
 

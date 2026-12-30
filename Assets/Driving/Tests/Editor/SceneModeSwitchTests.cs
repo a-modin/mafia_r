@@ -48,7 +48,9 @@ namespace Driving.Tests
             static void AssertStartScene(string expected)
             {
                 Driving.Editor.DrivingFirstOpen.SetStartScene();
-                Assert.AreEqual(expected, UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene));
+                Assert.AreEqual(expected, SceneModeSwitch.LastScenePath);
+                Assert.AreEqual(Application.isBatchMode ? expected : SceneModeSwitch.LoadingPath,
+                    UnityEditor.AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene));
             }
         }
 
@@ -134,6 +136,7 @@ namespace Driving.Tests
         {
             yield return new EnterPlayMode();
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
+            if (switcher.IsLoading) yield return WaitFor(SceneModeSwitch.LastScenePath);
             switcher.SwitchTo(SceneModeSwitch.RagdollPath);
             yield return WaitFor(SceneModeSwitch.RagdollPath);
             var playgroundCamera = Camera.main.GetComponent<TopDownCamera>();
@@ -178,9 +181,12 @@ namespace Driving.Tests
         [UnityTest]
         public IEnumerator StartsInSparringAndCanSwitchToTheGameAndBack()
         {
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.LoadingPath));
             EditorSceneManager.OpenScene(SceneModeSwitch.GamePath);
+            EditorSceneManager.playModeStartScene = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(SceneModeSwitch.LoadingPath);
+            SceneModeSwitch.RememberScene(SceneModeSwitch.SparringPath);
             yield return new EnterPlayMode();
+            yield return WaitFor(SceneModeSwitch.SparringPath);
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
             var arena = Object.FindFirstObjectByType<SparringArena>();
             Assert.That(arena, Is.Not.Null);
@@ -189,8 +195,11 @@ namespace Driving.Tests
             switcher.SwitchTo(SceneModeSwitch.GamePath);
             yield return WaitFor(SceneModeSwitch.GamePath);
             Assert.IsTrue(Object.FindFirstObjectByType<VehicleInput>().walker.IsWalking);
+            float speed = Time.timeScale;
             switcher.SwitchTo(SceneModeSwitch.CourtyardPath);
+            Assert.IsTrue(switcher.IsLoading);
             yield return WaitFor(SceneModeSwitch.CourtyardPath);
+            Assert.AreEqual(speed, Time.timeScale);
             Assert.IsTrue(Object.FindFirstObjectByType<CourtyardObjectEditor>().isActiveAndEnabled);
             switcher.SwitchTo(SceneModeSwitch.SparringPath);
             yield return WaitFor(SceneModeSwitch.SparringPath);
@@ -330,7 +339,7 @@ namespace Driving.Tests
                 yield return null;
                 modes.RestartGame();
                 float deadline = Time.realtimeSinceStartup + 45;
-                while (editor && Time.realtimeSinceStartup < deadline) yield return null;
+                while ((editor || modes.IsLoading) && Time.realtimeSinceStartup < deadline) yield return null;
                 Assert.That(editor == null);
                 yield return null;
                 var yard = GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform;
@@ -411,7 +420,7 @@ namespace Driving.Tests
                 yield return null;
                 modes.RestartGame();
                 float deadline = Time.realtimeSinceStartup + 45;
-                while (editor && Time.realtimeSinceStartup < deadline) yield return null;
+                while ((editor || modes.IsLoading) && Time.realtimeSinceStartup < deadline) yield return null;
                 Assert.That(editor == null);
                 yield return null;
                 var playground = GameObject.Find(CourtyardHouseLayout.PlaygroundName).transform;
@@ -640,7 +649,7 @@ namespace Driving.Tests
                 Assert.That(editor.isActiveAndEnabled);
                 modes.RestartGame();
                 float deadline = Time.realtimeSinceStartup + 45;
-                while (editor && Time.realtimeSinceStartup < deadline) yield return null;
+                while ((editor || modes.IsLoading) && Time.realtimeSinceStartup < deadline) yield return null;
                 Assert.That(editor == null);
                 yield return null;
                 Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.CourtyardPath));
@@ -783,7 +792,7 @@ namespace Driving.Tests
             var switcher = Object.FindFirstObjectByType<SceneModeSwitch>();
             Assert.That(switcher, Is.Not.Null);
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(SceneModeSwitch.SparringPath));
-            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.SparringPath));
+            Assert.That(UnityEditor.EditorBuildSettings.scenes.First(s => s.enabled).path, Is.EqualTo(SceneModeSwitch.LoadingPath));
             yield return null;
             switcher.SwitchTo(SceneModeSwitch.ViewerPath);
             yield return WaitFor(SceneModeSwitch.ViewerPath);
@@ -1259,9 +1268,11 @@ namespace Driving.Tests
 
         static IEnumerator WaitFor(string path)
         {
-            float deadline = Time.realtimeSinceStartup + 15;
-            while (SceneManager.GetActiveScene().path != path && Time.realtimeSinceStartup < deadline)
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            float deadline = Time.realtimeSinceStartup + 45;
+            while ((modes.IsLoading || SceneManager.GetActiveScene().path != path) && Time.realtimeSinceStartup < deadline)
                 yield return null;
+            Assert.IsFalse(modes.IsLoading);
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(path));
         }
     }

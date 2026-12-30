@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Driving.Streets
@@ -34,6 +35,13 @@ namespace Driving.Streets
                 end = Length;
             }
 
+            public float DistanceAt(float t)
+            {
+                float u = Mathf.Clamp01(t) * (metres.Length - 1);
+                int i = Mathf.Min((int)u, metres.Length - 2);
+                return Mathf.Lerp(metres[i], metres[i + 1], u - i);
+            }
+
             public float Parameter(float distance)
             {
                 if (!street.curved) return Mathf.Clamp01(distance / Length);
@@ -65,7 +73,7 @@ namespace Driving.Streets
 
         // A road ending at the edge of the crossing still meets the other
         // centreline. Extend only the first/last segment, never an interior bend.
-        static void Connect(Road a, Road b, List<(Arm, Arm)> turns)
+        internal static IEnumerable<(float da, float db, float sine, float gap)> Intersections(Road a, Road b)
         {
             for (int i = 1; i < a.points.Length; i++)
             for (int j = 1; j < b.points.Length; j++)
@@ -101,10 +109,18 @@ namespace Driving.Streets
                     }
                 }
 
+                yield return (da, db, sine, Mathf.Max(gapA, gapB));
+            }
+        }
+
+        static void Connect(Road a, Road b, List<(Arm, Arm)> turns)
+        {
+            foreach (var (da, db, _, gap) in Intersections(a, b))
+            {
                 float radius = Mathf.Clamp((a.street.width + b.street.width) * .48f, 4.5f, 9);
                 if (a.street.Lanes > 2 || b.street.Lanes > 2)
                     radius = Mathf.Max(radius, Mathf.Max(a.street.width, b.street.width) * .5f + 3);
-                radius = Mathf.Max(radius, Mathf.Max(gapA, gapB) + 1.5f);
+                radius = Mathf.Max(radius, gap + 1.5f);
                 var armsA = Approaches(a, da, b.street.width * .5f, radius);
                 var armsB = Approaches(b, db, a.street.width * .5f, radius);
                 foreach (var from in armsA)
@@ -179,12 +195,70 @@ namespace Driving.Streets
 
         public static Texture2D Bake(StreetPlan plan, out float coverage, bool keepReadable = false)
         {
+            var bake = Rasterize(plan.items, SystemInfo.maxTextureSize);
+            coverage = bake.span;
+            return bake.Upload(keepReadable);
+        }
+
+        // A wide map can be mostly empty. Keep only touched blocks on the worker
+        // and create the Unity texture on the main thread once the roads are ready.
+        internal sealed class Tracks
+        {
+            const int Side = 128;
+            readonly int size, columns;
+            readonly byte[][] blocks;
+            internal readonly float span;
+
+            internal Tracks(int size, float span)
+            {
+                this.size = size;
+                this.span = span;
+                columns = (size + Side - 1) / Side;
+                blocks = new byte[columns * columns][];
+            }
+
+            internal ref byte Pixel(int x, int y)
+            {
+                var block = blocks[y / Side * columns + x / Side] ??= new byte[Side * Side];
+                return ref block[y % Side * Side + x % Side];
+            }
+
+            internal Texture2D Upload(bool keepReadable = false)
+            {
+                var map = new Texture2D(size, size, TextureFormat.R8, true, true)
+                    { name = "Packed traffic", wrapMode = TextureWrapMode.Clamp };
+                var pixels = map.GetRawTextureData<byte>().AsSpan().Slice(0, size * size);
+                pixels.Clear();
+                for (int i = 0; i < blocks.Length; i++)
+                {
+                    if (blocks[i] == null) continue;
+                    int x = i % columns * Side, y = i / columns * Side;
+                    int width = Mathf.Min(Side, size - x);
+                    for (int row = 0; row < Side && y + row < size; row++)
+                        new System.ReadOnlySpan<byte>(blocks[i], row * Side, width).CopyTo(pixels.Slice((y + row) * size + x));
+                }
+                map.Apply(true, !keepReadable);
+                return map;
+            }
+        }
+
+        internal static Task<Tracks> PrepareAsync(StreetPlan plan)
+        {
+            int limit = SystemInfo.maxTextureSize;
+            var roads = new List<Street>();
+            foreach (var street in plan.items)
+                if (!street.Area && street.kind == Feature.Road) roads.Add(street.CopyProfile());
+            return Task.Run(() => Rasterize(roads, limit));
+        }
+
+        static Tracks Rasterize(List<Street> items, int limit)
+        {
             // Keep the original 120 m courtyard sampling density as roads expand.
             // Leave a blank margin for turns, wheel offsets and filtered samples.
             var roads = new List<Road>();
             var turns = new List<(Arm, Arm)>();
             float radius = 60f;
-            foreach (var street in plan.items)
+            foreach (var street in items)
             {
                 if (street.Area || street.kind != Feature.Road) continue;
                 var road = new Road(street);
@@ -194,13 +268,9 @@ namespace Driving.Streets
                     radius = Mathf.Max(radius, Mathf.Max(Mathf.Abs(point.x), Mathf.Abs(point.y)) + margin);
             }
             float span = Mathf.Min(2f * StreetPlan.Limit, 15f * Mathf.Ceil(2f * radius / 15f));
-            coverage = span;
-            int size = Mathf.Min(SystemInfo.maxTextureSize, Mathf.CeilToInt(span * 2048f / 120f));
-            var map = new Texture2D(size, size, TextureFormat.R8, true, true)
-                { name = "Packed traffic", wrapMode = TextureWrapMode.Clamp };
+            int size = Mathf.Min(limit, Mathf.CeilToInt(span * 2048f / 120f));
+            var tracks = new Tracks(size, span);
             float scale = size / span;
-            var pixels = map.GetRawTextureData<byte>();
-            pixels.AsSpan().Slice(0, size * size).Clear();
             for (int i = 0; i < roads.Count; i++)
             for (int j = 0; j < i; j++)
                 Connect(roads[i], roads[j], turns);
@@ -227,8 +297,7 @@ namespace Driving.Streets
                 Turn(a, b);
                 if (a.road.TwoWay || b.road.TwoWay) Turn(b, a);
             }
-            map.Apply(true, !keepReadable);
-            return map;
+            return tracks;
 
             void Pair(Pass pass, float along)
             {
@@ -284,8 +353,8 @@ namespace Driving.Streets
                 for (int j = Mathf.Max(0,y-3); j <= Mathf.Min(size-1,y+3); j++)
                 for (int i = Mathf.Max(0,x-3); i <= Mathf.Min(size-1,x+3); i++)
                 {
-                    int index = j * size + i;
-                    if (pixels[index] >= strength * 255) continue;
+                    ref byte pixel = ref tracks.Pixel(i, j);
+                    if (pixel >= strength * 255) continue;
                     var delta = (new Vector2(i,j) - uv) / scale;
                     float r2 = delta.sqrMagnitude;
                     if (r2 >= .18f * .18f) continue;
@@ -298,7 +367,7 @@ namespace Driving.Streets
                         float slot = Mathf.Abs(phase - Mathf.Floor(phase + .5f));
                         value *= .64f + .36f * Mathf.Clamp01(slot * 3.8f);
                     }
-                    pixels[index] = (byte)Mathf.Max(pixels[index], Mathf.RoundToInt(value * 255));
+                    pixel = (byte)Mathf.Max(pixel, Mathf.RoundToInt(value * 255));
                 }
             }
         }

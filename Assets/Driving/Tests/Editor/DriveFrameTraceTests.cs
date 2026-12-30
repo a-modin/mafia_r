@@ -99,6 +99,7 @@ namespace Driving.Tests
                 var world = root.AddComponent<WorldAtmosphere>();
                 world.follow = root.AddComponent<TopDownCamera>();
                 world.follow.target = root.transform;
+                var lights = root.AddComponent<StreetLightShadows>();
                 root.transform.position = new Vector3(12.5f, 0, -10.25f);
                 var names = DriveMarkers.Names(new[] { "Camera.Render" });
                 var times = new double[names.Length];
@@ -107,6 +108,7 @@ namespace Driving.Tests
                 using (var trace = new DriveFrameTrace("NewCourtyard", names, path))
                 {
                     trace.Write(world, 10, 4, 20, 1, 0, -1, times);
+                    lights.cacheStaticShadows = false;
                     trace.Write(world, 11, 4.04, 40, 2, 1, -1, times);
                 }
                 using (var trace = new DriveFrameTrace("NewCourtyard", names, path))
@@ -118,6 +120,8 @@ namespace Driving.Tests
                 for (int i = 1; i < rows.Length; i++)
                     Assert.That(rows[i].Split(','), Has.Length.EqualTo(columns.Length));
                 string Value(int i, string field) => rows[i].Split(',')[Array.IndexOf(columns, field)];
+                Assert.That(Value(1, "cache_on"), Is.EqualTo("1"));
+                Assert.That(Value(2, "cache_on"), Is.EqualTo("0"));
                 Assert.That(Value(1, "below50"), Is.EqualTo("0"));
                 Assert.That(Value(2, "below50"), Is.EqualTo("1"));
                 Assert.That(Value(3, "below50"), Is.EqualTo("0"));

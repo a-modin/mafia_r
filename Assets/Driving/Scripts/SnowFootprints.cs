@@ -33,13 +33,17 @@ namespace Driving
         public void ResetStride() { leftBoot.sampled=rightBoot.sampled=false; connected=false; left=true; untilNext=StepDistance*0.5f; }
         void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureFootprints = DriveMainTrace.Measure(MainPart.Footprints);
+#endif
             if(WorldAtmosphere.SnowTracksOff || !walker || !walker.IsWalking || !walker.controller || !walker.controller.enabled)
             { ResetStride(); return; }
             var snow=Ground;
             bool grounded=walker.controller.isGrounded && !walker.ControlsLocked && !walker.IsFallen;
             if(!snow || !grounded) { ResetStride(); return; }
-            // Only use the distance stride when there is no animated sole to sample.
-            if(!UsesAnimatedFeet)
+            // Culled bones keep their last pose. Use real travel for distant
+            // footsteps and resume sampling the boots when the walker returns.
+            if(walker.passer?.Detailed == false || !UsesAnimatedFeet)
             {
                 RecordPose(snow,transform.position,transform.rotation,true);
                 return;
@@ -111,9 +115,7 @@ namespace Driving
             heel.y=ground.point.y+Mathf.Max(0,ankle.y-baseY-.13f);
             bool combatMovement=walker.InGuard && boot.sampled &&
                 Vector3.ProjectOnPlane(front-boot.lastFront,Vector3.up).sqrMagnitude>.000004f;
-            // Distant off-camera pedestrians still leave prints at footfall. Skip
-            // the continuous shin and toe sweeps between those steps.
-            if(walker.passer?.detailedSnow != false && (!StreetSnow || StreetSnow.HasStreetSnow) &&
+            if((!StreetSnow || StreetSnow.HasStreetSnow) &&
                 (walker.MovementAmount>.01f || combatMovement))
             {
                 float waist=walker.controller.bounds.size.y*.55f;

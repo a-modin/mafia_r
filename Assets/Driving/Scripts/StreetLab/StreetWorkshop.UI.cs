@@ -309,7 +309,7 @@ namespace Driving.Streets
 
         internal void DrawToolbar()
         {
-            var bar = new SceneModeSwitch.CityToolbar(car ? 1 : 4, car ? 0 : 7);
+            var bar = new SceneModeSwitch.CityToolbar(car ? 1 : 5, car ? 0 : 7);
             if (car)
             {
                 if (bar.Button("К редактированию")) StopDrive();
@@ -321,6 +321,11 @@ namespace Driving.Streets
                 bar.ObjectTools(courtyard, null);
                 bar.GridTools(courtyard);
                 bar.Lighting(courtyard);
+                if (bar.Button("Города"))
+                {
+                    courtyard.ExitRoads(true);
+                    courtyard.ShowCities();
+                }
                 if (bar.Button("Открыть")) Load();
                 if (bar.Button("Сохранить")) Save();
             }

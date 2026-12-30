@@ -468,6 +468,7 @@ namespace Driving
         {
             var door = panels[index];
             // Retain the original hierarchy so a repair restores windows and their references.
+            GetComponent<VehicleLod>()?.SetBodyDamaged(true);
             var loose = Instantiate(door.gameObject, door.position, door.rotation);
             loose.transform.localScale = door.lossyScale;
             if (TryGetComponent<VehicleGrime>(out var finish) && finish.isActiveAndEnabled)
@@ -546,6 +547,18 @@ namespace Driving
             closedVents=new Quaternion[vents.Length]; ventAxes=new Vector3[vents.Length];
             for(int i=0;i<vents.Length;i++) if(vents[i]) { closedVents[i]=vents[i].localRotation; ventAxes[i]=vents[i].InverseTransformDirection(transform.up).normalized; }
         }
+        internal bool ClosedForBatch(int included)
+        {
+            if (progress == null || progress.Length != panels.Length) return false;
+            for (int i = 0; i < panels.Length; i++)
+            {
+                if ((included & (1 << i)) == 0) continue;
+                if (progress[i] > 0 || open[i] || !panels[i] || !panels[i].gameObject.activeSelf ||
+                    panels[i].localRotation != closedPanels[i]) return false;
+            }
+            return true;
+        }
+
         internal Quaternion ClosedPanelRotation(int index) => closedPanels[index];
         public bool IsPanelOpen(int index)
         {
@@ -659,7 +672,7 @@ namespace Driving
                 source.Stop();
                 source.pitch = 1f + index * .009f;
             }
-            source.PlayOneShot(clip, ikarus ? .45f : .35f);
+            source.PlayOneShotOutside(clip, ikarus ? .45f : .35f);
         }
         // Detaching hides the mounted leaf. Its loose physics copy can disappear independently.
         public bool IsDoorDetached(int index) =>

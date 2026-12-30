@@ -82,6 +82,9 @@ namespace Driving
         }
         void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureVehicleVisuals = DriveMainTrace.Measure(MainPart.VehicleVisuals);
+#endif
             if (wheels == null || visuals == null) return;
             for (int i = 0; i < Mathf.Min(wheels.Length, visuals.Length); i++)
             {

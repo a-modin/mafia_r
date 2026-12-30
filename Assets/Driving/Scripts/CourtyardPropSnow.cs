@@ -22,7 +22,8 @@ namespace Driving
         bool pitchedRoof;
         MetalGarageSnow.Level[] garageLevels;
         LODGroup garageLod;
-        bool surfaceDirty;
+        bool surfaceDirty, topOnly;
+        int topIndices;
         internal bool ManagedByEditor { get; set; }
 
         [SerializeField] MeshFilter accumulationSurface;
@@ -56,23 +57,8 @@ namespace Driving
             if (currentDepth > 0) SetDepth(currentDepth);
         }
 
-        internal void Rebuild()
+        void EnsureRenderer(MetalGarage garage, ShellGarage shell)
         {
-            surfaceDirty = false;
-            surface.Clear();
-            accumulation.Clear();
-            triangles.Clear();
-
-            localUp = transform.InverseTransformVector(Vector3.up);
-            var toLocal = transform.worldToLocalMatrix;
-            var origin = transform.position;
-            var welded = new Dictionary<Vector3Int, int>();
-            var rim = new Dictionary<(int, int), (int from, int to, int uses)>();
-            var kiosk = accumulationSurface ? GetComponentInParent<KioskSnowWear>() : null;
-            bool substation = accumulationSurface && GetComponentInChildren<SubstationApron>(true);
-            var garage = GetComponent<MetalGarage>();
-            var shell = GetComponent<ShellGarage>();
-            var signal = GetComponent<TrafficLightModel>();
             if (!cover)
             {
                 var visual = new GameObject("Снег на объекте");
@@ -101,6 +87,108 @@ namespace Driving
                     new LOD(0, new Renderer[] { garageLevels[1].renderer })
                 });
             }
+        }
+
+        // A lilac has three separate accumulation surfaces. Their shape
+        // depends on the plant's scale and orientation, not its world position.
+        internal static string LilacPath(Quaternion q, float scale, float amount) =>
+            CityBake.PathFor("lilacSnow1", $"{q.x:R}|{q.y:R}|{q.z:R}|{q.w:R}|{scale:R}|{amount:R}");
+
+        internal static void InitialLilac(GameObject root, string path, float amount)
+        {
+            if (amount <= 0) return;
+            var parts = root.GetComponentsInChildren<CourtyardPropSnow>(true);
+            foreach (var part in parts)
+            {
+                part.EnsureRenderer(null, null);
+                part.initializedCover = true;
+            }
+            if (CityBake.Read(path, reader =>
+            {
+                if (reader.ReadInt32() != parts.Length) throw new System.IO.InvalidDataException();
+                foreach (var part in parts) CityBake.LoadMesh(reader, part.mesh);
+            }))
+            {
+                foreach (var part in parts)
+                {
+                    part.currentDepth = amount * part.automaticMaxDepth;
+                    part.surfaceDirty = false;
+                    part.restoredCover = true;
+                    part.cover.enabled = !part.burning && part.mesh.vertexCount > 0;
+                }
+                return;
+            }
+            foreach (var part in parts)
+            {
+                part.surfaceDirty = true;
+                part.ApplyWeather(amount);
+            }
+            CityBake.Write(path, writer =>
+            {
+                writer.Write(parts.Length);
+                foreach (var part in parts) CityBake.SaveMesh(writer, part.mesh);
+            });
+        }
+
+        // Initial snow varies with world position, garage type and padlock.
+        // Store all three finished LOD meshes. A subsequent weather or lock
+        // change can rebuild the editable surface on demand.
+        bool restoredCover, initializedCover;
+
+        internal static string RoofPath(Vector3 point, bool shell, bool padlock, float depth) =>
+            CityBake.PathFor("garageSnow1", $"{point.x:R}|{point.z:R}|{shell}|{padlock}|{depth:R}");
+
+        internal void InitialRoof(float amount)
+        {
+            float depth = Mathf.Clamp01(amount) * automaticMaxDepth;
+            if (depth <= 0f) return;
+            var garage = GetComponent<MetalGarage>();
+            var shell = GetComponent<ShellGarage>();
+            var path = RoofPath(transform.position, shell, garage && garage.padlock.activeSelf, depth);
+            EnsureRenderer(garage, shell);
+            if (CityBake.Read(path, reader =>
+            {
+                CityBake.LoadMesh(reader, mesh);
+                foreach (var level in garageLevels) CityBake.LoadMesh(reader, level.mesh);
+            }))
+            {
+                currentDepth = depth;
+                surfaceDirty = false;
+                restoredCover = true;
+                garageLod.localReferencePoint = mesh.bounds.center;
+                garageLod.size = mesh.bounds.size.z;
+                cover.enabled = !burning;
+                foreach (var level in garageLevels) level.renderer.enabled = cover.enabled;
+                return;
+            }
+            surfaceDirty = true;
+            SetDepth(depth);
+            CityBake.Write(path, writer =>
+            {
+                CityBake.SaveMesh(writer, mesh);
+                foreach (var level in garageLevels) CityBake.SaveMesh(writer, level.mesh);
+            });
+        }
+
+        internal void Rebuild()
+        {
+            restoredCover = false;
+            surfaceDirty = false;
+            surface.Clear();
+            accumulation.Clear();
+            triangles.Clear();
+
+            localUp = transform.InverseTransformVector(Vector3.up);
+            var toLocal = transform.worldToLocalMatrix;
+            var origin = transform.position;
+            var welded = new Dictionary<Vector3Int, int>();
+            var rim = new Dictionary<(int, int), (int from, int to, int uses)>();
+            var kiosk = accumulationSurface ? GetComponentInParent<KioskSnowWear>() : null;
+            bool substation = accumulationSurface && GetComponentInChildren<SubstationApron>(true);
+            var garage = GetComponent<MetalGarage>();
+            var shell = GetComponent<ShellGarage>();
+            var signal = GetComponent<TrafficLightModel>();
+            EnsureRenderer(garage, shell);
             // Close the gap between the raised seams and the lower canopy rim.
             skirtDepth = signal ? .005f : shell ? .072f : kiosk ? .042f : substation ? .025f : 0f;
             int Vertex(Vector3 p, float thickness = 1f)
@@ -196,6 +284,7 @@ namespace Driving
                 }
             }
 
+            topIndices = triangles.Count;
             int count = surface.Count;
             foreach (var edge in rim.Values)
             {
@@ -276,13 +365,25 @@ namespace Driving
         internal void SetBurning(bool value)
         {
             burning = value;
-            if (cover) cover.enabled = !burning && currentDepth > 0 && triangles.Count > 0;
+            if (cover) cover.enabled = !burning && currentDepth > 0 && (restoredCover || triangles.Count > 0);
+        }
+
+        // On a distant small spruce the vertical skirts are thinner than a pixel.
+        // Keep all top faces and the original vertices used by falling clumps.
+        internal void ShowTopOnly(bool value)
+        {
+            if (value == topOnly) return;
+            topOnly = value;
+            if (!mesh || mesh.vertexCount == 0) return;
+            mesh.SetTriangles(triangles, 0, topOnly ? topIndices : triangles.Count, 0, false);
+            SceneMeshView.InvalidateEdges(mesh);
         }
 
         internal void SetDepth(float depth)
         {
+            if ((garageLevels != null || initializedCover) && !surfaceDirty && currentDepth == depth) return;
             currentDepth = depth;
-            if (!cover || surfaceDirty) Rebuild();
+            if (!cover || surfaceDirty || restoredCover) Rebuild();
             cover.enabled = !burning && depth > 0f && triangles.Count > 0;
             if (garageLevels != null)
                 foreach (var level in garageLevels) level.renderer.enabled = cover.enabled;
@@ -316,6 +417,7 @@ namespace Driving
             target.SetTriangles(triangles, 0);
             target.RecalculateNormals();
             target.RecalculateBounds();
+            if (target == mesh && topOnly) target.SetTriangles(triangles, 0, topIndices, 0, false);
         }
 
         void OnDestroy()

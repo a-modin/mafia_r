@@ -11,7 +11,7 @@ Shader "Driving/GrandmotherClothes"
     {
         Tags { "RenderType"="Opaque" }
         CGPROGRAM
-        #pragma surface surf Standard vertex:vert
+        #pragma surface surf Standard vertex:vert addshadow dithercrossfade
         #pragma target 3.0
         sampler2D _MainTex;
         fixed4 _Coat, _Scarf;

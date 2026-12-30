@@ -5,6 +5,10 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor
     {
         int dragAxis = -1, hotAxis = -1;
+        // Handles 0..2 move along an axis, 3..5 lock that axis.
+        const int FirstPlane = 3;
+        static readonly string[] PlaneNames = { "YZ", "XZ", "XY" };
+        Plane dragPlane;
         Material ringMaterial;
         const float RingRadius = 68;
         const int HalfSegments = 96;
@@ -14,9 +18,40 @@ namespace Driving
 
         void BeginAxisGrab(Vector2 pointer, int axis, Vector2 direction)
         {
-            BeginGrab(pointer, selected.root.transform.position);
+            var pivot = selected.root.transform.position;
+            var anchor = pivot;
+            if (axis >= FirstPlane)
+            {
+                var normal = Vector3.zero;
+                normal[axis - FirstPlane] = 1;
+                dragPlane = new Plane(normal, pivot);
+                if (!TryPlanePoint(pointer, out anchor)) return;
+            }
+            BeginGrab(pointer, anchor);
             dragAxis = axis;
             axisScreen = direction;
+        }
+
+        bool TryPlanePoint(Vector2 pointer, out Vector3 point)
+        {
+            var ray = view.ScreenPointToRay(new Vector3(pointer.x, Screen.height - pointer.y, 0));
+            point = default;
+            if (Mathf.Abs(Vector3.Dot(ray.direction, dragPlane.normal)) < .05f ||
+                !dragPlane.Raycast(ray, out float distance)) return false;
+            point = ray.GetPoint(distance);
+            return true;
+        }
+
+        void DragOnPlane(Vector2 pointer)
+        {
+            if (!TryPlanePoint(pointer, out var point)) return;
+            point += grabOffset;
+            int locked = dragAxis - FirstPlane;
+            point[locked] = grabStart[locked];
+            if (GridSnap)
+                for (int i = 0; i < 3; i++)
+                    if (i != locked) point[i] = Mathf.Round(point[i] / GridStep) * GridStep;
+            MoveGrab(point);
         }
 
         static void Stroke(Vector2 a, Vector2 b, Color color, float width = 2)
@@ -49,7 +84,7 @@ namespace Driving
             float best = 49;
             int hit = -1;
             if (tool == Tool.Rotate) return RotationRings(origin, pointer, draw, out direction);
-            Vector2 firstArrow = default, secondArrow = default;
+            System.Span<Vector2> arrows = stackalloc Vector2[3];
             for (int i = 0; i < 3; i++)
             {
                 Color color = grabbed != null && dragAxis == i ? FlatButtons.Selected : AxisColors[i];
@@ -59,10 +94,9 @@ namespace Driving
                 // Looking down a world axis can project two handles onto the same line.
                 // Flip one handle while keeping the drag direction in world space.
                 if (unit.sqrMagnitude < .001f) unit = arrow = new Vector2(.7071f, -.7071f);
-                if (Vector2.Dot(arrow, firstArrow) > .94f || Vector2.Dot(arrow, secondArrow) > .94f)
-                    arrow = -arrow;
-                if (i == 0) firstArrow = arrow;
-                if (i == 1) secondArrow = arrow;
+                for (int j = 0; j < i; j++)
+                    if (Vector2.Dot(arrow, arrows[j]) > .94f) { arrow = -arrow; break; }
+                arrows[i] = arrow;
                 var a = origin + 8 * arrow;
                 var b = origin + 84 * arrow;
                 if (draw)
@@ -78,6 +112,48 @@ namespace Driving
                 {
                     hit = i;
                     direction = unit * scale;
+                }
+            }
+
+            // Centre each square in the gap between its arrows that excludes the third arrow.
+            for (int i = 0; i < 3; i++)
+            {
+                var a = arrows[(i + 1) % 3];
+                var b = arrows[(i + 2) % 3];
+                var bisector = (a + b).normalized;
+                if (Vector2.Dot(bisector, arrows[i]) > Vector2.Dot(bisector, a)) bisector = -bisector;
+                var centre = origin + 52 * bisector;
+                var ray = view.ScreenPointToRay(new Vector3(centre.x, Screen.height - centre.y, 0));
+                // Edge-on planes cannot be dragged reliably.
+                if (bisector == Vector2.zero || Mathf.Abs(ray.direction[i]) < .1f) continue;
+                int handle = FirstPlane + i;
+                // Align the edges with the arrows, but keep narrow projections easy to grab.
+                var basis = Matrix4x4.identity;
+                if (Mathf.Abs(Vector2.Dot(a, b)) < .8f)
+                {
+                    basis.SetColumn(0, new Vector4(a.x, a.y, 0, 0));
+                    basis.SetColumn(1, new Vector4(b.x, b.y, 0, 0));
+                }
+                basis.SetColumn(3, new Vector4(centre.x, centre.y, 0, 1));
+                var rect = new Rect(-9, -9, 18, 18);
+                if (!draw)
+                {
+                    if (rect.Contains(basis.inverse.MultiplyPoint3x4(pointer))) return handle;
+                    continue;
+                }
+                bool active = (grabbed != null ? dragAxis : hotAxis) == handle;
+                var color = active ? FlatButtons.Selected : AxisColors[i];
+                var fill = color;
+                fill.a = active ? .85f : .48f;
+                var old = GUI.matrix;
+                GUI.matrix = old * basis;
+                GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, fill, 0, 2);
+                GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, color, 2, 2);
+                GUI.matrix = old;
+                if (active)
+                {
+                    var label = centre + bisector * 31;
+                    GUI.Box(new Rect(label.x - 18, label.y - 11, 36, 22), PlaneNames[i]);
                 }
             }
             return hit;

@@ -100,7 +100,7 @@ namespace Driving
             // Seven offsets across six sweeps keep simultaneous patrol spawns out of unison.
             siren.timeSamples = siren.clip.samples * nextSirenOffset / 7;
             nextSirenOffset = (nextSirenOffset + 3) % 7;
-            siren.Play();
+            siren.PlayOutside();
         }
 
         void ApplyRotors()

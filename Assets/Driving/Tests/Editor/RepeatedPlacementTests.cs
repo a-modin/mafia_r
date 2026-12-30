@@ -14,6 +14,69 @@ namespace Driving.Tests
     {
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
 
+        [TestCase(0, false)]
+        [TestCase(1, false)]
+        [TestCase(2, false)]
+        [TestCase(0, true)]
+        [TestCase(1, true)]
+        [TestCase(2, true)]
+        public void PlaneHandlePreservesLockedCoordinate(int locked, bool snap)
+        {
+            var host = new GameObject("Plane drag test");
+            try
+            {
+                var editor = host.AddComponent<CourtyardObjectEditor>();
+                editor.enabled = false;
+                var camera = host.GetComponent<Camera>();
+                camera.enabled = false;
+                camera.pixelRect = new Rect(0, 0, 800, 600);
+                var root = new GameObject("Target");
+                root.transform.SetParent(host.transform);
+                var start = new Vector3(.12f, .23f, .34f);
+                host.transform.position = start + Vector3.one * 6;
+                host.transform.LookAt(start);
+                root.transform.position = start;
+                var type = typeof(CourtyardObjectEditor);
+                object Call(string method, params object[] args) => type.GetMethod(method, Hidden).Invoke(editor, args);
+                var itemType = type.GetNestedType("Item", BindingFlags.NonPublic);
+                var item = System.Activator.CreateInstance(itemType, true);
+                itemType.GetField("model").SetValue(item, (int)Model.Dome);
+                type.GetField("view", Hidden).SetValue(editor, camera);
+                type.GetField("selected", Hidden).SetValue(editor, Call("Track", root, item, null));
+                editor.ChooseTool(Tool.Move);
+                editor.GridSnap = snap;
+
+                Vector2 Project(Vector3 point)
+                {
+                    var screen = camera.WorldToScreenPoint(point);
+                    return new Vector2(screen.x, Screen.height - screen.y);
+                }
+                var normal = Vector3.zero;
+                normal[locked] = 1;
+                var origin = Project(start);
+                var axis = (Project(start + normal) - origin).normalized;
+                Assert.AreEqual(locked, Call("HandlesAt", origin + axis * 60, false, Vector2.zero));
+                var pointer = origin - axis * 52;
+                int handle = (int)Call("HandlesAt", pointer, false, Vector2.zero);
+                Assert.AreEqual(3 + locked, handle);
+                Call("BeginAxisGrab", pointer, handle, Vector2.zero);
+                var ray = camera.ScreenPointToRay(new Vector3(pointer.x, Screen.height - pointer.y, 0));
+                Assert.IsTrue(new Plane(normal, start).Raycast(ray, out float distance));
+                var delta = new Vector3(1.2f, -.8f, .75f);
+                delta[locked] = 0;
+                Call("Drag", Project(ray.GetPoint(distance) + delta));
+                for (int i = 0; i < 3; i++)
+                {
+                    float expected = start[i] + delta[i];
+                    if (snap && i != locked) expected = Mathf.Round(expected * 2) / 2;
+                    Assert.That(root.transform.position[i], Is.EqualTo(expected).Within(.001f));
+                }
+                Call("EndGrab", true);
+                Assert.That(Vector3.Distance(root.transform.position, start), Is.LessThan(.001f));
+            }
+            finally { Object.DestroyImmediate(host); }
+        }
+
         [TestCase(KeyCode.Delete, 12, false)]
         [TestCase(KeyCode.Backspace, 35, true)]
         public void DeleteCarGroupInOneUndoStep(KeyCode keyCode, int count, bool freezeOne)
@@ -86,7 +149,7 @@ namespace Driving.Tests
                 var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
                 modes.SwitchTo(SceneModeSwitch.CourtyardPath);
                 float until = Time.realtimeSinceStartup + 25;
-                while (SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath && Time.realtimeSinceStartup < until)
+                while ((modes.IsLoading || SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath) && Time.realtimeSinceStartup < until)
                     yield return null;
                 yield return null;
                 var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
@@ -253,7 +316,7 @@ namespace Driving.Tests
                 Assert.That(Quaternion.Angle(tilted, first.transform.rotation), Is.LessThan(.1f));
                 modes.RestartGame();
                 until = Time.realtimeSinceStartup + 25;
-                while (editor && Time.realtimeSinceStartup < until) yield return null;
+                while ((editor || modes.IsLoading) && Time.realtimeSinceStartup < until) yield return null;
                 yield return null;
                 yield return null;
                 Assert.IsFalse(editor);

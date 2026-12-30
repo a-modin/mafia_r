@@ -34,7 +34,13 @@ namespace Driving
             bool imported = chassis.center.y > .4f;
             // The Volga already has both plate meshes mounted in its fixed fascia.
             var volga = transform.Find("GAZ3102");
-            if (volga)
+            var e34 = transform.Find("BMW_E34");
+            if (e34)
+            {
+                Mount(true, .445f, 2.362f, e34, e34.Find("Plate_Frame_Front"));
+                Mount(false, .701f, 2.255f, e34.Find("Trunk"), e34.Find("Trunk/Plate_Frame_Rear"), -.08f);
+            }
+            else if (volga)
             {
                 Mount(true, .451f, 2.385f, volga, volga.Find("Plate_Frame_Front"));
                 Mount(false, .627f, 2.415f, volga, volga.Find("Plate_Frame_Rear"));
@@ -68,7 +74,7 @@ namespace Driving
             }
         }
 
-        void Mount(bool front, float y, float distance, Transform parent = null, Transform frame = null)
+        void Mount(bool front, float y, float distance, Transform parent = null, Transform frame = null, float slope = .128f)
         {
             if (!parent) parent = transform;
             string label = front ? "Front registration" : "Rear registration";
@@ -83,7 +89,7 @@ namespace Driving
             plate.transform.SetParent(transform, false);
             plate.transform.localPosition = new Vector3(0, y, front ? distance : -distance);
             // Follow the rake of the Volga's rear surround (128 mm per metre).
-            float rake = frame && !front ? -Mathf.Atan(.128f) * Mathf.Rad2Deg : 0f;
+            float rake = frame && !front ? -Mathf.Atan(slope) * Mathf.Rad2Deg : 0f;
             plate.transform.localRotation = Quaternion.Euler(rake, front ? 180 : 0, 0);
             plate.transform.localScale = new Vector3(.52f,.112f,1);
             if (frame) parent = frame;

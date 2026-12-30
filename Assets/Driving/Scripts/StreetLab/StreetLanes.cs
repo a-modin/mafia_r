@@ -58,10 +58,7 @@ namespace Driving.Streets
                 if (candidate.index != Mathf.Min(current.index, candidate.road.LanesPerDirection - 1)) continue;
                 float gap = candidate.road.street.Closest(end, out float t);
                 if (gap > candidate.road.street.width * .5f) continue;
-                var metres = candidate.road.metres;
-                float u = t * (metres.Length - 1);
-                int i = Mathf.Min(Mathf.FloorToInt(u), metres.Length - 2);
-                float at = Mathf.Lerp(metres[i], metres[i+1], u-i);
+                float at = candidate.road.DistanceAt(t);
                 if (candidate.sign < 0) at = candidate.Length - at;
                 if (candidate.Length - at < .45f) continue;
                 float score = Vector2.Dot(forward, candidate.Direction(at)) - gap * .1f;

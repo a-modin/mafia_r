@@ -89,6 +89,7 @@ namespace Driving.Tests
         [TestCase("VAZ2109/VAZ2109 Parked")]
         [TestCase("GAZ3102/GAZ3102 Parked")]
         [TestCase("GAZ3102/GAZ3102 Taxi")]
+        [TestCase("BMW_E34/BMW E34 Parked")]
         [TestCase("MercedesW140/MercedesW140 Parked")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
         [TestCase("Ikarus/Ikarus 280")]
@@ -311,6 +312,7 @@ namespace Driving.Tests
         [TestCase("VAZ2109/VAZ2109 Parked", 3)]
         [TestCase("MercedesW140/MercedesW140 Parked", 1)]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke", 2)]
+        [TestCase("BMW_E34/BMW E34 Parked", 0)]
         public void OnlyTheShotCornerDeflatesAndRepairRestoresIt(string model, int index)
         {
             Park(model);
@@ -464,6 +466,9 @@ namespace Driving.Tests
             yield return SparringArenaTests.EquipAndAim(arena);
             var car = Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None)
                 .First(v => v.name.Contains("Mercedes"));
+            // In the parking row the bus blocks both the camera ray and the shot.
+            // Keep the original aiming angle and distance on an empty part of the arena.
+            car.transform.position = new Vector3(30f, car.transform.position.y, -30f);
             var views = car.GetComponent<VehicleVisuals>();
             var wheel = views.wheels[0];
             var target = views.visuals[0].position + car.transform.forward * (.87f * wheel.radius)
@@ -483,6 +488,7 @@ namespace Driving.Tests
             var source = wheel.GetComponentInChildren<AudioSource>();
             Assert.IsTrue(source && source.isPlaying);
             Assert.AreEqual("TyreLeak", source.clip.name);
+            Assert.IsTrue(source.GetComponent<CourtyardReflections>());
             Assert.AreEqual(1, source.clip.channels);
             Assert.That(source.clip.length, Is.EqualTo(2.5f).Within(.002f));
             Assert.AreEqual("Impacts", source.outputAudioMixerGroup.name);

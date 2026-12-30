@@ -61,6 +61,16 @@ namespace Driving
         static Rect RoadsRect => new(222, 112, 134, 28);
         Cover lastCover;
 
+        internal static string CityJson(string key, bool useDefault)
+        {
+            // A deliberately cleared map is a valid save. Never merge it with the shipped layout.
+            if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetString(key);
+            if (!useDefault) return null;
+            var city = Resources.Load<TextAsset>("DefaultCity");
+            if (!city) throw new ArgumentException("Missing DefaultCity.json");
+            return city.text;
+        }
+
         static Layout ReadYard(string json)
         {
             if (string.IsNullOrEmpty(json)) return null;
@@ -83,7 +93,8 @@ namespace Driving
         Vector3 ObjectGround(Vector3 point, Item item)
         {
             if (item.manualHeight) return point;
-            if ((Model)item.model is Model.Crate or Model.Pigeon || IsDog((Model)item.model)) return CrateGround(point);
+            if ((Model)item.model is Model.Crate or Model.Pigeon || IsDog((Model)item.model) || IsTyre((Model)item.model))
+                return CrateGround(point);
             if (!streets) return point;
             return OnGround(point, (Model)item.model == Model.Car
                 ? .08f + (item.source == BusSource ? ArticulatedBus.GroundOffset : 0) : .02f);
@@ -101,7 +112,6 @@ namespace Driving
 
         void InitializeYard(Layout saved)
         {
-            streets.Initialize(saved?.streets ?? new StreetPlan { cover = Cover.Packed }, this);
             lastCover = streets.plan.cover;
             if (saved == null) weather.SetHouseSnowAmount(1);
             else if (lastCover != Cover.Dry)
@@ -113,7 +123,7 @@ namespace Driving
                     if (!string.IsNullOrEmpty(item.original) || !string.IsNullOrEmpty(item.stackOn)) continue;
                     bool car = (Model)item.model == Model.Car;
                     var floor = ObjectGround(item.position, item);
-                    if (car || (Model)item.model == Model.Crate || item.position.y < floor.y) item.position = floor;
+                    if (car || (Model)item.model == Model.Crate || IsTyre((Model)item.model) || item.position.y < floor.y) item.position = floor;
                 }
             }
             // Keep the player and vehicles on the finite mesh, including during test drives.

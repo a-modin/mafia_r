@@ -11,6 +11,58 @@ namespace Driving.Tests
         static GameObject Prefab => AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "Ikarus 280.prefab");
 
         [Test]
+        public void CabinLightsFollowDarknessAndBothSectionsIndependentlyOfHeadlights()
+        {
+            var car = Object.Instantiate(Prefab);
+            try
+            {
+                var controls = car.GetComponent<VehicleInteractions>();
+                var kit = controls.ikarus;
+                var bus = car.GetComponent<ArticulatedBus>();
+                var block = new MaterialPropertyBlock();
+                controls.SetParkedHeadlights(false);
+                kit.lighting = car.AddComponent<WorldAtmosphere>();
+                kit.lighting.hour = 22;
+                controls.Advance(.1f);
+                bus.trailer.transform.localRotation = Quaternion.Euler(0, 38, 0);
+                foreach (var section in new[] { bus.tractor.transform, bus.trailer.transform })
+                {
+                    var interior = section.Find("Interior").GetComponent<Renderer>();
+                    interior.GetPropertyBlock(block);
+                    Assert.Greater(block.GetColor("_CabinGlow").maxColorComponent, 1f);
+                    var lamps = section.Find("Cabin lights").GetComponentsInChildren<Light>();
+                    Assert.True(lamps.Any(l => l.name == "Aisle" && l.enabled));
+                    foreach (var side in new[] { -1, 1 })
+                    {
+                        var windows = lamps.Where(l => l.name == "Window" &&
+                            side * section.InverseTransformPoint(l.transform.position).x > 0).ToArray();
+                        Assert.GreaterOrEqual(windows.Length, 2);
+                        foreach (var lamp in windows)
+                        {
+                            Assert.That(lamp.intensity, Is.EqualTo(.85f).Within(.001f));
+                            var ray = new Ray(lamp.transform.position, lamp.transform.forward);
+                            var road = new Plane(section.up, section.position - section.up * ArticulatedBus.GroundOffset);
+                            Assert.True(road.Raycast(ray, out float distance));
+                            Assert.Less(distance, lamp.range);
+                            Assert.Greater(side * section.InverseTransformPoint(ray.GetPoint(distance)).x, 2f);
+                        }
+                    }
+                }
+                Assert.True(kit.beams.All(l => l.intensity == 0));
+                kit.lighting.hour = 12;
+                controls.SetParkedHeadlights(true);
+                controls.Advance(.1f);
+                foreach (var section in new[] { bus.tractor.transform, bus.trailer.transform })
+                {
+                    Assert.False(section.Find("Cabin lights").gameObject.activeSelf);
+                    section.Find("Interior").GetComponent<Renderer>().GetPropertyBlock(block);
+                    Assert.Zero(block.GetColor("_CabinGlow").maxColorComponent);
+                }
+            }
+            finally { Object.DestroyImmediate(car); }
+        }
+
+        [Test]
         public void DoorPairsFoldInwardReverseMidStrokeAndRestoreIndividually()
         {
             var car = Object.Instantiate(Prefab);

@@ -45,6 +45,20 @@ namespace Driving
                 snowRenderer.sharedMaterial = Resources.Load<Material>("Bench Snow");
             }
 
+            var recipe = GetComponent<BenchMetalWear>()?.InitialBoards;
+            string path = null;
+            if (recipe != null)
+            {
+                var iron = BenchDetail.Castings(gameObject);
+                int detail = iron.Length > 0 && iron[0].sharedMesh ? iron[0].sharedMesh.vertexCount : 0;
+                path = CityBake.PathFor("benchsnow1", $"{recipe}|{detail}|{Depth:R}");
+            }
+            if (path != null && CityBake.Read(path, reader => CityBake.LoadMesh(reader, mesh)))
+            {
+                snowRenderer.enabled = mesh.vertexCount > 0;
+                return;
+            }
+
             vertices.Clear();
             triangles.Clear();
             if (castings == null)
@@ -94,6 +108,8 @@ namespace Driving
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals();
             snowRenderer.enabled = triangles.Count > 0;
+            if (path != null && snowRenderer.enabled)
+                CityBake.Write(path, writer => CityBake.SaveMesh(writer, mesh));
         }
 
         internal void RefreshBoards(MeshRenderer[] boards) => UpdateCover(boards, Depth);
@@ -264,7 +280,9 @@ namespace Driving
 
         void OnDestroy()
         {
-            if (mesh) Destroy(mesh);
+            if (!mesh) return;
+            if (Application.isPlaying) Destroy(mesh);
+            else DestroyImmediate(mesh);
         }
     }
 }

@@ -258,6 +258,7 @@ namespace Driving.Tests
         [TestCase("MercedesW140/MercedesW140 Parked")]
         [TestCase("GAZ3102/GAZ3102 Parked")]
         [TestCase("GAZ3102/GAZ3102 Taxi")]
+        [TestCase("BMW_E34/BMW E34 Parked")]
         public void CarRendersAudibleLoopsAcrossTheDrivableRange(string prefab)
         {
             var car = AssetDatabase.LoadAssetAtPath<GameObject>(

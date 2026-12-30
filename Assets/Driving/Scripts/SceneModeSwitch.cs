@@ -12,6 +12,7 @@ namespace Driving
     {
         public const string GamePath = "Assets/Driving/Scenes/DrivingPlayground.unity";
         public const string CourtyardPath = "Assets/Driving/Scenes/NewCourtyard.unity";
+        public const string LoadingPath = "Assets/Driving/Scenes/Loading.unity";
         public const string StartupPath = SparringPath;
         internal const string LastSceneKey = "Driving.LastScene.v1";
 
@@ -29,12 +30,19 @@ namespace Driving
         public const string DamagePath = "Assets/Driving/Scenes/DamagePlayground.unity";
         public const string BusPath = "Assets/Driving/Scenes/BusPlayground.unity";
 
-        public static bool InterfaceVisible { get; internal set; } = true;
+        static bool interfaceVisible = true;
+        public static bool InterfaceVisible
+        {
+            get => interfaceVisible && !ReelsMode.Active;
+            internal set => interfaceVisible = value;
+        }
         public static bool IsPaused { get; private set; }
         internal static event System.Action Paused, Resumed;
         static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, SoundPath };
         static readonly string[] Labels = { "Город", "Модели", "Дома", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон", "Звуки" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
+        LoadingScreen screen;
+        internal bool IsLoading => screen || loadingPath != null;
         string loadingPath;
         string requestedPath;
         [System.NonSerialized] GUIStyle button, hint, fpsStyle;
@@ -95,12 +103,19 @@ namespace Driving
         static void Install()
         {
             var activePath = SceneManager.GetActiveScene().path;
-            if (activePath != GamePath && System.Array.IndexOf(Paths, activePath) < 0) return;
+            if (activePath != LoadingPath && activePath != GamePath && System.Array.IndexOf(Paths, activePath) < 0) return;
             var controls = new GameObject("Переключение режима");
             DontDestroyOnLoad(controls);
             var switcher = controls.AddComponent<SceneModeSwitch>();
-            if (!Application.isEditor && !Application.isBatchMode && activePath == StartupPath)
-                switcher.SwitchTo(LastScenePath);
+            if (activePath == LoadingPath)
+            {
+                var camera = new GameObject("Фон загрузки").AddComponent<Camera>();
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = LoadingScreen.Background;
+                camera.cullingMask = 0;
+                camera.gameObject.AddComponent<AudioListener>();
+                switcher.Load(LastScenePath, LoadSceneMode.Single, true);
+            }
         }
 
         void OnEnable()
@@ -159,8 +174,12 @@ namespace Driving
             return tape;
         }
 
+        internal CityMap Map { get; } = new();
+
         void OnDisable()
         {
+            ReelsMode.Set(false);
+            Map.Dispose(this);
             ViewMenu.Close();
             SceneManager.sceneLoaded -= OnSceneLoaded;
             SceneManager.activeSceneChanged -= OnActiveSceneChanged;
@@ -253,6 +272,7 @@ namespace Driving
 
         internal bool PointerOverControls(Vector2 pixel)
         {
+            if (ReelsMode.Active) return false;
             if (showFPS && FpsRect.Contains(pixel)) return true;
             if (!InterfaceVisible) return false;
             return ToolbarArea.Contains(pixel) || OverTimeControls(pixel) || (!showFPS && ShowFpsRect.Contains(pixel));
@@ -342,16 +362,24 @@ namespace Driving
             Camera.main && Camera.main.TryGetComponent(out CourtyardObjectEditor editor) && editor.MenuOpen ? editor : null;
 
         static readonly CityViewMenu ViewMenu = new();
-        internal static bool ChoosingView => ViewMenu.Blocking;
+        internal static bool ChoosingView => ViewMenu.Blocking || CourtyardObjectEditor.CityDialog;
 
         void OnGUI()
         {
+            if (screen || ReelsMode.Active) return;
+            if (Map.Open) { Map.Draw(); return; }
+            if (CourtyardObjectEditor.CityDialog)
+            {
+                CourtyardObjectEditor.CityDialog.DrawCities();
+                return;
+            }
             if (ChoosingView)
             {
                 GUI.depth = -1000;
                 var evt = Event.current;
                 if (evt.isMouse || evt.type == EventType.ScrollWheel || evt.isKey) evt.Use();
             }
+            if (!ChoosingView && loadingPath == null) Map.Draw();
             DrawInterface();
             if (ChoosingView) ViewMenu.Draw();
         }
@@ -389,7 +417,13 @@ namespace Driving
             var toggleRect = ToggleRect;
             if (loadingPath == null && GUI.Button(new Rect(toggleRect.x - 155, 72, 150, 28), IsPaused ? "Продолжить · P" : "Пауза · P"))
                 SetPaused(!IsPaused);
-            if (GUI.Button(toggleRect, "Скрыть интерфейс · H"))
+            if (loadingPath == null && GUI.Button(new Rect(toggleRect.x + 78, 72, 82, 28),
+                "Reels · F12"))
+            {
+                ReelsMode.Set(true);
+                return;
+            }
+            if (GUI.Button(new Rect(toggleRect.x, 72, 74, 28), "Скрыть H"))
             {
                 InterfaceVisible = false;
                 return;
@@ -466,8 +500,16 @@ namespace Driving
             triangleLabel = "Треуг.  …";
         }
 
+        // Release pause after camera input so Escape only closes the map.
+        void LateUpdate()
+        {
+            if (Map.Open && DesktopInput.Pressed(Key.Escape)) Map.Close(this);
+            if (ReelsMode.Active && Application.isFocused && Cursor.visible) Cursor.visible = false;
+        }
+
         void Update()
         {
+            if (screen) return;
             // Switch before skinning, even when the request came from OnGUI.
             if (detailRequested || DesktopInput.Pressed(Key.F9))
             {
@@ -484,9 +526,13 @@ namespace Driving
                     ? $"Треуг.  {triangles.LastValue:#,0}".Replace(',', ' ') : "Треуг.  —";
                 frameSeconds=0; frameCount=0;
             }
+            if (CourtyardObjectEditor.CityDialog) return;
+            if (!ReelsMode.Active && !ChoosingView && Map.Tick(this, loadingPath == null && !defeated &&
+                SceneManager.GetActiveScene().path == CourtyardPath)) return;
             if (loadingPath == null) ViewMenu.Update();
             if (ChoosingView) return;
-            if(DesktopInput.Pressed(Key.H)) InterfaceVisible=!InterfaceVisible;
+            if (loadingPath == null && DesktopInput.Pressed(Key.F12)) ReelsMode.Set(!ReelsMode.Active);
+            else if (!ReelsMode.Active && DesktopInput.Pressed(Key.H)) InterfaceVisible = !InterfaceVisible;
             var pad = GamepadControls.Active;
             string destination = requestedPath;
             requestedPath = null;
@@ -522,15 +568,31 @@ namespace Driving
         static bool RestartInPlace(string path) =>
             path == SoundPath || path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath || path == BusPath;
 
+        Scene transition;
+
+        internal void ChangeCity()
+        {
+            CancelDefeat();
+            SetPaused(false);
+            requestedPath = null;
+            loadingPath = CourtyardPath;
+            screen = gameObject.AddComponent<LoadingScreen>();
+            var previous = SceneManager.GetActiveScene();
+            // Unity cannot unload the only loaded scene. A temporary scene also
+            // keeps parked tabs untouched while the old city's assets are released.
+            transition = SceneManager.CreateScene("City transition");
+            SceneManager.SetActiveScene(transition);
+            screen.ReplaceCity(previous);
+        }
+
         void ReloadActiveScene()
         {
-            // Keep the live VHS effect until the replacement scene is ready.
-            loadingPath = SceneManager.GetActiveScene().path;
-            SceneManager.LoadSceneAsync(loadingPath, LoadSceneMode.Additive);
+            Load(SceneManager.GetActiveScene().path, LoadSceneMode.Additive);
         }
 
         internal void RestartGame()
         {
+            if (IsLoading) return;
             CancelDefeat();
             SetPaused(false);
             requestedPath = null;
@@ -543,13 +605,12 @@ namespace Driving
             }
             parkedRoots.Clear();
             InterfaceVisible = true;
-            loadingPath = SceneManager.GetActiveScene().path == DamagePath ? DamagePath : GamePath;
-            SceneManager.LoadSceneAsync(loadingPath, LoadSceneMode.Single);
+            Load(active == DamagePath ? DamagePath : GamePath, LoadSceneMode.Single);
         }
 
         internal void SwitchTo(string destination)
         {
-            if (loadingPath != null || destination == SceneManager.GetActiveScene().path) return;
+            if (IsLoading || destination == SceneManager.GetActiveScene().path) return;
             CancelDefeat();
             var next = SceneManager.GetSceneByPath(destination);
             if (next.isLoaded)
@@ -564,9 +625,17 @@ namespace Driving
                 Debug.LogError("Scene missing from build settings: " + destination);
                 return;
             }
-            loadingPath = destination;
             SetPaused(false);
-            SceneManager.LoadSceneAsync(destination, LoadSceneMode.Additive);
+            Load(destination, LoadSceneMode.Additive);
+        }
+
+        void Load(string path, LoadSceneMode mode, bool startup = false)
+        {
+            loadingPath = path;
+            int index = System.Array.IndexOf(Paths, path);
+            string title = index >= 0 ? Labels[index] : path == GamePath ? "Двор" : "Улицы";
+            screen = gameObject.AddComponent<LoadingScreen>();
+            screen.Begin(path, title, mode, startup);
         }
 
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -576,7 +645,13 @@ namespace Driving
             if (scene.path != loadingPath) return;
             CancelDefeat();
             var previous = SceneManager.GetActiveScene();
-            if (mode == LoadSceneMode.Additive && previous.path == scene.path)
+            if (transition.IsValid() && previous == transition)
+            {
+                SceneManager.SetActiveScene(scene);
+                SceneManager.UnloadSceneAsync(transition);
+                transition = default;
+            }
+            else if (mode == LoadSceneMode.Additive && previous.path == scene.path)
             {
                 Suspend(previous);
                 SceneManager.SetActiveScene(scene);
@@ -584,6 +659,7 @@ namespace Driving
             }
             else if (mode == LoadSceneMode.Additive) Activate(scene);
             loadingPath = null;
+            if (screen) screen.Activated();
         }
 
         void Activate(Scene next)

@@ -1450,6 +1450,7 @@ MonoBehaviour:
   mercedesPrefab: {fileID: 2191748584112223738, guid: 3293e705a7104603846d58947f26c511, type: 3}
   volgaPrefab: {fileID: 2325122285778192723, guid: cf07ac5f988ac468bac6e0b570d248c8, type: 3}
   taxiPrefab: {fileID: 6768190436731900522, guid: 6c1a10c4b9562454e9e2408978583ab4, type: 3}
+  bmwPrefab: {fileID: 4337325179866022399, guid: d1231b2ecb5384bfd8eadc44dc566ebc, type: 3}
   busPrefab: {fileID: 2164692815666019071, guid: 34956b2c9ccea4347ac9b1616209f086, type: 3}
 --- !u!1 &969691678
 GameObject:

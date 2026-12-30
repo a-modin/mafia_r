@@ -65,6 +65,28 @@ namespace Driving
         }
         int nextModel;
 
+        // One slot per fleet variant, shared by every district. Build at most one
+        // per frame when editing a new road. A city without roads needs no pool.
+        internal bool PrepareNextStreetCar()
+        {
+            if (!streets || !Application.isPlaying || streetCars.Count >= TrafficFleet.Count ||
+                !streets.plan.items.Exists(s => !s.Area && s.kind == Feature.Road && s.width >= 3f)) return false;
+            var model = TrafficFleet[streetCars.Count];
+            var car = model.Create(Vector3.zero, Quaternion.identity, streets.transform);
+            try
+            {
+                car.PrepareForStreet();
+                car.gameObject.SetActive(false);
+                streetCars.Add(car);
+            }
+            catch
+            {
+                Destroy(car.gameObject);
+                throw;
+            }
+            return true;
+        }
+
         void ClearTraffic()
         {
             pedestrians?.Clear();
@@ -84,6 +106,9 @@ namespace Driving
 
         void UpdateStreetCars()
         {
+#if UNITY_EDITOR
+            using var measureStreetTraffic = DriveMarkers.Measure(DrivePart.StreetTraffic);
+#endif
             if (Time.time < nextCar || !vazPrefab) return;
             nextCar = Time.time + .6f;
             var focus = cameraMode.FreeMode ? transform.position :
@@ -134,11 +159,11 @@ namespace Driving
                 float minDistance = i < attempts * 3 / 4 ? 40f : 18f;
                 if ((point - centre).sqrMagnitude < minDistance * minDistance || axis.sqrMagnitude < .5f) continue;
                 var spawn = new Vector3(point.x, 0, point.y);
+                if (streets.Ground != null && !streets.Ground.Supported(spawn, 10)) continue;
                 var rotation = Quaternion.LookRotation(new Vector3(axis.x, 0, axis.y));
                 spawn.y = streets.HeightAt(spawn) + (bus ? ArticulatedBus.GroundOffset : .1f);
-                if (Physics.CheckBox(spawn + Vector3.up * .86f,
-                    bus ? new Vector3(1.4f, 1.3f, 10f) : new Vector3(1.15f, .65f, 6f),
-                    rotation, ~0, QueryTriggerInteraction.Ignore)) continue;
+                var half = bus ? new Vector3(1.4f, 1.3f, 10f) : new Vector3(1.15f, .65f, 6f);
+                if (Physics.CheckBox(spawn + Vector3.up * .86f, half, rotation, ~0, QueryTriggerInteraction.Ignore)) continue;
                 var route = streetLanes.Route(lane, at, routeWidths, routeOffsets);
                 if (route.Length < 6) continue;
                 if (bus)
@@ -152,6 +177,14 @@ namespace Driving
                     routeWidths.RemoveRange(end, routeWidths.Count - end);
                     routeOffsets.RemoveRange(end, routeOffsets.Count - end);
                 }
+                // Only wake a block after checking the route. Replanning for
+                // every rejected candidate would repeatedly scan the same area.
+                if (!districtsReady || !Within(spawn, lastEye, lastRadius - 12))
+                {
+                    RefreshDistricts(spawn);
+                    if (Physics.CheckBox(spawn + Vector3.up * .86f, half, rotation, ~0, QueryTriggerInteraction.Ignore)) return;
+                }
+                if (AwaitingObstacle(spawn)) return;
                 if (!free)
                 {
                     free = model.Create(spawn, rotation, streets.transform);
@@ -163,11 +196,19 @@ namespace Driving
                 {
                     free.transform.SetPositionAndRotation(spawn, rotation);
                     free.gameObject.SetActive(true);
-                    streets.BindVehicle(free.vehicle);
                     free.vehicle.body.position = spawn;
                     free.vehicle.body.rotation = rotation;
-                    free.vehicle.CaptureSpawnPose();
-                    free.vehicle.ResetVehicle();
+                    if (free.awaitingFirstTrip)
+                    {
+                        RegisterVehicle(free.vehicle);
+                        free.awaitingFirstTrip = false;
+                    }
+                    else
+                    {
+                        streets.BindVehicle(free.vehicle);
+                        free.vehicle.CaptureSpawnPose();
+                        free.vehicle.ResetVehicle();
+                    }
                 }
                 var car = free.vehicle;
                 var speeds = TrafficDriver.StreetSpeeds(route, routeWidths, Random.value);

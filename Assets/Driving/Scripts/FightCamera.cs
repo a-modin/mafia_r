@@ -20,6 +20,9 @@ namespace Driving
             bool manual, float dt, ref float yaw)
         {
             var next = FightSettings.AutoCamera && hero && hero.FacingOpponent ? hero.Opponent : null;
+            // A pursuer can still be active well beyond the camera's framing range.
+            if (next && (next.transform.position - hero.transform.position).sqrMagnitude >= 7f * 7f)
+                next = null;
             if (next != rival)
             {
                 rival = next;

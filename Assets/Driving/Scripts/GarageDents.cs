@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -25,25 +26,71 @@ namespace Driving
             return next != count || pattern != seed;
         }
 
+        bool fromDisk;
+
+        internal static string BakePath(bool shell, int pattern, int value) =>
+            CityBake.PathFor("dents1", $"{shell}|{pattern}|{Mathf.Clamp(value, 0, Maximum)}");
+
+        // The layout stores only the recipe. A restored panel owns the finished
+        // mesh, without the per-impact displacement lists used by the slider.
+        internal bool ApplyInitial(int pattern, int value)
+        {
+            value = Mathf.Clamp(value, 0, Maximum);
+            if (value == 0) { Apply(pattern, 0); return false; }
+            if (seed == pattern && count == value) return fromDisk;
+            Clear();
+            count = 0;
+            var path = BakePath(TryGetComponent<ShellGarage>(out _), pattern, value);
+            if (CityBake.Read(path, reader =>
+            {
+                AddPanels();
+                if (reader.ReadInt32() != panels.Count) throw new InvalidDataException();
+                foreach (var panel in panels) panel.Read(reader);
+            }))
+            {
+                fromDisk = true;
+                seed = pattern;
+                count = value;
+                return true;
+            }
+            Clear();
+            Apply(pattern, value);
+            SaveInitial();
+            return false;
+        }
+
+        internal void SaveInitial()
+        {
+            if (count == 0 || fromDisk) return;
+            var path = BakePath(TryGetComponent<ShellGarage>(out _), seed, count);
+            CityBake.Write(path, writer =>
+            {
+                writer.Write(panels.Count);
+                foreach (var panel in panels) panel.Write(writer);
+            });
+        }
+
+        void AddPanels()
+        {
+            if (TryGetComponent<ShellGarage>(out var garage)) panels.Add(new Panel(garage.steel));
+            else foreach (var part in GetComponent<MetalGarage>().painted)
+                panels.Add(new Panel(part));
+        }
+
         internal void Apply(int pattern, int value)
         {
             value = Mathf.Clamp(value, 0, Maximum);
             if (seed == pattern && count == value) return;
-            if (seed != pattern || value == 0) Clear();
+            if (fromDisk || seed != pattern || value == 0) Clear();
             bool rebuild = panels.Count == 0 || PreparedHits(value) != PreparedHits(count);
             seed = pattern;
             count = value;
             if (count == 0) return;
             if (rebuild)
             {
-                bool shell = TryGetComponent<ShellGarage>(out var garage);
+                bool shell = TryGetComponent<ShellGarage>(out _);
                 var hits = Generate(seed, shell, PreparedHits(count));
-                if (panels.Count == 0)
-                {
-                    if (shell) panels.Add(new Panel(garage.steel));
-                    else foreach (var part in GetComponent<MetalGarage>().painted)
-                        panels.Add(new Panel(part));
-                }
+                if (panels.Count == 0) AddPanels();
                 foreach (var panel in panels) panel.Build(hits, shell);
             }
             foreach (var panel in panels) panel.Update(count);
@@ -53,6 +100,7 @@ namespace Driving
 
         void Clear()
         {
+            fromDisk = false;
             foreach (var panel in panels) panel.Release();
             panels.Clear();
         }
@@ -163,6 +211,14 @@ namespace Driving
                 filter = part.GetComponent<MeshFilter>();
                 source = filter.sharedMesh;
                 mesh = new Mesh { name = source.name + " (dents)" };
+            }
+
+            public void Write(BinaryWriter writer) => CityBake.SaveMesh(writer, mesh);
+
+            public void Read(BinaryReader reader)
+            {
+                CityBake.LoadMesh(reader, mesh);
+                filter.sharedMesh = mesh;
             }
 
             public void Build(Hit[] hits, bool shell)

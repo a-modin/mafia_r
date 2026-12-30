@@ -60,7 +60,7 @@ namespace Driving
             get
             {
                 var panel = Panel;
-                float height = FightSettings.PanelHeight(panel.width);
+                float height = FightSettings.PanelHeight;
                 return new Rect(panel.x, panel.y - height - 4, panel.width, height);
             }
         }
@@ -384,8 +384,7 @@ namespace Driving
             PlaceInRow("Бабушка", "WalkingGrandmother", 4);
             PlaceInRow("Дедушка", "ElderlyMan", 5);
             PlaceInRow("ФСБ · пиджак", "FsbOfficer", 6);
-            PlaceInRow("ФСБ · пальто", "FsbCoat", 7);
-            PlaceInRow("Милиционер", "MilitiaOfficer", 8);
+            PlaceInRow("Милиционер", "MilitiaOfficer", 7);
 
             var friend = friendPrefab.GetComponent<WalkingPlayer>();
             PlaceSpectator("Гопник слева 1", gopnik, new Vector3(-6.5f, 0, 2.55f), yaw: 195f);
@@ -400,9 +399,12 @@ namespace Driving
             if (ikarusPrefab)
             {
                 // The bus origin is at the joint. Align its nose with the parking row.
-                var bus = Instantiate(ikarusPrefab, new Vector3(7f, ArticulatedBus.GroundOffset + .08f, 16.7f),
+                var bus = Instantiate(ikarusPrefab, new Vector3(11f, ArticulatedBus.GroundOffset + .08f, 16.7f),
                     Quaternion.Euler(0, 180, 0), transform);
                 bus.name = "Икарус-280";
+                bus.GetComponent<VehicleSnowCover>().ClearRoof();
+                // The joint may be outside the camera and skip its first visibility update.
+                bus.GetComponentInChildren<BusBellows>().RefreshShape(null);
                 var vehicle = bus.GetComponent<VehicleController>();
                 vehicle.ParkWithCurrentSteering();
                 vehicle.SetEngineRunning(false);
@@ -447,7 +449,7 @@ namespace Driving
             spectator.transform.SetPositionAndRotation(offset + Vector3.up * source.controller.skinWidth,
                 armed ? Quaternion.LookRotation(-offset) : Quaternion.Euler(0, yaw, 0));
             var model = Instantiate(source.visual, spectator.transform, false);
-            CharacterMeshes.OnSpawn(model.gameObject);
+            CharacterMeshes.RegisterNpc(model.gameObject);
             var rig = model.GetComponent<Animator>();
             if (armed) ArmOpponent(spectator, rig);
             spectator.AddComponent<BulletSurface>().surface = BulletSurface.Kind.Person;

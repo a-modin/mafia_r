@@ -7,7 +7,7 @@ namespace Driving
     [System.Serializable]
     internal sealed class DamagedLid
     {
-        [SerializeField] Transform source;
+        [SerializeField] Transform source, attachment;
         [SerializeField] Rigidbody chassis;
         [SerializeField] Rigidbody lid;
         [SerializeField] BoxCollider shape;
@@ -19,11 +19,13 @@ namespace Driving
         internal BoxCollider Shape => shape;
         [field: SerializeField] internal bool Detached { get; private set; }
 
-        internal DamagedLid(Transform source, Rigidbody chassis, Bounds bounds, bool canTearOff)
+        internal DamagedLid(Transform source, Rigidbody chassis, Bounds bounds, bool canTearOff, Transform attachment = null)
         {
             this.canTearOff = canTearOff;
             this.source = source;
             this.chassis = chassis;
+            this.attachment = attachment;
+            if (attachment) attachment.SetParent(chassis.transform, false);
             var loose = Object.Instantiate(source.gameObject, source.position, source.rotation);
             finish = chassis.GetComponent<VehicleGrime>();
             if (finish && finish.isActiveAndEnabled) finish.BindPhysicalPanel(source, loose.transform);
@@ -31,6 +33,7 @@ namespace Driving
             loose.name = canTearOff ? "Damaged hood" : "Damaged trunk";
             SceneManager.MoveGameObjectToScene(loose, chassis.gameObject.scene);
             loose.transform.localScale = source.lossyScale;
+            if (attachment) attachment.SetParent(loose.transform, false);
             source.gameObject.SetActive(false);
             loose.AddComponent<PhysicalLid>();
             shape = loose.AddComponent<BoxCollider>();
@@ -62,6 +65,12 @@ namespace Driving
             hinge.connectedAnchor = chassis.transform.InverseTransformPoint(source.position);
             hinge.limits = new JointLimits { min = -2f, max = canTearOff ? 48f : 77f, bounciness = canTearOff ? 0f : .22f };
             hinge.useLimits = true;
+
+            // The folded panel is a separate body. Its box can cover a suspension
+            // ray and mask the road, even while the hinge suppresses chassis contact.
+            foreach (var wheel in chassis.GetComponentsInChildren<WheelCollider>())
+                if (wheel.enabled && wheel.attachedRigidbody == chassis)
+                    Physics.IgnoreCollision(wheel, shape);
         }
 
         internal void Strike(float speed, Bounds bounds)
@@ -130,6 +139,8 @@ namespace Driving
             if (lid)
             {
                 if (!Detached && finish) finish.UnbindPhysicalPanel(lid.transform);
+                if (restore && attachment && attachment.parent == lid.transform)
+                    attachment.SetParent(source, false);
                 lid.gameObject.SetActive(false);
                 Object.Destroy(lid.gameObject);
             }

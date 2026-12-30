@@ -7,6 +7,30 @@ namespace Driving.Tests
 {
     public class ImportedVehicleTrafficTests
     {
+        [Test]
+        public void PreparingAStreetCarTwiceKeepsItsDriverAndBody()
+        {
+            EditorSceneManager.OpenScene("Assets/Driving/Scenes/NewCourtyard.unity");
+            var editor = Object.FindFirstObjectByType<CourtyardObjectEditor>(FindObjectsInactive.Include);
+            var ai = editor.TrafficFleet[0].Create(Vector3.zero, Quaternion.identity, null);
+            try
+            {
+                ai.PrepareForStreet();
+                var occupant = ai.transform.Find("NPC driver");
+                var parts = ai.GetComponentsInChildren<MeshFilter>(true);
+                var meshes = System.Array.ConvertAll(parts, part => part.sharedMesh);
+                Assert.IsTrue(ai.awaitingFirstTrip);
+                Assert.IsFalse(ai.StreetRoute);
+                Assert.IsNotNull(occupant);
+                Assert.IsNotNull(ai.GetComponent<VehicleLod>());
+                ai.PrepareForStreet();
+                Assert.AreEqual(occupant, ai.transform.Find("NPC driver"));
+                CollectionAssert.AreEqual(meshes, System.Array.ConvertAll(
+                    ai.GetComponentsInChildren<MeshFilter>(true), part => part.sharedMesh));
+            }
+            finally { Object.DestroyImmediate(ai.gameObject); }
+        }
+
         [TestCase("NewCourtyard")]
         [TestCase("DrivingPlayground")]
         public void FleetIncludesBothPatrolCarsAndSeatsOneDriverPerVehicle(string scene)
@@ -31,6 +55,7 @@ namespace Driving.Tests
                     InvokeDriver("Start");
                     var visual = ai.transform.Find("NPC driver");
                     Assert.That(visual, Is.Not.Null, model.prefab.name);
+                    Assert.IsNotNull(visual.GetComponentInChildren<CharacterLod>(), model.prefab.name);
                     Assert.That(visual.GetComponentsInChildren<Collider>(), Is.Empty);
                     var rig = visual.GetComponentInChildren<Animator>();
                     if (patrol)

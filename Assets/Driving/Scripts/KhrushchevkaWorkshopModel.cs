@@ -110,6 +110,18 @@ namespace Driving
 
         internal GameObject Build()
         {
+            if (settings.placedInWorld && lighting != null && Application.isPlaying &&
+                settings.gameObject.scene.path == SceneModeSwitch.CourtyardPath)
+            {
+                bakePath = BakePath(settings.CaptureSettings());
+                if (CityBake.Read(bakePath, ReadHouse))
+                {
+                    Debug.Log($"City bake loaded: house {settings.houseNumber}");
+                    var ready = Assemble(bakedName);
+                    return settings.gazoprovod ? AddNineColliders(ready) : ready;
+                }
+                DiscardIncompleteBake();
+            }
             if (settings.gazoprovod) return BuildGazoprovod();
             var glazed = Pick(settings.BalconyCount, settings.glazing, settings.seed ^ 0x4517);
             var barred = Pick(settings.EligibleWindowCount, settings.grilles, settings.seed ^ 0x21933);
@@ -193,20 +205,27 @@ namespace Driving
         GameObject Assemble(string name)
         {
             var root = new GameObject(name);
-            foreach (var pair in parts)
+            foreach (var _ in AssembleSteps(root)) { }
+            return root;
+        }
+
+        IEnumerable<int> AssembleSteps(GameObject root)
+        {
+            if (pieces == null) PreparePieces(root.name);
+            foreach (var piece in pieces)
             {
-                var child = new GameObject(pair.Key.group ?? pair.Key.material.name);
+                yield return 0;
+                var child = new GameObject(piece.group ?? piece.material.name);
                 child.transform.SetParent(root.transform, false);
-                var mesh = pair.Value.ToMesh(child.name, out var center);
-                child.transform.localPosition = center;
-                child.AddComponent<MeshFilter>().sharedMesh = mesh;
+                child.transform.localPosition = piece.center;
+                child.AddComponent<MeshFilter>().sharedMesh = piece.mesh;
                 var renderer = child.AddComponent<MeshRenderer>();
-                renderer.sharedMaterial = pair.Key.material;
-                lighting?.Bind(pair.Key.group, renderer);
-                if (shadow != null)
-                    renderer.shadowCastingMode = pair.Value == shadow ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.Off;
-                if (pair.Key.material == materials.windowGlass || pair.Key.material == materials.balconyGlass ||
-                    pair.Key.material == materials.brickPatina)
+                renderer.sharedMaterial = piece.material;
+                lighting?.Bind(piece.group, renderer);
+                if (hasShadow)
+                    renderer.shadowCastingMode = piece.caster ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.Off;
+                if (piece.material == materials.windowGlass || piece.material == materials.balconyGlass ||
+                    piece.material == materials.brickPatina)
                 {
                     renderer.shadowCastingMode = ShadowCastingMode.Off;
                     renderer.receiveShadows = false;
@@ -218,12 +237,11 @@ namespace Driving
             var ajar = Pick(settings.Sections, .2f, settings.seed ^ 0x613AB);
             int benchSeed = settings.seed ^ (settings.houseNumber * 0x4C8AB);
             bool placeBenches = settings.placedInWorld && settings.courtyardBenchPrefab;
-            var skippedBenches = placeBenches ? Pick(settings.Sections, .25f, benchSeed ^ 0x7F32A) : null;
-            var damageOrder = placeBenches ? BenchDamageOrder(benchSeed) : null;
-            int placedBenchIndex = 0;
+            var benches = placeBenches ? Benches(benchSeed, settings.Sections, Application.isPlaying) : null;
             var lampRandom = new System.Random(settings.seed ^ 0x5D91AD);
             for (int index = 0; index < settings.Sections; index++)
             {
+                yield return 0;
                 var hinge = new GameObject($"Петли подъезда {index + 1}").transform;
                 hinge.SetParent(root.transform, false);
                 hinge.localPosition = new Vector3(EntranceX(index) + .696f, settings.gazoprovod ? StepHeight : 0, -5.368f);
@@ -231,7 +249,7 @@ namespace Driving
                 var handle = root.transform.Find($"Ручка подъезда {index + 1}");
                 leaf.SetParent(hinge, true);
                 handle.SetParent(hinge, true);
-                if (shadow != null) leaf.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.On;
+                if (hasShadow) leaf.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.On;
                 var hit = hinge.gameObject.AddComponent<BoxCollider>();
                 hit.center = hinge.InverseTransformPoint(leaf.position);
                 hit.size = leaf.GetComponent<MeshFilter>().sharedMesh.bounds.size;
@@ -251,27 +269,25 @@ namespace Driving
                 light.renderMode = LightRenderMode.ForcePixel;
                 var bulb = root.transform.Find(BulbName(EntranceX(index))).GetComponent<MeshRenderer>();
                 fixture.AddComponent<EntranceLamp>().Configure(light, bulb, lampRandom, settings.night);
-                if (placeBenches && !skippedBenches[index])
+                if (placeBenches && benches[index].damage >= 0)
                 {
                     var bench = Object.Instantiate(settings.courtyardBenchPrefab, root.transform);
                     bench.name = $"Скамейка у подъезда {index + 1}";
-                    var placement = new System.Random(benchSeed ^ (index * 0x72E5 + 0x5A93));
-                    float angle = (float)placement.NextDouble() * 2f * Mathf.PI;
-                    float radius = .5f * Mathf.Sqrt((float)placement.NextDouble());
-                    var offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
-                    float yaw = Mathf.Lerp(-100f, -80f, (float)placement.NextDouble());
-                    bench.transform.SetLocalPositionAndRotation(CourtyardHouseLayout.BenchPosition(EntranceX(index)) + offset,
-                        Quaternion.Euler(0, yaw, 0));
+                    var layout = benches[index];
+                    bench.transform.SetLocalPositionAndRotation(CourtyardHouseLayout.BenchPosition(EntranceX(index)) + layout.offset,
+                        Quaternion.Euler(0, layout.yaw, 0));
                     BenchDetail.SetMinimum(bench);
-                    int damage = damageOrder[placedBenchIndex++];
                     if (bench.TryGetComponent<BenchMetalWear>(out var finish))
                     {
-                        var random = new System.Random(benchSeed ^ (index * 0x53A9 + 0x371B));
-                        finish.variantSeed = random.Next(100000);
-                        finish.rust = Mathf.Clamp01(finish.rust + Mathf.Lerp(-.07f, .07f, (float)random.NextDouble()));
-                        finish.Apply();
-                        finish.SetMissingBoards(damage / 4);
-                        if (Application.isPlaying) finish.SetBrokenBoards(damage % 4);
+                        finish.variantSeed = layout.seed;
+                        finish.randomizeOnPlay = false;
+                        finish.rust = Mathf.Clamp01(finish.rust + layout.rust);
+                        if (Application.isPlaying) finish.ApplyInitialBoards(layout.damage / 4, layout.damage % 4);
+                        else
+                        {
+                            finish.Apply();
+                            finish.SetMissingBoards(layout.damage / 4);
+                        }
                     }
                 }
             }
@@ -296,7 +312,6 @@ namespace Driving
                 start = right;
             }
             FrontCollider(start, Length / 2, 0);
-            return root;
         }
 
         // Each of the sixteen (missing, broken) pairs is available once per house.
@@ -473,7 +488,7 @@ namespace Driving
                 room.litCloth = lit;
                 room.darkCloth = dark;
             }
-            var cloth = Part(occupied ? lit : dark, room == null ? null : roomGroup + " · шторы");
+            var cloth = Part(occupied ? lit : dark, room == null ? null : roomGroup + ApartmentLights.CurtainSuffix);
             float left = .10f + .33f * (float)interiors.NextDouble();
             float right = .10f + .33f * (float)interiors.NextDouble();
             bool closed = arrangement <= 1;
@@ -1475,6 +1490,16 @@ namespace Driving
                 uv.Add(Mathf.Abs(normal.y) > .6f ? new Vector2(point.x, point.z)
                     : Mathf.Abs(normal.x) > .6f ? new Vector2(point.z, point.y)
                     : new Vector2(point.x, point.y));
+            }
+
+            internal int AppendInterior(Geometry source)
+            {
+                int offset = vertices.Count;
+                vertices.AddRange(source.vertices);
+                normals.AddRange(source.normals);
+                uv.AddRange(source.uv);
+                foreach (int i in source.triangles) triangles.Add(offset + i);
+                return source.triangles.Count;
             }
 
             internal Mesh ToMesh(string name, out Vector3 center)

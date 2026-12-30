@@ -8,6 +8,7 @@ namespace Driving
         // The workshop already owns the terrain and tyre mask. Reuse the courtyard
         // plough, impact particles and displaced volume without creating another map.
         StreetGround streets;
+        internal StreetGround StreetGround => streets;
         [SerializeField, HideInInspector] StreetWorkshop streetOwner;
         Material streetPowder;
         readonly SnowSamples<Vector2> bankHeights = new(CutStep);

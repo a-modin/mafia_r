@@ -11,10 +11,9 @@ namespace Driving
         public Transform[] legs,arms;
         public bool stationaryPedestrian;
         [SerializeField] AudioClip gunfireCry;
-        AudioSource crySource;
-        float escapeTime;
+        GunfireCry cry;
         Vector3 escapeDirection;
-        internal bool Fleeing => escapeTime > 0f;
+        internal bool Fleeing { get; private set; }
         [Tooltip("Horizontal offset from spawn to each end of the patrol route, in metres.")]
         public Vector2 patrolOffset;
         [Tooltip("Optional world-space patrol points. Two or more points replace the offset patrol.")]
@@ -25,8 +24,8 @@ namespace Driving
         bool walkingOutbound;
         float blockedTime;
         WalkingRoute route;
-        internal Vector3 RouteStep(Vector3 destination, Transform target, float dt) =>
-            (route ??= new WalkingRoute()).Next(controller, destination, target, dt);
+        internal Vector3 RouteStep(Vector3 destination, Transform target, float dt, float stopShort = 0f) =>
+            (route ??= new WalkingRoute()).Next(controller, destination, target, dt, stopShort);
         public float walkSpeed=3.3f;
         public float runSpeed=4f;
         public float turnSpeed=180f;
@@ -172,10 +171,11 @@ namespace Driving
         Vector3 lastStride;
         float stopTime, strideRun;
         float falling,phase;
+        float snowEffort, snowHold, leftArmLift, rightArmLift;
         void ResetRun()
         {
             angularSpeed = 0f;
-            stopTime = 0f;
+            stopTime = snowEffort = snowHold = leftArmLift = rightArmLift = 0f;
             walkStop?.Cancel();
             dodgeTime = dodgeCooldown = 0f;
             runProgress=0;
@@ -486,7 +486,7 @@ namespace Driving
                 controller.Move(blastVelocity * Time.deltaTime);
                 blastVelocity = Vector3.MoveTowards(blastVelocity, Vector3.zero, 5f * Time.deltaTime);
             }
-            if (HasPatrol) return;
+            if (Fleeing || HasPatrol) return;
             if (stationaryPedestrian)
             {
                 if (!IsFallen && !controller.isGrounded) Move(Vector2.zero, Time.deltaTime);
@@ -716,47 +716,28 @@ namespace Driving
             if (!gunfireCry || !IsWalking || IsFallen || IsDead || ControlsLocked) return;
             var away = Vector3.ProjectOnPlane(direction, Vector3.up).normalized;
             escapeDirection = away == Vector3.zero ? transform.forward : away;
-            bool starting = !Fleeing;
-            escapeTime = 6f;
-            if (!starting) return;
+            if (Fleeing) return;
+            Fleeing = true;
             passer?.InterruptRoute();
 
             route?.Reset();
             if (TryGetComponent<BoxingOpponent>(out var opponent)) opponent.Retaliating = false;
-            if (!crySource)
-            {
-                var voice = new GameObject("Крик о помощи");
-                voice.transform.SetParent(transform, false);
-                voice.transform.localPosition = Vector3.up * 1.55f;
-                crySource = voice.AddComponent<AudioSource>();
-                GameAudio.Route(crySource, SoundGroup.Combat);
-                crySource.playOnAwake = false;
-                crySource.clip = gunfireCry;
-                crySource.spatialBlend = 1f;
-                crySource.dopplerLevel = 0f;
-                crySource.rolloffMode = AudioRolloffMode.Linear;
-                crySource.minDistance = 5f;
-                crySource.maxDistance = 60f;
-            }
-            crySource.Play();
+            cry ??= new GunfireCry(transform, gunfireCry);
+            cry.Play();
         }
 
         void StopEscape()
         {
-            escapeTime = 0f;
-            if (crySource) crySource.Stop();
+            Fleeing = false;
+            cry?.Stop();
         }
 
         void RunFromGunfire(float dt)
         {
-            var step = RouteStep(transform.position + escapeDirection * 5f, null, dt);
-            var heading = new Vector2(step.x, step.z).normalized;
+            route ??= new WalkingRoute();
+            escapeDirection = route.EscapeHeading(controller, escapeDirection);
+            var heading = new Vector2(escapeDirection.x, escapeDirection.z);
             MoveWithStick(heading, Quaternion.identity, dt, true);
-            escapeTime -= dt;
-            if (Fleeing) return;
-            route?.Reset();
-
-            if (!HasPatrol) MoveWithStick(Vector2.zero, Quaternion.identity, dt, false);
         }
 
         void WalkPatrol(float dt)
@@ -807,7 +788,7 @@ namespace Driving
         }
         public void MoveWithStick(Vector2 input,Quaternion cameraRotation,float deltaTime,bool runHeld)
             => MoveWithStick(input, cameraRotation, deltaTime, runHeld, false);
-        internal void MoveWithStick(Vector2 input,Quaternion cameraRotation,float deltaTime,bool runHeld,bool strafe)
+        internal void MoveWithStick(Vector2 input,Quaternion cameraRotation,float deltaTime,bool runHeld,bool strafe, float? sprintSpeed = null)
         {
             if(!IsWalking||ControlsLocked||!controller||!controller.enabled) return;
             if(transform.position.y < -8f) { ReturnToSafeGround(); return; }
@@ -835,7 +816,7 @@ namespace Driving
                 // Keep input aligned with the screen, shortening the stride during a reversal.
                 movement *= Mathf.SmoothStep(1f, .15f, Mathf.InverseLerp(45f, 145f, remaining));
             }
-            ApplyMovement(movement,deltaTime,runHeld, finishStep: true);
+            ApplyMovement(movement,deltaTime,runHeld, finishStep: true, sprintSpeed: sprintSpeed);
         }
 
         // A half-turn including acceleration and braking fits inside the shorter .42 s holster.
@@ -873,8 +854,11 @@ namespace Driving
         // VehicleInput owns the direction while manual controls are locked.
         internal void WalkToBus(Vector3 movement, float dt) => ApplyMovement(movement, dt, false);
 
-        void ApplyMovement(Vector3 movement,float deltaTime,bool runHeld, bool finishStep = false)
+        void ApplyMovement(Vector3 movement,float deltaTime,bool runHeld, bool finishStep = false, float? sprintSpeed = null)
         {
+#if UNITY_EDITOR
+            using var measureWalkerMovement = DriveMainTrace.Measure(MainPart.WalkerMovement);
+#endif
             var snow = footprints ? footprints.Ground : DeformableSnow.Active;
             var bounds=controller.bounds;
             var feet=new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
@@ -888,7 +872,7 @@ namespace Driving
             if (!freeStride) stopTime = 0f;
             bool braking = !moving && stopTime > 0f;
             float gait = braking ? strideRun : runProgress;
-            float speed = Mathf.Lerp(passer?.Pace ?? walkSpeed, runSpeed, gait);
+            float speed = Mathf.Lerp(passer?.Pace ?? walkSpeed, sprintSpeed ?? runSpeed, gait);
             if (!freeStride || (Gun && Gun.AimingPistol)) walkStop?.Cancel();
             else if (moving) walkStop?.Resume();
             else if (braking && stopTime >= .14f && walkStop?.Active != true &&
@@ -908,13 +892,29 @@ namespace Driving
                 speed = Mathf.Min(speed, punch.StepSpeed(transform.InverseTransformDirection(movement)));
             var step = movement * (speed * dt);
             float requested=step.magnitude;
-            if(snow && requested>0) step=snow.LimitWalkingStep(feet,step,radius,waist);
+            float frontDepth = 0f;
+            if(snow && requested>0) step=snow.LimitWalkingStep(feet,step,radius,waist,out frontDepth);
             if (step.sqrMagnitude > 0f) step = LimitStepAtVehicle(bounds, step);
             falling=controller.isGrounded?-2f:Mathf.Max(falling-22f*deltaTime,-25f);
             var before=transform.position;
-            controller.Move(step+Vector3.up*(falling*deltaTime));
+#if UNITY_EDITOR
+            using (DriveMainTrace.Measure(MainPart.ControllerMove))
+#endif
+                controller.Move(step+Vector3.up*(falling*deltaTime));
             GroundVelocity=deltaTime>0 ? Vector3.ProjectOnPlane(transform.position-before,Vector3.up)/deltaTime : Vector3.zero;
             MovementAmount=requested>0 ? Mathf.Clamp01(movement.magnitude*step.magnitude/requested) : 0f;
+            if (!stationaryPedestrian && !HasPatrol && !Fleeing)
+            {
+                // Use a standing knee height so each raised knee cannot switch the gait off.
+                float knee = bounds.size.y * .28f;
+                float effort = moving && controller.isGrounded && GroundVelocity.sqrMagnitude > .01f
+                    ? Mathf.InverseLerp(knee, knee + bounds.size.y * .15f, frontDepth) : 0f;
+                // Bridge brief dips from a boot cutting into the sample ahead of the capsule.
+                if (effort >= snowEffort) snowHold = .1f;
+                else snowHold -= dt;
+                if (!moving || effort >= snowEffort || snowHold <= 0f)
+                    snowEffort = Mathf.MoveTowards(snowEffort, effort, dt / (moving ? .22f : .14f));
+            }
             if (braking && speed > 0f)
                 MovementAmount = dt > 0f ? Mathf.Min(MovementAmount, GroundVelocity.magnitude / speed) : movement.magnitude;
             IsRunning=moving && runHeld && MovementAmount>.01f;
@@ -946,7 +946,8 @@ namespace Driving
                 stopTime = Mathf.Min(brakeDuration, stopTime + dt * 1.6f);
             }
             if (dt > 0f && GroundVelocity.sqrMagnitude < .0001f) stopTime = 0f;
-            if(snow && controller.isGrounded && step.sqrMagnitude>0 && (!footprints || !footprints.UsesAnimatedFeet))
+            if(snow && !WorldAtmosphere.SnowTracksOff && passer?.Detailed != false &&
+                controller.isGrounded && step.sqrMagnitude>0 && (!footprints || !footprints.UsesAnimatedFeet))
                 snow.PressWalkingPath(feet,feet+transform.position-before,radius,waist);
             if(MovementAmount>.1f)
             {
@@ -974,6 +975,13 @@ namespace Driving
                 var hit = walkingObstacles[i];
                 if (!hit.rigidbody || hit.collider is WheelCollider || !hit.rigidbody.TryGetComponent<VehicleController>(out _)) continue;
                 var normal = Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
+                // At initial overlap PhysX reports -direction even for a step away
+                // from the car. Use the actual side of the chassis for sliding.
+                if (hit.distance == 0f && !hit.collider.isTrigger && hit.collider is BoxCollider box)
+                {
+                    var away = Vector3.ProjectOnPlane(bounds.center - box.ClosestPoint(bounds.center), Vector3.up);
+                    if (away.sqrMagnitude > .0001f) normal = away.normalized;
+                }
                 float approach = -Vector3.Dot(direction, normal);
                 if (approach <= 0f) continue;
                 if (hit.collider.isTrigger)
@@ -992,6 +1000,9 @@ namespace Driving
 
         internal void FixedUpdate()
         {
+#if UNITY_EDITOR
+            using var measureWalkerFixed = DriveMainTrace.Measure(MainPart.WalkerFixed);
+#endif
             if (WorldAtmosphere.PhysicsOff) return;
             if (IsFallen)
             {
@@ -1215,7 +1226,7 @@ namespace Driving
             if (!punchWhooshSource)
                 punchWhooshSource = CreateStrikeSource("Strike swing", .2f);
             lastPunchWhoosh = FootstepAudio.NextTake(punchWhooshes.Length, lastPunchWhoosh);
-            punchWhooshSource.PlayOneShot(punchWhooshes[lastPunchWhoosh]);
+            punchWhooshSource.PlayOneShotOutside(punchWhooshes[lastPunchWhoosh]);
         }
 
         internal AudioSource CreateStrikeSource(string label, float volume)
@@ -1238,6 +1249,10 @@ namespace Driving
 
         internal void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureWalkerLate = DriveMainTrace.Measure(MainPart.WalkerLate);
+#endif
+            cry?.Update();
             AdvancePose(Time.deltaTime);
             if (breath && IsWalking && !IsDead)
             {
@@ -1275,12 +1290,66 @@ namespace Driving
             Shorten(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightFoot);
         }
 
+        void ApplySnowStride()
+        {
+            var axis = transform.right;
+            void Bend(HumanBodyBones joint, float angle)
+            {
+                var bone = animator.GetBoneTransform(joint);
+                if (bone) bone.rotation = Quaternion.AngleAxis(angle * snowEffort, axis) * bone.rotation;
+            }
+
+            // Follow the clip's swing phase, leaving the supporting leg and root untouched.
+            var left = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            var right = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            float difference = left.position.y - right.position.y;
+            float swing = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.025f, .14f, Mathf.Abs(difference)));
+            float lift = swing * Mathf.Lerp(1f, .55f, RunBlend);
+            bool raiseLeft = difference > 0f;
+            Bend(raiseLeft ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg, -22f * lift);
+            Bend(raiseLeft ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg, 34f * lift);
+            Bend(raiseLeft ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot, -12f * lift);
+            Bend(HumanBodyBones.Spine, 10f);
+            Bend(HumanBodyBones.Chest, 6f);
+            Bend(HumanBodyBones.Head, -10f);
+        }
+
+        void RaiseArmAboveSnow(DeformableSnow snow, bool left, float dt, ref float lift)
+        {
+            var outward = transform.right * (left ? -1f : 1f);
+            // Sample beside the body, outside the boot tracks. A swinging wrist would
+            // otherwise repeatedly cross the edge of the same drift.
+            var bounds = controller.bounds;
+            var point = bounds.center + outward * bounds.extents.x;
+            float depth = snow && snow.WithinSnowBounds(point.x, point.z)
+                ? snow.SnowSurfaceY(new Vector2(point.x, point.z)) - bounds.min.y : 0f;
+            // Blend from fingertip clearance to wrist height in the relaxed pose.
+            float target = Mathf.InverseLerp(.36f, .46f, depth / bounds.size.y);
+            lift = Mathf.MoveTowards(lift, target, dt / (target > lift ? .24f : .38f));
+            if (lift <= 0f) return;
+
+            var shoulder = animator.GetBoneTransform(left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+            var elbow = animator.GetBoneTransform(left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
+            var wrist = animator.GetBoneTransform(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+            var upper = elbow.position - shoulder.position;
+            var lower = wrist.position - elbow.position;
+            // Keep some of the original arm swing, with elbows out and forearms forward.
+            var upperAim = Vector3.down + outward * .48f + upper.normalized * .45f;
+            var lowerAim = transform.forward + Vector3.up * .32f + lower.normalized * .24f;
+            shoulder.rotation = Quaternion.Slerp(Quaternion.identity,
+                Quaternion.FromToRotation(upper, upperAim), lift) * shoulder.rotation;
+            elbow.rotation = Quaternion.Slerp(Quaternion.identity,
+                Quaternion.FromToRotation(wrist.position - elbow.position, lowerAim), lift) * elbow.rotation;
+        }
+
         internal void AdvancePose(float dt)
         {
             AdvancePunch(dt);
-            if (IsWalking && !ControlsLocked && !IsFallen && punch == null && !(Gun && Gun.HoldingPistol) && animator &&
+            if (passer?.Detailed != false && IsWalking && !ControlsLocked && !IsFallen && punch == null && !(Gun && Gun.HoldingPistol) && animator &&
                 animator.isActiveAndEnabled && animator.isHuman)
             {
+                if (snowEffort > 0f && animator.isInitialized && walkStop?.Stopping != true)
+                    ApplySnowStride();
                 if (passer?.Elderly == true && dt > 0f && !InGuard && !passer.fighter.Retaliating)
                 {
                     ApplyElderlyGait();
@@ -1307,6 +1376,13 @@ namespace Driving
                         walk = Mathf.Lerp(walk, next.IsName("Walk") ? 1f : 0f, blend);
                     }
                     relaxedHands.Apply(idle, walk);
+                }
+                if (!stationaryPedestrian && !HasPatrol && !Fleeing && controller && controller.enabled &&
+                    animator.isInitialized)
+                {
+                    var snow = footprints ? footprints.Ground : DeformableSnow.Active;
+                    RaiseArmAboveSnow(snow, true, dt, ref leftArmLift);
+                    RaiseArmAboveSnow(snow, false, dt, ref rightArmLift);
                 }
             }
             if (walkStop?.Active == true)

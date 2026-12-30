@@ -48,9 +48,54 @@ namespace Driving.Streets
 
     internal sealed partial class StreetGround
     {
-        // Only tiles touched by a crossing need a paint mask. It survives tyre and snow resets.
+        // One asphalt mask per painted tile, independent of tyre and snow resets.
         const int PaintSize = 256;
-        Dictionary<Tile, List<Crosswalk.Layout>> painted = new();
+        const float Pixel = Size / (float)PaintSize;
+        sealed class PaintTile
+        {
+            public readonly List<Crosswalk.Layout> crossings = new();
+            public readonly List<(Vector2 a, Vector2 b)> lines = new();
+
+            public bool Matches(PaintTile other) =>
+                lines.SequenceEqual(other.lines) && crossings.SequenceEqual(other.crossings);
+
+            public void Rasterize(Vector2 origin, Span<byte> pixels)
+            {
+                pixels.Clear();
+                // Only visit narrow bands of texels along lane dividers.
+                foreach (var (a, b) in lines)
+                {
+                    Vector2 delta = b - a;
+                    float length = delta.magnitude;
+                    if (length < .0001f) continue;
+                    Vector2 axis = delta / length;
+                    float radius = StreetMarkings.HalfWidth + Pixel * .5f;
+                    Vector2 min = (Vector2.Min(a, b) - origin - Vector2.one * radius) / Pixel;
+                    Vector2 max = (Vector2.Max(a, b) - origin + Vector2.one * radius) / Pixel;
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt(min.x)), x1 = Mathf.Min(PaintSize, Mathf.CeilToInt(max.x));
+                    int z0 = Mathf.Max(0, Mathf.FloorToInt(min.y)), z1 = Mathf.Min(PaintSize, Mathf.CeilToInt(max.y));
+                    for (int z = z0; z < z1; z++)
+                    for (int x = x0; x < x1; x++)
+                    {
+                        var p = origin + new Vector2(x + .5f, z + .5f) * Pixel - a;
+                        float t = Mathf.Clamp(Vector2.Dot(p, axis), 0, length);
+                        float coverage = Mathf.Clamp01((radius - (p - axis * t).magnitude) / Pixel);
+                        int i = z * PaintSize + x;
+                        pixels[i] = (byte)Mathf.Max(pixels[i], Mathf.RoundToInt(255 * coverage));
+                    }
+                }
+                foreach (var layout in crossings)
+                for (int z = 0; z < PaintSize; z++)
+                for (int x = 0; x < PaintSize; x++)
+                {
+                    Vector2 p = origin + new Vector2(x + .5f, z + .5f) * Pixel;
+                    int i = z * PaintSize + x;
+                    pixels[i] = (byte)Mathf.Max(pixels[i], Mathf.RoundToInt(255 * layout.Coverage(p, Pixel)));
+                }
+            }
+        }
+
+        Dictionary<Tile, PaintTile> painted = new();
 
         void BindPaint(Tile tile)
         {
@@ -59,9 +104,30 @@ namespace Driving.Streets
                 new Vector4(tile.origin.x, tile.origin.y, 1f / Size, 0) : Vector4.zero);
         }
 
-        void UpdateCrosswalks(StreetPlan plan)
+        void UpdateRoadPaint(StreetPlan plan, bool restored = false)
         {
-            var next = new Dictionary<Tile, List<Crosswalk.Layout>>();
+            var next = new Dictionary<Tile, PaintTile>();
+            IEnumerable<PaintTile> Tiles(Vector2 min, Vector2 max)
+            {
+                int x0 = Mathf.FloorToInt(min.x / Size), z0 = Mathf.FloorToInt(min.y / Size);
+                for (int z = z0; z * Size <= max.y; z++)
+                for (int x = x0; x * Size <= max.x; x++)
+                {
+                    var centre = new Vector2(x + .5f, z + .5f) * Size;
+                    if (!StreetPlan.Inside(centre)) continue;
+                    var tile = TileAt(centre);
+                    if (!next.TryGetValue(tile, out var paint)) next[tile] = paint = new();
+                    yield return paint;
+                }
+            }
+
+            StreetMarkings.Draw(plan, (a, b) =>
+            {
+                var pad = Vector2.one * (StreetMarkings.HalfWidth + Pixel * .5f);
+                foreach (var paint in Tiles(Vector2.Min(a, b) - pad, Vector2.Max(a, b) + pad))
+                    paint.lines.Add((a, b));
+            });
+
             foreach (var road in plan.items)
             {
                 if (road.crossings == null) continue;
@@ -73,20 +139,13 @@ namespace Driving.Streets
                     var b = layout.along * layout.halfWidth;
                     float rx = Mathf.Abs(a.x) + Mathf.Abs(b.x);
                     float rz = Mathf.Abs(a.y) + Mathf.Abs(b.y);
-                    int x0 = Mathf.FloorToInt((layout.centre.x - rx) / Size);
-                    int z0 = Mathf.FloorToInt((layout.centre.y - rz) / Size);
-                    for (int z = z0; z * Size <= layout.centre.y + rz; z++)
-                    for (int x = x0; x * Size <= layout.centre.x + rx; x++)
-                    {
-                        var centre = new Vector2(x + .5f, z + .5f) * Size;
-                        if (!StreetPlan.Inside(centre)) continue;
-                        var tile = TileAt(centre);
-                        if (!next.TryGetValue(tile, out var list)) next[tile] = list = new();
-                        list.Add(layout);
-                    }
+                    var extent = new Vector2(rx, rz);
+                    foreach (var paint in Tiles(layout.centre - extent, layout.centre + extent))
+                        paint.crossings.Add(layout);
                 }
             }
 
+            if (restored) { painted = next; return; }
             foreach (var tile in painted.Keys)
             {
                 if (next.ContainsKey(tile)) continue;
@@ -103,26 +162,22 @@ namespace Driving.Streets
             foreach (var pair in next)
             {
                 var tile = pair.Key;
-                if (painted.TryGetValue(tile, out var old) && old.SequenceEqual(pair.Value)) continue;
-                if (!tile.roadPaint)
-                    tile.roadPaint = new Texture2D(PaintSize, PaintSize, TextureFormat.R8, true, true)
-                        { name = "Зебра", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4 };
-                var pixels = tile.roadPaint.GetPixelData<byte>(0);
-                const float pixel = Size / (float)PaintSize;
-                for (int z = 0; z < PaintSize; z++)
-                for (int x = 0; x < PaintSize; x++)
-                {
-                    Vector2 p = tile.origin + new Vector2(x + .5f, z + .5f) * pixel;
-                    float coverage = 0;
-                    foreach (var layout in pair.Value) coverage = Mathf.Max(coverage, layout.Coverage(p, pixel));
-                    pixels[z * PaintSize + x] = (byte)Mathf.RoundToInt(255 * coverage);
-                }
-                tile.roadPaint.Apply();
-                tile.renderer.GetPropertyBlock(block);
-                BindPaint(tile);
-                tile.renderer.SetPropertyBlock(block);
+                if (painted.TryGetValue(tile, out var old) && old.Matches(pair.Value)) continue;
+                ApplyRoadPaint(tile, pair.Value);
             }
             painted = next;
+        }
+
+        void ApplyRoadPaint(Tile tile, PaintTile paint)
+        {
+            if (!tile.roadPaint)
+                tile.roadPaint = new Texture2D(PaintSize, PaintSize, TextureFormat.R8, true, true)
+                    { name = "Дорожная разметка", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4 };
+            paint.Rasterize(tile.origin, tile.roadPaint.GetPixelData<byte>(0).AsSpan());
+            tile.roadPaint.Apply();
+            tile.renderer.GetPropertyBlock(block);
+            BindPaint(tile);
+            tile.renderer.SetPropertyBlock(block);
         }
     }
 }

@@ -29,7 +29,7 @@ namespace Driving
                 var post=light.transform.parent;
                 var model=post.Find("Imported lamp visual");
                 if(!model) continue;
-                var source=model.GetComponentInChildren<MeshFilter>();
+                var source=model.GetComponentInChildren<MeshFilter>(true);
                 if(!source || !source.sharedMesh || !source.sharedMesh.isReadable) continue;
                 if(!covers.TryGetValue(source.sharedMesh,out var cover))
                 {
@@ -63,7 +63,7 @@ namespace Driving
             Amount=amount;
             foreach(var cover in covers.Values) Rebuild(cover);
             foreach(var renderer in renderers)
-                if(renderer) renderer.enabled=Amount>0 && !renderer.GetComponentInParent<StreetLampImpact>().SnowShed;
+                if(renderer) renderer.enabled=Amount>0 && !renderer.GetComponentInParent<StreetLampImpact>(true).SnowShed;
         }
         static Cover CreateCover(MeshFilter filter,Transform post)
         {

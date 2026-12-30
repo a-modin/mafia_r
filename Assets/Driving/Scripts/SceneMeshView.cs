@@ -49,9 +49,18 @@ namespace Driving
         static event System.Action<Mesh, Vector3[]> VerticesChanged;
         internal static void RefreshVertices(Mesh source, Vector3[] vertices) => VerticesChanged?.Invoke(source, vertices);
 
+        // An index-only LOD change leaves vertexCount unchanged.
+        internal static void InvalidateEdges(Mesh source) => VerticesChanged?.Invoke(source, null);
+
         void RefreshEdges(Mesh source, Vector3[] vertices)
         {
-            if (edges.TryGetValue(source, out var outline)) outline.vertices = vertices;
+            if (!edges.TryGetValue(source, out var outline)) return;
+            if (vertices != null) outline.vertices = vertices;
+            else
+            {
+                edges.Remove(source);
+                DisposeResource(outline);
+            }
         }
 
         Mesh Edges(Mesh source)
@@ -90,7 +99,7 @@ namespace Driving
             return result;
         }
 
-        bool Visible(Renderer r) => r && r.enabled && !r.forceRenderingOff && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly && r.gameObject.activeInHierarchy &&
+        bool Visible(Renderer r) => r && r.enabled && !TrafficBodyBatch.Hidden(r) && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly && r.gameObject.activeInHierarchy &&
             (view.cullingMask & (1 << r.gameObject.layer)) != 0 && GeometryUtility.TestPlanesAABB(planes, r.bounds);
 
         // CommandBuffer.DrawMesh bypasses Unity's LOD culling. Cache membership

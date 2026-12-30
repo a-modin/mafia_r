@@ -74,6 +74,7 @@ namespace Driving
 
         void RestoreTemporaryOverrides()
         {
+            CourtyardReflections.Bypassed = CourtyardReflections.DefaultBypass;
             SetPhysicsOff(false);
             SetShadowsOff(false);
             SetTrafficOff(false);
@@ -136,7 +137,8 @@ namespace Driving
         {
             float fps = follow ? follow.DisplayFPS : 0;
             GUI.Label(new Rect(15,37,310,24), fps > 0 ? $"{fps:0} FPS     ·     {1000f / fps:0.0} мс / кадр" : "Замер FPS…");
-            GUI.Label(new Rect(15,60,310,23), "Отметь, чтобы отключить");
+            GUI.Label(new Rect(15,60,155,23), "Отключить на время");
+            CourtyardReflections.Bypassed = Check(1,-1,"Акустика улицы",CourtyardReflections.Bypassed);
             SetShadowsOff(Check(0,0,"Тени",savedShadows.HasValue));
             SetTrafficOff(Check(1,0,"Трафик",trafficOff,traffic || yard));
             SetPhysicsOff(Check(0,1,"Физика 3D",savedSimulation.HasValue));

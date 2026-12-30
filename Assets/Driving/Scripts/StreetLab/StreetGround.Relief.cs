@@ -8,6 +8,8 @@ namespace Driving.Streets
     {
         readonly List<Tile> pendingRelief = new();
         readonly SnowBrush brush = new();
+        readonly List<Tile> visibleDisplacement = new();
+        int displacementCursor;
 
         readonly HashSet<Tile> distantTiles = new();
         internal bool HasSnowLod => distantTiles.Count != 0 || HasTrailTiles;
@@ -32,6 +34,9 @@ namespace Driving.Streets
 
         internal void UpdateSnowLod(Camera camera, DeformableSnow snow, bool detailedSnow = false)
         {
+#if UNITY_EDITOR
+            using var measureStreetSnowLod = DriveMainTrace.Measure(MainPart.StreetSnowLod);
+#endif
             if (!camera) return;
             float blend = TrackBlend(camera, detailedSnow);
             material.SetFloat(TextureBlend, blend);
@@ -41,11 +46,13 @@ namespace Driving.Streets
             Tile next = null;
             int nextLod = 0;
             float closest = float.PositiveInfinity;
+            visibleDisplacement.Clear();
             foreach (var tile in distantTiles)
             {
+                if (!tile.mesh) continue;
                 var bounds = tile.renderer.bounds;
                 if (!tile.melted && blend > 0 && tile.unmapped.width > 0 && snow && GeometryUtility.TestPlanesAABB(trailPlanes, bounds))
-                    UpdateDisplacement(tile, snow);
+                    visibleDisplacement.Add(tile);
                 float distance = bounds.SqrDistance(eye);
                 float range = span > 0 ? span : Mathf.Sqrt(distance);
                 // Untouched terrain can switch earlier. A live groove needs displaced
@@ -64,6 +71,20 @@ namespace Driving.Streets
                 next = tile;
                 nextLod = lod;
                 closest = distance;
+            }
+            // A camera cut can reveal many previously untouched displacement
+            // textures. Rotate through the dirty regions so new tracks cannot
+            // starve older ones. Each upload still includes the border samples.
+            if (visibleDisplacement.Count > 0)
+            {
+                double deadline = Time.realtimeSinceStartupAsDouble + .0015;
+                for (int i = 0; i < visibleDisplacement.Count; i++)
+                {
+                    if (displacementCursor >= visibleDisplacement.Count) displacementCursor = 0;
+                    UpdateDisplacement(visibleDisplacement[displacementCursor++], snow);
+                    if (streaming && Application.isPlaying && Time.realtimeSinceStartupAsDouble >= deadline) break;
+                }
+                visibleDisplacement.Clear();
             }
             // Rebuild at most one live tile per frame. The others keep their previous
             // geometry while waiting, including after a jump in camera height.
@@ -146,6 +167,7 @@ namespace Driving.Streets
             for (int x = Cell(min.x); x <= Cell(max.x); x++)
             {
                 var tile = tiles[z * TileCount + x];
+                if (!tile.renderer) continue;
                 // Keep actual clearance for the boards, even when tracks elsewhere become textures.
                 // Distance-based triangle reduction still applies to the relief mesh.
                 if (melt && !tile.melted)
@@ -157,6 +179,7 @@ namespace Driving.Streets
                 }
                 if (!tile.pending)
                 {
+                    touched.Add(tile);
                     pendingRelief.Add(tile);
                     tile.disturbed = new Rect(min, max - min);
                     tile.pending = true;
@@ -209,6 +232,9 @@ namespace Driving.Streets
 
         internal void FlushRelief(DeformableSnow snow)
         {
+#if UNITY_EDITOR
+            using var measureStreetRelief = DriveMainTrace.Measure(MainPart.StreetRelief);
+#endif
             foreach (var tile in pendingRelief)
             {
                 if (!tile.relief)

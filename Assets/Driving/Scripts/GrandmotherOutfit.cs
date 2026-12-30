@@ -57,6 +57,7 @@ namespace Driving
             block.SetColor(Scarf, Scarves[coat, n % ScarfSlots % Scarves.GetLength(1)]);
             block.SetFloat(Weave, 1 + n / ScarfSlots % Weaves);
             renderer.SetPropertyBlock(block);
+            if (renderer.TryGetComponent<CharacterLod>(out var lod)) lod.Far.SetPropertyBlock(block);
         }
     }
 }

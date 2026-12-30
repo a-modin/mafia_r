@@ -59,6 +59,7 @@ namespace Driving
         }
 
         DrivingHUD hud;
+        internal bool ChristmasEnabled => hud && hud.driver && hud.driver.Holiday && hud.driver.Holiday.enabled;
         DeformableSnow groundSnow;
         public float SnowfallRate => currentSnowfallRate;
         public TrafficPopulation traffic;
@@ -283,6 +284,7 @@ namespace Driving
             if (winterBreeze) winterBreeze.Stop();
             SetDrivingReflectionProbe(null);
             Shader.SetGlobalFloat(GlassSnowClock, 0f);
+            Shader.SetGlobalFloat("_GarlandNight", 0f);
             Shader.SetGlobalFloat("_ClearSunlight", 0f);
         }
 
@@ -309,6 +311,9 @@ namespace Driving
 
         void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureWeatherLate = DriveMainTrace.Measure(MainPart.WeatherLate);
+#endif
             FollowWeather();
             SetDrivingReflectionProbe(follow && follow.targetBody ? reflections : null);
             if(!reflections) return;
@@ -359,6 +364,28 @@ namespace Driving
             if (headlightHalos) headlightHalos.Initialize(headlights, true);
             ApplyLighting();
         }
+        internal void UnregisterVehicle(VehicleController car)
+        {
+            if (vehicleEffects != null)
+                vehicleEffects = System.Array.FindAll(vehicleEffects, fx => fx && fx.gameObject != car.gameObject);
+            if (headlights == null) return;
+            int keep = 0;
+            for (int i = 0; i < headlights.Length; i++)
+            {
+                var lamp = headlights[i];
+                if (!lamp || lamp.transform.IsChildOf(car.transform)) continue;
+                headlights[keep] = lamp;
+                if (headlightLenses != null && keep < headlightLenses.Length)
+                    headlightLenses[keep] = i < headlightLenses.Length ? headlightLenses[i] : null;
+                keep++;
+            }
+            if (keep == headlights.Length) return;
+            System.Array.Resize(ref headlights, keep);
+            System.Array.Resize(ref headlightLenses, keep);
+            if (headlightHalos) headlightHalos.Initialize(headlights, true);
+            UpdateHeadlights();
+        }
+
         public void SetClearWeather(bool clear)
         {
             if (ClearWeather == clear) return;
@@ -460,6 +487,7 @@ namespace Driving
             float altitude=Mathf.Sin((hour-6f)*Mathf.PI/12f);
             float day=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-0.15f,0.35f,altitude));
             NightAmount = 1f - day;
+            Shader.SetGlobalFloat("_GarlandNight", NightAmount);
             float evening=1f-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,0.5f,altitude));
             float clearDay = ClearWeather ? day : 0f;
             Shader.SetGlobalFloat("_ClearSunlight", sun && altitude > 0f ? clearDay : 0f);
@@ -684,7 +712,7 @@ namespace Driving
                     break;
                 case 6:
                     var gun = hud && hud.driver && hud.driver.walker ? hud.driver.walker.Gun : null;
-                    FightSettings.Draw(new Rect(10,42,320,FightSettings.PanelHeight(320)), gun);
+                    FightSettings.Draw(new Rect(10,42,320,FightSettings.PanelHeight), gun);
                     break;
                 case 7: DrawOptimization(editor); break;
             }

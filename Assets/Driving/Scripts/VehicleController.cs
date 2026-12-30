@@ -37,8 +37,14 @@ namespace Driving
         [Range(0.1f, 1f)] public float lockedWheelGrip = 1f;
         public float SpeedKph => body ? body.linearVelocity.magnitude * 3.6f : 0f;
         public float DrivenWheelSpeedKph { get; private set; }
-        static readonly float[] ForwardRatios = { 4.05f, 2.55f, 1.75f, 1.28f, 1f };
-        const float FinalDrive = 4.1f, ReverseRatio = 3.65f, DefaultIdleRpm = 900f;
+        static readonly float[] StandardRatios = { 4.05f, 2.55f, 1.75f, 1.28f, 1f };
+        const float DefaultIdleRpm = 900f;
+        [SerializeField] float[] forwardGears;
+        [SerializeField] float finalDrive = 4.1f, reverseRatio = 3.65f;
+        [SerializeField] float upshiftRpm = 4600f, limiterStart = 5100f, limiterEnd = 5800f;
+        [SerializeField, Range(.75f, 1f)] float speedFadeStart = .82f;
+        [SerializeField] AnimationCurve relativeTorque;
+        float[] ForwardRatios => forwardGears is { Length: > 0 } ? forwardGears : StandardRatios;
         const float ShiftDuration = .22f;
         float shiftTime;
         public int Gear { get; private set; } = 1;
@@ -102,14 +108,14 @@ namespace Driving
         }
 
         internal float TopGearRatio { get; set; } = 1f;
-        float CurrentRatio => Gear < 0 ? ReverseRatio :
-            Gear == ForwardRatios.Length ? TopGearRatio : ForwardRatios[Gear - 1];
+        float CurrentRatio => Gear < 0 ? reverseRatio :
+            Gear == ForwardRatios.Length ? TopGearRatio * ForwardRatios[^1] : ForwardRatios[Gear - 1];
 
         // A rolling spawn already has road speed before the wheel colliders report RPM.
         internal void MatchRollingGear(float speed)
         {
-            float shaftRpm = speed * 60f * FinalDrive / (2f * Mathf.PI * wheels[frontWheelDrive ? 0 : 2].radius);
-            while (Gear < ForwardRatios.Length && shaftRpm * CurrentRatio > 4600f) Gear++;
+            float shaftRpm = speed * 60f * finalDrive / (2f * Mathf.PI * wheels[frontWheelDrive ? 0 : 2].radius);
+            while (Gear < ForwardRatios.Length && shaftRpm * CurrentRatio > upshiftRpm) Gear++;
             shiftTime = Time.fixedDeltaTime * 2f; // Ignore the first zero-RPM wheel sample.
         }
 
@@ -130,11 +136,11 @@ namespace Driving
 
             shiftTime = Mathf.Max(0f, shiftTime - dt);
             float ratio = CurrentRatio;
-            float shaftRpm = wheelRpm * FinalDrive;
+            float shaftRpm = wheelRpm * finalDrive;
             if (Gear > 0 && shiftTime == 0f && !handbrake)
             {
                 int next = Gear;
-                if (Gear < ForwardRatios.Length && shaftRpm * ratio > 4600f) next++;
+                if (Gear < ForwardRatios.Length && shaftRpm * ratio > upshiftRpm) next++;
                 else if (Gear > 1 && shaftRpm * ratio < 2100f) next--;
                 if (next != Gear)
                 {
@@ -143,10 +149,11 @@ namespace Driving
                     shiftTime = ShiftDuration;
                 }
             }
-            float coupledRpm = Mathf.Clamp(shaftRpm * ratio, idleRpm, 6000f);
+            float coupledRpm = Mathf.Clamp(shaftRpm * ratio, idleRpm, Mathf.Max(6000f, limiterEnd));
             EngineRpm = Mathf.Lerp(EngineRpm, coupledRpm, 1f - Mathf.Exp(-10f * dt));
-            float torqueCurve = Mathf.Lerp(.82f, 1f, Mathf.InverseLerp(DefaultIdleRpm, 2600f, EngineRpm));
-            float revLimiter = 1f - Mathf.InverseLerp(5100f, 5800f, shaftRpm * ratio);
+            float torqueCurve = relativeTorque is { length: > 1 } ? relativeTorque.Evaluate(EngineRpm)
+                : Mathf.Lerp(.82f, 1f, Mathf.InverseLerp(DefaultIdleRpm, 2600f, EngineRpm));
+            float revLimiter = 1f - Mathf.InverseLerp(limiterStart, limiterEnd, shaftRpm * ratio);
             // The tuning slider specifies peak wheel torque in first gear.
             return drive * rearWheelTorque * (ratio / ForwardRatios[0]) * torqueCurve * revLimiter * ClutchEngagement;
         }
@@ -497,6 +504,7 @@ namespace Driving
         {
             if (!body) body=GetComponent<Rigidbody>();
             spawnPosition=body.position; spawnRotation=body.rotation;
+            if (snowTracks) snowTracks.ResetParking();
         }
         float blastBrakeRelease;
         bool IsParkedForImpact => handbrake && Mathf.Abs(throttleDemand) <= .01f;
@@ -640,7 +648,7 @@ namespace Driving
                 && !parkBrakeEngaged && SpeedKph < 5f;
             BrakeAmount=brake;
             float limit=drive>=0 ? maxSpeedKph : reverseMaxKph;
-            float powerFade=1f-Mathf.InverseLerp(limit*0.82f,limit,Mathf.Abs(speed)*3.6f);
+            float powerFade=1f-Mathf.InverseLerp(limit*speedFadeStart,limit,Mathf.Abs(speed)*3.6f);
             float torque = TransmissionTorque(drive, dt) * powerFade * EnginePower;
             float steeringLimit = Mathf.Lerp(lowSpeedSteer, highSpeedSteer, Mathf.InverseLerp(0, 90, SpeedKph));
             float slidingRearGrip = Mathf.Lerp(1f, lockedWheelGrip, rearGripBlend);

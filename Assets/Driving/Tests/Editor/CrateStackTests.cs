@@ -221,7 +221,7 @@ namespace Driving.Tests
                 var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
                 modes.SwitchTo(SceneModeSwitch.CourtyardPath);
                 float until = Time.realtimeSinceStartup + 25;
-                while (SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath && Time.realtimeSinceStartup < until)
+                while ((modes.IsLoading || SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath) && Time.realtimeSinceStartup < until)
                     yield return null;
                 yield return null;
                 var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
@@ -280,7 +280,7 @@ namespace Driving.Tests
                 Call(editor, "Save");
                 modes.RestartGame();
                 until = Time.realtimeSinceStartup + 25;
-                while (editor && Time.realtimeSinceStartup < until) yield return null;
+                while ((editor || modes.IsLoading) && Time.realtimeSinceStartup < until) yield return null;
                 yield return null;
                 yield return null;
                 var restored = Boxes();
@@ -318,7 +318,7 @@ namespace Driving.Tests
                 var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
                 modes.SwitchTo(SceneModeSwitch.CourtyardPath);
                 float until = Time.realtimeSinceStartup + 25;
-                while (SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath && Time.realtimeSinceStartup < until)
+                while ((modes.IsLoading || SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath) && Time.realtimeSinceStartup < until)
                     yield return null;
                 yield return null;
                 var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
@@ -380,7 +380,7 @@ namespace Driving.Tests
                 var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
                 modes.SwitchTo(SceneModeSwitch.CourtyardPath);
                 float until = Time.realtimeSinceStartup + 25;
-                while (SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath && Time.realtimeSinceStartup < until)
+                while ((modes.IsLoading || SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath) && Time.realtimeSinceStartup < until)
                     yield return null;
                 yield return null;
                 var editor = Camera.main.GetComponent<CourtyardObjectEditor>();
@@ -461,7 +461,7 @@ namespace Driving.Tests
                 editor.Place(Model.Car, new Vector3(8, .02f, -1), "catalog:vaz2107");
                 modes.RestartGame();
                 until = Time.realtimeSinceStartup + 25;
-                while (editor && Time.realtimeSinceStartup < until) yield return null;
+                while ((editor || modes.IsLoading) && Time.realtimeSinceStartup < until) yield return null;
                 yield return null;
                 yield return null;
                 editor = Camera.main.GetComponent<CourtyardObjectEditor>();

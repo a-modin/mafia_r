@@ -32,9 +32,32 @@ namespace Driving
         Renderer[] configuredStreetBulbs;
         readonly List<StreetLampState> lampStates=new();
         bool streetLightsAlreadyOff;
+        List<StreetLampState> localLampStates;
+        Light[] localLamps;
+        internal Light[] LocalLamps => localLamps ?? streetLights;
+
+        internal void RefreshLocalLights()
+        {
+            if (gameObject.scene.path != SceneModeSwitch.CourtyardPath || streetLights == null) return;
+            localLampStates ??= new();
+            localLampStates.Clear();
+            foreach (var state in lampStates)
+                if (state.light && state.light.gameObject.activeInHierarchy) localLampStates.Add(state);
+            localLamps = System.Array.FindAll(streetLights, light => light && light.gameObject.activeInHierarchy);
+            if (streetHalos) streetHalos.Initialize(localLamps);
+            streetLightsAlreadyOff = false;
+            if (streetShadows) streetShadows.Refresh();
+        }
+
 
         void ConfigureStreetLampFaults()
         {
+            // Loading a block must not reshuffle the broken and flickering lamps
+            // in a block that the player is still looking at.
+            var previous = new Dictionary<Light, StreetLampState>();
+            if (configuredPreview == previewAgedStreetLights && gameObject.scene.path == SceneModeSwitch.CourtyardPath)
+                foreach (var old in lampStates)
+                    if (old.light) previous[old.light] = old;
             configuredPreview=previewAgedStreetLights;
             configuredStreetLights=streetLights;
             configuredStreetBulbs=streetBulbs;
@@ -120,7 +143,18 @@ namespace Driving
             // The practice target follows the night schedule and starts in working order.
             foreach (var state in lampStates)
                 if (state.light == practiceImpactLight) state.fault = StreetLampFault.None;
+            foreach (var state in lampStates)
+            {
+                if (!previous.TryGetValue(state.light, out var old)) continue;
+                state.fault = old.fault;
+                state.phase = old.phase;
+                state.period = old.period;
+                state.dimAmount = old.dimAmount;
+                state.offSeconds = old.offSeconds;
+                state.warmupSeconds = old.warmupSeconds;
+            }
             lampStates.AddRange(maintainedLamps);
+            RefreshLocalLights();
         }
 
         void UpdateStreetLights(float time)
@@ -132,7 +166,7 @@ namespace Driving
             streetLightsAlreadyOff = streetLightsOff;
             emission ??=new MaterialPropertyBlock();
             Color mercuryColour = MercuryLight, sodiumColour = SodiumLight;
-            foreach(var state in lampStates)
+            foreach(var state in localLampStates ?? lampStates)
             {
                 if(!state.light) continue;
                 var settings = state.profile ? state.profile.settings : null;
@@ -201,6 +235,8 @@ namespace Driving
             if (!post.TryGetComponent<StreetLampOverrides>(out var profile))
                 profile = post.AddComponent<StreetLampOverrides>();
             profile.settings = settings?.Copy() ?? new StreetLampSettings();
+            // RegisterCopiedLamp batches the optics and full lighting pass in Update.
+            if (copiedLampsPending && Application.isPlaying && gameObject.scene.path == SceneModeSwitch.CourtyardPath) return;
             var light = post.GetComponentInChildren<Light>(true);
             foreach (var state in lampStates)
                 if (state.light == light) state.profile = profile;

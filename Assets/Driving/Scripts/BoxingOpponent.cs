@@ -22,7 +22,7 @@ namespace Driving
         internal int DoublePercent = 30, KickPercent = FightSettings.DefaultKickPercent, BlockPercent = 30, BloodPercent = DefaultBloodPercent;
         internal bool Retaliating;
         const int DefaultBloodPercent = 55;
-        bool wasDriving, lastWasKick, consideredBlock;
+        bool cityGopnik, wasDriving, lastWasKick, consideredBlock;
         float blockRemaining, hesitation;
         StrikeEffects effects;
         internal BoxingBlood Blood => effects?.Blood;
@@ -132,6 +132,7 @@ namespace Driving
         {
             driver = owner;
             fighter = GetComponent<WalkingPlayer>();
+            cityGopnik = TryGetComponent<GopnikResident>(out _);
             if (!opponents.Contains(this)) opponents.Add(this);
         }
 
@@ -344,6 +345,7 @@ namespace Driving
                 if (fighter.MovementAmount > 0f) fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
                 return;
             }
+            bool pursuingOnFoot = cityGopnik && Retaliating && !wasDriving;
             if (wasDriving)
             {
                 // Rejoin the player after a long drive, reusing the same character.
@@ -364,7 +366,7 @@ namespace Driving
             var delta = hero.position - transform.position;
             var flat = Vector3.ProjectOnPlane(delta, Vector3.up);
             float distance = flat.magnitude;
-            if (distance >= EscapeDistance)
+            if (distance >= EscapeDistance && !pursuingOnFoot)
             {
                 if (Retaliating)
                 {
@@ -383,7 +385,8 @@ namespace Driving
                 hero.rotation = Quaternion.RotateTowards(hero.rotation, Quaternion.LookRotation(-flat), 720f * dt);
             // Keep player targeting available for the first swing, even before the fight.
             if (!Retaliating) return;
-            if (fighter.Staggered || player.Staggered || hesitation > 0f)
+            bool closingIn = cityGopnik && distance > ContactRange;
+            if (fighter.Staggered || (player.Staggered && !closingIn) || hesitation > 0f)
             {
                 // Give either boxer space to recoil before closing the distance.
                 pursuitDelay = player.MovementAmount > .01f ? PursuitDelay : 0f;
@@ -394,13 +397,15 @@ namespace Driving
             if (group != null && group.Lead != this)
             {
                 shuffleLength = 0f;
-                if (player.Opponent == this && (player.Attacking || player.HasQueuedStrike))
+                if (!closingIn && player.Opponent == this && (player.Attacking || player.HasQueuedStrike))
                 {
                     Defend(player, flat, distance);
                     fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
                     return;
                 }
-                MoveToFlank(group.Flank(this), flat, dt);
+                var flank = group.Flank(this);
+                if (cityGopnik) flank = FreeFlank(hero.position, flank);
+                MoveToFlank(flank, flat, dt);
                 return;
             }
             if (shuffleLength > 0f)
@@ -426,6 +431,7 @@ namespace Driving
             // React once when the player leaves reach. A feint back into range
             // resets the timer, while a sustained chase continues without pauses.
             if (!approach) pursuitDelay = PursuitDelay;
+            else if (pursuingOnFoot && distance > chaseRange) pursuitDelay = 0f;
             else if (pursuitDelay > 0f)
             {
                 pursuitDelay = Mathf.Max(0f, pursuitDelay - dt);
@@ -434,16 +440,19 @@ namespace Driving
             }
             var heading = flat / distance;
             float travel = distance - range;
+            bool detour = false;
             if (approach)
             {
-                var next = fighter.RouteStep(hero.position, hero, dt);
+                bool crowded = cityGopnik && group != null && !blocked && distance <= ContactRange;
+                var next = fighter.RouteStep(hero.position, hero, dt, crowded ? range : 0f);
                 if (next == Vector3.zero)
                 {
                     fighter.MoveWithStick(Vector2.zero, Quaternion.identity, dt);
                     return;
                 }
                 heading = next.normalized;
-                if (blocked || next != flat) travel = next.magnitude;
+                detour = blocked || next != flat;
+                if (detour) travel = next.magnitude;
             }
             transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(heading),
                 fighter.turnSpeed * dt);
@@ -464,11 +473,11 @@ namespace Driving
                 AdvanceShuffle(flat, dt);
                 return;
             }
-            float speed = run ? fighter.runSpeed : fighter.walkSpeed;
+            float speed = run ? PursuitSpeed(detour) : fighter.walkSpeed;
             float step = approach && alignment > .6f ?
                 Mathf.Clamp01(travel / (speed * dt)) : 0f;
             fighter.MoveWithStick(new Vector2(heading.x, heading.z) * step, Quaternion.identity, dt,
-                runHeld: run, strafe: true);
+                runHeld: run, strafe: true, sprintSpeed: run ? speed : null);
             if (approach || alignment < .98f || Mathf.Abs(delta.y) > .32f || cooldown > 0f || fighter.Attacking) return;
             if (group != null && !group.CanAttack) return;
 
@@ -484,17 +493,53 @@ namespace Driving
             if (FightSettings.PauseSpread > 0f) cooldown += Random.Range(0f, FightSettings.PauseSpread);
         }
 
+        // Keep normal strides around tight corners. Match a sprint on open ground.
+        float PursuitSpeed(bool detour) => cityGopnik && !detour && Player.IsRunning
+            ? Mathf.Max(fighter.runSpeed, Player.runSpeed) : fighter.runSpeed;
+
+        // A route to an occupied slot can never finish. Try neighbouring slots
+        // on the same ring, favouring a short approach over crossing the crowd.
+        static readonly Collider[] flankHits = new Collider[8];
+
+        Vector3 FreeFlank(Vector3 centre, Vector3 preferred)
+        {
+            var offset = preferred - centre;
+            var best = preferred;
+            float bestCost = float.PositiveInfinity;
+            var controller = fighter.controller;
+            float radius = controller.radius + controller.skinWidth + .08f;
+            for (int i = 0; i < 12; i++)
+            {
+                var point = centre + Quaternion.AngleAxis(i * 30f, Vector3.up) * offset;
+                float cost = (point - transform.position).sqrMagnitude + .25f * (point - preferred).sqrMagnitude;
+                if (cost >= bestCost) continue;
+                int count = Physics.OverlapCapsuleNonAlloc(point + Vector3.up * (radius + .16f),
+                    point + Vector3.up * (controller.height - radius), radius, flankHits, ~0,
+                    QueryTriggerInteraction.Ignore);
+                bool occupied = count == flankHits.Length;
+                for (int j = 0; j < count && !occupied; j++)
+                    occupied = !flankHits[j].transform.IsChildOf(transform);
+                if (occupied) continue;
+                if (i == 0) return preferred;
+                best = point;
+                bestCost = cost;
+            }
+            return best;
+        }
+
         void MoveToFlank(Vector3 destination, Vector3 toHero, float dt)
         {
             var step = fighter.RouteStep(destination, null, dt);
-            bool chase = toHero.sqrMagnitude > 3.5f * 3.5f && step.sqrMagnitude > .25f;
+            float chaseRange = cityGopnik ? 2.4f : 3.5f;
+            bool chase = toHero.sqrMagnitude > chaseRange * chaseRange && step.sqrMagnitude > .25f;
             var heading = chase ? step : toHero;
             transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(heading),
                 fighter.turnSpeed * dt);
             if (!chase) fighter.MaintainGuard();
-            float speed = chase ? fighter.runSpeed : fighter.walkSpeed;
+            var direct = Vector3.ProjectOnPlane(destination - transform.position, Vector3.up);
+            float speed = chase ? PursuitSpeed(step != direct) : fighter.walkSpeed;
             var move = step.sqrMagnitude < .01f ? Vector3.zero : Vector3.ClampMagnitude(step / (speed * dt), 1f);
-            fighter.MoveWithStick(new Vector2(move.x, move.z), Quaternion.identity, dt, chase, strafe: true);
+            fighter.MoveWithStick(new Vector2(move.x, move.z), Quaternion.identity, dt, chase, strafe: true, sprintSpeed: chase ? speed : null);
         }
 
         void AdvanceShuffle(Vector3 flat, float dt)
@@ -679,7 +724,7 @@ namespace Driving
                 PrepareImpactAudio(point);
                 if (!blockImpact) return;
                 impactAudio.pitch = 1f;
-                impactAudio.PlayOneShot(blockImpact);
+                impactAudio.PlayOneShotOutside(blockImpact);
             }
 
             internal void PlayImpact(bool headHit, Vector3 point)
@@ -688,7 +733,7 @@ namespace Driving
                 var clips = headHit ? headImpacts : bodyImpacts;
                 if (clips.Length == 0) return;
                 impactAudio.pitch = headHit ? 1f : .88f;
-                impactAudio.PlayOneShot(clips[Random.Range(0, clips.Length)], headHit ? .4f : 1f);
+                impactAudio.PlayOneShotOutside(clips[Random.Range(0, clips.Length)], headHit ? .4f : 1f);
             }
 
             internal void Dispose()

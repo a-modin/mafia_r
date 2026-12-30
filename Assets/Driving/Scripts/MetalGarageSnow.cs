@@ -20,6 +20,26 @@ namespace Driving
             users++;
             if (material) return material;
             const int size = 128;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+                { name = "Roof snow slopes", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear };
+            string path = CityBake.PathFor("roofTexture1", size.ToString());
+            if (!CityBake.Read(path, reader =>
+            {
+                var bytes = reader.ReadBytes(size * size * 4);
+                if (bytes.Length != size * size * 4) throw new System.IO.InvalidDataException();
+                texture.SetPixelData(bytes, 0);
+            }))
+            {
+                texture.SetPixels32(GenerateTexture(size));
+                CityBake.Write(path, writer => writer.Write(texture.GetPixelData<byte>(0).ToArray()));
+            }
+            texture.Apply(true, true);
+            material = new Material(Resources.Load<Shader>("GarageSnow")) { mainTexture = texture };
+            return material;
+        }
+
+        static Color32[] GenerateTexture(int size)
+        {
             var heights = new float[size,size];
             for (int z = 0; z < size; z++)
             for (int x = 0; x < size; x++)
@@ -36,12 +56,7 @@ namespace Driving
                 float dz = heights[x,(z+1)%size] - heights[x,(z+size-1)%size];
                 texels[z*size+x] = new Color(.5f-dx, .5f-dz, heights[x,z], 1);
             }
-            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
-                { name = "Roof snow slopes", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear };
-            texture.SetPixels32(texels);
-            texture.Apply(true, true);
-            material = new Material(Resources.Load<Shader>("GarageSnow")) { mainTexture = texture };
-            return material;
+            return texels;
         }
 
         internal static void ReleaseMaterial()

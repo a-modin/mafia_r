@@ -35,6 +35,36 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void BellowsSkipRigidAndHiddenMotionAndCatchUpBeforeEnteringView()
+        {
+            var instance = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/Ikarus/Ikarus 280.prefab"));
+            var camera = new GameObject("Joint test camera").AddComponent<TopDownCamera>();
+            Mesh fabric = null;
+            try
+            {
+                var joint = instance.GetComponentInChildren<BusBellows>();
+                Call(joint, "Awake");
+                fabric = joint.GetComponent<MeshFilter>().sharedMesh;
+                instance.transform.position += Vector3.right * 8;
+                Assert.IsFalse(joint.RefreshShape(null));
+                camera.transform.SetPositionAndRotation(joint.transform.position + Vector3.up * 20 + Vector3.right * 200,
+                    Quaternion.Euler(90, 0, 0));
+                joint.rear.localRotation *= Quaternion.Euler(0, 20, 0);
+                Assert.IsFalse(joint.RefreshShape(camera));
+                camera.transform.position = joint.transform.position + Vector3.up * 20;
+                Assert.IsTrue(joint.RefreshShape(camera));
+                Assert.IsFalse(joint.RefreshShape(camera));
+            }
+            finally
+            {
+                if (fabric) Object.DestroyImmediate(fabric);
+                Object.DestroyImmediate(instance);
+                Object.DestroyImmediate(camera.gameObject);
+            }
+        }
+
+        [Test]
         public void BellowsHaveOpposingPassengerFacesAndARoundedRoofHoop()
         {
             var source = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/Ikarus/Ikarus 280.prefab");
@@ -176,12 +206,26 @@ namespace Driving.Tests
                 copy.GetComponent<VehicleSnowCover>().SetInitialPercent(percent);
                 joint.Shape(Vector3.zero, Quaternion.identity);
                 var fresh = snow.vertices;
-                int triangles = snow.triangles.Length;
+                const int stride = BusBellows.SnowColumns + 3;
+                // Count gaps between used rows. The straight cap now skips entire folds,
+                // so a torn cap can have more faces despite the cuts.
+                int Gaps()
+                {
+                    var indices = snow.triangles;
+                    var joined = new bool[snow.vertexCount / stride - 1];
+                    for (int i = 0; i < indices.Length; i += 3)
+                    {
+                        int a = indices[i] / stride, b = indices[i+1] / stride, c = indices[i+2] / stride;
+                        int end = Mathf.Max(a, Mathf.Max(b, c));
+                        for (int j = Mathf.Min(a, Mathf.Min(b, c)); j < end; j++) joined[j] = true;
+                    }
+                    return joined.Count(connected => !connected);
+                }
+                Assert.AreEqual(0, Gaps());
                 joint.Shape(Vector3.zero, Quaternion.Euler(0, 8, 0));
                 joint.Shape(Vector3.zero, Quaternion.identity);
-                Assert.Less(snow.triangles.Length, triangles, "The strips must separate at each panel");
+                Assert.AreEqual(2 * BusBellows.HalfPanels, Gaps(), "The strips must separate at each panel");
                 var straight = snow.vertices;
-                const int stride = BusBellows.SnowColumns + 3;
                 foreach (float yaw in new[] { -ArticulatedBus.MaxFold, 2, ArticulatedBus.MaxFold, 0 })
                 {
                     var rotation = Quaternion.Euler(5, yaw, -3);
@@ -443,9 +487,28 @@ namespace Driving.Tests
             var tracks = bus.GetComponent<SnowWheelTracks>();
             Assert.IsTrue(bus.GetComponent<TireMarks>().material);
             bus.SetPose(new Vector3(27,.93f,-13), Quaternion.identity);
+            var view = Camera.main;
+            var eye = new GameObject("Test frustum").AddComponent<Camera>();
+            eye.enabled = false;
+            eye.orthographic = true;
+            eye.aspect = 1;
+            eye.orthographicSize = 1;
+            eye.transform.SetPositionAndRotation(bus.trailer.transform.TransformPoint(0, 15, -5), Quaternion.Euler(90, 0, 0));
+            Physics.SyncTransforms();
+            Assert.IsTrue(tracks.DrawDetail(eye), "Visible trailer");
+            eye.transform.position += Vector3.right * 50;
+            view.cullingMatrix = eye.cullingMatrix;
+            long previous = tracks.Samples;
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            Assert.AreEqual(previous, tracks.Samples, "Offscreen wheels");
+            eye.orthographicSize = 14;
+            eye.transform.position = bus.transform.position + Vector3.up * 15;
+            view.cullingMatrix = eye.cullingMatrix;
             for (int i = 0; i < 35; i++) yield return new WaitForFixedUpdate();
             var snow = DeformableSnow.Active;
-            Assert.GreaterOrEqual(tracks.Samples, 6);
+            Assert.GreaterOrEqual(tracks.Samples - previous, 6);
+            view.ResetCullingMatrix();
+            Object.Destroy(eye.gameObject);
             for (int i = 0; i < 6; i++)
             {
                 Assert.IsTrue(bus.wheels[i].GetGroundHit(out var hit));
@@ -479,6 +542,7 @@ namespace Driving.Tests
             foreach (int sign in new[] { 1, -1 })
             {
                 bus.SetPose(new Vector3(24*sign,.98f,0), Quaternion.identity);
+                workshop.view.transform.SetPositionAndRotation(new Vector3(24*sign,30,0), Quaternion.Euler(90,0,0));
                 car.SetInput(0,0,true);
                 float start = Time.time;
                 while (Time.time - start < .6f) yield return null;
@@ -581,9 +645,10 @@ namespace Driving.Tests
                 Call(editor, "Save");
                 string saved = PlayerPrefs.GetString(TestYard.Key);
                 Assert.That(saved, Does.Contain(CourtyardObjectEditor.BusSource));
-                Object.FindFirstObjectByType<SceneModeSwitch>().RestartGame();
+                var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+                modes.RestartGame();
                 float until = Time.realtimeSinceStartup + 25;
-                while (editor && Time.realtimeSinceStartup < until) yield return null;
+                while ((editor || modes.IsLoading) && Time.realtimeSinceStartup < until) yield return null;
                 yield return null;
                 editor = Object.FindFirstObjectByType<CourtyardObjectEditor>();
                 var buses = Object.FindObjectsByType<ArticulatedBus>(FindObjectsSortMode.None);

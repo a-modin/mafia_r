@@ -95,14 +95,16 @@ namespace Driving
             }
         }
 
-        internal void TrimTracks(Vector3 focus, Plane[] planes)
+        internal void TrimTracks(Vector3 focus, Plane[] planes, bool forgetMelt = false)
         {
             walkingGrooves.Trim(focus, planes);
+            if (forgetMelt && streets != null && meltedRegions.Count != 0)
+                meltedRegions.RemoveWhere(id => !KeepRegion((Vector2)id * RegionSize, focus, planes));
             offsets.Trim(focus, planes, meltedRegions);
             if (streets != null)
             {
                 bankHeights.Trim(focus, planes);
-                streets.TrimTracks(focus, planes);
+                streets.TrimTracks(focus, planes, forgetMelt);
                 return;
             }
 

@@ -6,6 +6,32 @@ namespace Driving.Tests
 {
     public sealed class StreetLanesTests
     {
+        [Test]
+        public void BackgroundTrafficUsesSnapshotAndMatchesMainThread()
+        {
+            var road = new Street(Feature.Road, new(-65, 0), new(65, 0));
+            var plan = new StreetPlan { items = { road, new Street(Feature.Road, new(0, -20), new(0, 20)) } };
+            var expected = StreetTraffic.Bake(plan, out float span, true);
+            Texture2D actual = null;
+            try
+            {
+                var pending = StreetTraffic.PrepareAsync(plan);
+                road.b = new Vector2(145, 0);
+                plan.items.Clear();
+                var tracks = pending.GetAwaiter().GetResult();
+                Assert.AreEqual(span, tracks.span);
+                actual = tracks.Upload(true);
+                Assert.IsTrue(System.MemoryExtensions.SequenceEqual<byte>(
+                    expected.GetRawTextureData<byte>().AsReadOnlySpan(),
+                    actual.GetRawTextureData<byte>().AsReadOnlySpan()));
+            }
+            finally
+            {
+                Object.DestroyImmediate(expected);
+                if (actual) Object.DestroyImmediate(actual);
+            }
+        }
+
         [TestCase(2)]
         [TestCase(4)]
         [TestCase(6)]

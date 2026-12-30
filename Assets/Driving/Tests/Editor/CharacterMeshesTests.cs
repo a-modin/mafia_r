@@ -8,6 +8,60 @@ namespace Driving.Tests
 {
     public class CharacterMeshesTests
     {
+        [TestCase("GopnikFriend")]
+        [TestCase("YoungWoman")]
+        [TestCase("WalkingGrandmother")]
+        [TestCase("Grandmother")]
+        [TestCase("ElderlyMan")]
+        [TestCase("MilitiaOfficer")]
+        [TestCase("FsbOfficer")]
+        [TestCase("FsbCoat")]
+        [TestCase("CourtyardDog")]
+        [TestCase("BlackCourtyardDog")]
+        [TestCase("CityPigeon")]
+        [TestCase("BoxingGrandma")]
+        public void EveryNpcPartSwitchesToSmallerMesh(string key)
+        {
+            var root = Object.Instantiate(Resources.Load<GameObject>(key));
+            var camera = new GameObject("NPC camera").AddComponent<Camera>();
+            try
+            {
+                camera.enabled = false;
+                camera.fieldOfView = 60;
+                var skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                Assert.IsNotEmpty(skins);
+                CharacterMeshes.RegisterNpc(root);
+                CharacterMeshes.RegisterNpc(root);
+                Assert.AreEqual(2 * skins.Length, root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length);
+                foreach (var skin in skins)
+                {
+                    var lod = skin.GetComponent<CharacterLod>();
+                    Assert.IsNotNull(lod, skin.name);
+                    var full = skin.sharedMesh;
+                    var low = lod.Far.sharedMesh;
+                    Assert.Less(low.triangles.Length, full.triangles.Length);
+                    Assert.Less(low.vertexCount, full.vertexCount);
+                    Assert.AreEqual(full.subMeshCount, low.subMeshCount);
+                    Assert.AreEqual(full.blendShapeCount, low.blendShapeCount);
+                    Assert.AreEqual(full.bindposes, low.bindposes);
+                    Assert.AreEqual(low.vertexCount, low.boneWeights.Length);
+                    Assert.AreEqual(skin.bones, lod.Far.bones);
+                    if (key != "BoxingGrandma") Assert.AreEqual(skin.sharedMaterials, lod.Far.sharedMaterials);
+                    var group = lod.GetComponent<LODGroup>();
+                    var center = group.transform.TransformPoint(group.localReferencePoint);
+                    camera.transform.position = center - Vector3.forward * 2;
+                    Assert.IsTrue(lod.SelectedForCamera(skin, camera));
+                    camera.transform.position = center - Vector3.forward * 60;
+                    Assert.IsTrue(lod.SelectedForCamera(lod.Far, camera));
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(camera.gameObject);
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [UnityTest]
         public IEnumerator WindupBorderTracksArmAndLodInRenderedFrames()
         {

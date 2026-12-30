@@ -8,6 +8,7 @@ namespace Driving
     {
         readonly Transform root, hips, spine, head;
         readonly SkinnedMeshRenderer skin;
+        readonly CharacterLod lod;
         readonly (Transform joint, Quaternion seated)[] joints;
         readonly Vector3 seatedHips;
         readonly Transform[] arms;
@@ -17,6 +18,8 @@ namespace Driving
             root = actor.transform;
             skin = actor.visual.GetComponentInChildren<SkinnedMeshRenderer>();
             skin.quality = SkinQuality.Bone4;
+            lod = skin.GetComponent<CharacterLod>();
+            if (lod) lod.Far.quality = skin.quality;
             hips = actor.animator.GetBoneTransform(HumanBodyBones.Hips);
             spine = actor.animator.GetBoneTransform(HumanBodyBones.Spine);
             head = actor.animator.GetBoneTransform(HumanBodyBones.Head);
@@ -38,7 +41,7 @@ namespace Driving
 
         internal void Reset()
         {
-            if (skin) skin.SetBlendShapeWeight(0, 0);
+            if (skin) SetCoat(0);
         }
 
         internal void Apply(float progress, Vector3 seatOrigin, float time)
@@ -55,7 +58,13 @@ namespace Driving
                 Quaternion.AngleAxis(t * (12 + 9 * Mathf.Sin(time * .65f)), Vector3.up) * head.rotation;
             foreach (var arm in arms)
                 arm.rotation = Quaternion.AngleAxis(-50 * lean, root.right) * arm.rotation;
-            skin.SetBlendShapeWeight(0, t * 100);
+            SetCoat(t * 100);
+        }
+
+        void SetCoat(float weight)
+        {
+            skin.SetBlendShapeWeight(0, weight);
+            if (lod) lod.Far.SetBlendShapeWeight(0, weight);
         }
     }
 }

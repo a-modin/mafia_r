@@ -299,8 +299,7 @@ static const int3 X = int3(1,0,0), Y = int3(0,1,0), Z = int3(0,0,1);
 
 float3 neighbourVelocity(int3 p, float3 mirrored)
 {
-    if (blocked(p)) return mirrored;
-    return Velocity[clamp(p,0,Grid-1)].xyz;
+    return blocked(p) ? mirrored : Velocity[clamp(p,0,Grid-1)].xyz;
 }
 
 [numthreads(4,4,4)]
@@ -316,8 +315,8 @@ void Divergence(uint3 id : SV_DispatchThreadID)
 
 float pressureAt(int3 p, float centre)
 {
-    if (any(p<0) || any(p>=Grid)) return 0;
-    return blocked(p) ? centre : Pressures[p];
+    int3 q = clamp(p, 0, Grid-1);
+    return any(p != q) ? 0 : (blocked(q) ? centre : Pressures[q]);
 }
 
 [numthreads(4,4,4)]

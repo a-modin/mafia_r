@@ -30,6 +30,37 @@ namespace Driving.Tests
         }
 
         [TestCase(Sedan)]
+        [TestCase("BMW_E34/BMW E34 Parked")]
+        public void CollisionCracksTheWholeLaminateWithoutOpeningHoles(string model)
+        {
+            Spawn(model);
+            var pane = Pane("Glass_Windshield");
+            var point = pane.bounds.center;
+            damage.wheelBreakChance = 0;
+            void Crash(float speed) => damage.ApplyImpact(point, -car.transform.forward, speed);
+            Crash(13);
+            Assert.IsTrue(damage.WindshieldBroken && pane.enabled);
+            Assert.IsFalse(PaneFracture.Retained(pane));
+            var block = new MaterialPropertyBlock();
+            pane.GetPropertyBlock(block, 0);
+            Assert.AreEqual(2, block.GetVector("_FractureState").x);
+            var mask = (Texture2D)block.GetTexture("_FractureMask");
+            var pixels = mask.GetPixels32();
+            Assert.IsTrue(pixels.All(p => p.g == 0));
+            for (int x = 0; x < 4; x++)
+                Assert.IsTrue(pixels.Where((_, i) => i % mask.width * 4 / mask.width == x).Any(p => p.r > 0));
+            damage.HitGlassWithBullet(pane, point, -car.transform.forward);
+            Assert.IsTrue(PaneFracture.Open(pane, point));
+            Assert.IsFalse(PaneFracture.Open(pane, point + car.transform.right * .055f));
+            Crash(17);
+            Assert.IsFalse(pane.enabled);
+            damage.Restore();
+            Assert.IsTrue(pane.enabled && !damage.WindshieldBroken && !PaneFracture.Open(pane, point));
+            Crash(23);
+            Assert.IsFalse(pane.enabled);
+        }
+
+        [TestCase(Sedan)]
         [TestCase("VAZ2106/VAZ2106 Parked")]
         [TestCase("VAZ2109/VAZ2109 Parked")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]

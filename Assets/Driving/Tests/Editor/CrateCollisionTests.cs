@@ -117,7 +117,7 @@ namespace Driving.Tests
                 var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
                 modes.SwitchTo(SceneModeSwitch.CourtyardPath);
                 float until = Time.realtimeSinceStartup + 25;
-                while (SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath && Time.realtimeSinceStartup < until)
+                while ((modes.IsLoading || SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath) && Time.realtimeSinceStartup < until)
                     yield return null;
                 yield return null;
                 var editor = Camera.main.GetComponent<CourtyardObjectEditor>();

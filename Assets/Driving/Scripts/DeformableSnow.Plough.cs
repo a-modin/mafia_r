@@ -178,7 +178,11 @@ namespace Driving
             return Mathf.Max(0, contact.y-wheelBottom-PloughThreshold-1e-6f);
         }
         internal Vector3 LimitWalkingStep(Vector3 feet,Vector3 step,float radius,float waist)
+            => LimitWalkingStep(feet,step,radius,waist,out _);
+
+        internal Vector3 LimitWalkingStep(Vector3 feet,Vector3 step,float radius,float waist,out float frontDepth)
         {
+            frontDepth = 0f;
             if(step.sqrMagnitude<1e-10f) return Vector3.zero;
             Vector2 start=new Vector2(feet.x,feet.z),travel=new Vector2(step.x,step.z);
             var direction=travel.normalized;
@@ -191,8 +195,11 @@ namespace Driving
                 for(int j=-1;j<=1;j++)
                 {
                     var nose=centre+radius*((j==0?1f:.6f)*direction+j*.8f*side);
-                    if(!WithinSnowBounds(nose.x,nose.y) || SnowSurfaceY(nose)<=feet.y+waist) continue;
-                    return step*((i-1f)/samples);
+                    if (!WithinSnowBounds(nose.x,nose.y)) continue;
+                    float surface = SnowSurfaceY(nose);
+                    if (surface > feet.y + waist) return step*((i-1f)/samples);
+                    // Read ahead of the boots before they compact the snow. Ignore banks beside a clear path.
+                    if (j == 0) frontDepth = Mathf.Max(0f, surface - feet.y);
                 }
             }
             return step;
@@ -656,7 +663,7 @@ namespace Driving
         static float FallTime(float height, float fall, float gravity) =>
             2f * height / (Mathf.Sqrt(fall * fall + 2f * gravity * height) + fall);
 
-        internal void DropSpruceSnow(Transform tree, Mesh cover, float amount)
+        internal void DropSpruceSnow(Transform tree, Mesh cover, float amount, bool upperBranches = false)
         {
             if (!cover || cover.vertexCount == 0 || amount <= 0f) return;
             // Reserve room for overlapping falls without crowding out wheel and bumper spray.
@@ -665,10 +672,22 @@ namespace Driving
             bool powder = EnsureSnowPowder(ref sprucePowder, "Spruce snow powder", 3 * fullBurst * PowderPerGroup, fadeStart: .35f);
             bool dust = powder && EnsureSnowDust(ref spruceDust, "Spruce snow dust", 1.5f);
             var vertices = cover.vertices;
+            int samples = vertices.Length;
+            if (upperBranches)
+            {
+                // A bare crown has no separate cap mesh. Sample only snow-bearing faces.
+                var normals = cover.normals;
+                var up = tree.InverseTransformDirection(Vector3.up);
+                samples = 0;
+                for (int i = 0; i < vertices.Length; i++)
+                    if (vertices[i].y > 1 && Vector3.Dot(normals[i], up) > .88f - .7f * Mathf.Sqrt(amount))
+                        vertices[samples++] = vertices[i];
+                if (samples == 0) return;
+            }
             int count = SpruceDensity * Mathf.CeilToInt(SpruceGroups * amount);
             for (int i = 0; i < count; i++)
             {
-                var point = tree.TransformPoint(vertices[Random.Range(0, vertices.Length)]);
+                var point = tree.TransformPoint(vertices[Random.Range(0, samples)]);
                 float height = point.y - tree.position.y;
                 if (height < .15f) continue;
                 var outward = Vector3.ProjectOnPlane(point - tree.position, Vector3.up).normalized;

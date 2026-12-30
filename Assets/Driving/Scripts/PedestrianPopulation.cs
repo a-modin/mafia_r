@@ -13,6 +13,7 @@ namespace Driving
         readonly GameObject man, friend, woman, youngWoman, grandmother, elderlyMan;
         readonly PedestrianMap map;
         readonly List<Walker> walkers = new();
+        internal int Count => walkers.Count;
         readonly Plane[] viewPlanes = new Plane[6];
         readonly Collider[] nearby = new Collider[96];
         readonly RaycastHit[] vehicleHits = new RaycastHit[24];
@@ -56,6 +57,9 @@ namespace Driving
 
         internal void Update(float dt)
         {
+#if UNITY_EDITOR
+            using var measurePedestrians = DriveMarkers.Measure(DrivePart.Pedestrians);
+#endif
             cooldown -= dt;
             if (cooldown > 0) return;
             cooldown = .3f;
@@ -73,8 +77,8 @@ namespace Driving
                 var w = walkers[i];
                 if (w.actor && (w.Position - focus).sqrMagnitude < 115 * 115)
                 {
-                    w.detailedSnow = !camera || (w.Position - focus).sqrMagnitude < 32 * 32 ||
-                        GeometryUtility.TestPlanesAABB(viewPlanes, new Bounds(w.actor.transform.position, Vector3.one * 4f));
+                    w.SetDetail(!camera || (w.Position - focus).sqrMagnitude < 32 * 32 ||
+                        GeometryUtility.TestPlanesAABB(viewPlanes, new Bounds(w.actor.transform.position, Vector3.one * 6f)));
                     continue;
                 }
                 if (w.actor) Object.Destroy(w.actor.gameObject);
@@ -86,6 +90,7 @@ namespace Driving
                 var p = starts[Random.Range(0, starts.Count)];
                 if ((p - focus).sqrMagnitude < 100 || Crowded(p)) continue;
                 var spawn = new Vector3(p.x, 0, p.y);
+                if (streets.Ground != null && !streets.Ground.Supported(spawn, 5)) continue;
                 spawn.y = streets.HeightAt(spawn) + .05f;
                 if (Physics.CheckCapsule(spawn + Vector3.up * .39f, spawn + Vector3.up * 1.45f,
                     .32f, ~0, QueryTriggerInteraction.Ignore)) continue;
@@ -127,7 +132,31 @@ namespace Driving
             readonly PedestrianPopulation population;
             internal readonly List<Vector2> path = new();
             internal WalkingPlayer actor;
-            internal bool detailedSnow = true;
+            internal bool Detailed { get; private set; } = true;
+            AnimatorCullingMode originalCulling;
+            SkinnedMeshRenderer[] alwaysUpdated;
+
+            // Only ordinary walkers far from both player and view can skip bone
+            // updates. Keep the controller, collisions and route running normally.
+            internal void SetDetail(bool nearby)
+            {
+                bool detailed = nearby || actor.IsFallen || actor.Fleeing || actor.InGuard ||
+                    Visit != null || (fighter && fighter.Retaliating);
+                if (detailed == Detailed) return;
+                Detailed = detailed;
+                if (actor.TryGetComponent<SnowFootprints>(out var feet)) feet.ResetStride();
+                var rig = actor.animator;
+                if (!rig) return;
+                if (!detailed)
+                {
+                    originalCulling = rig.cullingMode;
+                    alwaysUpdated ??= System.Array.FindAll(actor.GetComponentsInChildren<SkinnedMeshRenderer>(true),
+                        skin => skin.updateWhenOffscreen);
+                }
+                rig.cullingMode = detailed ? originalCulling : AnimatorCullingMode.CullCompletely;
+                if (alwaysUpdated != null)
+                    foreach (var skin in alwaysUpdated) if (skin) skin.updateWhenOffscreen = detailed;
+            }
             internal BoxingOpponent fighter;
             internal Vector2 Position => Flat(actor.transform.position);
             float blocked, wait, passing;
@@ -347,6 +376,9 @@ namespace Driving
 
             internal void Tick(float dt)
             {
+#if UNITY_EDITOR
+                using var measureWalkerTick = DriveMainTrace.Measure(MainPart.WalkerTick);
+#endif
                 if (fighter.Retaliating)
                 {
                     InterruptRoute();

@@ -31,6 +31,7 @@ namespace Driving.Tests
             hero.animator = hero.visual.GetComponent<Animator>();
             hero.animator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(
                 "Assets/Driving/Models/TripoHero/Hero.controller");
+            hero.runSpeed = 5f;
             hero.SetWalking(true, new Vector3(500f, 100.04f, 500f));
             resident = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(Driving.Editor.GopnikInstaller.PrefabPath));
             fighter = resident.GetComponent<WalkingPlayer>();
@@ -50,6 +51,30 @@ namespace Driving.Tests
             Object.DestroyImmediate(resident);
             Object.DestroyImmediate(driver.gameObject);
             Object.DestroyImmediate(ground);
+        }
+
+        [Test]
+        public void SimultaneousIdleStartsUseIndependentPhases()
+        {
+            var rig = fighter.animator;
+            // Edit Mode sampling doesn't dispatch state callbacks.
+            foreach (var actor in new[] { hero.animator, rig })
+            {
+                var state = actor.GetCurrentAnimatorStateInfo(0);
+                Assert.IsTrue(state.IsName("Idle"));
+                actor.GetBehaviour<IdlePhase>().OnStateEnter(actor, state, 0);
+                Assert.That(actor.GetFloat("IdlePhase"), Is.InRange(0f, 1f));
+            }
+            Assert.AreNotSame(hero.animator.GetBehaviour<IdlePhase>(), rig.GetBehaviour<IdlePhase>());
+
+            rig.SetFloat("IdlePhase", 0f);
+            rig.Play("Idle", 0, 0f);
+            rig.Update(0f);
+            var hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+            var pose = hips.localRotation;
+            rig.SetFloat("IdlePhase", .5f);
+            rig.Update(0f);
+            Assert.Greater(Quaternion.Angle(pose, hips.localRotation), .01f);
         }
 
         [Test]
@@ -79,7 +104,8 @@ namespace Driving.Tests
         [TestCase(false, true)]
         [TestCase(true, false)]
         [TestCase(true, true)]
-        public void PursuitDetoursAndReachesMovingHero(bool snowBank, bool startAtEdge)
+        [TestCase(true, true, true)]
+        public void PursuitDetoursAndReachesMovingHero(bool snowBank, bool startAtEdge, bool sprint = false)
         {
             var centre = new Vector3(28f, 0, -48f);
             ground.transform.position = centre - Vector3.up * .05f;
@@ -120,7 +146,9 @@ namespace Driving.Tests
                 float deviation = 0;
                 for (int i = 0; i < 240; i++)
                 {
-                    if (i >= 15 && i < 45) hero.MoveWithStick(Vector2.right * .5f, Quaternion.identity, Dt);
+                    if (i >= 15 && i < 45)
+                        hero.MoveWithStick(Vector2.right * (sprint ? 1f : .5f), Quaternion.identity, Dt, sprint);
+                    if (i == 45 && sprint) hero.MoveWithStick(Vector2.zero, Quaternion.identity, Dt);
                     opponent.Advance(Dt);
                     deviation = Mathf.Max(deviation, Mathf.Abs(fighter.transform.position.x - centre.x));
                     if (Vector3.Distance(fighter.transform.position, hero.transform.position) < .95f) break;
@@ -358,6 +386,26 @@ namespace Driving.Tests
                 Assert.That(gathering.Fight.Lead, Is.SameAs(target));
                 foreach (var npc in friends) Assert.True(npc.Fighting(hero));
                 Assert.False(opponent.Retaliating);
+
+                // Both the striker and the two flanking friends must pursue past the old cutoff.
+                hero.SetWalking(true, car.transform.position - Vector3.right * 12f);
+                Physics.SyncTransforms();
+                var starts = System.Array.ConvertAll(friends, npc => npc.transform.position);
+                for (int frame = 0; frame < 60; frame++)
+                {
+                    gathering.Fight.Advance(Dt);
+                    foreach (var npc in friends)
+                    {
+                        npc.Advance(Dt);
+                        npc.Fighter.animator.Update(Dt);
+                        npc.Fighter.AdvancePose(Dt);
+                    }
+                }
+                for (int i = 0; i < friends.Length; i++)
+                {
+                    Assert.True(friends[i].Fighting(hero));
+                    Assert.That(friends[i].transform.position.x, Is.LessThan(starts[i].x - 1f));
+                }
                 target.Defeated(hero);
                 gathering.Fight.Advance(Dt);
                 Assert.That(gathering.Fight.Lead, Is.Not.SameAs(target));
@@ -366,6 +414,119 @@ namespace Driving.Tests
             finally
             {
                 Object.DestroyImmediate(gathering.gameObject);
+                Object.DestroyImmediate(car);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ThirdResidentClosesInWhenFlankIsOccupied(bool byWall)
+        {
+            var crowd = new GameObject("Three residents");
+            var residents = new BoxingOpponent.ResidentFight();
+            var centre = hero.transform.position;
+            BoxingOpponent Place(Vector3 offset)
+            {
+                var npc = Object.Instantiate(opponent, crowd.transform);
+                npc.BindResident(driver, residents);
+                npc.Fighter.SetWalking(true, centre + offset);
+                return npc;
+            }
+            try
+            {
+                opponent.BindResident(driver, residents);
+                fighter.SetWalking(true, centre + Vector3.forward * .84f);
+                var second = Place(Vector3.left);
+                var third = Place(Vector3.forward * 3.2f);
+                Physics.SyncTransforms();
+                residents.Alert(opponent);
+                Assert.IsTrue(third.Fighting(hero));
+                var flank = third.Group.Flank(third);
+                if (byWall)
+                {
+                    var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    wall.transform.SetParent(crowd.transform);
+                    wall.transform.position = flank + Vector3.up;
+                    wall.transform.localScale = new Vector3(.9f, 2, 1.6f);
+                }
+                else second.Fighter.SetWalking(true, flank);
+                Physics.SyncTransforms();
+
+                // The two nearby fighters hold their ground during the first attack turn.
+                for (int i = 0; i < 60; i++)
+                {
+                    residents.Advance(driver, Dt);
+                    third.Advance(Dt);
+                }
+                Assert.That(Vector3.Distance(third.transform.position, centre), Is.LessThan(2f));
+                // Pass the attack turn without removing either nearby fighter.
+                residents.Group.StartAttack();
+                residents.Advance(driver, 2f);
+                residents.Group.StartAttack();
+                residents.Advance(driver, 2f);
+                Assert.AreSame(third, residents.Group.Lead);
+                for (int i = 0; i < 120 && !third.Fighter.Attacking; i++)
+                {
+                    residents.Advance(driver, Dt);
+                    third.Advance(Dt);
+                }
+                Assert.IsTrue(third.Fighter.Attacking);
+            }
+            finally { Object.DestroyImmediate(crowd); }
+        }
+
+        [Test]
+        public void ResidentsPursuePastParkedNineWithOpenDoors()
+        {
+            var centre = hero.transform.position;
+            var car = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab"), centre, Quaternion.Euler(0, -12, 0));
+            var residents = new BoxingOpponent.ResidentFight();
+            var friend = Resources.Load<GameObject>("GopnikFriend");
+            BoxingOpponent Place(float x, float z)
+            {
+                var npc = Object.Instantiate(friend).GetComponent<BoxingOpponent>();
+                npc.BindResident(driver, residents);
+                npc.Fighter.SetWalking(true, centre + new Vector3(x, 0, z));
+                return npc;
+            }
+            var front = Place(-.69f, 2.87f);
+            var side = Place(1.13f, -.60f);
+            try
+            {
+                var panels = car.GetComponent<VehicleInteractions>();
+                car.GetComponent<Rigidbody>().isKinematic = false;
+                panels.RestoreParkedPanels(3);
+                panels.StartSwing(0);
+                panels.StartSwing(1);
+                Assert.IsTrue(System.Array.Exists(car.GetComponentsInChildren<Collider>(), panels.IsSwingingDoor));
+                opponent.BindResident(driver, residents);
+                fighter.SetWalking(true, centre + new Vector3(.33f, 0, 2.38f));
+                hero.SetWalking(true, centre + new Vector3(-2.3f, 0, 4.92f));
+                Physics.SyncTransforms();
+                residents.Alert(opponent);
+                var trio = new[] { front, opponent, side };
+                for (int i = 0; i < 180; i++)
+                {
+                    residents.Advance(driver, Dt);
+                    foreach (var npc in trio)
+                    {
+                        npc.Advance(Dt);
+                        npc.Fighter.animator.Update(Dt);
+                        npc.Fighter.AdvancePose(Dt);
+                    }
+                }
+                foreach (var npc in trio)
+                {
+                    Assert.True(npc.Retaliating);
+                    Assert.Less(Vector3.Distance(npc.transform.position, hero.transform.position), 2.2f,
+                        $"Still at {npc.transform.position - centre} relative to the car");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(front.gameObject);
+                Object.DestroyImmediate(side.gameObject);
                 Object.DestroyImmediate(car);
             }
         }
@@ -771,31 +932,25 @@ namespace Driving.Tests
         }
 
         [Test]
-        public void OutrunningRivalEndsChaseUntilAnotherHit()
+        public void AngryGopnikKeepsPaceBeyondSevenMetresAndAttacksWhenHeroStops()
         {
-            hero.runSpeed = 5f;
             opponent.Retaliating = true;
-            for (int i = 0; i < 180 && opponent.Retaliating; i++)
+            hero.SetWalking(true, fighter.transform.position - Vector3.forward * 9f);
+            Physics.SyncTransforms();
+            var start = fighter.transform.position;
+            for (int i = 0; i < 90; i++)
             {
                 hero.MoveKeyboard(Vector2.down, Quaternion.identity, Dt, true, false, false);
                 Frame();
             }
-            Assert.IsFalse(opponent.Retaliating);
-            Assert.IsFalse(fighter.IsRunning);
-            var stopped = fighter.transform.position;
-            Assert.That(stopped.z - hero.transform.position.z, Is.InRange(7f, 7.2f));
+            Assert.IsTrue(opponent.Retaliating);
+            Assert.IsTrue(fighter.IsRunning);
+            Assert.That(start.z - fighter.transform.position.z, Is.GreaterThan(13f));
+            Assert.That(fighter.transform.position.z - hero.transform.position.z, Is.InRange(7f, 10f));
             hero.MoveKeyboard(Vector2.zero, Quaternion.identity, Dt, false, false, false);
-            for (int i = 0; i < 30; i++) Frame();
-            Assert.That(hero.transform.forward.z, Is.LessThan(-.99f));
-            hero.SetWalking(true, stopped - Vector3.forward * .79f);
-            hero.transform.rotation = Quaternion.identity;
-            Physics.SyncTransforms();
-            for (int i = 0; i < 30; i++) Frame();
-            Assert.That(fighter.transform.position, Is.EqualTo(stopped));
-            Assert.IsFalse(hero.FacingOpponent);
-            hero.Strike();
-            for (int i = 0; i < 45 && !opponent.Retaliating; i++) Frame();
-            Assert.IsTrue(hero.FacingOpponent);
+            for (int i = 0; i < 120 && !fighter.Attacking; i++) Frame();
+            Assert.IsTrue(fighter.Attacking);
+            Assert.That(Vector3.Distance(hero.transform.position, fighter.transform.position), Is.LessThan(1.4f));
         }
 
         [Test]

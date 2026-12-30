@@ -515,7 +515,7 @@ namespace Driving.Tests
             var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
             modes.SwitchTo(SceneModeSwitch.CourtyardPath);
             float deadline = Time.realtimeSinceStartup + 20f;
-            while (UnityEngine.SceneManagement.SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath &&
+            while ((modes.IsLoading || UnityEngine.SceneManagement.SceneManager.GetActiveScene().path != SceneModeSwitch.CourtyardPath) &&
                 Time.realtimeSinceStartup < deadline) yield return null;
             Assert.AreEqual(SceneModeSwitch.CourtyardPath, UnityEngine.SceneManagement.SceneManager.GetActiveScene().path);
             yield return null;
@@ -1620,7 +1620,7 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var driver = arena.GetComponent<VehicleInput>();
             var hero = driver.walker;
-            Assert.AreEqual(9, driver.vehicles.Length);
+            Assert.AreEqual(10, driver.vehicles.Length);
             Assert.IsTrue(System.Array.Exists(driver.vehicles, c => c.TryGetComponent<ArticulatedBus>(out _)));
             Assert.IsTrue(System.Array.Exists(driver.vehicles, c => c.name == "GAZ3102 Parked"));
             foreach (var car in driver.vehicles)
@@ -3021,7 +3021,7 @@ namespace Driving.Tests
             var mirror = Camera.main.GetComponent<ArenaFloorReflection>();
             Assert.IsFalse(arena.Gopniks);
             Assert.IsTrue(arena.CarsVisible && spectator.gameObject.activeInHierarchy);
-            Assert.AreEqual(9, driver.vehicles.Length);
+            Assert.AreEqual(10, driver.vehicles.Length);
             arena.SetSnow(0);
             Assert.Zero(arena.SnowCm);
             Assert.IsNull(arena.GetComponentInChildren<DeformableSnow>());
@@ -3061,6 +3061,12 @@ namespace Driving.Tests
             arena.SetCars(true);
             yield return null;
             foreach (var car in driver.vehicles) Assert.IsTrue(car.gameObject.activeInHierarchy);
+            var bus = System.Array.Find(driver.vehicles, car => car.TryGetComponent<ArticulatedBus>(out _));
+            foreach (var cap in bus.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (cap.name is "Снег · Body" or "Снег · Bellows") Assert.IsFalse(cap.enabled, cap.name);
+                if (cap.name == "Bumper snow Body") Assert.IsTrue(cap.enabled, cap.name);
+            }
             arena.SetSnow(10);
             Assert.AreSame(snow, DeformableSnow.Active);
             Assert.AreEqual(.1f, snow.SnowHeight, .001f);
@@ -3112,7 +3118,8 @@ namespace Driving.Tests
             var hero = arena.GetComponent<VehicleInput>().walker;
             Assert.AreSame(arena.heroPrefab.GetComponentInChildren<Animator>().avatar, hero.animator.avatar);
             arena.SetSnow(0);
-            Assert.AreEqual(15, arena.PracticeTargets.Count);
+            Assert.AreEqual(14, arena.PracticeTargets.Count);
+            Assert.IsNull(arena.transform.Find("ФСБ · пальто"));
             for (int i = 1; i <= 3; i++)
             {
                 var extra = arena.transform.Find($"Гопник слева {i}");
@@ -3121,7 +3128,7 @@ namespace Driving.Tests
                 Assert.IsNull(extra.GetComponent<OpponentPistol>());
             }
             var names = new[] { "Гопник", "Гопник в кожанке", "Девушка", "Женщина", "Бабушка", "Дедушка",
-                "ФСБ · пиджак", "ФСБ · пальто", "Милиционер" };
+                "ФСБ · пиджак", "Милиционер" };
             float last = arena.transform.Find("Зритель").position.x;
             foreach (var name in names)
             {
@@ -3257,6 +3264,7 @@ namespace Driving.Tests
             {
                 var spectator = spectators[i];
                 Assert.IsNotNull(spectator);
+                Assert.IsNotNull(spectator.GetComponentInChildren<CharacterLod>());
                 starts[i] = spectator.position;
                 Assert.Greater(Vector3.Distance(starts[i], hero.transform.position), 1f);
                 for (int j = 0; j < i; j++)

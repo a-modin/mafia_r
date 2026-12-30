@@ -32,6 +32,7 @@ namespace Driving
         const float ThinLayerAt = .50f;
         enum Layer { Body, GlassDrift, GlassFilm, SideGlass }
         Layer[] layers;
+        [System.NonSerialized] bool[] clearedRoofs;
         SettlingMesh[] settling;
         float lastSettle = -1f;
         internal float ThicknessLoss => Mathf.Max(0, lastSettle);
@@ -851,6 +852,13 @@ namespace Driving
             UpdateVisibility();
         }
 
+        internal void ClearRoof()
+        {
+            // Keep the coach's mirror and bumper deposits separate from both roofs.
+            clearedRoofs = System.Array.ConvertAll(caps, cap => cap && cap.name == "Снег · Body");
+            UpdateVisibility();
+        }
+
         void UpdateVisibility()
         {
             if (panels == null) return;
@@ -866,6 +874,7 @@ namespace Driving
                     _ => LossFor(i) < 1f
                 };
                 bool visible = covered && !traffic && MeltFor(i) < 1f && layerVisible && panels[i] && panels[i].enabled;
+                if (clearedRoofs?.Length == caps.Length && clearedRoofs[i]) visible = false;
                 if (caps[i] && caps[i].enabled != visible) caps[i].enabled = visible;
             }
         }

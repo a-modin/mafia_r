@@ -31,8 +31,8 @@ namespace Driving
             drifts.Add(new Drift { root = root, middle = middle, tip = tip, radius = radius, onset = onset });
         }
 
-        const int Sides = 9, Rings = 7;
-        const int Count = Rings * Sides + 2;
+        internal const int Sides = 9, Rings = 7;
+        internal const int Count = Rings * Sides + 2;
 
         void Build(Drift d)
         {
@@ -99,16 +99,28 @@ namespace Driving
                 dirty = false;
             }
 
+            Fill(positions, amount);
+            mesh.vertices = positions;
+        }
+
+        // City trees can sample a subset of each drift directly, without copying
+        // or reading the full preview mesh back on every impact.
+        internal void Fill(Vector3[] target, float amount, int[] samples = null, float width = 1f)
+        {
             // Keep the topology and soft normals stable as individual drifts fill in.
-            int index = 0;
+            int index = 0, start = 0;
             foreach (var drift in drifts)
             {
                 float fill = InverseLerp(drift.onset, 1, amount);
                 float weight = fill * (1.55f - .55f * fill);
-                for (int j = 0; j < Count; j++, index++)
-                    positions[index] = Vector3.LerpUnclamped(anchors[index], full[index], weight);
+                int length = samples?.Length ?? Count;
+                for (int j = 0; j < length; j++)
+                {
+                    int i = start + (samples == null ? j : samples[j]);
+                    target[index++] = Vector3.LerpUnclamped(anchors[i], full[i], weight * width);
+                }
+                start += Count;
             }
-            mesh.vertices = positions;
         }
     }
 }

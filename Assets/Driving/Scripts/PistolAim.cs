@@ -178,7 +178,7 @@ namespace Driving
                 if (!panel.gameObject.activeInHierarchy && car.TryGetComponent<VehicleDamage>(out var damage) && damage.PhysicalHood)
                     panel = damage.PhysicalHood.transform;
                 float distance = hit.distance + .65f;
-                if (panel.TryGetComponent<MeshRenderer>(out var hood) && !hood.forceRenderingOff && MeshPick.Closer(hood, ray, ref distance) &&
+                if (panel.TryGetComponent<MeshRenderer>(out var hood) && !TrafficBodyBatch.Hidden(hood) && MeshPick.Closer(hood, ray, ref distance) &&
                     distance >= hit.distance - .25f) Target = ray.GetPoint(distance);
             }
             // Aim at the visible pose, including limbs outside the movement capsule.
@@ -305,7 +305,7 @@ namespace Driving
                     foreach (var candidate in doorParts)
                     {
                         if (panelRoot is CourtyardPropSnow && candidate.TryGetComponent<SubstationApron>(out _)) continue;
-                        if (candidate.forceRenderingOff || BulletMarks.IsGlassFilm(candidate)) continue;
+                        if (TrafficBodyBatch.Hidden(candidate) || BulletMarks.IsGlassFilm(candidate)) continue;
                         if (!MeshPick.Closer(candidate, ray, ref limit, out var normal)) continue;
                         hit.normal = normal;
                         part = candidate;

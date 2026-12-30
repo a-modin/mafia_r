@@ -141,7 +141,7 @@ namespace Driving.Tests
             arena.SelectPistol(false);
             var player = arena.GetComponent<VehicleInput>().walker;
             var cars = Object.FindObjectsByType<ParkedVehicle>(FindObjectsSortMode.None);
-            Assert.AreEqual(8, cars.Length);
+            Assert.AreEqual(9, cars.Length);
             Assert.That(cars.Any(car => car.name == "VAZ2109 Parked"), Is.True);
             Assert.That(cars.Any(car => car.name == "VAZ2106 Parked"), Is.True);
             foreach (var parked in cars)

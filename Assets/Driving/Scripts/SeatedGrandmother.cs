@@ -15,6 +15,8 @@ namespace Driving
         Quaternion spineRest, neckRest, headRest;
         readonly Quaternion[] shoulderRest = new Quaternion[2], elbowRest = new Quaternion[2], wristRest = new Quaternion[2];
 
+        void Start() => CharacterMeshes.RegisterNpc(gameObject);
+
         void Awake()
         {
             spineRest = spine.localRotation;

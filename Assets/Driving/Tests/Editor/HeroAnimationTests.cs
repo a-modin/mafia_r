@@ -7,6 +7,93 @@ namespace Driving.Tests
 {
     public class HeroAnimationTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DeepSnowLeansForwardAndLiftsOnlyTheSwingLeg(bool run)
+        {
+            const string folder = "Assets/Driving/Models/TripoHero/";
+            const float dt = 1f / 60f;
+            var root = new GameObject("Walker");
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var snow = new GameObject("Snow").AddComponent<DeformableSnow>();
+            try
+            {
+                ground.transform.position = Vector3.down * .5f;
+                ground.transform.localScale = new Vector3(30, 1, 30);
+                snow.Initialize();
+                var hero = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(folder + "Hero.fbx"), root.transform);
+                hero.transform.localScale = Vector3.one * 1.8f;
+                var rig = hero.GetComponent<Animator>();
+                rig.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(folder + "Hero.controller");
+                rig.applyRootMotion = false;
+                rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                rig.Rebind();
+                rig.Update(0);
+                var walker = root.AddComponent<WalkingPlayer>();
+                root.AddComponent<SnowFootprints>().StreetSnow = snow;
+                walker.animator = rig;
+                walker.walkSpeed = 1.5f;
+                walker.runSpeed = 5f;
+                var capsule = root.GetComponent<CharacterController>();
+                capsule.height = 1.8f;
+                capsule.radius = .29f;
+                capsule.center = Vector3.up * .9f;
+                capsule.skinWidth = .025f;
+                walker.SetWalking(true, Vector3.up * .025f);
+                Physics.SyncTransforms();
+
+                var spine = rig.GetBoneTransform(HumanBodyBones.Spine);
+                var head = rig.GetBoneTransform(HumanBodyBones.Head);
+                var left = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
+                var right = rig.GetBoneTransform(HumanBodyBones.RightFoot);
+                var leftHand = rig.GetBoneTransform(HumanBodyBones.LeftHand);
+                var rightHand = rig.GetBoneTransform(HumanBodyBones.RightHand);
+                float leftLift = 0f, rightLift = 0f;
+                for (int frame = 0; frame < 160; frame++)
+                {
+                    if (frame == 0) snow.SetSnowHeight(.48f);
+                    if (frame == 30) snow.SetSnowHeight(.85f);
+                    // A brief compacted patch underfoot should not straighten the torso.
+                    if (frame == 68) snow.SetSnowHeight(.48f);
+                    if (frame == 71) snow.SetSnowHeight(.85f);
+                    if (frame == 84) snow.SetSnowHeight(.96f);
+                    if (frame == 120) snow.SetSnowHeight(.3f);
+                    walker.MoveWithStick(Vector2.up, Quaternion.identity, dt, run);
+                    rig.Update(dt);
+                    var back = spine.rotation;
+                    float leftY = leftHand.position.y, rightY = rightHand.position.y;
+                    float z = head.position.z;
+                    var a = left.position;
+                    var b = right.position;
+                    walker.AdvancePose(dt);
+                    float lean = Quaternion.Angle(back, spine.rotation);
+                    if (frame < 30 || frame >= 142) Assert.Less(lean, .1f);
+                    if (frame == 34 || frame == 131) Assert.That(lean, Is.InRange(1f, 8.5f));
+                    if (frame == 29 || frame >= 146)
+                    {
+                        Assert.AreEqual(leftY, leftHand.position.y, .001f);
+                        Assert.AreEqual(rightY, rightHand.position.y, .001f);
+                    }
+                    if (frame < 48 || frame >= 120) continue;
+                    Assert.AreEqual(10f, lean, .05f, "Torso pitch must not follow the swing leg");
+                    Assert.Greater(leftHand.position.y, snow.SnowHeight + .05f, $"Left wrist, frame {frame}");
+                    Assert.Greater(rightHand.position.y, snow.SnowHeight + .05f, $"Right wrist, frame {frame}");
+                    Assert.Greater(head.position.z, z);
+                    Assert.Less(Vector3.Distance(a.y < b.y ? a : b, a.y < b.y ? left.position : right.position), .001f);
+                    leftLift = Mathf.Max(leftLift, left.position.y - a.y);
+                    rightLift = Mathf.Max(rightLift, right.position.y - b.y);
+                }
+                Assert.Greater(leftLift, .03f);
+                Assert.Greater(rightLift, .03f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(ground);
+                Object.DestroyImmediate(snow.gameObject);
+            }
+        }
+
         [TestCase(1.1f, 60, 40, false, .18f, .22f)]
         [TestCase(1.5f, 30, 20, false, .25f, .29f)]
         [TestCase(1.5f, 120, 80, false, .25f, .29f)]

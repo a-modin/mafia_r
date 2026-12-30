@@ -231,7 +231,7 @@ namespace Driving
                     foreach (var part in parts)
                     {
                         if (assembly is CourtyardPropSnow && part.TryGetComponent<SubstationApron>(out _)) continue;
-                        if (part.forceRenderingOff || BulletMarks.IsGlassFilm(part)) continue;
+                        if (TrafficBodyBatch.Hidden(part) || BulletMarks.IsGlassFilm(part)) continue;
                         float distance = length + .00001f;
                         if (!MeshPick.Closer(part, ray, ref distance, out var normal, out int slot)) continue;
                         // The driver's hat was traced with the occupant, not the chassis.

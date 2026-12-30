@@ -672,7 +672,7 @@ namespace Driving
                 }
                 seatAudio.transform.SetParent(car.transform,false);
                 seatAudio.transform.position=seat;
-                if(seatAudio.clip) seatAudio.Play();
+                if(seatAudio.clip) seatAudio.PlayOutside();
             }
             if(!car.body) return;
             // A parked preview can be kinematic until someone boards it. Wake it
@@ -723,7 +723,15 @@ namespace Driving
                     {
                         walker.animator.speed=previousAnimatorSpeed;
                         walker.animator.Play("Idle",0,0f);
-                        if (leaveDoorOpen) walker.animator.Update(0f);
+                        if (leaveDoorOpen)
+                        {
+                            // Apply the standing pose even if the boarding camera has culled the walker.
+                            var animator = walker.animator;
+                            var mode = animator.cullingMode;
+                            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                            try { animator.Update(0f); }
+                            finally { animator.cullingMode = mode; }
+                        }
                     }
                     SetView(walker.transform,null);
                 }

@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace Driving
 {
+    [RequireComponent(typeof(Animator))]
     internal sealed class WalkingPigeon : MonoBehaviour
     {
         internal const float Stride = .144f;
@@ -23,6 +24,8 @@ namespace Driving
         }
 
         internal void Initialize(SparringArena polygon) => arena = polygon;
+
+        void Start() => CharacterMeshes.RegisterNpc(gameObject);
 
         void Awake()
         {

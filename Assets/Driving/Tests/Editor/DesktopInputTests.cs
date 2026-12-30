@@ -7,6 +7,55 @@ namespace Driving.Tests
 {
     public class DesktopInputTests : InputTestFixture
     {
+        // SendMessage asserts on inactive MonoBehaviours during Edit Mode tests.
+        static void InvokeModeEvent(SceneModeSwitch modes, string method) =>
+            typeof(SceneModeSwitch).GetMethod(method, System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).Invoke(modes, null);
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ReelsKeepsHudHiddenUntilF12AndRestoresFrameSettings(bool visible)
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var root = new GameObject("Reels controls");
+            var modes = root.AddComponent<SceneModeSwitch>();
+            bool previous = SceneModeSwitch.InterfaceVisible;
+            int fps = Application.targetFrameRate, sync = QualitySettings.vSyncCount;
+            void Press(Key key)
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+                InputSystem.Update();
+                InvokeModeEvent(modes, "Update");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                InputSystem.Update();
+            }
+            try
+            {
+                SceneModeSwitch.InterfaceVisible = visible;
+                Press(Key.F12);
+                Assert.IsTrue(ReelsMode.Active);
+                Assert.IsFalse(SceneModeSwitch.InterfaceVisible);
+                Assert.AreEqual(60, Application.targetFrameRate);
+                Assert.AreEqual(0, QualitySettings.vSyncCount);
+                Press(Key.H);
+                Press(Key.M);
+                Assert.IsFalse(modes.Map.Open);
+                Assert.IsFalse(SceneModeSwitch.InterfaceVisible);
+                Assert.IsFalse(modes.PointerOverControls(SceneModeSwitch.SlowRect.center));
+                Press(Key.F12);
+                Assert.IsFalse(ReelsMode.Active);
+                Assert.AreEqual(visible, SceneModeSwitch.InterfaceVisible);
+                Assert.AreEqual(fps, Application.targetFrameRate);
+                Assert.AreEqual(sync, QualitySettings.vSyncCount);
+            }
+            finally
+            {
+                ReelsMode.Set(false);
+                SceneModeSwitch.InterfaceVisible = previous;
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void PauseKeyTogglesAfterScriptReloadRestoresEmptyScenePaths()
         {
@@ -19,12 +68,12 @@ namespace Driving.Tests
                     System.Reflection.BindingFlags.NonPublic;
                 foreach (string field in new[] { "loadingPath", "requestedPath" })
                     typeof(SceneModeSwitch).GetField(field, flags).SetValue(controls, string.Empty);
-                root.SendMessage("OnEnable");
+                InvokeModeEvent(controls, "OnEnable");
                 foreach (bool paused in new[] { true, false })
                 {
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.P));
                     InputSystem.Update();
-                    root.SendMessage("Update");
+                    InvokeModeEvent(controls, "Update");
                     Assert.AreEqual(paused, SceneModeSwitch.IsPaused);
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                     InputSystem.Update();
@@ -32,7 +81,7 @@ namespace Driving.Tests
             }
             finally
             {
-                root.SendMessage("OnDisable");
+                InvokeModeEvent(controls, "OnDisable");
                 Object.DestroyImmediate(root);
             }
         }

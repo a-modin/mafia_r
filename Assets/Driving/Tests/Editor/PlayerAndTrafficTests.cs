@@ -336,6 +336,48 @@ namespace Driving.Tests
             Assert.That(driver.BeginEnterNearestVehicle(), Is.False);
             Assert.That(driver.Hint, Does.Contain("левой передней двери"));
         }
+        [Test]
+        public void E34CanDriveAfterRepeatedObliqueHitsWithAttachedFrontWheels()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/BMW_E34/BMW E34 Parked.prefab");
+            var car = Object.Instantiate(prefab, Vector3.up * .12f, Quaternion.identity).GetComponent<VehicleController>();
+            var damage = car.GetComponent<VehicleDamage>();
+            damage.wheelBreakChance = 0f;
+            car.SpawnWithRunningEngine();
+            car.SetInput(0, 0, false);
+            void Run(int steps)
+            {
+                Physics.SyncTransforms();
+                for (int i = 0; i < steps; i++)
+                {
+                    Tick.Invoke(car, null);
+                    Physics.Simulate(.02f);
+                }
+            }
+            Run(90);
+            var rest = car.wheels[0].transform.localPosition;
+            for (int impact = 0; impact < 3; impact++)
+            {
+                var normal = car.transform.TransformDirection(0, .8f, -1).normalized;
+                for (int i = 0; i < 2; i++)
+                {
+                    car.wheels[i].GetWorldPose(out var hub, out _);
+                    damage.ApplyImpact(hub, normal, 14f);
+                }
+                Run(70);
+                foreach (var wheel in car.wheels) Assert.IsTrue(wheel.isGrounded, wheel.name);
+                Assert.Greater(car.GetComponent<BoxCollider>().bounds.min.y, .05f);
+            }
+            Assert.Less(car.wheels[0].transform.localPosition.z, rest.z - .1f);
+            var start = car.body.position;
+            car.SetInput(.9f, 0, false);
+            Run(130);
+            Assert.Greater(car.body.position.z - start.z, 5f);
+            damage.Restore();
+            Assert.AreEqual(rest, car.wheels[0].transform.localPosition);
+        }
+
         [Test] public void HoldingBrakeAndGasSpinsRearWheelsWhileFrontBrakesHoldCar()
         {
             var car = DrivingSceneBuilder.CreateVehicle(new Vector3(0, .65f, 0));

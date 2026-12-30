@@ -183,6 +183,8 @@ namespace Driving.Editor
             scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.CourtyardPath, true));
             scenes.RemoveAll(scene => scene.path == SceneModeSwitch.StartupPath);
             scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.StartupPath, true));
+            scenes.RemoveAll(scene => scene.path == SceneModeSwitch.LoadingPath);
+            scenes.Insert(0, new EditorBuildSettingsScene(SceneModeSwitch.LoadingPath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
             AssetDatabase.SaveAssets();
             Debug.Log("DRIVING_SCENE_READY: "+ScenePath);
@@ -657,7 +659,7 @@ namespace Driving.Editor
     {
         public static void SetStartScene()
         {
-            var path = SceneModeSwitch.LastScenePath;
+            var path = Application.isBatchMode ? SceneModeSwitch.LastScenePath : SceneModeSwitch.LoadingPath;
             EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
         }
 
@@ -665,6 +667,8 @@ namespace Driving.Editor
         {
             EditorApplication.playModeStateChanged += state =>
             {
+                if (state == PlayModeStateChange.ExitingEditMode)
+                    SessionState.SetFloat(LoadingScreen.PlayStartKey, (float)EditorApplication.timeSinceStartup);
                 if (state == PlayModeStateChange.EnteredEditMode && !Application.isBatchMode)
                     SetStartScene();
             };

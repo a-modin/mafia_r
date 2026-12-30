@@ -46,6 +46,25 @@ namespace Driving.Tests
     public sealed class CityBackupTests
     {
         [Test]
+        public void NewPlayerGetsBundledCityWithoutOverwritingSavedMaps()
+        {
+            string key = TestYard.Key + ".FirstLaunch";
+            try
+            {
+                Assert.IsNull(CourtyardObjectEditor.CityJson(key, false));
+                string json = CourtyardObjectEditor.CityJson(key, true);
+                var read = typeof(CourtyardObjectEditor).GetMethod("ReadYard",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                Assert.IsNotNull(read.Invoke(null, new object[] { json }));
+                Assert.IsFalse(PlayerPrefs.HasKey(key));
+                const string custom = "{\"items\":[]}";
+                PlayerPrefs.SetString(key, custom);
+                Assert.AreEqual(custom, CourtyardObjectEditor.CityJson(key, true));
+            }
+            finally { PlayerPrefs.DeleteKey(key); }
+        }
+
+        [Test]
         public void TestsUsePrivateCityAndSnapshotsPreserveTheFirstStateOfEachInterval()
         {
             Assert.That(TestYard.Key, Does.StartWith("Driving.Tests.City."));

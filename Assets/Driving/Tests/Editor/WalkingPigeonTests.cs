@@ -49,6 +49,7 @@ namespace Driving.Tests
         {
             yield return SceneModeSwitchTests.EnterSparring();
             var bird = Object.FindFirstObjectByType<WalkingPigeon>();
+            Assert.IsNotNull(bird.GetComponent<Animator>(), "Player builds need an Animator to sample Walk.");
             var start = bird.transform.position;
             for (float elapsed = 0; elapsed < .25f; elapsed += Time.deltaTime) yield return null;
             Assert.Greater(Vector3.Distance(bird.transform.position, start), .025f);

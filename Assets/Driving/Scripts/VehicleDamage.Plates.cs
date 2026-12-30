@@ -33,6 +33,17 @@ namespace Driving
             });
         }
 
+        DamagedLid CreateDamagedTrunk(Panel trunk)
+        {
+            // The plate has its own damage and detachment state. Transfer it to
+            // the hinged lid without cloning a second, permanently fixed plate.
+            var source = trunk.filter.transform;
+            var plate = plates.Find(p => !p.detached && p.parent == source);
+            var lid = new DamagedLid(source, body, trunk.mesh.bounds, canTearOff: false, attachment: plate?.view);
+            if (isE34) lid.Shape.GetComponent<PhysicalLid>().BindTailLights(source);
+            return lid;
+        }
+
         void StrikePlate(Plate plate, Vector3 point, float speed, EndCrush crush)
         {
             var view = plate.view;
@@ -66,7 +77,15 @@ namespace Driving
                 panel.filter.transform.TransformVector(panel.vertices[i] - panel.rest[i]);
             var left = Shift(plate.mountVertex);
             var right = Shift(plate.secondMount);
-            var origin = plate.parent.TransformPoint(plate.position);
+            // Panel displacements are measured on the hidden source, while
+            // the physical trunk may already have swung open.
+            if (view.parent != plate.parent)
+            {
+                var swing = view.parent.rotation * Quaternion.Inverse(plate.parent.rotation);
+                left = swing * left;
+                right = swing * right;
+            }
+            var origin = view.parent.TransformPoint(plate.position);
             float travel = Mathf.Max(left.magnitude, right.magnitude);
             float load = 1f - Mathf.SmoothStep(0, 1, (Vector3.Distance(point, view.position) - .42f) / .65f);
             if (crush.depth > 0 && plate.front != crush.rear)
@@ -139,6 +158,9 @@ namespace Driving
             rigid.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             rigid.linearVelocity = (body ? body.GetPointVelocity(view.position) : Vector3.zero)
                 - plate.filter.transform.forward * 1.1f;
+            // The E34 registration sits in a recess above a projecting bumper.
+            // Give the loose frame enough outward speed to clear that ledge.
+            if (isE34 && !plate.front) rigid.linearVelocity -= transform.forward * 1.6f;
             rigid.angularVelocity = plate.filter.transform.right * 6f + plate.filter.transform.up * 2f;
             StartCoroutine(ClearSocket(plate, shape));
         }

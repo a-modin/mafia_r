@@ -57,7 +57,7 @@ namespace Driving
                 owner.GetComponentsInChildren(parts);
                 foreach (var part in parts)
                 {
-                    if (!part.enabled || part.forceRenderingOff || BulletMarks.IsGlassFilm(part)) continue;
+                    if (!part.enabled || TrafficBodyBatch.Hidden(part) || BulletMarks.IsGlassFilm(part)) continue;
                     Bounds bounds = part.bounds;
                     if (!bounds.Intersects(flight) || !part.TryGetComponent<MeshFilter>(out var filter) ||
                         !filter.sharedMesh || !filter.sharedMesh.isReadable) continue;
@@ -83,7 +83,7 @@ namespace Driving
                 var h = hits[i];
                 if (h.distance >= nearest || skip.Contains(h.collider)) continue;
                 var panel = h.collider.GetComponent<MeshRenderer>();
-                if (panel && (!panel.enabled || panel.forceRenderingOff)) continue;
+                if (panel && (!panel.enabled || TrafficBodyBatch.Hidden(panel))) continue;
                 hit = h;
                 nearest = h.distance;
                 surface = panel;
@@ -202,7 +202,7 @@ namespace Driving
                     batches.RemoveAt(i);
                     continue;
                 }
-                if (!b.renderer.enabled || !b.renderer.gameObject.activeInHierarchy || b.renderer.forceRenderingOff) continue;
+                if (!b.renderer.enabled || !b.renderer.gameObject.activeInHierarchy || TrafficBodyBatch.Hidden(b.renderer)) continue;
                 if (b.dirty)
                 {
                     b.block.SetInt("_Blots", b.count);

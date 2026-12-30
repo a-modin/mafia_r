@@ -64,7 +64,7 @@ namespace Driving
                     (!busOwner || busOwner.GlassRevision == glassRevision) &&
                     (!glassOwner || glassOwner.GlassRevision == glassRevision &&
                         (!glassOwner.IsGlassBroken(surface) || PaneFracture.Retained(surface))) &&
-                    (ReferenceEquals(surface, null) || (surface && surface.enabled && !surface.forceRenderingOff));
+                    (ReferenceEquals(surface, null) || (surface && surface.enabled && !TrafficBodyBatch.Hidden(surface)));
                 if (visible && skinMesh && surface is SkinnedMeshRenderer skin)
                 {
                     visible = FightSettings.ShowBlood && skin.sharedMesh == skinMesh;
@@ -345,7 +345,7 @@ namespace Driving
             voice.name = name;
             voice.volume = volume;
             voice.clip = clip;
-            if (Application.isPlaying) voice.PlayDelayed(delay);
+            if (Application.isPlaying) voice.PlayOutside(delay);
         }
 
         // Snow-covered props can exist in scenes without a terrain snow system.
@@ -453,7 +453,7 @@ namespace Driving
                 foreach (var part in parts)
                 {
                     // The clipped snow film spans even the clear pixels of each window.
-                    if (part.forceRenderingOff || (vehicle && IsGlassFilm(part))) continue;
+                    if (TrafficBodyBatch.Hidden(part) || (vehicle && IsGlassFilm(part))) continue;
                     if (!MeshPick.Closer(part, ray, ref nearest, out var facing)) continue;
                     point = ray.GetPoint(nearest);
                     normal = facing;

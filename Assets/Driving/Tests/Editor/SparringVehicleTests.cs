@@ -94,7 +94,7 @@ namespace Driving.Tests
                 Assert.IsFalse(follow.Boarding);
                 Assert.AreSame(hero.transform, follow.target);
                 Assert.That(Angle(), Is.EqualTo(angle).Within(.1f), "Door snapped shut on cancellation");
-                Assert.Less(Vector3.Distance(hips.position, before), .2f, "Jumped back to the original approach position");
+                Assert.Less(Vector3.Distance(hips.position, before), .2f, car.name + " jumped back to the original approach position");
                 var start = hero.transform.position;
                 for (int i = 0; i < 30; i++)
                 {
@@ -218,11 +218,18 @@ namespace Driving.Tests
 
             var driver = Object.FindFirstObjectByType<VehicleInput>();
             var camera = Camera.main.GetComponent<TopDownCamera>();
-            Assert.That(driver.vehicles, Has.Length.EqualTo(9));
+            Assert.That(driver.vehicles, Has.Length.EqualTo(10));
+            var bmw = driver.vehicles.Single(c => c.transform.Find("BMW_E34"));
+            Assert.That(bmw.GetComponent<VehiclePaint>().ColourName, Is.EqualTo("086 Schwarz"));
+            Assert.That(bmw.transform.position.x, Is.EqualTo(7f).Within(.1f));
             var bus = driver.vehicles.Single(c => c.TryGetComponent<ArticulatedBus>(out _));
+            var roofSnow = bus.GetComponentsInChildren<MeshRenderer>(true)
+                .Where(r => r.name is "Снег · Body" or "Снег · Bellows").ToArray();
+            Assert.That(roofSnow, Has.Length.EqualTo(3));
+            Assert.IsFalse(roofSnow.Any(r => r.enabled));
             Assert.IsTrue(bus.HandbrakeApplied);
             Assert.IsFalse(bus.EngineRunning);
-            Assert.That(bus.transform.position.x, Is.EqualTo(7f).Within(.1f));
+            Assert.That(bus.transform.position.x, Is.EqualTo(11f).Within(.1f));
             Assert.That(camera.isActiveAndEnabled, Is.True);
             Assert.That(camera.target, Is.SameAs(driver.walker.transform));
             Assert.That(camera.Driver, Is.SameAs(driver));

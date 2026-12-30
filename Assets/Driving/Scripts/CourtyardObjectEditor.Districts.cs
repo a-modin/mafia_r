@@ -1,0 +1,530 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Driving
+{
+    public sealed partial class CourtyardObjectEditor
+    {
+        // Only sleeping roots and as-yet unbuilt copies live in the grid. Moving
+        // objects are indexed at their actual position when they go to sleep.
+        internal const float DistrictSize = 32f;
+        internal static Vector2Int District(Vector3 p) =>
+            new(Mathf.FloorToInt(p.x / DistrictSize), Mathf.FloorToInt(p.z / DistrictSize));
+
+        [SerializeField, HideInInspector] List<Item> unbuilt = new();
+        readonly Dictionary<Vector2Int, List<PlacedObject>> sleepingDistricts = new();
+        readonly Dictionary<Item, int> pendingSlots = new();
+        readonly List<PlacedObject> awakeProps = new();
+        // Keep the most recently parked roots in the existing sleeping grid.
+        // Recreating these prefabs also schedules expensive work after Update.
+        const int SleepingCarLimit = 16, SleepingKioskLimit = 6;
+        readonly List<PlacedObject> sleepingCars = new(SleepingCarLimit);
+        readonly List<PlacedObject> sleepingKiosks = new(SleepingKioskLimit);
+        readonly List<Vector3> trafficFocus = new();
+        readonly HashSet<Vector2Int> visitedDistricts = new();
+        bool districtsReady;
+        float nextDistrictCheck;
+        Vector3 lastEye, lastFocus;
+        float lastRadius;
+
+        static bool LocalModel(Model model) => IsTyre(model) || model is Model.House or Model.Tree or Model.StreetLamp
+            or Model.Car or Model.Spruce or Model.LargeSpruce or Model.NewYearSpruce or Model.Linden or Model.Rowan or Model.Lilac or Model.MetalGarage
+            or Model.ShellGarage or Model.RuinedWall or Model.Substation or Model.Kiosk
+            or Model.TrafficLight or Model.Dome or Model.Sandbox or Model.Slide or Model.Swing or Model.HockeyRink
+            or Model.Bench or Model.Dumpster or Model.Crate;
+
+        static float Margin(Model type) => type switch
+        {
+            Model.House => 60f, Model.HockeyRink => 36f, Model.Car => 10f, _ => 5f
+        };
+
+        bool DeferDistantCopy(Item item)
+        {
+            var model = (Model)item.model;
+            // Linked stacks, scene references and house benches need a complete roster.
+            if (!streets || !Application.isPlaying || !LocalModel(model) ||
+                model == Model.Crate || item.pile ||
+                (model is Model.Car or Model.Tree or Model.StreetLamp && item.source?.StartsWith("catalog:") != true)) return false;
+            Vector3 start = hasStartPoint ? startPoint : Vector3.zero;
+            if (Within(item.position, start, 80 + Margin(model))) return false;
+            // Prime expensive generators once during initial loading, never at a
+            // district crossing. Identical buildings then share their disk recipe.
+            if (model is Model.MetalGarage or Model.ShellGarage) PrimeGarage(item, model);
+            if (model == Model.Lilac && snowAmount > 0)
+            {
+                var path = CourtyardPropSnow.LilacPath(item.Rotation, item.plantScale, snowAmount);
+                if (!System.IO.File.Exists(path))
+                {
+                    var scratch = Instantiate(lilacPrefab, item.position, item.Rotation * lilacPrefab.transform.rotation);
+                    try
+                    {
+                        if (item.plantScale > 0) scratch.transform.localScale *= item.plantScale;
+                        CourtyardPropSnow.InitialLilac(scratch, path, snowAmount);
+                    }
+                    finally
+                    {
+                        scratch.SetActive(false);
+                        Destroy(scratch);
+                    }
+                }
+            }
+            if (model == Model.Sandbox && !System.IO.File.Exists(SandboxDamage.BakePath(item.sandboxSeed)))
+                return false;
+            if (model is (Model.LargeSpruce or Model.NewYearSpruce) && !largeSpruce) return false;
+            if (model == Model.House && (item.house == null ||
+                !System.IO.File.Exists(KhrushchevkaWorkshopModel.BakePath(item.house)))) return false;
+            if (model == Model.House)
+            {
+                if (item.houseNumber < 30) item.houseNumber = nextHouseNumber;
+                nextHouseNumber = Mathf.Max(nextHouseNumber, item.houseNumber + 1);
+                KhrushchevkaWorkshopModel.PrimeBenches(item.house, item.houseNumber, benchPrefab, snowAmount);
+            }
+            if (model == Model.Bench && (item.damage != 0 || item.bench != null))
+            {
+                if (item.bench == null) return false;
+                string recipe = BenchMetalWear.BoardRecipe(item.bench.seed, item.bench.missing, item.bench.broken);
+                if (recipe != "intact" && !System.IO.File.Exists(CityBake.PathFor("bench1", recipe))) return false;
+            }
+            unbuilt.Add(item);
+            return true;
+        }
+
+        void PrimeGarage(Item item, Model model)
+        {
+            bool shell = model == Model.ShellGarage;
+            bool padlock = !shell && !item.garage.withoutLock && item.garage.opening == MetalGarage.Opening.Closed;
+            bool makeDents = item.dentCount > 0 &&
+                !System.IO.File.Exists(GarageDents.BakePath(shell, item.dentSeed, item.dentCount));
+            bool makeSnow = snowAmount > 0 && !System.IO.File.Exists(CourtyardPropSnow.RoofPath(
+                item.position, shell, padlock, snowAmount * BenchSnow.MaxDepth));
+            if (!makeDents && !makeSnow) return;
+
+            var prefab = PlacementPrefab(model);
+            var scratch = Instantiate(prefab, item.position, item.Rotation * prefab.transform.rotation);
+            try
+            {
+                if (makeDents) scratch.AddComponent<GarageDents>().ApplyInitial(item.dentSeed, item.dentCount);
+                if (!makeSnow) return;
+                if (!shell) scratch.GetComponent<MetalGarage>().Apply(item.garage, true);
+                scratch.GetComponent<CourtyardPropSnow>().InitialRoof(snowAmount);
+            }
+            finally
+            {
+                scratch.SetActive(false);
+                Destroy(scratch);
+            }
+        }
+
+        static bool Within(Vector3 p, Vector3 focus, float distance)
+        {
+            float x = p.x - focus.x, z = p.z - focus.z;
+            return x*x + z*z <= distance*distance;
+        }
+
+        void IndexSleeping(PlacedObject prop)
+        {
+            var key = District(prop.root ? prop.root.transform.position : prop.item.position);
+            if (!sleepingDistricts.TryGetValue(key, out var list))
+                sleepingDistricts.Add(key, list = new());
+            list.Add(prop);
+        }
+
+        void RestoreDistricts(bool build)
+        {
+            CancelVehicle();
+            if (houseSteps != null)
+            {
+                while (houseSteps.MoveNext()) { }
+                CompleteHouse();
+            }
+            requests.Clear();
+            retiring.Clear();
+            sleepingCars.Clear();
+            sleepingKiosks.Clear();
+            districtsReady = false;
+            awakeProps.Clear();
+            sleepingDistricts.Clear();
+            pendingSlots.Clear();
+            foreach (var prop in objects)
+            {
+                if (!prop.asleep) continue;
+                prop.asleep = false;
+                if (prop.root) prop.root.SetActive(true);
+            }
+            if (build)
+            {
+                foreach (var item in unbuilt) Spawn(item);
+                unbuilt.Clear();
+            }
+            if (weather) weather.RefreshLocalLights();
+        }
+
+        void RemovePending(Item item)
+        {
+            int index = pendingSlots[item];
+            var last = unbuilt[^1];
+            pendingSlots[last] = index;
+            unbuilt[index] = last;
+            unbuilt.RemoveAt(unbuilt.Count - 1);
+            pendingSlots.Remove(item);
+            var key = District(item.position);
+            if (sleepingDistricts.TryGetValue(key, out var list))
+            {
+                list.RemoveAll(p => p.item == item);
+                if (list.Count == 0) sleepingDistricts.Remove(key);
+            }
+        }
+
+        internal static float GroundRadius(Camera camera, ref Vector3 centre)
+        {
+            // Cover the actual ground under an oblique overhead view, plus room
+            // to prepare the next block before it enters the frame.
+            var bounds = new Bounds(centre, Vector3.zero);
+            for (int i = 0; i < 4; i++)
+            {
+                var ray = camera.ViewportPointToRay(new Vector3(i & 1, i >> 1, 0));
+                if (ray.direction.y >= -.05f) return 120;
+                bounds.Encapsulate(ray.origin - ray.direction * (ray.origin.y / ray.direction.y));
+            }
+            centre = bounds.center;
+            var span = bounds.extents;
+            return Mathf.Clamp(Mathf.Sqrt(span.x*span.x + span.z*span.z) + 35, 48, 260);
+        }
+
+        readonly List<(Item item, float distance)> requests = new();
+        readonly Queue<PlacedObject> retiring = new();
+        System.Collections.IEnumerator houseSteps;
+        KhrushchevkaWorkshop staging;
+        Item pendingHouse;
+
+        // Clone heavy parked vehicles under a disabled parent. No suspension,
+        // sounds or traffic registration until the supporting road is ready.
+        AsyncInstantiateOperation<GameObject> vehicleLoad;
+        GameObject vehicleStage;
+        Item pendingVehicle;
+
+        void BeginVehicle(Item item)
+        {
+            var template = copySources[item.source];
+            vehicleStage = new GameObject("Preparing parked vehicle");
+            vehicleStage.SetActive(false);
+            vehicleStage.transform.SetParent(courtyard, false);
+            var tilt = Quaternion.Inverse(Quaternion.Euler(0, template.transform.eulerAngles.y, 0)) * template.transform.rotation;
+            pendingVehicle = item;
+            vehicleLoad = InstantiateAsync(template, 1, vehicleStage.transform, item.position, item.Rotation * tilt);
+        }
+
+        void CancelVehicle()
+        {
+            if (vehicleLoad != null && !vehicleLoad.isDone) vehicleLoad.Cancel();
+            if (vehicleStage) Destroy(vehicleStage);
+            vehicleStage = null;
+            pendingVehicle = null;
+            vehicleLoad = null;
+        }
+
+        void CompleteVehicle()
+        {
+            var item = pendingVehicle;
+            if (pendingSlots.ContainsKey(item) && vehicleLoad.Result is { Length: > 0 } &&
+                (streets.Ground == null || streets.Ground.Supported(item.position, 10)))
+            {
+                var root = vehicleLoad.Result[0];
+                root.SetActive(false);
+                root.transform.SetParent(courtyard, true);
+                awakeProps.Add(FinishSceneCopy(item, copySources[item.source], root));
+                RemovePending(item);
+            }
+            CancelVehicle();
+        }
+
+        void CompleteHouse()
+        {
+            awakeProps.Add(FinishHouse(pendingHouse, staging));
+            RemovePending(pendingHouse);
+            pendingHouse = null;
+            staging = null;
+            houseSteps = null;
+        }
+
+        bool deferredProps;
+        void StreamDistricts(double until)
+        {
+#if UNITY_EDITOR
+            using var measureStreamObjects = DriveMarkers.Measure(DrivePart.StreamObjects);
+#endif
+            if (!districtsReady) return;
+            // Never start a second prefab in the same frame. A single native
+            // operation (mesh upload, Instantiate) cannot itself be preempted.
+            // Road uploads and props share one time slice. Give props a turn
+            // after one deferral even if road work keeps overrunning.
+            if (Time.realtimeSinceStartupAsDouble >= until)
+            {
+                if (!deferredProps)
+                {
+                    deferredProps = retiring.Count > 0 || requests.Count > 0 ||
+                        houseSteps != null || vehicleLoad != null;
+                    return;
+                }
+                until = Time.realtimeSinceStartupAsDouble + .0015;
+            }
+            deferredProps = false;
+            for (int i = 0; i < 2 && retiring.Count > 0; i++)
+            {
+                Evict(retiring.Dequeue());
+                if (Time.realtimeSinceStartupAsDouble >= until) return;
+            }
+            if (vehicleLoad != null && vehicleLoad.isDone)
+            {
+                CompleteVehicle();
+                return;
+            }
+            if (requests.Count != 0)
+            {
+                int best = -1;
+                for (int i = 0; i < requests.Count; i++)
+                {
+                    if (houseSteps != null && requests[i].item.model == (int)Model.House) continue;
+                    var itemType = (Model)requests[i].item.model;
+                    if (itemType == Model.Car && pendingVehicle != null) continue;
+                    if (itemType is Model.Car or Model.Bench or Model.Dumpster &&
+                        streets.Ground != null && !streets.Ground.Supported(requests[i].item.position, itemType == Model.Car ? 10 : 5))
+                        continue;
+                    if (best < 0 || requests[i].distance < requests[best].distance) best = i;
+                }
+                if (best >= 0)
+                {
+                    var item = requests[best].item;
+                    requests.RemoveAt(best);
+                    if (!pendingSlots.ContainsKey(item)) return;
+                    if (item.model == (int)Model.Car) BeginVehicle(item);
+                    else if (item.model == (int)Model.House)
+                    {
+                        staging = CreateHouse(item, false);
+                        pendingHouse = item;
+                        houseSteps = staging.PrepareCityHouse();
+                    }
+                    else
+                    {
+                        awakeProps.Add(Spawn(item));
+                        RemovePending(item);
+                    }
+                }
+            }
+            while (houseSteps != null && Time.realtimeSinceStartupAsDouble < until)
+            {
+                if (!houseSteps.MoveNext()) { CompleteHouse(); break; }
+                if (houseSteps.Current is int step && step < 0) break;
+            }
+        }
+
+        void RetireOrKeep(PlacedObject prop, Model model)
+        {
+            if (!CanRelease(prop, model)) return;
+            if (model is not (Model.Car or Model.Kiosk))
+            {
+                retiring.Enqueue(prop);
+                return;
+            }
+            var recent = model == Model.Car ? sleepingCars : sleepingKiosks;
+            int limit = model == Model.Car ? SleepingCarLimit : SleepingKioskLimit;
+            if (recent.Count == limit)
+            {
+                retiring.Enqueue(recent[0]);
+                recent.RemoveAt(0);
+            }
+            recent.Add(prop);
+        }
+
+        static bool CanRelease(PlacedObject prop, Model model)
+        {
+            // Generated originals, stacks and linked objects have scene references.
+            if (!string.IsNullOrEmpty(prop.item.original) || prop.item.pile || prop.space ||
+                prop.above != null || prop.below != null || model == Model.Crate) return false;
+            if (model is Model.Car or Model.Tree or Model.StreetLamp)
+                return prop.item.source?.StartsWith("catalog:") == true;
+            return LocalModel(model);
+        }
+
+        bool AwaitingObstacle(Vector3 spawn)
+        {
+            if (pendingVehicle != null && Within(pendingVehicle.position, spawn, 22)) return true;
+            if (pendingHouse != null && Within(pendingHouse.position, spawn, 72)) return true;
+            foreach (var request in requests)
+                if (Within(request.item.position, spawn, Margin((Model)request.item.model) + 12)) return true;
+            return false;
+        }
+
+        void Evict(PlacedObject prop)
+        {
+            if (!prop.asleep || !prop.root || !CanRelease(prop, (Model)prop.item.model)) return;
+            // An older eviction may still be queued after a wake/sleep cycle.
+            if (sleepingCars.Contains(prop) || sleepingKiosks.Contains(prop)) return;
+            var root = prop.root;
+            if (root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
+            {
+                prop.item.house = house.CaptureSettings();
+                for (int i = objects.Count - 1; i >= 0; i--)
+                {
+                    var child = objects[i];
+                    if (child.space != root.transform) continue;
+                    if (savedOriginals.ContainsKey(child.item.original))
+                        savedOriginals[child.item.original] = child.item;
+                    generated.Remove(child.item.original);
+                    if (child.root) byRoot.Remove(child.root.transform);
+                    objects.RemoveAt(i);
+                }
+            }
+            if (prop.item.model == (int)Model.StreetLamp && weather)
+                weather.UnregisterStreetLamp(root.GetComponentInChildren<Light>(true));
+            if (root.TryGetComponent<VehicleController>(out var car))
+            {
+                if (driver && driver.vehicles != null)
+                    driver.vehicles = System.Array.FindAll(driver.vehicles, other => other && other != car);
+                if (weather) weather.UnregisterVehicle(car);
+            }
+            var key = District(root.transform.position);
+            if (sleepingDistricts.TryGetValue(key, out var bucket))
+            {
+                bucket.Remove(prop);
+                if (bucket.Count == 0) sleepingDistricts.Remove(key);
+            }
+            objects.Remove(prop);
+            byRoot.Remove(root.transform);
+            pendingSlots.Add(prop.item, unbuilt.Count);
+            unbuilt.Add(prop.item);
+            IndexSleeping(new PlacedObject { item = prop.item });
+            prop.root = null;
+            Destroy(root);
+        }
+
+        void RefreshDistricts(Vector3? spawn = null)
+        {
+#if UNITY_EDITOR
+            using var measureDistricts = DriveMarkers.Measure(DrivePart.Districts);
+#endif
+            if (!streets || !view || !driver || !cameraMode || !Application.isPlaying) return;
+            if (open || streets.enabled)
+            {
+                if (districtsReady || unbuilt.Count > 0) RestoreDistricts(true);
+                return;
+            }
+
+            var eye = view.transform.position;
+            float radius = GroundRadius(view, ref eye);
+            var focus = driver.vehicle ? driver.vehicle.transform.position :
+                driver.walker ? driver.walker.transform.position : eye;
+
+            if (!spawn.HasValue && streets.Ground != null)
+            {
+                // Traffic can update lastEye earlier in this frame, before
+                // the road pass. Check actual residency even after a camera cut.
+                streets.Ground.EnsureSupport(view.transform.position, 5);
+                streets.Ground.EnsureSupport(focus, 10);
+                streets.Ground.StreamRoads(eye, radius, focus, trafficFocus);
+            }
+            if (!spawn.HasValue && districtsReady && Time.unscaledTime < nextDistrictCheck &&
+                Within(eye, lastEye, 5) && Within(focus, lastFocus, 5) && Mathf.Abs(radius - lastRadius) < 4) return;
+            nextDistrictCheck = Time.unscaledTime + .15f;
+            lastEye = eye;
+            lastFocus = focus;
+            lastRadius = radius;
+            bool lightsChanged = !districtsReady;
+            if (!districtsReady)
+            {
+                foreach (var prop in objects)
+                {
+                    if (!prop.root || prop.space || !LocalModel((Model)prop.item.model)) continue;
+                    if (prop.asleep) IndexSleeping(prop);
+                    else if (prop.root.activeSelf) awakeProps.Add(prop);
+                }
+                for (int i = 0; i < unbuilt.Count; i++)
+                {
+                    pendingSlots[unbuilt[i]] = i;
+                    IndexSleeping(new PlacedObject { item = unbuilt[i] });
+                }
+                districtsReady = true;
+            }
+
+            requests.Clear();
+            trafficFocus.Clear();
+            foreach (var ai in streetCars)
+                if (ai && ai.isActiveAndEnabled) trafficFocus.Add(ai.transform.position);
+            if (spawn.HasValue) trafficFocus.Add(spawn.Value);
+            for (int i = awakeProps.Count - 1; i >= 0; i--)
+            {
+                var prop = awakeProps[i];
+                if (prop.root)
+                {
+                    var model = (Model)prop.item.model;
+                    if (!prop.root.activeSelf || prop.item.falling || prop.hidden ||
+                        Needed(prop.root.transform.position, Margin(model) + 14f)) continue;
+                    if (model == Model.Car && (driver.IsTransitioning || driver.vehicle && driver.vehicle.gameObject == prop.root ||
+                        prop.root.TryGetComponent<VehicleDamage>(out var damage) && damage.BurningPercent > 0)) continue;
+                    if (prop.root.TryGetComponent<Rigidbody>(out var body) && !body.isKinematic &&
+                        (body.linearVelocity.sqrMagnitude > .25f || body.angularVelocity.sqrMagnitude > .25f)) continue;
+                    prop.asleep = true;
+                    RetireOrKeep(prop, model);
+                    prop.root.SetActive(false);
+                    IndexSleeping(prop);
+                    lightsChanged |= model == Model.StreetLamp;
+                }
+                awakeProps.RemoveAt(i);
+            }
+            visitedDistricts.Clear();
+            Visit(eye, radius);
+            Visit(focus, 48);
+            foreach (var point in trafficFocus) Visit(point, 24);
+            if (lightsChanged && weather) weather.RefreshLocalLights();
+
+            bool Needed(Vector3 p, float margin)
+            {
+                if (Within(p, eye, radius + margin) || Within(p, focus, 48 + margin)) return true;
+                foreach (var point in trafficFocus)
+                    if (Within(p, point, 24 + margin)) return true;
+                return false;
+            }
+
+            void Visit(Vector3 centre, float reach)
+            {
+                var pad = Vector3.one * (reach + 60);
+                var from = District(centre - pad);
+                var to = District(centre + pad);
+                for (int x = from.x; x <= to.x; x++)
+                for (int z = from.y; z <= to.y; z++)
+                {
+                    var key = new Vector2Int(x,z);
+                    if (!visitedDistricts.Add(key) || !sleepingDistricts.TryGetValue(key, out var list)) continue;
+                    for (int i = list.Count - 1; i >= 0; i--)
+                    {
+                        var prop = list[i];
+                        var model = (Model)prop.item.model;
+                        if (!Needed(prop.root ? prop.root.transform.position : prop.item.position, Margin(model))) continue;
+                        if (!prop.root)
+                        {
+                            var item = prop.item;
+                            if (!pendingSlots.ContainsKey(item)) { list.RemoveAt(i); continue; }
+                            if (pendingHouse != item && pendingVehicle != item)
+                            {
+                                var delta = item.position - eye;
+                                requests.Add((item, Mathf.Sqrt(delta.x * delta.x + delta.z * delta.z) - Margin(model)));
+                            }
+                            continue;
+                        }
+                        if (model is Model.Car or Model.Crate or Model.Bench or Model.Dumpster &&
+                            streets.Ground != null && !streets.Ground.Supported(prop.root.transform.position, model == Model.Car ? 10 : 5))
+                            continue;
+                        prop.asleep = false;
+                        if (model == Model.Car) sleepingCars.Remove(prop);
+                        if (model == Model.Kiosk) sleepingKiosks.Remove(prop);
+                        prop.root.SetActive(true);
+                        awakeProps.Add(prop);
+                        list.RemoveAt(i);
+                        lightsChanged |= model == Model.StreetLamp;
+                    }
+                    if (list.Count == 0) sleepingDistricts.Remove(key);
+                }
+            }
+        }
+    }
+}

@@ -18,9 +18,26 @@ namespace Driving.Tests
             var type=typeof(TrafficDriver).Assembly.GetType("Driving.TrafficSignal");
             Assert.That(type,Is.Not.Null,"Intersections need a working signal controller"); return type;
         }
-        [Test] public void SomeApartmentWindowsGlowAtNightAndTurnOffInDaylight()
+        static void BuildIntersections()
         {
             DrivingSceneBuilder.Build();
+            // The playground no longer includes the old three junctions by default.
+            TrafficSignalBuilder.Create();
+        }
+
+        [Test] public void SomeApartmentWindowsGlowAtNightAndTurnOffInDaylight()
+        {
+            // The workshop houses use ApartmentLights. Exercise the legacy
+            // renderer bindings with the brick prefab that still owns them.
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var district = new GameObject("Khrushchevka courtyard").transform;
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/BrickKhrushchevka/Brick Khrushchevka.prefab");
+            for (int i = 0; i < 7; i++)
+                Object.Instantiate(prefab, Vector3.right * (50 * i), Quaternion.identity, district);
+            var camera = new GameObject("View", typeof(Camera)).AddComponent<TopDownCamera>();
+            camera.target = district;
+            AtmosphereBuilder.Create(new GameObject("Sun").AddComponent<Light>(), camera, Array.Empty<VehicleController>());
             var world=Object.FindFirstObjectByType<WorldAtmosphere>();
             var field=typeof(WorldAtmosphere).GetField("nightWindows"); Assert.That(field,Is.Not.Null);
             var windows=(Renderer[])field.GetValue(world); Assert.That(windows.Length,Is.GreaterThanOrEqualTo(14));
@@ -37,7 +54,7 @@ namespace Driving.Tests
         }
         [Test] public void SignalAlternatesDirectionsWithAmberAndAllRedClearance()
         {
-            DrivingSceneBuilder.Build(); var type=SignalType();
+            BuildIntersections(); var type=SignalType();
             var signals=Object.FindObjectsByType(type,FindObjectsSortMode.None); Assert.That(signals.Length,Is.GreaterThanOrEqualTo(3));
             var set=type.GetMethod("SetCycleTime"); var state=type.GetMethod("SignalFor");
             foreach(var signal in signals)
@@ -57,7 +74,7 @@ namespace Driving.Tests
         [TestCase(-45,-90,180)]
         public void CityCarBrakesBeforeRedWaitsAndResumesOnGreen(float x,float z,float angle)
         {
-            DrivingSceneBuilder.Build(); var type=SignalType();
+            BuildIntersections(); var type=SignalType();
             foreach(var ai in Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None)) ai.gameObject.SetActive(false);
             var centre=new Vector3(x,0,z); var rotation=Quaternion.Euler(0,angle,0); var forward=rotation*Vector3.forward;
             var signal=Array.Find(Object.FindObjectsByType(type,FindObjectsSortMode.None),o=>Vector3.Distance(((Component)o).transform.position,centre)<1);
@@ -82,7 +99,7 @@ namespace Driving.Tests
         }
         [Test] public void StoppedCarRechecksRedAfterCommittingToAmber()
         {
-            DrivingSceneBuilder.Build();
+            BuildIntersections();
             foreach(var ai in Object.FindObjectsByType<TrafficDriver>(FindObjectsSortMode.None)) ai.gameObject.SetActive(false);
             var signal=Array.Find(Object.FindObjectsByType<TrafficSignal>(FindObjectsSortMode.None),s=>Mathf.Abs(s.transform.position.x-90)<1);
             var car=DrivingSceneBuilder.CreateHatchback(new Vector3(94,0.8f,23));
@@ -101,7 +118,7 @@ namespace Driving.Tests
         [Test] public void ActiveSignalLensIsVisibleFromTheGameCameraAngle()
         {
             if(SystemInfo.graphicsDeviceType==UnityEngine.Rendering.GraphicsDeviceType.Null) Assert.Ignore("Requires GPU rendering");
-            DrivingSceneBuilder.Build();
+            BuildIntersections();
             var signal=Array.Find(Object.FindObjectsByType<TrafficSignal>(FindObjectsSortMode.None),s=>Mathf.Abs(s.transform.position.x-90)<1);
             var camera=Object.FindFirstObjectByType<TopDownCamera>().GetComponent<Camera>();
             camera.orthographicSize=1.4f; camera.aspect=1; camera.transform.rotation=Quaternion.Euler(60,0,0);

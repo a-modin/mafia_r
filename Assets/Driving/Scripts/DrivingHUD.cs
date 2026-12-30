@@ -76,6 +76,7 @@ namespace Driving
         GUIStyle title,small,speed,label;
         void OnGUI()
         {
+            if (ReelsMode.Active) return;
             using var flatButtons = FlatButtons.Use();
             if (driver) vehicle = driver.vehicle;
             bool showControls = SceneModeSwitch.InterfaceVisible;

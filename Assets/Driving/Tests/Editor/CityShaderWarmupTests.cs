@@ -14,10 +14,14 @@ namespace Driving.Tests
             try
             {
                 CityShaderWarmup.Collect(variants, RenderingPath.DeferredShading, true);
-                Assert.AreEqual(4, variants.variantCount);
-                Check("BusBellows", PassType.Deferred, "UNITY_HDR_ON");
-                Check("VehicleGlass", PassType.ForwardBase, "DIRECTIONAL");
-                Check("TrafficLens", PassType.Deferred, "UNITY_HDR_ON");
+                Assert.That(variants.variantCount, Is.InRange(60, 80));
+                Check("BusBellows", PassType.Deferred, "LIGHTPROBE_SH", "UNITY_HDR_ON");
+                Check("VehicleGlass", PassType.ForwardBase, "DIRECTIONAL", "LIGHTPROBE_SH");
+                Check("VehicleGlass", PassType.ForwardAdd, "SPOT");
+                Check("VehicleEnamel", PassType.ForwardAdd, "_SIDE_LIVERY", "POINT_COOKIE");
+                Check("VehicleEnamel", PassType.ForwardBase, "_PANEL_OCCLUSION", "DIRECTIONAL", "LIGHTPROBE_SH", "SHADOWS_SCREEN");
+                Check("WinterTyre", PassType.Deferred, "INSTANCING_ON", "LIGHTPROBE_SH", "UNITY_HDR_ON");
+                Check("TrafficLens", PassType.Deferred, "LIGHTPROBE_SH", "UNITY_HDR_ON");
                 Check("TrafficHalo", PassType.Normal);
                 Assert.IsFalse(variants.Contains(new ShaderVariantCollection.ShaderVariant(
                     Shader.Find("Driving/Bus Bellows"), PassType.ForwardBase, "DIRECTIONAL")));

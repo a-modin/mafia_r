@@ -8,9 +8,8 @@ namespace Driving
         internal DeformableSnow streetBanks;
         VehicleController vehicle;
         HullSweep tractor, trailer;
-        TrafficDriver traffic;
-        const float TrafficSnowDetailDistance = 90f;
-        Plane[] viewPlanes;
+        static Matrix4x4 lastProjection;
+        static readonly Plane[] viewPlanes = new Plane[6];
         readonly MeshRenderer[] tyres = new MeshRenderer[VehicleController.MaxTrackWheels];
         readonly float[] treadSnow = new float[VehicleController.MaxTrackWheels];
         readonly float[] holdSnow = new float[VehicleController.MaxTrackWheels];
@@ -50,25 +49,35 @@ namespace Driving
         internal void BindStreet(DeformableSnow banks)
         {
             streetBanks = banks;
-            // Street cars receive their driver after the prefab's Awake.
-            traffic = GetComponent<TrafficDriver>();
         }
 
         internal bool DrawDetail(Camera camera)
         {
-            if (!traffic || !traffic.enabled || !camera) return true;
-            if ((camera.transform.position - transform.position).sqrMagnitude <=
-                TrafficSnowDetailDistance * TrafficSnowDetailDistance) return true;
-            // A high or oblique camera can still see the car beyond the local radius.
-            viewPlanes ??= new Plane[6];
-            GeometryUtility.CalculateFrustumPlanes(camera, viewPlanes);
-            return GeometryUtility.TestPlanesAABB(viewPlanes, new Bounds(transform.position, Vector3.one * 8));
+            if (!camera) return true;
+            var projection = camera.cullingMatrix;
+            if (!lastProjection.Equals(projection))
+            {
+                GeometryUtility.CalculateFrustumPlanes(projection, viewPlanes);
+                lastProjection = projection;
+            }
+            // The rear section can enter the view while the tractor is still outside.
+            if (Visible(tractor?.hull)) return true;
+            if (Visible(trailer?.hull)) return true;
+            if (tractor?.hull) return false;
+            return GeometryUtility.TestPlanesAABB(viewPlanes, new Bounds(transform.position, new Vector3(3, 3, 6)));
+
+            static bool Visible(BoxCollider hull)
+            {
+                if (!hull || !hull.enabled) return false;
+                var bounds = hull.bounds;
+                bounds.Expand(1f); // include wheel contact and the ends of the bumpers
+                return GeometryUtility.TestPlanesAABB(viewPlanes, bounds);
+            }
         }
 
         void Awake()
         {
             vehicle=GetComponent<VehicleController>();
-            traffic=GetComponent<TrafficDriver>();
             var visuals = GetComponent<VehicleVisuals>();
             if (visuals && visuals.visuals != null)
                 for (int i = 0; i < Mathf.Min(tyres.Length, visuals.visuals.Length); i++)
@@ -80,7 +89,59 @@ namespace Driving
             tractor = new HullSweep(boxes, vehicle.body);
             if (bus) trailer = new HullSweep(boxes, bus.trailer);
         }
-        void OnEnable() => BreakTrails();
+        VehicleSnowCover cover;
+        Streets.StreetGround parkingGround;
+        Streets.StreetGround.ParkingSpace frontSpace, rearSpace;
+
+        void OnEnable()
+        {
+            BreakTrails();
+            cover = GetComponent<VehicleSnowCover>();
+        }
+
+        bool departed;
+
+        internal void ResetParking()
+        {
+            ClearParking();
+            departed = false;
+        }
+
+        void OnDisable() => ClearParking();
+
+        void ClearParking()
+        {
+            if (parkingGround == null) return;
+            parkingGround.SetParking(frontSpace, false);
+            if (rearSpace != null) parkingGround.SetParking(rearSpace, false);
+            frontSpace = rearSpace = null;
+            parkingGround = null;
+        }
+
+        void LateUpdate()
+        {
+            if (departed) return;
+            if (parkingGround != null && (!frontSpace.Contains(tractor.hull) ||
+                rearSpace != null && !rearSpace.Contains(trailer.hull)))
+            {
+                ClearParking();
+                departed = true;
+                return;
+            }
+            var ground = streetBanks ? streetBanks.StreetGround : null;
+            if (ground != parkingGround) ClearParking();
+            if (ground == null || !ground.HasSnow || !cover || !cover.isActiveAndEnabled ||
+                cover.RemainingPercent == 0 || !tractor.hull)
+            {
+                ClearParking();
+                return;
+            }
+            if (parkingGround != null || !cover.StartsWithSnow) return;
+            parkingGround = ground;
+            ground.SetParking(frontSpace = new(tractor.hull), true);
+            if (trailer?.hull) ground.SetParking(rearSpace = new(trailer.hull), true);
+        }
+
         public void BreakTrails()
         {
             if (tractor != null) tractor.active = false;
@@ -89,6 +150,9 @@ namespace Driving
         }
         void FixedUpdate()
         {
+#if UNITY_EDITOR
+            using var measureWheelSnow = DriveMarkers.Measure(DrivePart.WheelSnow);
+#endif
             if (WorldAtmosphere.PhysicsOff || !vehicle || !vehicle.body || vehicle.body.isKinematic)
             { BreakTrails(); return; }
             var snow=streetBanks ? streetBanks : DeformableSnow.Active;
@@ -102,10 +166,11 @@ namespace Driving
                 if (!snowy && !System.Array.Exists(treadSnow, amount => amount > 0)) return;
             }
             if (streetBanks && trailer == null && tractor.active && vehicle.body.IsSleeping()) return;
-            // Distant AI still pushes banks and feels their resistance. Its tiny spray particles
-            // would otherwise expand the shared particle renderer to the size of the district.
-            var camera = traffic && traffic.enabled ? Camera.main : null;
-            bool drawDetail = tracks && DrawDetail(camera);
+            if (!DrawDetail(Camera.main))
+            {
+                BreakTrails();
+                return;
+            }
             bool grounded=false, rearGrounded=false;
             for(int i=0;i<Mathf.Min(connected.Length,wheels.Length);i++)
             {
@@ -121,7 +186,7 @@ namespace Driving
                 float rolling = Mathf.Max(speed, Mathf.Abs(wheel.rpm) * wheel.radius * (Mathf.PI / 30f));
                 if (!onRim && rolling > .08f)
                     UpdateTreadSnow(i, onSnowMap && snow.PacksTyre(hit.point), rolling, Time.fixedDeltaTime);
-                if (!drawDetail)
+                if (!tracks)
                 {
                     connected[i] = false;
                     continue;
@@ -222,11 +287,11 @@ namespace Driving
             }
             if (!tracks) return;
             if (grounded && wheels.Length >= 4 && wheels[0] && wheels[1] && wheels[2] && wheels[3])
-                SweepHull(snow, tractor, vehicle.body, 0, 2, drawDetail);
+                SweepHull(snow, tractor, vehicle.body, 0, 2);
             else tractor.active = false;
             if (trailer == null) return;
             if (rearGrounded && wheels.Length == 6 && wheels[4] && wheels[5] && trailer.hull)
-                SweepHull(snow, trailer, trailer.hull.attachedRigidbody, 4, 4, drawDetail);
+                SweepHull(snow, trailer, trailer.hull.attachedRigidbody, 4, 4);
             else trailer.active = false;
         }
         internal void UpdateTreadSnow(int index, bool freshSnow, float speed, float dt)
@@ -271,7 +336,7 @@ namespace Driving
             wheel.GetWorldPose(out var centre,out _);
             return centre.y-wheel.radius*Mathf.Abs(wheel.transform.lossyScale.y);
         }
-        void SweepHull(DeformableSnow snow, HullSweep sweep, Rigidbody body, int front, int rear, bool drawDetail)
+        void SweepHull(DeformableSnow snow, HullSweep sweep, Rigidbody body, int front, int rear)
         {
             if (sweep.active && body.IsSleeping()) return;
             var wheels = vehicle.TrackWheels;
@@ -300,14 +365,14 @@ namespace Driving
             sweep.active = true;
             for (int i = front; i <= rear+1; i++) wheelBottoms[i] = WheelBottom(wheels[i]);
 
-            SweepFace(snow, body, ref sweep.faces[0], centre + forward*halfLength, forward, halfWidth, track, front, front+1, reset, drawDetail);
-            SweepFace(snow, body, ref sweep.faces[1], centre - forward*halfLength, -forward, halfWidth, track, rear+1, rear, reset, drawDetail);
-            SweepFace(snow, body, ref sweep.faces[2], centre - right*halfWidth, -right, halfLength, wheelbase.magnitude, rear, front, reset, drawDetail);
-            SweepFace(snow, body, ref sweep.faces[3], centre + right*halfWidth, right, halfLength, wheelbase.magnitude, front+1, rear+1, reset, drawDetail);
+            SweepFace(snow, body, ref sweep.faces[0], centre + forward*halfLength, forward, halfWidth, track, front, front+1, reset);
+            SweepFace(snow, body, ref sweep.faces[1], centre - forward*halfLength, -forward, halfWidth, track, rear+1, rear, reset);
+            SweepFace(snow, body, ref sweep.faces[2], centre - right*halfWidth, -right, halfLength, wheelbase.magnitude, rear, front, reset);
+            SweepFace(snow, body, ref sweep.faces[3], centre + right*halfWidth, right, halfLength, wheelbase.magnitude, front+1, rear+1, reset);
         }
 
         void SweepFace(DeformableSnow snow, Rigidbody body, ref FaceSweep face, Vector2 centre, Vector2 normal,
-            float halfSpan, float wheelSpan, int firstWheel, int secondWheel, bool reset, bool drawDetail)
+            float halfSpan, float wheelSpan, int firstWheel, int secondWheel, bool reset)
         {
             Vector2 tangent = new Vector2(normal.y, -normal.x);
             Vector2 left = centre - tangent*halfSpan, right = centre + tangent*halfSpan;
@@ -351,7 +416,7 @@ namespace Driving
             int segments = Mathf.Clamp(Mathf.CeilToInt(2f*halfSpan / .20f), 1, 32);
             float segmentWidth = 2f*halfSpan / segments;
             uint wetSegments = 0;
-            for (int i = 0; drawDetail && i < segments; i++)
+            for (int i = 0; i < segments; i++)
             {
                 float t = (i + .5f) / segments;
                 if (t < from || t > to) continue;

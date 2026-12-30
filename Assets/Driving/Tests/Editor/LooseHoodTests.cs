@@ -12,6 +12,61 @@ namespace Driving.Tests
         static readonly bool[] Faces = { false, true };
 
         [UnityTest]
+        public IEnumerator E34CanReverseFromLampWithFoldedHood()
+        {
+            yield return new EnterPlayMode();
+            yield return DriveIntoLamp();
+            yield return new ExitPlayMode();
+        }
+
+        static IEnumerator DriveIntoLamp()
+        {
+            // Keep the test road clear of the active play-mode scene's ground.
+            var origin = Vector3.up * 100f;
+            var road = new GameObject("Road").AddComponent<BoxCollider>();
+            road.size = new Vector3(20, 1, 40);
+            road.transform.position = origin + Vector3.down * .5f;
+            var post = new GameObject("Lamp").AddComponent<CapsuleCollider>();
+            post.radius = .105f;
+            post.height = 4;
+            post.transform.position = origin + new Vector3(0, 1, 4.2f);
+            post.gameObject.AddComponent<StreetLampImpact>().Configure(null, null);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/BMW_E34/BMW E34 Parked.prefab");
+            var car = Object.Instantiate(prefab, origin + Vector3.up * .04f, Quaternion.identity).GetComponent<VehicleController>();
+            car.GetComponent<ParkedVehicle>().enabled = false;
+            car.GetComponent<VehicleDamage>().wheelBreakChance = 0f;
+            car.SpawnWithRunningEngine();
+            car.SetInput(0, 0, false);
+            float until = Time.fixedTime + 1.2f;
+            while (Time.fixedTime < until) yield return null;
+            car.body.linearVelocity = Vector3.forward * 14f;
+            until = Time.fixedTime + 1.6f;
+            while (Time.fixedTime < until) yield return null;
+
+            var hood = System.Array.Find(Object.FindObjectsByType<HingeJoint>(FindObjectsSortMode.None),
+                joint => joint.connectedBody == car.body && joint.name == "Damaged hood");
+            Assert.IsNotNull(hood, "The collision must fold the hood and leave it hinged.");
+            Assert.IsTrue(car.EngineRunning);
+            void CheckSupport()
+            {
+                foreach (var wheel in car.wheels)
+                {
+                    Assert.IsTrue(wheel.GetGroundHit(out var hit), wheel.name);
+                    Assert.AreSame(road, hit.collider, wheel.name);
+                    wheel.GetWorldPose(out var hub, out _);
+                    Assert.Greater(hub.y - wheel.radius, hit.point.y - .02f, wheel.name);
+                }
+            }
+            CheckSupport();
+            var start = car.body.position;
+            car.SetInput(-1, 0, false);
+            until = Time.fixedTime + 2f;
+            while (Time.fixedTime < until) yield return null;
+            CheckSupport();
+            Assert.Greater(start.z - car.body.position.z, 3f);
+        }
+
+        [UnityTest]
         public IEnumerator TornHoodSlidesOffTheStoppedCarAtAWall()
         {
             yield return new EnterPlayMode();

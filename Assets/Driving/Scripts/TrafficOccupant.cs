@@ -16,6 +16,7 @@ namespace Driving
             foreach (var script in visual.GetComponentsInChildren<MonoBehaviour>(true)) script.enabled = false;
             var rig = visual.GetComponentInChildren<Animator>();
             Pose(car, visual, rig);
+            CharacterMeshes.RegisterNpc(visual.gameObject);
             var vehicle = car.GetComponent<VehicleController>();
             vehicle.DriverTarget = ShotReaction.Bind(rig, rig);
             return visual.gameObject;

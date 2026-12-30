@@ -7,7 +7,7 @@ namespace Driving
     public sealed partial class CourtyardObjectEditor
     {
         const string LayoutFormat = "DrivingPlayground.Layout";
-        string FileName => streets ? "new-courtyard.json" : "courtyard-layout.json";
+        string FileName => streets ? "new-courtyard" + CityFileSuffix + ".json" : "courtyard-layout.json";
         string CurrentFormat => streets ? YardFormat : LayoutFormat;
         string LayoutKey => streets ? YardKey : SaveKey;
 
@@ -66,9 +66,7 @@ namespace Driving
                 bench.chips = Mathf.Clamp01(chips);
                 bench.rust = Mathf.Clamp01(rust);
                 bench.woodTint = tint;
-                bench.Apply();
-                bench.SetMissingBoards(missing);
-                bench.SetBrokenBoards(broken);
+                bench.ApplyInitialBoards(missing, broken);
             }
         }
 
@@ -156,7 +154,7 @@ namespace Driving
             {
                 model = item.model, damage = item.damage, crate = item.crate, pile = item.pile, kiosk = item.kiosk, garage = item.garage,
                 dentSeed = item.dentSeed, dentCount = item.dentCount,
-                shellWear = item.shellWear, sandboxSeed = item.sandboxSeed,
+                lindenHeight = item.lindenHeight, shellWear = item.shellWear, sandboxSeed = item.sandboxSeed,
                 signal = item.signal, signalSettings = item.signalSettings, signalSnowDepth = item.signalSnowDepth,
                 grandmotherOutfit = item.grandmotherOutfit, noCollisions = item.noCollisions,
                 Angles = selected.space ? (selected.space.rotation * item.Rotation).eulerAngles : item.Angles,
@@ -217,7 +215,9 @@ namespace Driving
             var item = JsonUtility.FromJson<Item>(JsonUtility.ToJson(clipboard));
             item.copyId = Guid.NewGuid().ToString("N");
             item.position = ObjectGround(position, item);
-            SelectOne(Spawn(item, variant: true));
+            var pasted = Spawn(item, variant: true);
+            if (pasted == null) return false;
+            SelectOne(pasted);
             return true;
         }
 
@@ -229,7 +229,8 @@ namespace Driving
         {
             string key = LayoutKey;
             if (key == LiveYardKey) CheckCityBackup();
-            PlayerPrefs.SetString(key, json);
+            if (streets && library != null) library.Write(cityId, json);
+            else PlayerPrefs.SetString(key, json);
         }
 
         // Use the last committed city even while paused or midway through a drag.
@@ -237,15 +238,17 @@ namespace Driving
         {
             var now = DateTime.Now;
             if (now < nextCityBackup || YardKey != LiveYardKey) return;
-            var saved = PlayerPrefs.GetString(LiveYardKey);
-            if (string.IsNullOrEmpty(saved))
-            {
-                nextCityBackup = now.AddSeconds(1);
-                return;
-            }
+            if (library == null || cityReadFailed) return;
             try
             {
-                BackupYard(Path.Combine(Application.persistentDataPath, "CityBackups"), saved, now);
+                var saved = library.Read(cityId);
+                if (string.IsNullOrEmpty(saved))
+                {
+                    nextCityBackup = now.AddSeconds(1);
+                    return;
+                }
+                var folder = Path.Combine(Application.persistentDataPath, "CityBackups");
+                BackupYard(cityId == CityLibrary.Original ? folder : Path.Combine(folder, cityId), saved, now);
                 nextCityBackup = FiveMinuteSlot(now).AddMinutes(5);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -332,10 +335,22 @@ namespace Driving
             try
             {
                 var layout = ReadLayout(path);
+                // A portable JSON layout can arrive without its local mesh files.
+                foreach (var item in layout.items)
+                {
+                    if ((Model)item.model is not (Model.Linden or Model.Rowan)) continue;
+                    bool rowan = (Model)item.model == Model.Rowan;
+                    if (!File.Exists(DeciduousTree.FileFor(item.lindenSeed, rowan)))
+                    {
+                        var levels = DeciduousTree.Bake(item.lindenSeed, rowan);
+                        if (levels == null) throw new IOException("Не удалось сохранить дерево");
+                        DeciduousTree.Release(levels);
+                    }
+                }
                 var scenes = FindFirstObjectByType<SceneModeSwitch>();
                 if (!scenes) { status = "Сцена недоступна для перезапуска"; return; }
                 EndGrab(cancel: false);
-                WriteLayout(Path.Combine(Application.persistentDataPath, streets ? "new-courtyard-before-import.json" : "courtyard-layout-before-import.json"));
+                WriteLayout(Path.Combine(Application.persistentDataPath, streets ? "new-courtyard-before-import" + CityFileSuffix + ".json" : "courtyard-layout-before-import.json"));
                 savePending = false;
                 StoreLayout(JsonUtility.ToJson(layout));
                 PlayerPrefs.Save();

@@ -10,10 +10,11 @@ namespace Driving
         static Texture2D grandmotherPreview, youngWomanPreview, elderlyManPreview, friendPreview, dogPreview, blackDogPreview, pigeonPreview;
         static Texture2D fsbOfficerPreview, fsbCoatPreview;
         static Texture2D garagePreview, hockeyRinkPreview, trafficLightPreview;
+        const int TyrePreview = -20, BmwPreview = -22, RowanPreview = -24;
         static Texture2D shellPreview;
         static Texture2D lilacPreview;
-        static Texture2D sprucePreview, largeSprucePreview;
-        static Texture2D volgaPreview, taxiPreview;
+        static Texture2D sprucePreview, largeSprucePreview, newYearPreview, lindenPreview, rowanPreview;
+        static Texture2D volgaPreview, taxiPreview, bmwPreview;
         [System.NonSerialized] GUIStyle tileCaption;
         bool listView;
 
@@ -22,10 +23,13 @@ namespace Driving
         {
             (Model.House, null, "Хрущёвка", 0),
             (Model.House, GazoprovodSource, "9 этажей", -18),
+            (Model.Rowan, null, "Рябина", RowanPreview),
+            (Model.Linden, null, "Липа", -21),
             (Model.Tree, null, "Дерево", 1),
             (Model.Lilac, null, "Сирень", -4),
             (Model.Spruce, null, "Ель", -5),
             (Model.LargeSpruce, null, "Большая ель", -9),
+            (Model.NewYearSpruce, null, "Новогодняя ель", -23),
             (Model.StreetLamp, null, "Фонарь", 2),
             (Model.TrafficLight, null, "Светофор", -19),
             (Model.Bench, null, "Скамейка", 3),
@@ -41,6 +45,10 @@ namespace Driving
             (Model.RuinedWall, null, "Стена", 10),
             (Model.Substation, null, "Подстанция", 11),
             (Model.Dumpster, null, "Контейнер", 12),
+            (Model.VAZFullTyre, null, "Легковая", TyrePreview),
+            (Model.VAZHalfTyre, null, "½ легковой", TyrePreview),
+            (Model.IkarusFullTyre, null, "Грузовая", TyrePreview),
+            (Model.IkarusHalfTyre, null, "½ грузовой", TyrePreview),
             (Model.Gopnik, null, "Гопник", 13),
             (Model.GopnikFriend, null, "Гопник в кожанке", -11),
             (Model.FsbOfficer, null, "ФСБ · пиджак", -13),
@@ -56,6 +64,7 @@ namespace Driving
             (Model.Car, Vaz2106Source, "ВАЗ-2106", 16),
             (Model.Car, Vaz2109Source, "ВАЗ-2109", 17),
             (Model.Car, MercedesSource, "Mercedes W140", 18),
+            (Model.Car, BmwSource, "BMW 525i E34", BmwPreview),
             (Model.Car, VolgaSource, "ГАЗ-3102 Волга", -6),
             (Model.Car, TaxiSource, "Волга · такси", -8),
             (Model.Car, BusSource, "Икарус-280", 19)
@@ -111,7 +120,7 @@ namespace Driving
             {
                 var tab = item.type switch
                 {
-                    Model.Tree or Model.Lilac or Model.Spruce or Model.LargeSpruce => EditorTab.Plants,
+                    Model.Tree or Model.Lilac or Model.Spruce or Model.LargeSpruce or Model.NewYearSpruce or Model.Linden or Model.Rowan => EditorTab.Plants,
                     Model.Car => EditorTab.Cars,
                     Model.Gopnik or Model.GopnikFriend or Model.Woman or Model.YoungWoman or Model.ElderlyMan or Model.Grandmother or Model.Dog or Model.BlackDog
                         or Model.Pigeon or Model.FsbOfficer or Model.FsbCoat => EditorTab.Npc,
@@ -119,7 +128,7 @@ namespace Driving
                 };
                 if (activeTab != tab) continue;
                 if (item.type == Model.Car ? !copySources.TryGetValue(item.source, out var car) || !car
-                    : item.type != Model.LargeSpruce && !PlacementPrefab(item.type))
+                    : item.type is not (Model.LargeSpruce or Model.NewYearSpruce or Model.Linden or Model.Rowan) && !PlacementPrefab(item.type))
                     continue;
 
                 bool active = (tool is Tool.Place or Tool.Scatter) && model == item.type && carSource == item.source;
@@ -135,14 +144,14 @@ namespace Driving
                     if (column == 0) row = GUILayoutUtility.GetRect(1, columns == 3 ? 94 : 126, GUILayout.ExpandWidth(true));
                     float step = row.width / columns;
                     var tile = new Rect(row.x + column * step + 2, row.y + 2, step - 4, row.height - 4);
-                    clicked = DrawCatalogTile(tile, item.image, item.caption, active);
+                    clicked = DrawCatalogTile(tile, item.type, item.image, item.caption, active);
                     column = (column + 1) % columns;
                 }
                 if (clicked) ChooseModel(item.type, item.source);
             }
         }
 
-        bool DrawCatalogTile(Rect tile, int image, string caption, bool active)
+        bool DrawCatalogTile(Rect tile, Model type, int image, string caption, bool active)
         {
             bool hit = GUI.Button(tile, GUIContent.none, FlatButtons.Style(active));
             if (Event.current.type != EventType.Repaint) return hit;
@@ -157,7 +166,23 @@ namespace Driving
             var uv = new Rect((image % 5 * 288 + 144 - width) / (float)catalog.width,
                 ((3 - image / 5) * 192 + 96 - height) / (float)catalog.height,
                 width * 2f / catalog.width, height * 2f / catalog.height);
-            if (image == -19)
+            if (type == Model.Rowan)
+            {
+                if (!rowanPreview) rowanPreview = Resources.Load<Texture2D>("RowanPreview");
+                GUI.DrawTexture(preview, rowanPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == TyrePreview) GUI.DrawTexture(preview, tyres[type].preview, ScaleMode.ScaleToFit);
+            else if (image == BmwPreview)
+            {
+                if (!bmwPreview) bmwPreview = Resources.Load<Texture2D>("BMW_E34Preview");
+                GUI.DrawTexture(preview, bmwPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == -21)
+            {
+                if (!lindenPreview) lindenPreview = Resources.Load<Texture2D>("LindenPreview");
+                GUI.DrawTexture(preview, lindenPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == -19)
             {
                 if (!trafficLightPreview) trafficLightPreview = Resources.Load<Texture2D>("TrafficLightPreview");
                 GUI.DrawTexture(preview, trafficLightPreview, ScaleMode.ScaleToFit);
@@ -206,6 +231,11 @@ namespace Driving
             {
                 if (!elderlyManPreview) elderlyManPreview = Resources.Load<Texture2D>("ElderlyManPreview");
                 GUI.DrawTexture(preview, elderlyManPreview);
+            }
+            else if (type == Model.NewYearSpruce)
+            {
+                if (!newYearPreview) newYearPreview = Resources.Load<Texture2D>("NewYearSprucePreview");
+                GUI.DrawTexture(preview, newYearPreview);
             }
             else if (image == -9)
             {

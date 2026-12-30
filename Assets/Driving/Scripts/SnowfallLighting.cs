@@ -27,7 +27,7 @@ namespace Driving
             for(int i=0;i<Limit;i++) { selected[i]=null; scores[i]=float.MaxValue; }
             // Short-range beams in a packed car park must leave room for street lamps.
             int beams=Select(world.headlights,focus,HeadlightSnowRange,0,Limit/2);
-            Select(world.streetLights,focus,8f,beams,Limit);
+            Select(world.LocalLamps,focus,8f,beams,Limit);
             int count=0;
             for(int i=0;i<Limit;i++) {
                 var lamp=selected[i]; if(!lamp) break;

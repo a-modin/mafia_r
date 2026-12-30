@@ -17,6 +17,7 @@ namespace Driving.Streets
         internal DeformableSnow Banks { get; private set; }
         internal StreetPlan plan;
         StreetGround ground;
+        internal StreetGround Ground => ground;
         SceneModeSwitch modes;
         readonly List<string> undo = new(), redo = new();
         string snapshot, notice;
@@ -47,7 +48,7 @@ namespace Driving.Streets
         ViewportMotion viewportMotion;
         TopDownCamera placementCamera;
         Pose beforeDrive;
-        string FilePath => Path.Combine(Application.persistentDataPath, courtyard ? "NewCourtyard.Streets.json" : "StreetWorkshop.json");
+        string FilePath => Path.Combine(Application.persistentDataPath, courtyard ? "NewCourtyard.Streets" + courtyard.CityFileSuffix + ".json" : "StreetWorkshop.json");
         static Vector3 World(Vector2 p, float y = 0) => new(p.x, y, p.y);
         static Vector2 Flat(Vector3 p) => new(p.x, p.z);
         internal Street Current => tool == 0 ? selected : draft;
@@ -59,21 +60,28 @@ namespace Driving.Streets
 
         internal void Initialize(StreetPlan initial, CourtyardObjectEditor owner = null)
         {
+            foreach (var _ in InitializeSteps(initial, owner)) { }
+        }
+
+        internal IEnumerable<float> InitializeSteps(StreetPlan initial, CourtyardObjectEditor owner)
+        {
             courtyard = owner;
             placementCamera = owner ? owner.GetComponent<TopDownCamera>() : null;
             modes = FindFirstObjectByType<SceneModeSwitch>();
             plan = initial;
-            CreateGround();
+            foreach (float progress in CreateGround()) yield return progress;
             Banks = DeformableSnow.CreateStreetBanks(this, ground, snowPowder, snowClods);
             PositionView();
         }
 
-        void CreateGround()
+        IEnumerable<float> CreateGround()
         {
             ground = new StreetGround(transform, surfaceShader, asphalt, footway, kerbConcrete);
+            if (courtyard) ground.initialCentre = Flat(courtyard.InitialCityFocus);
             snapshot = plan.Save();
-            ground.Build(plan);
-            if (courtyard || car) ground.Drive(true);
+            foreach (float progress in ground.BuildSteps(plan)) yield return .85f * progress;
+            if (courtyard || car)
+                foreach (float progress in ground.DriveSteps(true)) yield return .85f + .15f * progress;
 #if UNITY_EDITOR
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ReleaseGround;
 #endif
@@ -81,10 +89,13 @@ namespace Driving.Streets
 
         internal void EditRoads(bool edit)
         {
+            if (edit) ground?.SetEditing(true);
             if (!edit)
             {
                 if (car) StopDrive();
                 if (dirty) Commit();
+                ground?.SaveEditedStreets(plan);
+                ground?.SetEditing(false);
                 SetTool(0);
                 validPointer = panning = draggingIron = false;
             }
@@ -142,7 +153,7 @@ namespace Driving.Streets
         internal StreetGround RestoreGround(DeformableSnow banks)
         {
             Banks = banks;
-            if (ground == null) CreateGround();
+            if (ground == null) foreach (var _ in CreateGround()) { }
             return ground;
         }
 #endif
@@ -416,6 +427,7 @@ namespace Driving.Streets
                 return;
             }
             if (courtyard && SceneModeSwitch.ChoosingView) return;
+            if (courtyard && !dirty && !car && !StrokeActive) courtyard.PrepareNextStreetCar();
             if (courtyard && DesktopInput.CityEditorShortcut)
             {
                 courtyard.ExitRoads(false);

@@ -27,7 +27,11 @@ namespace Driving.Tests
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             arena.SetSnow(0);
-            var actor = arena.transform.Find("ФСБ · пальто");
+            var source = Resources.Load<GameObject>("FsbCoat").GetComponent<WalkingPlayer>();
+            var actor = Object.Instantiate(source.visual, arena.transform, false);
+            actor.localPosition = new Vector3(8, source.controller.skinWidth, 4.5f);
+            CharacterMeshes.RegisterNpc(actor.gameObject);
+            yield return null;
             var smoker = actor.GetComponentInChildren<OfficerSmoking>();
             Assert.IsNull(arena.transform.Find("ФСБ · пиджак").GetComponentInChildren<OfficerSmoking>());
             var rig = smoker.GetComponent<Animator>();

@@ -25,9 +25,18 @@ namespace Driving.Tests
             Assert.IsNull(head.GetComponentInChildren<MeshRenderer>());
             Assert.IsNull(hero.transform.Find("Бенгальский огонь"));
             var normalCulling = hero.animator.cullingMode;
+            var house = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/KhrushchevkaWorkshop/Courtyard House.prefab"), Vector3.right * 500, Quaternion.identity);
+            yield return null;
+            var windows = System.Array.Find(house.GetComponentsInChildren<Transform>(),
+                t => t.name == ApartmentLights.InteriorGroup);
+            Assert.IsNotNull(windows);
+            Assert.IsNull(windows.Find("Гирлянды в окнах"));
             holiday.enabled = true;
             yield return null;
             yield return null;
+            var garlands = windows.Find("Гирлянды в окнах");
+            Assert.IsTrue(garlands && garlands.gameObject.activeInHierarchy);
             var hat = head.GetComponentInChildren<MeshRenderer>();
             Assert.IsNotNull(hat);
             Assert.AreEqual("SantaHat", hat.GetComponent<MeshFilter>().sharedMesh.name);
@@ -47,6 +56,7 @@ namespace Driving.Tests
             var view = Camera.main.GetComponent<TopDownCamera>();
             view.SetFirstPersonMode(true);
             yield return null;
+            Assert.IsTrue(garlands.gameObject.activeInHierarchy);
             Assert.IsTrue(hat.forceRenderingOff);
             view.SetFirstPersonMode(false);
             Assert.IsFalse(hat.forceRenderingOff);
@@ -88,10 +98,12 @@ namespace Driving.Tests
             Assert.AreEqual(normalCulling, hero.animator.cullingMode);
             yield return null;
             yield return null;
+            Assert.IsFalse(garlands.gameObject.activeInHierarchy);
             Assert.Greater(Quaternion.Angle(holding, hand.localRotation), 5f);
             view.SetFirstPersonMode(true);
             holiday.enabled = true;
             yield return null;
+            Assert.IsTrue(garlands.gameObject.activeInHierarchy);
             Assert.IsTrue(hat.forceRenderingOff);
             Assert.IsTrue(light.isActiveAndEnabled);
             view.SetFirstPersonMode(false);

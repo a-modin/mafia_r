@@ -371,6 +371,9 @@ namespace Driving
 
         void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureSnowSurface = DriveMarkers.Measure(DrivePart.SnowSurface);
+#endif
             if (cratePrints.Count > 0) FlushCratePrints();
             if (streets != null)
             {

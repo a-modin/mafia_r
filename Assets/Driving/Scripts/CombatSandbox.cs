@@ -421,6 +421,7 @@ namespace Driving
         }
         void OnGUI()
         {
+            if (ReelsMode.Active) return;
             if(!view) return;
             if(!SceneModeSwitch.InterfaceVisible) { DrawCrosshair(); return; }
             using var flatButtons = FlatButtons.Use();

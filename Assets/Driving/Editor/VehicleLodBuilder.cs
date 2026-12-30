@@ -24,6 +24,7 @@ namespace Driving
             {
                 var car = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(id));
                 if (!car || !car.GetComponent<VehicleController>()) continue;
+                bool bus = car.TryGetComponent<ArticulatedBus>(out _);
                 foreach (var filter in car.GetComponentsInChildren<MeshFilter>(true))
                 {
                     var mesh = filter.sharedMesh;
@@ -36,10 +37,14 @@ namespace Driving
                         continue;
                     }
                     bool snow = filter.name.StartsWith("Снег") || filter.name.Contains("snow");
+                    // Keep the articulated bus glazing, lights and running gear independent.
+                    // The entrance steps and chassis include the passenger deck.
+                    if (bus && !snow && filter.name is not ("Body" or "Interior" or "Chassis" or "Hatch")
+                        && !filter.name.StartsWith("Door ") && !filter.name.StartsWith("Entry ")) continue;
                     bool panel = filter.name is "Body" or "Hood" or "Trunk" || filter.name.StartsWith("Door_");
                     if (!mesh.isReadable || mesh.vertexCount > ushort.MaxValue ||
                         mesh.triangles.Length < (snow || panel ? 600 : 1050)) continue;
-                    var map = Collapse(mesh, snow, panel);
+                    var map = Collapse(mesh, snow, panel || (bus && !snow));
                     if (map == null) continue;
                     var bytes = new byte[map.Length * 2];
                     System.Buffer.BlockCopy(map, 0, bytes, 0, bytes.Length);

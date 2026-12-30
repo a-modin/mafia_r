@@ -71,7 +71,11 @@ namespace Driving
             }
             FlatRoof();
             Icicles();
-            var root = Assemble("Газопровод, 9к1 · I-515-178/9М");
+            return AddNineColliders(Assemble("Газопровод, 9к1 · I-515-178/9М"));
+        }
+
+        GameObject AddNineColliders(GameObject root)
+        {
             foreach (int side in new[] { -1, 1 })
             {
                 var end = root.AddComponent<BoxCollider>();

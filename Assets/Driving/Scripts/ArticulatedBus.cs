@@ -110,7 +110,7 @@ namespace Driving
             if (!starterSource) starterSource = Source("Ikarus starter", 4f);
             starterSource.clip = starter;
             starterSource.volume = .32f;
-            starterSource.Play();
+            starterSource.PlayOutside();
             // The recorded engine catches just under one second into the clip.
             return 1.05f;
         }
@@ -171,7 +171,7 @@ namespace Driving
                 if (!motor.isPlaying)
                 {
                     motor.volume = 0;
-                    motor.Play();
+                    motor.PlayOutside();
                 }
                 motor.volume = Mathf.MoveTowards(motor.volume, .48f, dt * 1.8f);
             }
@@ -181,7 +181,7 @@ namespace Driving
             valve.clip = air < .6f ? puff : release;
             valve.volume = .23f + .48f * air;
             valve.pitch = 1.12f - .16f * air;
-            if (valve.clip) valve.Play();
+            if (valve.clip) valve.PlayOutside();
             cooldown = .3f;
         }
 

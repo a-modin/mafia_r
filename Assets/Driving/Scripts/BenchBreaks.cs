@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -23,6 +24,56 @@ namespace Driving
         readonly Dictionary<MeshRenderer, BrokenBoard> variants = new();
         readonly HashSet<MeshRenderer> active = new();
         int seed;
+
+        internal void Save(BinaryWriter writer, MeshRenderer[] boards)
+        {
+            writer.Write(boards.Length);
+            foreach (var board in boards)
+            {
+                writer.Write(board.enabled);
+                writer.Write(active.Contains(board));
+                if (!active.Contains(board)) continue;
+                var broken = variants[board];
+                writer.Write(broken.shape.gap.x);
+                writer.Write(broken.shape.gap.y);
+                for (int i = 0; i < 16; i++)
+                {
+                    writer.Write(broken.shape.firstHalf[i]);
+                    writer.Write(broken.shape.secondHalf[i]);
+                }
+                CityBake.SaveMesh(writer, broken.damaged);
+            }
+        }
+
+        internal int Restore(BinaryReader reader, MeshRenderer[] boards, int variantSeed)
+        {
+            ClearVariants();
+            seed = variantSeed;
+            if (reader.ReadInt32() != boards.Length) throw new InvalidDataException();
+            foreach (var board in boards)
+            {
+                board.enabled = reader.ReadBoolean();
+                if (!reader.ReadBoolean()) continue;
+                var filter = board.GetComponent<MeshFilter>();
+                var shape = new Fracture
+                {
+                    restBounds = filter.sharedMesh.bounds,
+                    gap = new Vector2(reader.ReadSingle(), reader.ReadSingle())
+                };
+                for (int i = 0; i < 16; i++)
+                {
+                    shape.firstHalf[i] = reader.ReadSingle();
+                    shape.secondHalf[i] = reader.ReadSingle();
+                }
+                var mesh = new Mesh { name = "Надломленная доска" };
+                variants.Add(board, new BrokenBoard { filter = filter, original = filter.sharedMesh,
+                    damaged = mesh, shape = shape });
+                CityBake.LoadMesh(reader, mesh);
+                filter.sharedMesh = mesh;
+                active.Add(board);
+            }
+            return active.Count;
+        }
 
         internal int UpdateBreaks(MeshRenderer[] boards, int count, int variantSeed, float groundHeight)
         {
@@ -205,13 +256,15 @@ namespace Driving
             return mesh;
         }
 
-        void ClearVariants()
+        internal void ClearVariants()
         {
             foreach (var pair in variants)
             {
                 var board = pair.Value;
                 if (board.filter) board.filter.sharedMesh = board.original;
-                if (board.damaged) Destroy(board.damaged);
+                if (!board.damaged) continue;
+                if (Application.isPlaying) Destroy(board.damaged);
+                else DestroyImmediate(board.damaged);
             }
             variants.Clear();
             active.Clear();

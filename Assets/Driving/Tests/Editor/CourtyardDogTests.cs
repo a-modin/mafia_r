@@ -53,7 +53,16 @@ namespace Driving.Tests
                 var root = dog.transform;
                 var head = dog.GetComponentInChildren<SkinnedMeshRenderer>().bones.Single(b => b.name == "Head");
                 var start = root.position;
-                for (int i = 0; i < 30; i++) dog.Advance(.05f);
+                var camera = Object.FindFirstObjectByType<CourtyardObjectEditor>().GetComponent<TopDownCamera>();
+                var oldPose = new Pose(camera.transform.position, camera.transform.rotation);
+                camera.transform.SetPositionAndRotation(start + Vector3.up * 20 + Vector3.right * 200,
+                    Quaternion.Euler(90, 0, 0));
+                for (int i = 0; i < 30; i++) dog.AdvanceInView(.05f, camera);
+                Assert.AreEqual(start, root.position);
+                camera.transform.position = start + Vector3.up * 20;
+                for (int i = 0; i < 30; i++) dog.AdvanceInView(.05f, camera);
+                camera.transform.SetPositionAndRotation(oldPose.position, oldPose.rotation);
+                Assert.Greater(Vector3.Distance(start, root.position), .05f);
                 var streets = Object.FindFirstObjectByType<Streets.StreetWorkshop>();
                 Assert.That(root.position.y, Is.EqualTo(streets.HeightAt(root.position)).Within(.01f));
                 // Check displaced snow geometry along the stride, independently of the paw mask.

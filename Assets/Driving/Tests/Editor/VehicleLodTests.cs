@@ -51,10 +51,268 @@ namespace Driving.Tests
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return new EnterPlayMode();
+            foreach (string model in new[] { "VAZ2107", "VAZ2109", "GAZ3102", "MercedesW140" })
+                yield return CheckCloseSnow(model);
             yield return CheckCar();
             yield return CheckMercedes();
             yield return CheckRearFilm();
+            yield return CheckBusSnow();
             yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator TrafficKeepsOriginalHitSurfacesAndRestoresThemBeforeDamage()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            VehicleLod.Mode = VehicleLod.Detail.Low;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            var ai = new CourtyardObjectEditor.TrafficModel(prefab).Create(Vector3.zero, Quaternion.identity, null);
+            ai.PrepareForStreet();
+            ai.gameObject.SetActive(false);
+            ai.gameObject.SetActive(true);
+            ai.FollowStreet(new[] { Vector3.zero, Vector3.forward * 100 }, 15);
+            var views = ai.GetComponentsInChildren<MeshRenderer>();
+            var body = views.First(r => r.name == "Body");
+            var filter = body.GetComponent<MeshFilter>();
+            var original = filter.sharedMesh;
+            var before = original.vertices;
+            var lamp = views.First(r => r.name == "Headlight");
+            var controls = ai.GetComponent<VehicleInteractions>();
+            var damage = ai.GetComponent<VehicleDamage>();
+            yield return null;
+            yield return null;
+            Assert.IsTrue(body.forceRenderingOff);
+            Assert.IsFalse(TrafficBodyBatch.Hidden(body));
+            Assert.IsFalse(lamp.forceRenderingOff);
+            Assert.IsFalse(views.First(r => r.name == "Glass_Windshield").forceRenderingOff);
+            var low = filter.sharedMesh;
+            Assert.AreNotSame(original, low);
+            var ray = new Ray(body.bounds.center + Vector3.up * 3, Vector3.down);
+            float distance = 6;
+            Assert.IsTrue(MeshPick.Closer(body, ray, ref distance));
+
+            controls.SetPanelProgress(0, .6f);
+            yield return null;
+            Assert.IsFalse(body.forceRenderingOff);
+            controls.SetPanelProgress(0, 0);
+            yield return null;
+            Assert.IsTrue(body.forceRenderingOff);
+            damage.ApplyImpact(lamp.transform.position - ai.transform.up * .49f + ai.transform.forward * .12f,
+                -ai.transform.forward, 4.8f);
+            Assert.IsFalse(body.forceRenderingOff);
+            Assert.AreSame(original, filter.sharedMesh);
+            CollectionAssert.AreNotEqual(before, original.vertices);
+            yield return null;
+            Assert.IsFalse(body.forceRenderingOff);
+            damage.Restore();
+            yield return null;
+            Assert.IsTrue(body.forceRenderingOff);
+            Assert.AreSame(low, filter.sharedMesh);
+            CollectionAssert.AreEqual(before, original.vertices);
+            ai.enabled = false;
+            yield return null;
+            Assert.IsFalse(body.forceRenderingOff);
+            ai.enabled = true;
+            yield return null;
+            Assert.IsTrue(body.forceRenderingOff);
+            ai.gameObject.SetActive(false);
+            Assert.IsFalse(body.forceRenderingOff);
+            Object.Destroy(ai.gameObject);
+            VehicleLod.Mode = VehicleLod.Detail.Auto;
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator ParkedCarsShareOnlyGeometryAndKeepOpenDoorsIndependent()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            VehicleLod.Mode = VehicleLod.Detail.Full;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
+            GameObject Place(Vector3 position)
+            {
+                var car = Object.Instantiate(prefab, position, Quaternion.identity);
+                car.GetComponent<Rigidbody>().isKinematic = true;
+                car.GetComponent<VehicleInteractions>().RestoreParkedPanels(3);
+                car.GetComponent<VehicleSnowCover>().SetInitialPercent(100);
+                car.GetComponent<VehicleDamage>().Prepare();
+                if (!car.TryGetComponent<VehicleLod>(out var lod)) lod = car.AddComponent<VehicleLod>();
+                lod.Prepare(placedInCity: true);
+                return car;
+            }
+
+            int MeshCount() => Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m.name == "Traffic trim");
+            int before = MeshCount();
+            var first = Place(Vector3.zero);
+            var second = Place(Vector3.right * 8);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(before + 2, MeshCount(), "One shared mesh per level of detail");
+            var views = first.GetComponentsInChildren<MeshRenderer>(true);
+            var body = views.First(r => r.name == "Body");
+            var other = second.GetComponentsInChildren<MeshRenderer>().First(r => r.name == "Body");
+            var controls = first.GetComponent<VehicleInteractions>();
+            Assert.IsTrue(body.forceRenderingOff);
+            Assert.IsFalse(TrafficBodyBatch.Hidden(body));
+            Assert.IsFalse(views.First(r => r.name == "Снег · Body").forceRenderingOff);
+            Assert.IsFalse(views.First(r => r.name == "Door_FL").forceRenderingOff);
+            controls.SetPanelProgress(0, .4f);
+            yield return null;
+            Assert.IsTrue(body.forceRenderingOff);
+            controls.SetPanelProgress(2, .4f);
+            yield return null;
+            Assert.IsFalse(body.forceRenderingOff);
+            controls.RestoreParkedPanels(3);
+            yield return null;
+            Assert.IsTrue(body.forceRenderingOff);
+
+            var lamp = views.First(r => r.name == "Headlight");
+            first.GetComponent<VehicleDamage>().ApplyImpact(lamp.transform.position - first.transform.up * .49f +
+                first.transform.forward * .12f, -first.transform.forward, 4.8f);
+            Assert.IsFalse(body.forceRenderingOff);
+            yield return null;
+            Assert.IsFalse(body.forceRenderingOff);
+            Assert.IsTrue(other.forceRenderingOff);
+            Object.Destroy(first);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(before + 2, MeshCount());
+            Object.Destroy(second);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(before, MeshCount());
+            VehicleLod.Mode = VehicleLod.Detail.Auto;
+            yield return new ExitPlayMode();
+        }
+
+        static IEnumerator CheckCloseSnow(string model)
+        {
+            VehicleLod.Mode = VehicleLod.Detail.Full;
+            var camera = new GameObject("Low camera").AddComponent<Camera>();
+            camera.enabled = false;
+            camera.transform.position = Vector3.up * 5;
+            camera.transform.rotation = Quaternion.Euler(90, 0, 0);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Driving/Models/{model}/{model} Parked.prefab");
+            var car = Object.Instantiate(prefab);
+            car.GetComponent<Rigidbody>().isKinematic = true;
+            car.GetComponent<VehicleSnowCover>().SetInitialPercent(100);
+            yield return null;
+            yield return null;
+            var lod = car.GetComponent<VehicleLod>();
+            Assert.IsFalse(VehicleLod.IsFar(camera, car.transform.position, false));
+            Assert.IsFalse(lod.DistantSnow);
+            var caps = car.GetComponentsInChildren<MeshFilter>(true)
+                .Where(f => f.name is "Снег · Body" or "Снег · Hood" or "Снег · Trunk").ToArray();
+            Assert.GreaterOrEqual(caps.Length, 2);
+            int Faces() => caps.Sum(f => (int)f.sharedMesh.GetIndexCount(0) / 3);
+            int original = prefab.GetComponentsInChildren<MeshFilter>(true)
+                .Where(f => caps.Any(c => c.name == f.name)).Sum(f => (int)f.sharedMesh.GetIndexCount(0) / 3);
+            int close = Faces();
+            camera.transform.position = Vector3.up * 80 * QualitySettings.lodBias;
+            Assert.IsTrue(VehicleLod.IsFar(camera, car.transform.position, false));
+            // Play mode may already have the bootstrap camera tagged MainCamera.
+            VehicleLod.Mode = VehicleLod.Detail.Low;
+            yield return null;
+            Assert.IsTrue(lod.DistantSnow, model);
+            int far = Faces();
+            Debug.Log($"Snow caps {model} source={original} near={close} far={far}");
+            Assert.That(close, Is.InRange(1, original / 2), model);
+            Assert.That(far, Is.InRange(1, close), model);
+            Object.Destroy(car);
+            Object.Destroy(camera.gameObject);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator BothBusSectionsSimplifyWithDistanceAndRepairAtCurrentDetail()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            // Play mode may load the city camera even for an empty test scene.
+            foreach (var view in Camera.allCameras)
+                if (view.CompareTag("MainCamera")) view.tag = "Untagged";
+            var camera = new GameObject("Bus view") { tag = "MainCamera" }.AddComponent<Camera>();
+            camera.fieldOfView = 60f;
+            camera.transform.position = Vector3.left * 3f;
+            camera.transform.rotation = Quaternion.LookRotation(Vector3.right);
+            var bus = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/Ikarus/Ikarus 280.prefab")).GetComponent<ArticulatedBus>();
+            bus.SetEditing(true);
+            bus.trailer.transform.localRotation = Quaternion.Euler(0, 27, 0);
+            yield return null;
+            yield return null;
+            Assert.AreSame(camera, Camera.main);
+            var lod = bus.GetComponent<VehicleLod>();
+            Assert.IsFalse(lod.DistantSnow);
+            var parts = bus.GetComponentsInChildren<MeshFilter>(true)
+                .Where(f => f.name is "Body" or "Interior").ToArray();
+            Assert.AreEqual(4, parts.Length);
+            var original = parts.ToDictionary(f => f, f => f.sharedMesh);
+            camera.transform.position = Vector3.left * 80f;
+            yield return new WaitForSecondsRealtime(.6f);
+            Assert.IsTrue(lod.DistantSnow);
+            var distant = parts.ToDictionary(f => f, f => f.sharedMesh);
+            foreach (var part in parts)
+            {
+                var full = original[part];
+                var low = distant[part];
+                Assert.Less(low.triangles.Length, full.triangles.Length / 2, full.name);
+                Assert.AreEqual(full.bounds, low.bounds);
+                Assert.AreEqual(full.subMeshCount, low.subMeshCount);
+                for (int i = 0; i < low.subMeshCount; i++)
+                    Assert.Greater(low.GetIndexCount(i), 0, full.name);
+            }
+            foreach (var section in bus.GetComponentsInChildren<IkarusDamage>())
+            {
+                float z = section.rear ? -2.91f : 4.44f;
+                section.ApplyImpact(new Vector3(-1.25f, .57f, z), Vector3.right, 21);
+                var panels = parts.Where(f => f.transform.parent == section.transform).ToArray();
+                Assert.AreEqual(2, panels.Length);
+                foreach (var part in panels)
+                {
+                    Assert.AreNotSame(original[part], part.sharedMesh);
+                    Assert.AreEqual(original[part].triangles.Length, part.sharedMesh.triangles.Length);
+                }
+                section.Restore();
+                foreach (var part in panels) Assert.AreSame(distant[part], part.sharedMesh);
+            }
+            camera.transform.position = Vector3.left * 3f;
+            yield return new WaitForSecondsRealtime(.6f);
+            foreach (var part in parts) Assert.AreSame(original[part], part.sharedMesh);
+            Object.Destroy(bus.gameObject);
+            Object.Destroy(camera.gameObject);
+            yield return new ExitPlayMode();
+        }
+
+        static IEnumerator CheckBusSnow()
+        {
+            VehicleLod.Mode = VehicleLod.Detail.Full;
+            var bus = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/Ikarus/Ikarus 280.prefab"));
+            var cover = bus.GetComponent<VehicleSnowCover>();
+            cover.SetInitialPercent(100);
+            yield return null;
+            yield return null;
+            var roofs = bus.GetComponentsInChildren<MeshFilter>(true).Where(f => f.name == "Снег · Body").ToArray();
+            Assert.AreEqual(2, roofs.Length);
+            var bridge = bus.GetComponentInChildren<BusBellows>().transform.Find("Снег · Bellows").GetComponent<MeshFilter>();
+            int RoofFaces() => roofs.Sum(f => (int)f.sharedMesh.GetIndexCount(0) / 3);
+            int near = RoofFaces();
+            Assert.That(near, Is.InRange(900, 1200));
+            Assert.Less(bridge.sharedMesh.GetIndexCount(0) / 3, 600);
+            VehicleLod.Mode = VehicleLod.Detail.Low;
+            yield return null;
+            Assert.Less(RoofFaces(), near / 2);
+            Assert.Less(bridge.sharedMesh.GetIndexCount(0) / 3, 2000);
+            cover.SetInitialPercent(35);
+            yield return null;
+            Assert.Less(RoofFaces(), near / 2);
+            VehicleLod.Mode = VehicleLod.Detail.Full;
+            yield return null;
+            Assert.AreEqual(near, RoofFaces());
+            Object.Destroy(bus);
+            VehicleLod.Mode = VehicleLod.Detail.Auto;
         }
 
         static IEnumerator CheckRearFilm()

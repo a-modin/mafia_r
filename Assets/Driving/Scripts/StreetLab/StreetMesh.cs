@@ -31,6 +31,16 @@ namespace Driving.Streets
             readonly bool[] own = new bool[4 * Row], used = new bool[4 * Row];
             readonly Border[] neighbours = new Border[4];
 
+            internal void Store(System.IO.BinaryWriter w)
+            {
+                for (int i = 0; i < own.Length; i++) w.Write(own[i]);
+            }
+
+            internal void Restore(System.IO.BinaryReader r)
+            {
+                for (int i = 0; i < own.Length; i++) own[i] = r.ReadBoolean();
+            }
+
             internal void Link(int side, Border other)
             {
                 neighbours[side] = other;
@@ -76,6 +86,14 @@ namespace Driving.Streets
 
         internal void Build(StreetSurface surface, Vector2 start, bool detailed, Border border = null)
         {
+            PrepareGrid(surface, start, detailed, border);
+            foreach (var cell in leaves) Stitch(cell.x, cell.z, cell.w, cell.h);
+            groundIndices = triangles.Count;
+            FinishSurface(surface, detailed, false);
+        }
+
+        internal void PrepareGrid(StreetSurface surface, Vector2 start, bool detailed, Border border)
+        {
             origin = start;
             vertices.Clear();
             contact.Clear();
@@ -109,9 +127,6 @@ namespace Driving.Streets
                 }
             }
             border?.Join(this, detailed, surface);
-            foreach (var cell in leaves) Stitch(cell.x, cell.z, cell.w, cell.h);
-            groundIndices = triangles.Count;
-            FinishSurface(surface, detailed, false);
         }
 
         void FinishSurface(StreetSurface surface, bool detailed, bool distant)

@@ -56,6 +56,7 @@ namespace Driving
                 Pistol.ResetSight();
                 resetSight = aimedWithMouse = false;
             }
+            if (selected != pistolSelected) pistolHud.ShowWeapon();
             pistolSelected = selected;
             previousTapUntil = float.NegativeInfinity;
             if (selected) hero.ExitGuard();
@@ -194,13 +195,18 @@ namespace Driving
             follow.HidePointerForAim(drawReticle && follow.GameplayMouse);
         }
 
+        bool ShowHud => hero && hero.IsWalking && !hero.IsFallen && !FocusCar && !follow.FreeMode;
+
+        internal bool OverWeaponIcon(Vector2 pixel) =>
+            isActiveAndEnabled && !ReelsMode.Active && ShowHud && pistolHud.OverWeapon(pixel, Selected);
+
         void OnGUI()
         {
+            if (ReelsMode.Active) return;
             if (drawReticle) Pistol.Draw();
-            if (!SceneModeSwitch.InterfaceVisible || !hero || !hero.IsWalking || hero.IsFallen || FocusCar || follow.FreeMode)
-                return;
+            if (!ShowHud) return;
             pistolHud.Draw(Selected ? Shots.Ammo : null);
-            if (HoldingPistol)
+            if (SceneModeSwitch.InterfaceVisible && HoldingPistol)
             {
                 var target = Shots.LastHit;
                 if (FightSettings.ShowHealth && Event.current.type == EventType.Repaint &&

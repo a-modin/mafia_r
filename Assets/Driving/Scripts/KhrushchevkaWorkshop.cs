@@ -59,6 +59,7 @@ namespace Driving
         [SerializeField, HideInInspector] internal int houseNumber = 12;
         WorldAtmosphere atmosphere;
         GameObject preview;
+        MeshFilter garlands;
         Mesh[] previewMeshes = Array.Empty<Mesh>();
         WorkshopMaterials previewMaterials;
         ApartmentLights apartmentLights;
@@ -131,6 +132,13 @@ namespace Driving
             }
             if (SceneManager.GetActiveScene() == gameObject.scene)
             {
+                if (placedInWorld && preview)
+                {
+                    bool christmas = atmosphere && atmosphere.ChristmasEnabled;
+                    if (christmas && !garlands) garlands = apartmentLights.CreateGarlands();
+                    if (garlands && garlands.gameObject.activeSelf != christmas)
+                        garlands.gameObject.SetActive(christmas);
+                }
                 if (!placedInWorld) apartmentLights?.Tick(Time.deltaTime, night);
                 if (!placedInWorld) UpdateCamera();
                 else if (atmosphere && !Mathf.Approximately(night, atmosphere.NightAmount))
@@ -238,6 +246,17 @@ namespace Driving
             FrameModel();
         }
 
+        KhrushchevkaWorkshopModel preparedModel;
+
+        internal System.Collections.IEnumerator PrepareCityHouse()
+        {
+            previewMaterials = palette.CreatePreview(wear, night, roofWear, snowAmount, icicleAmount, downpipeWear, houseNumber);
+            apartmentLights = new ApartmentLights(seed, placedInWorld);
+            var model = new KhrushchevkaWorkshopModel(this, previewMaterials, apartmentLights);
+            foreach (var step in model.PrepareAsync()) yield return step;
+            if (model.Prepared) preparedModel = model;
+        }
+
         internal void RefreshRuntime()
         {
             if (palette?.windowGlass == null) return;
@@ -258,15 +277,24 @@ namespace Driving
                 displayedFlatRoof = flatRoof;
                 displayedTripleLandingWindows = tripleLandingWindows;
                 ClearModel();
-                apartmentLights = new ApartmentLights(seed);
-                preview = new KhrushchevkaWorkshopModel(this, previewMaterials, apartmentLights).Build();
-                previewMeshes = preview.GetComponentsInChildren<MeshFilter>(true)
-                    .Where(filter => !filter.GetComponentInParent<BenchMetalWear>())
-                    .Select(filter => filter.sharedMesh).Distinct().ToArray();
+                var model = preparedModel;
+                if (model != null)
+                {
+                    preview = model.Prepared;
+                    preparedModel = null;
+                }
+                else
+                {
+                    apartmentLights = new ApartmentLights(seed, placedInWorld);
+                    model = new KhrushchevkaWorkshopModel(this, previewMaterials, apartmentLights);
+                    preview = model.Build();
+                }
+                previewMeshes = model.OwnedMeshes();
                 courtyardBenches = placedInWorld ? preview.GetComponentsInChildren<BenchMetalWear>(true) : null;
                 displayedBenchSnow = -1f;
                 SceneManager.MoveGameObjectToScene(preview, gameObject.scene);
                 preview.transform.SetParent(transform, false);
+                preview.SetActive(true);
                 displayedSeed = seed;
                 displayedGlazing = balconyCount;
                 displayedGrilles = grilleCount;
@@ -296,6 +324,8 @@ namespace Driving
         void ClearModel()
         {
             if (!preview) return;
+            if (garlands) Destroy(garlands.sharedMesh);
+            garlands = null;
             preview.SetActive(false);
             foreach (var mesh in previewMeshes)
                 if (mesh) Destroy(mesh);

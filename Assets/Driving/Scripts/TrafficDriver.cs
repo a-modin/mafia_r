@@ -103,7 +103,21 @@ namespace Driving
         readonly RaycastHit[] obstacles=new RaycastHit[24];
         [SerializeField, HideInInspector] GameObject occupant;
         ArticulatedBus bus;
-        void Start()
+        [SerializeField, HideInInspector] internal bool awaitingFirstTrip;
+
+        // Run the same setup as Start while the loading screen is still up.
+        // No physics step or active traffic route is needed to prepare the meshes.
+        internal void PrepareForStreet()
+        {
+            if (TryGetComponent<VehicleDamage>(out var damage)) damage.Prepare();
+            if (!TryGetComponent<VehicleLod>(out var lod)) lod = gameObject.AddComponent<VehicleLod>();
+            lod.Prepare();
+            SeatDriver();
+            awaitingFirstTrip = true;
+        }
+
+        void Start() => SeatDriver();
+        void SeatDriver()
         {
             if (!occupant && (bus || GetComponent<VehicleInteractions>()))
                 occupant = TrafficOccupant.Seat(transform, TryGetComponent<VehiclePaint>(out var paint) && paint.Lightbar);
@@ -121,6 +135,9 @@ namespace Driving
         }
         void FixedUpdate()
         {
+#if UNITY_EDITOR
+            using var measureTrafficAI = DriveMarkers.Measure(DrivePart.TrafficAI);
+#endif
             if (!WorldAtmosphere.PhysicsOff) DriveStep();
         }
         public void DriveStep()

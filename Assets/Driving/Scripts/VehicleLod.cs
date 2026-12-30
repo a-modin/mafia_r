@@ -16,7 +16,7 @@ namespace Driving
         // end of the morph, when the removed faces already have zero area.
         sealed class Shape
         {
-            public Mesh low;
+            public Mesh low, nearSnow;
             readonly Vector3[] start;
             readonly ushort[] map;
             readonly Vector3[] scratch;
@@ -30,22 +30,19 @@ namespace Driving
                 scratch = new Vector3[start.Length];
                 low = Instantiate(source);
                 low.name = source.name + " LOD1";
-                low.vertices = System.Array.ConvertAll(map, index => start[index]);
-                for (int slot = 0; slot < source.subMeshCount; slot++)
+                bool snow = source.name.StartsWith("Snow ") && source.subMeshCount == 1;
+                if (snow)
                 {
-                    var indices = source.GetTriangles(slot);
-                    int count = 0;
-                    for (int i = 0; i < indices.Length; i += 3)
-                    {
-                        int a = indices[i], b = indices[i+1], c = indices[i+2];
-                        if (map[a] == map[b] || map[b] == map[c] || map[a] == map[c]) continue;
-                        indices[count++] = a;
-                        indices[count++] = b;
-                        indices[count++] = c;
-                    }
-                    low.SetTriangles(indices, 0, count, slot, false);
+                    nearSnow = Instantiate(source);
+                    nearSnow.name = source.name + " LOD0";
+                    // The catalog already preserves the car caps' rims and creases.
+                    // Both bus roofs need matching columns at the moving joint.
+                    if (VehicleSnowGrid.IsRoof(source)) VehicleSnowGrid.Map(source, map, false);
+                    VehicleSnowGrid.Reduce(nearSnow, source, map, true);
                 }
-                low.bounds = source.bounds;
+                if (snow) VehicleSnowGrid.Map(source, map, true);
+                else low.vertices = System.Array.ConvertAll(map, index => start[index]);
+                VehicleSnowGrid.Reduce(low, source, map, snow);
             }
 
             public void Morph(Mesh mesh, float amount, Vector3[] points)
@@ -73,6 +70,8 @@ namespace Driving
             // vertices, between cars with different amounts of snow.
             public void SetSnow(Mesh instance, Vector3[] points, Vector3[] normals)
             {
+                if (shape.nearSnow && settled == null)
+                    instance.SetTriangles(shape.nearSnow.triangles, 0, false);
                 full = instance;
                 settled = points;
                 if (!settledLow) settledLow = Instantiate(shape.low);
@@ -88,11 +87,16 @@ namespace Driving
                 if (settledLow) Destroy(settledLow);
             }
 
-            public void Apply(float amount)
+            public void Apply(float amount, bool distant = false)
             {
                 if (!filter) return;
                 var current = filter.sharedMesh;
-                if (current != full && current != Low && current != transition) return;
+                if (current != full && current != Low && current != transition && current != shape.nearSnow) return;
+                if (shape.nearSnow)
+                {
+                    filter.sharedMesh = distant ? Low : settled == null ? shape.nearSnow : full;
+                    return;
+                }
                 if (damaged || amount <= 0) filter.sharedMesh = full;
                 else if (amount >= 1) filter.sharedMesh = Low;
                 else
@@ -115,21 +119,36 @@ namespace Driving
         MeshRenderer lid;
         Part hoodPart;
         bool hidden, far, initialized;
+        TrafficBodyBatch batch;
+        bool bodyDamaged;
+
+        internal void SetBodyDamaged(bool damaged)
+        {
+            bodyDamaged = damaged;
+            if (damaged) batch?.Restore();
+        }
         float blend;
+        internal bool DistantSnow => isActiveAndEnabled && far;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetCache()
         {
             Mode = Detail.Auto;
             foreach (var shape in shapes.Values)
+            {
                 if (shape.low) Destroy(shape.low);
+                if (shape.nearSnow) Destroy(shape.nearSnow);
+            }
             shapes.Clear();
             entries.Clear();
             engineMeshes.Clear();
         }
 
-        void Start()
+        void Start() => Prepare(gameObject.scene.path == SceneModeSwitch.CourtyardPath);
+
+        internal void Prepare(bool placedInCity = false)
         {
+            if (parts.Count != 0 || engine.Count != 0) return;
             if (entries.Count == 0)
             {
                 var catalog = Resources.Load<VehicleLodCatalog>("VehicleLodCatalog");
@@ -143,15 +162,19 @@ namespace Driving
             if (controls && controls.panels.Length > 4) hood = controls.panels[4];
             var damage = GetComponent<VehicleDamage>();
             var snow = GetComponent<VehicleSnowCover>();
+            bool traffic = TryGetComponent<TrafficDriver>(out var driver);
             foreach (var filter in GetComponentsInChildren<MeshFilter>(true))
             {
                 var full = filter.sharedMesh;
                 if (!full) continue;
+                // Traffic never uses parked-car snow caps (VehicleSnowCover).
+                if (traffic && full.name.StartsWith("Snow ", System.StringComparison.Ordinal)) continue;
                 // The contact film sits millimetres above the pane. Collapsing it
                 // independently can push triangles behind the glass.
                 if (snow && snow.RearUnderlay && snow.RearUnderlay.transform == filter.transform) continue;
                 bool damaged = false;
                 var source = damage ? damage.PanelSource(filter, out damaged) : full;
+                if (damaged) bodyDamaged = true;
                 if (hood && engineMeshes.Contains(source))
                 {
                     if (filter.TryGetComponent<MeshRenderer>(out var renderer)) engine.Add(renderer);
@@ -170,6 +193,13 @@ namespace Driving
                 if (lid && lid.transform == filter.transform) hoodPart = part;
                 parts.Add(part);
             }
+            if ((traffic || placedInCity) && controls && Application.isPlaying &&
+                !bodyDamaged && !(damage && damage.HasExploded) && !GetComponent<ArticulatedBus>())
+            {
+                var low = new Dictionary<MeshFilter, Mesh>();
+                foreach (var part in parts) low.Add(part.filter, part.shape.low);
+                batch = new TrafficBodyBatch(driver, controls, low, engine);
+            }
         }
 
         internal void SnowChanged(MeshFilter filter, Mesh instance, Vector3[] points, Vector3[] normals)
@@ -178,7 +208,7 @@ namespace Driving
                 if (part.filter == filter)
                 {
                     part.SetSnow(instance, points, normals);
-                    part.Apply(isActiveAndEnabled ? Mathf.SmoothStep(0, 1, blend) : 0);
+                    part.Apply(isActiveAndEnabled ? Mathf.SmoothStep(0, 1, blend) : 0, DistantSnow);
                     return;
                 }
         }
@@ -193,11 +223,12 @@ namespace Driving
 
         internal void SetDamaged(MeshFilter filter, bool damaged)
         {
+            if (damaged) SetBodyDamaged(true);
             foreach (var part in parts)
                 if (part.filter == filter)
                 {
                     part.damaged = damaged;
-                    part.Apply(isActiveAndEnabled ? Mathf.SmoothStep(0, 1, blend) : 0);
+                    part.Apply(isActiveAndEnabled ? Mathf.SmoothStep(0, 1, blend) : 0, DistantSnow);
                     return;
                 }
         }
@@ -219,6 +250,9 @@ namespace Driving
 
         void LateUpdate()
         {
+#if UNITY_EDITOR
+            using var measureVehicleLod = DriveMainTrace.Measure(MainPart.VehicleLod);
+#endif
             if (parts.Count == 0) return;
             var camera = Camera.main;
             far = Mode == Detail.Low || (Mode == Detail.Auto && camera && IsFar(camera, transform.position, far));
@@ -233,14 +267,24 @@ namespace Driving
                     lid.gameObject.activeInHierarchy && hood.IsChildOf(transform) && !controls.IsPanelOpen(4) &&
                     Quaternion.Angle(hood.localRotation, controls.ClosedPanelRotation(4)) < .5f &&
                     hoodPart?.damaged != true);
-            if (!update) return;
-            initialized = true;
-            float amount = Mathf.SmoothStep(0, 1, blend);
-            foreach (var part in parts) part.Apply(amount);
+            if (update)
+            {
+                initialized = true;
+                float amount = Mathf.SmoothStep(0, 1, blend);
+                foreach (var part in parts) part.Apply(amount, far);
+            }
+            if (batch == null) return;
+            // Outside the view let Unity cull the original renderers. They can
+            // still cast shadows into the frame without per-part RenderMesh calls.
+            if (bodyDamaged || (blend > 0 && blend < 1) ||
+                (camera && camera.TryGetComponent<TopDownCamera>(out var view) && !view.SphereReachesView(transform.position, 4f)))
+                batch.Restore();
+            else batch.Draw(blend >= 1);
         }
 
         void OnDisable()
         {
+            batch?.Restore();
             HideEngine(false);
             initialized = false;
             foreach (var part in parts) part.Apply(0);
@@ -248,6 +292,7 @@ namespace Driving
 
         void OnDestroy()
         {
+            batch?.Dispose();
             foreach (var part in parts) part.Release();
         }
     }

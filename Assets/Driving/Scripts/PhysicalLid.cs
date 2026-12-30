@@ -3,5 +3,60 @@ using UnityEngine;
 namespace Driving
 {
     // A damaged hood or trunk lives outside the vehicle hierarchy, even while hinged.
-    internal sealed class PhysicalLid : MonoBehaviour { }
+    [DefaultExecutionOrder(550)]
+    internal sealed class PhysicalLid : MonoBehaviour
+    {
+        // The hinge carries a visual copy. The car still controls the original
+        // renderers, including lights broken by a second collision.
+        [System.Serializable]
+        struct LensPair
+        {
+            public Renderer source, copy;
+            public Light glow;
+            public Vector3 glowOffset;
+        }
+        LensPair[] lenses;
+        MaterialPropertyBlock block;
+
+        internal void BindTailLights(Transform source)
+        {
+            var pairs = new System.Collections.Generic.List<LensPair>();
+            var effects = source.GetComponentInParent<VehicleEffects>(true);
+            foreach (Transform child in source)
+            {
+                if (child.name is not ("TailLamp_L" or "TailLamp_R" or "Reverse light")) continue;
+                // Both reverse lights have the same name. The plate was removed
+                // before cloning and appended after the other children.
+                var copy = transform.GetChild(child.GetSiblingIndex());
+                var pair = new LensPair { source = child.GetComponent<Renderer>(), copy = copy.GetComponent<Renderer>() };
+                if (effects && child.name == "Reverse light")
+                {
+                    int index = System.Array.IndexOf(effects.reverseLenses, pair.source);
+                    if (index >= 0 && index < effects.reverseLights.Length && effects.reverseLights[index])
+                    {
+                        pair.glow = effects.reverseLights[index];
+                        pair.glowOffset = child.InverseTransformPoint(pair.glow.transform.position) - pair.source.localBounds.center;
+                    }
+                }
+                pairs.Add(pair);
+            }
+            lenses = pairs.ToArray();
+        }
+
+        void LateUpdate()
+        {
+            if (lenses == null) return;
+            foreach (var lens in lenses)
+            {
+                if (!lens.source || !lens.copy) continue;
+                lens.copy.enabled = lens.source.enabled;
+                if (!lens.copy.enabled) continue;
+                if (lens.glow)
+                    lens.glow.transform.position = lens.copy.transform.TransformPoint(lens.copy.localBounds.center + lens.glowOffset);
+                block ??= new MaterialPropertyBlock();
+                lens.source.GetPropertyBlock(block);
+                lens.copy.SetPropertyBlock(block);
+            }
+        }
+    }
 }

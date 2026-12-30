@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -29,6 +30,97 @@ namespace Driving
 
         readonly List<Board> boards = new();
         int applied = -1;
+
+        internal static string BakePath(int seed) => CityBake.PathFor("sandbox1", seed.ToString());
+
+        // Preserve the order, split meshes and final poses. Changing the slider
+        // only interpolates existing parts and never cuts a second set of boards.
+        internal bool InitializeCity(int percent, int seed)
+        {
+            var sources = GetComponentsInChildren<MeshFilter>();
+            var path = BakePath(seed);
+            if (CityBake.Read(path, reader =>
+            {
+                if (reader.ReadInt32() != sources.Length) throw new InvalidDataException();
+                var used = new bool[sources.Length];
+                foreach (var _ in sources)
+                {
+                    int index = CityBake.Count(reader, sources.Length - 1);
+                    if (used[index]) throw new InvalidDataException();
+                    used[index] = true;
+                    var board = new Board { original = sources[index].GetComponent<MeshRenderer>() };
+                    boards.Add(board);
+                    board.first = ReadFragment(reader, sources[index], board.original, false);
+                    board.second = ReadFragment(reader, sources[index], board.original, true);
+                }
+            }))
+            {
+                SetPercent(percent);
+                return true;
+            }
+            foreach (var board in boards)
+            {
+                Discard(board.first);
+                Discard(board.second);
+            }
+            boards.Clear();
+            Initialize(percent, seed);
+            CityBake.Write(path, writer =>
+            {
+                writer.Write(boards.Count);
+                foreach (var board in boards)
+                {
+                    writer.Write(System.Array.IndexOf(sources, board.original.GetComponent<MeshFilter>()));
+                    WriteFragment(writer, board.first);
+                    WriteFragment(writer, board.second);
+                }
+            });
+            return false;
+        }
+
+        static void Discard(Fragment fragment)
+        {
+            if (fragment == null) return;
+            fragment.pivot.gameObject.SetActive(false);
+            Release(fragment.mesh);
+            Release(fragment.pivot.gameObject);
+        }
+
+        static void Release(Object obj)
+        {
+            if (Application.isPlaying) Destroy(obj);
+            else DestroyImmediate(obj);
+        }
+
+        static void WriteFragment(BinaryWriter writer, Fragment fragment)
+        {
+            CityBake.Vector(writer, fragment.start);
+            CityBake.Vector(writer, fragment.end);
+            var q = fragment.rotation;
+            writer.Write(q.x); writer.Write(q.y); writer.Write(q.z); writer.Write(q.w);
+            CityBake.SaveMesh(writer, fragment.mesh);
+        }
+
+        Fragment ReadFragment(BinaryReader reader, MeshFilter source, MeshRenderer original, bool second)
+        {
+            var start = CityBake.Vector(reader);
+            var end = CityBake.Vector(reader);
+            var rotation = new Quaternion(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            var mesh = new Mesh { name = source.sharedMesh.name + " (fragment)" };
+            try
+            {
+                CityBake.LoadMesh(reader, mesh);
+                var part = Attach(source, original, mesh, second, transform.TransformPoint(start));
+                part.end = end;
+                part.rotation = rotation;
+                return part;
+            }
+            catch
+            {
+                Release(mesh);
+                throw;
+            }
+        }
 
         public void Initialize(int percent, int seed = 0)
         {
@@ -81,17 +173,9 @@ namespace Driving
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
 
-            var pivot = new GameObject(original.name + (second ? " B" : " A")).transform;
-            pivot.SetParent(transform, false);
             Vector3 start = source.transform.TransformPoint(mesh.bounds.center);
-            pivot.position = start;
-            var part = new GameObject("Обломок");
-            part.transform.SetParent(source.transform, false);
-            part.transform.SetParent(pivot, true);
-            part.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var renderer = part.AddComponent<MeshRenderer>();
-            renderer.sharedMaterials = original.sharedMaterials;
-
+            var fragment = Attach(source, original, mesh, second, start);
+            var part = fragment.renderer;
             Vector3 longAxis = Vector3.zero;
             longAxis[axis] = 1;
             Quaternion fall = axis == 1 ? Quaternion.AngleAxis(85, Vector3.forward)
@@ -103,12 +187,26 @@ namespace Driving
                 bottom = Mathf.Min(bottom, (rotation * (part.transform.TransformPoint(vertex) - start)).y);
             Vector3 end = start + new Vector3((float)random.NextDouble() - .5f, 0, (float)random.NextDouble() - .5f) * .8f;
             end.y = transform.position.y - bottom;
+            fragment.end = transform.InverseTransformPoint(end);
+            fragment.rotation = Quaternion.Inverse(transform.rotation) * rotation;
+            return fragment;
+        }
+
+        Fragment Attach(MeshFilter source, MeshRenderer original, Mesh mesh, bool second, Vector3 start)
+        {
+            var pivot = new GameObject(original.name + (second ? " B" : " A")).transform;
+            pivot.SetParent(transform, false);
+            pivot.position = start;
+            var part = new GameObject("Обломок");
+            part.transform.SetParent(source.transform, false);
+            part.transform.SetParent(pivot, true);
+            part.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = part.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = original.sharedMaterials;
+
             return new Fragment {
                 mesh = mesh, renderer = renderer, pivot = pivot,
-                start = transform.InverseTransformPoint(start),
-                end = transform.InverseTransformPoint(end),
-                initialRotation = pivot.localRotation,
-                rotation = Quaternion.Inverse(transform.rotation) * rotation
+                start = transform.InverseTransformPoint(start), initialRotation = pivot.localRotation
             };
         }
 
@@ -131,8 +229,8 @@ namespace Driving
         {
             foreach (var board in boards)
             {
-                Destroy(board.first.mesh);
-                Destroy(board.second.mesh);
+                if (board.first != null) Release(board.first.mesh);
+                if (board.second != null) Release(board.second.mesh);
             }
         }
     }

@@ -34,3 +34,80 @@ MonoBehaviour:
     simple: {fileID: 2100000, guid: 8a7013e2a53c24145939c64bbf5a78f4, type: 2}
     clothing: {fileID: 0}
     simpleClothing: {fileID: 0}
+  - full: {fileID: -4587584556240557309, guid: 8e5ede8b20df04c87bc65f28d7ec54c5, type: 3}
+    low: {fileID: 4300000, guid: 8daa3bf01e3f845cdb8215fd959522c1, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: -3990470696337455444, guid: 91599d1a398724a36bdc40d16737c592, type: 3}
+    low: {fileID: 4300000, guid: fa95e4472f9d548f1bf906c40e394c81, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: 4300000, guid: 0b9eee1798d91432599ac865cb67674e, type: 2}
+    low: {fileID: 4300000, guid: 133ddb2665101436383f74d29da61f2c, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: 4300000, guid: 0da47fb0f5e6e4960be248870ac1389a, type: 2}
+    low: {fileID: 4300000, guid: 77e995f3cd40c4def8fe8282f2d5ae22, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: 7357352682797283112, guid: 2bbcb7bae2c64c129edeb11809d82167, type: 3}
+    low: {fileID: 4300000, guid: 801bc1afa8b4c409f8a68567e2e8b44d, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: 7108446437569944766, guid: 2be7f469aa5bc4efea7126d223ce1b25, type: 3}
+    low: {fileID: 4300000, guid: 86ab212b4565742c298308217352a0d7, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: 8786081696406083619, guid: 978a5dc974cef4c828cfcf05d55850b0, type: 3}
+    low: {fileID: 4300000, guid: 9e015dc71843a4c39846bf49247bab27, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: 8029383621672442097, guid: d97c6dc7ddb0c4335a57a1eb3f09f81e, type: 3}
+    low: {fileID: 4300000, guid: ae2471bd6aa794b1499d43c2971fefee, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: -6558032607557429829, guid: d97c6dc7ddb0c4335a57a1eb3f09f81e, type: 3}
+    low: {fileID: 4300000, guid: a45d0264ab2bb46f39ff84b85718a157, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: -1748919207373996690, guid: 029078748df344af29195fceca0e64e2, type: 3}
+    low: {fileID: 4300000, guid: f540609551360461c978850c81a51040, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}
+  - full: {fileID: -3143020575184017132, guid: 9293d121d5c07484fa54e4478ecdcaf0, type: 3}
+    low: {fileID: 4300000, guid: c62f3a73b604e400f95822b961011fd9, type: 2}
+    body: {fileID: 0}
+    imported: {fileID: 0}
+    simple: {fileID: 0}
+    clothing: {fileID: 0}
+    simpleClothing: {fileID: 0}

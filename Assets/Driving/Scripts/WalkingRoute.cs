@@ -54,14 +54,40 @@ namespace Driving
             retry = 0;
         }
 
-        internal Vector3 Next(CharacterController controller, Vector3 destination, Transform ignore, float dt)
+        Vector3 Feet(CharacterController controller, Transform ignore)
         {
             body = controller;
             target = ignore;
             var bounds = body.bounds;
             radius = Mathf.Min(bounds.extents.x, bounds.extents.z);
             height = bounds.size.y;
-            var feet = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+            return new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+        }
+
+        // A fleeing pedestrian has no fixed destination. Pick a clear corridor
+        // immediately instead of waiting for a route through a blocked goal.
+        internal Vector3 EscapeHeading(CharacterController controller, Vector3 heading)
+        {
+            var feet = Feet(controller, null);
+            for (float lookAhead = 1.8f; lookAhead > .3f; lookAhead *= .4f)
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    int turn = i % 2 == 0 ? -i / 2 : (i + 1) / 2;
+                    var direction = Quaternion.AngleAxis(turn * 30f, Vector3.up) * heading;
+                    var step = direction * lookAhead;
+                    if (!Clear(feet, step)) continue;
+                    // Turn along the edge of the playable ground instead of falling off.
+                    if (Physics.Raycast(feet + step + Vector3.up * .5f, Vector3.down, 1.5f,
+                        ~0, QueryTriggerInteraction.Ignore)) return direction;
+                }
+            }
+            return heading;
+        }
+
+        internal Vector3 Next(CharacterController controller, Vector3 destination, Transform ignore, float dt, float stopShort = 0f)
+        {
+            var feet = Feet(controller, ignore);
             destination.y = feet.y;
             var direct = destination - feet;
             var ahead = Vector3.ClampMagnitude(direct, Sight);
@@ -69,6 +95,21 @@ namespace Driving
             {
                 Reset();
                 return direct;
+            }
+
+            // In a crowd the centre of the target may be unreachable even when
+            // there is room to step into striking distance on either side.
+            if (stopShort > 0f)
+            {
+                var offset = -direct.normalized * stopShort;
+                for (int i = 0; i <= 8; i++)
+                {
+                    int slot = i % 2 == 0 ? -i / 2 : (i + 1) / 2;
+                    var step = direct + Quaternion.AngleAxis(slot * 15f, Vector3.up) * offset;
+                    if (!Clear(feet, step)) continue;
+                    Reset();
+                    return step;
+                }
             }
 
             retry -= dt;
@@ -189,21 +230,28 @@ namespace Driving
             var bottom = feet + Vector3.up * (width + .16f);
             var top = feet + Vector3.up * (height - width);
             var direction = step / length;
-            // A capsule cast ignores shapes already overlapping its origin.
+            // A sweep may start in contact with an obstacle, especially beside a parked car.
             float back = pavement != null ? .1f : 0;
             int count = Physics.CapsuleCastNonAlloc(bottom - direction * back, top - direction * back,
-                width, direction, hits, length + back, ~0, QueryTriggerInteraction.Ignore);
+                width, direction, hits, length + back, ~0, QueryTriggerInteraction.Collide);
             if (count == hits.Length) return false;
             for (int i = 0; i < count; i++)
             {
-                var hit = hits[i].collider.transform;
+                var shape = hits[i].collider;
+                // Open doors use trigger volumes, but LimitStepAtVehicle still
+                // blocks a stride into the leaf. Plan around those triggers only.
+                if (shape.isTrigger)
+                {
+                    var panels = shape.GetComponentInParent<VehicleInteractions>();
+                    if (!panels || !panels.IsSwingingDoor(shape)) continue;
+                }
+                var hit = shape.transform;
                 if (hit.IsChildOf(body.transform) || (target && hit.IsChildOf(target))) continue;
-                if (hits[i].distance < back)
+                if (hits[i].distance <= back)
                 {
                     if (Vector3.Dot(hits[i].normal, direction) >= 0) continue;
                     // At initial overlap the cast reports -direction even for a
                     // sideways step. Use the actual side of the touching obstacle.
-                    var shape = hits[i].collider;
                     var centre = (bottom + top) * .5f;
                     var closest = shape is BoxCollider or CapsuleCollider or SphereCollider
                         ? shape.ClosestPoint(centre) : shape.bounds.ClosestPoint(centre);

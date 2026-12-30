@@ -41,6 +41,21 @@ namespace Driving
             source.outputAudioMixerGroup = outputs[(int)group];
         }
 
+        // Attach on first playback, after any engine generator and native
+        // filters, once the source has been moved to the actual sound origin.
+        internal static void PlayOutside(this AudioSource source, float delay = 0f)
+        {
+            CourtyardReflections.Begin(source, false);
+            if (delay > 0f) source.PlayDelayed(delay);
+            else source.Play();
+        }
+
+        internal static void PlayOneShotOutside(this AudioSource source, AudioClip clip, float volume = 1f)
+        {
+            CourtyardReflections.Begin(source, true);
+            source.PlayOneShot(clip, volume);
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void ReadPreferences()
         {
@@ -49,6 +64,7 @@ namespace Driving
                 var group = (SoundGroup)i;
                 levels[i] = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + Names[i], DefaultLevel(group)), 0, MaxLevel(group));
             }
+            CourtyardReflections.Bypassed = CourtyardReflections.DefaultBypass;
             StepDelay = Mathf.Clamp(PlayerPrefs.GetInt(DelayKey, DefaultDelay), 0, 1000);
             dirty = false;
         }
@@ -101,10 +117,13 @@ namespace Driving
             if (GUI.Button(new Rect(139, 264, 66, 29), "+10 мс")) delay += 10;
             if (GUI.Button(new Rect(211, 264, 114, 29), "Сброс аудио"))
             {
+                CourtyardReflections.Bypassed = CourtyardReflections.DefaultBypass;
                 for (int i = 0; i < Names.Length; i++) SetLevel((SoundGroup)i, DefaultLevel((SoundGroup)i));
                 delay = DefaultDelay;
             }
             SetStepDelay(steps, Mathf.RoundToInt(delay / 10f) * 10);
+            CourtyardReflections.Bypassed = GUI.Toggle(new Rect(15, 301, 310, 24),
+                CourtyardReflections.Bypassed, "Отключить акустику улицы");
         }
 
         internal static void SetStepDelay(FootstepAudio steps, int ms)

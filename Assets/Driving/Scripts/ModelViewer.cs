@@ -26,6 +26,13 @@ namespace Driving
         VehiclePaint paint;
         SandboxDamage sandboxDamage;
         MarketCrate marketCrate;
+        RowanTree rowan;
+        int rowanSeed = 1, rowanStems = 3, rowanBunches = 7, rowanLevel, rowanTriangles;
+        float rowanHeight = RowanTree.Height, rowanSpread = 1, berrySize = 1, rowanSnowDepth = .05f;
+        LindenTree linden;
+        int lindenSeed = 1, lindenShoots = 4, lindenLevel, lindenTriangles;
+        float lindenHeight = LindenTree.Height, lindenDiameter = LindenTree.Diameter, lindenSpread = 1;
+        static readonly string[] TreeLevels = { "LOD 0", "LOD 1", "LOD 2" };
         SpruceTrunk spruce;
         float spruceHeight = 24f, spruceDiameter = .84f;
         int spruceSeed = 1, spruceTiers = 20;
@@ -43,10 +50,11 @@ namespace Driving
         int sandboxDamagePercent;
         CourtyardPropSnow propSnow;
         float propSnowDepth;
+        float lindenSnowDepth = .05f;
         bool showCrateSnow;
         float crateSnowDepth = .03f;
         float signalSnowDepth = .035f;
-        float SnowDepth => trafficLight ? signalSnowDepth : marketCrate ? (showCrateSnow ? crateSnowDepth : 0f) : propSnowDepth;
+        float SnowDepth => rowan ? rowanSnowDepth : linden ? lindenSnowDepth : trafficLight ? signalSnowDepth : marketCrate ? (showCrateSnow ? crateSnowDepth : 0f) : propSnowDepth;
         VehicleGrime grime;
         VehicleSnowCover snow;
         Animator animator;
@@ -72,6 +80,12 @@ namespace Driving
             if (!catalog.Exists(e => e.label == SpruceTrunk.Label))
                 catalog.Insert(catalog.FindLastIndex(e => e.category == "Деревья") + 1,
                     new Entry { category = "Деревья", label = SpruceTrunk.Label });
+            if (!catalog.Exists(e => e.label == RowanTree.Label))
+                catalog.Insert(catalog.FindLastIndex(e => e.category == "Деревья") + 1,
+                    new Entry { category = "Деревья", label = RowanTree.Label });
+            if (!catalog.Exists(e => e.label == LindenTree.Label))
+                catalog.Insert(catalog.FindLastIndex(e => e.category == "Деревья") + 1,
+                    new Entry { category = "Деревья", label = LindenTree.Label });
             var cratePrefab = Resources.Load<GameObject>("MarketCrate/Crate");
             if (cratePrefab)
             {
@@ -87,7 +101,7 @@ namespace Driving
         void OnEnable()
         {
             // After a script reload Unity restores the selection but not the runtime renderer caches.
-            if (spruce && modelRenderers.Count == 0)
+            if ((spruce || rowan || linden) && modelRenderers.Count == 0)
             {
                 Select(selected);
                 return;
@@ -114,9 +128,11 @@ namespace Driving
             var entry = entries[index];
             sandboxDamage = null;
             marketCrate = null;
-            if (spruce || trafficLight) orbit.SetAngles(135, 18);
+            if (spruce || rowan || linden || trafficLight) orbit.SetAngles(135, 18);
             trafficLight = null;
             spruce = null;
+            rowan = null;
+            linden = null;
             kioskPreview?.Release();
             kioskPreview = null;
             garage = null;
@@ -130,6 +146,20 @@ namespace Driving
                 spruce.ShowBranches = showBranches;
                 spruce.ShowFoliage = showFoliage;
                 current = spruce.gameObject;
+                orbit.SetAngles(-5, 0);
+            }
+            else if (entry.label == RowanTree.Label)
+            {
+                rowan = RowanTree.Create();
+                GenerateRowan();
+                current = rowan.gameObject;
+                orbit.SetAngles(-5, 0);
+            }
+            else if (entry.label == LindenTree.Label)
+            {
+                linden = LindenTree.Create();
+                GenerateLinden();
+                current = linden.gameObject;
                 orbit.SetAngles(-5, 0);
             }
             else if (entry.label == BurntCrate.Label) current = BurntCrate.Create();
@@ -317,6 +347,8 @@ namespace Driving
             }
             float depth = displayMode == DisplayMode.Textured ? SnowDepth : 0f;
             if (propSnow) propSnow.SetDepth(depth);
+            if (rowan) rowan.SetSnow(depth);
+            if (linden) linden.SetSnow(depth);
             if (spruce) spruce.SetSnow(depth, displayMode == DisplayMode.Solid);
             if (!solidMaterial) { solidMaterial=new Material(Shader.Find("Standard")); solidMaterial.color=Color.gray; }
             for (int i=0;i<modelRenderers.Count;i++)
@@ -380,6 +412,74 @@ namespace Driving
             }
         }
 
+        static float RoundToStep(float value, int steps) => Mathf.Round(value * steps) / steps;
+
+        void GenerateRowan()
+        {
+            rowanTriangles = rowan.Generate(rowanSeed, rowanHeight, rowanStems, rowanSpread, rowanBunches, berrySize, rowanLevel);
+        }
+
+        void DrawRowan()
+        {
+            GUILayout.Space(8);
+            GUILayout.Label($"Высота · {rowanHeight:0.0} м", small);
+            float height = RoundToStep(GUILayout.HorizontalSlider(rowanHeight, 2, 9), 10);
+            GUILayout.Label($"Стволы · {rowanStems}", small);
+            int stems = Mathf.RoundToInt(GUILayout.HorizontalSlider(rowanStems, 2, 4));
+            GUILayout.Label($"Ширина кроны · {rowanSpread * 100:0}%", small);
+            float spread = RoundToStep(GUILayout.HorizontalSlider(rowanSpread, .6f, 1.35f), 100);
+            GUILayout.Label($"Гроздей на ствол · {rowanBunches}", small);
+            int bunches = Mathf.RoundToInt(GUILayout.HorizontalSlider(rowanBunches, 0, 7));
+            GUILayout.Label($"Размер ягод · {berrySize * 100:0}%", small);
+            float size = RoundToStep(GUILayout.HorizontalSlider(berrySize, .65f, 1.45f), 100);
+            int level = GUILayout.SelectionGrid(rowanLevel, TreeLevels, 3);
+            GUILayout.Label($"Треугольники · {rowanTriangles:N0}", small);
+            bool another = GUILayout.Button($"Другая рябина · {rowanSeed}", button);
+            bool resize = another || height != rowanHeight || stems != rowanStems || spread != rowanSpread;
+            if (!resize && size == berrySize && bunches == rowanBunches && level == rowanLevel) return;
+            if (another) rowanSeed++;
+            rowanHeight = height;
+            rowanStems = stems;
+            rowanSpread = spread;
+            rowanBunches = bunches;
+            berrySize = size;
+            rowanLevel = level;
+            GenerateRowan();
+            if (resize) Frame();
+        }
+
+        void GenerateLinden()
+        {
+            lindenTriangles = linden.Generate(lindenSeed, lindenHeight, lindenDiameter, lindenSpread, lindenShoots, lindenLevel);
+        }
+
+        void DrawLinden()
+        {
+            GUILayout.Space(8);
+            GUILayout.Label($"Высота · {lindenHeight:0.0} м", small);
+            float height = RoundToStep(GUILayout.HorizontalSlider(lindenHeight, 4, 24), 10);
+            GUILayout.Label($"Диаметр ствола · {lindenDiameter * 100:0} см", small);
+            float diameter = RoundToStep(GUILayout.HorizontalSlider(lindenDiameter, .25f, 1.4f), 100);
+            GUILayout.Label($"Ширина кроны · {lindenSpread * 100:0}%", small);
+            float spread = RoundToStep(GUILayout.HorizontalSlider(lindenSpread, .6f, 1.35f), 100);
+            GUILayout.Label($"Мелкие побеги · {lindenShoots}", small);
+            int shoots = Mathf.RoundToInt(GUILayout.HorizontalSlider(lindenShoots, 0, 4));
+            int level = GUILayout.SelectionGrid(lindenLevel, TreeLevels, 3);
+            GUILayout.Label($"Треугольники · {lindenTriangles:N0}", small);
+            bool another = GUILayout.Button($"Другая липа · {lindenSeed}", button);
+            if (!another && height == lindenHeight && diameter == lindenDiameter && spread == lindenSpread &&
+                shoots == lindenShoots && level == lindenLevel) return;
+            if (another) lindenSeed++;
+            bool resize = height != lindenHeight || spread != lindenSpread || another;
+            lindenHeight = height;
+            lindenDiameter = diameter;
+            lindenSpread = spread;
+            lindenShoots = shoots;
+            lindenLevel = level;
+            GenerateLinden();
+            if (resize) Frame();
+        }
+
         void DrawSpruce()
         {
             GUILayout.Space(8);
@@ -438,7 +538,6 @@ namespace Driving
                 orbit.SetTarget(spruce.FoliageFocus(), spruceHeight * .125f);
                 viewCamera.nearClipPlane = .01f;
             }
-            static float RoundToStep(float value, int steps) => Mathf.Round(value * steps) / steps;
         }
 
         internal void FocusBark()
@@ -469,7 +568,9 @@ namespace Driving
             GUILayout.Label(selected >= 0 ? entries[selected].label : "Просмотр", heading);
             GUILayout.Space(8); GUILayout.Label("Мышь или правый стик — вращение\nКолесо — масштаб", small);
             if (trafficLight) DrawTrafficLight();
-            else if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(spruce ? -5 : 135, spruce ? 0 : 18); Frame(); }
+            else if (GUILayout.Button("Вернуть в кадр", button)) { orbit.SetAngles(spruce || rowan || linden ? -5 : 135, spruce || rowan || linden ? 0 : 18); Frame(); }
+            if (rowan) DrawRowan();
+            if (linden) DrawLinden();
             if (spruce) DrawSpruce();
             if (kioskPreview != null) DrawKioskPreview();
             if (shell && shell.DrawWear(small, out float shellWear))
@@ -536,7 +637,7 @@ namespace Driving
                 sandboxDamagePercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(sandboxDamagePercent, 0, 100));
                 sandboxDamage.SetPercent(sandboxDamagePercent);
             }
-            if ((propSnow || (spruce && spruce.ShowBranches)) && displayMode == DisplayMode.Textured)
+            if ((propSnow || rowan || linden || (spruce && spruce.ShowBranches)) && displayMode == DisplayMode.Textured)
             {
                 if (marketCrate && GUILayout.Button(showCrateSnow ? "Убрать снег" : "Показать снег", button))
                 {
@@ -553,8 +654,12 @@ namespace Driving
                         if (showCrateSnow) crateSnowDepth = depth;
                     }
                     else if (trafficLight) signalSnowDepth = depth;
+                    else if (rowan) rowanSnowDepth = depth;
+                    else if (linden) lindenSnowDepth = depth;
                     else propSnowDepth = depth;
-                    if (spruce) spruce.SetSnow(depth);
+                    if (rowan) rowan.SetSnow(depth);
+                    else if (linden) linden.SetSnow(depth);
+                    else if (spruce) spruce.SetSnow(depth);
                     else propSnow.SetDepth(depth);
                 }
             }

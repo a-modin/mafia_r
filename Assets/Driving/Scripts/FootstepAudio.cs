@@ -102,7 +102,7 @@ namespace Driving
             source.pitch = Random.Range(.97f, 1.03f);
             source.clip = clips[index];
             source.volume = volume * (walker.IsRunning ? 1f : .78f) * (surface == Surface.Asphalt ? .75f : 1f);
-            source.PlayDelayed(delayMs * .001f);
+            source.PlayOutside(delayMs * .001f);
             lastStepPosition = transform.position;
             moving = true;
         }

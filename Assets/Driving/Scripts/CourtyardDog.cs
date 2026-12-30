@@ -16,6 +16,7 @@ namespace Driving
         bool sampledPads, calmWalk;
         const float AlertRadius = 3f, SafeRadius = 5.5f;
         [SerializeField] CourtyardObjectEditor editor;
+        TopDownCamera follow;
         [SerializeField] StreetWorkshop streets;
         SparringArena arena;
         [SerializeField] AnimationClip walk, run, sniff;
@@ -37,10 +38,13 @@ namespace Driving
         internal void Initialize(CourtyardObjectEditor owner, StreetWorkshop ground)
         {
             editor = owner;
+            follow = owner ? owner.GetComponent<TopDownCamera>() : null;
             streets = ground;
         }
 
         internal void Initialize(SparringArena owner) => arena = owner;
+
+        void Start() => CharacterMeshes.RegisterNpc(gameObject);
 
         void StartWalking()
         {
@@ -88,7 +92,21 @@ namespace Driving
                 StopWalking();
                 return;
             }
-            if (!SceneModeSwitch.IsPaused) Advance(Time.deltaTime);
+            if (SceneModeSwitch.IsPaused) return;
+            if (!arena && !follow) follow = editor.GetComponent<TopDownCamera>();
+            AdvanceInView(Time.deltaTime, arena ? null : follow);
+        }
+
+        internal void AdvanceInView(float dt, TopDownCamera camera)
+        {
+            if (camera && !camera.SphereReachesView(transform.position, 5f))
+            {
+                // Keep the manual graph and current pose. Don't join paw samples
+                // across an interval where the snow may have changed.
+                sampledPads = false;
+                return;
+            }
+            Advance(dt);
         }
 
         static Vector3 Direction(float degrees) => Quaternion.Euler(0, degrees, 0) * Vector3.forward;

@@ -41,6 +41,8 @@ namespace Driving
                 part.AddComponent<MeshFilter>().sharedMesh = mesh;
                 part.AddComponent<MeshRenderer>().sharedMaterial = source.sharedMaterial;
             }
+            if ((Model)item.model == Model.NewYearSpruce)
+                Instantiate(Resources.Load<GameObject>("SpruceDecorations"), root.transform, false);
             root.AddComponent<SpruceImpact>();
             var placed = Track(root, item);
             ApplySettings(placed);
@@ -56,6 +58,9 @@ namespace Driving
             placed.item.spruceHeight = height;
             float width = placed.item.plantScale > 0f ? placed.item.plantScale : 1f;
             placed.root.transform.localScale = new Vector3(width, 1f, width) * (height / SpruceMeshHeight);
+            if ((Model)placed.item.model == Model.NewYearSpruce)
+                foreach (var bulb in placed.root.GetComponentsInChildren<Light>(true))
+                    bulb.range = height * .32f * Mathf.Max(1f, width);
         }
 
         void DrawSpruceHeight()

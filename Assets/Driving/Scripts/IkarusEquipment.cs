@@ -81,6 +81,8 @@ namespace Driving
         MaterialPropertyBlock block;
         internal void ApplyLights(bool on)
         {
+            bool night = lighting && lighting.isActiveAndEnabled ? lighting.VehicleLightsOn : effects.nightAmount > .5f;
+            UpdateCabin(night);
             block ??= new MaterialPropertyBlock();
             Glow(amberMarkers, on ? new Color(1.7f,.45f,.035f) : Color.black);
             Glow(redMarkers, on ? new Color(2.3f,.018f,.007f) : Color.black);
@@ -88,6 +90,82 @@ namespace Driving
             if (lighting && lighting.isActiveAndEnabled) return;
             Glow(headlamps, on ? WorldAtmosphere.HalogenColour * .9f : Color.black);
             foreach (var beam in beams) beam.intensity = on && beam.enabled ? 1.25f : 0f;
+        }
+
+        static readonly int CabinGlow = Shader.PropertyToID("_CabinGlow");
+        static readonly Color TubeColour = new(1f, .89f, .69f);
+        MaterialPropertyBlock cabinBlock;
+        Transform frontLights, rearLights;
+        bool? cabinOn;
+
+        void UpdateCabin(bool night)
+        {
+            if (!night && cabinOn == false) return;
+            if (!night && !cabinOn.HasValue && !transform.Find("Cabin lights"))
+            {
+                cabinOn = false;
+                return;
+            }
+            if (!frontLights)
+            {
+                var bus = GetComponent<ArticulatedBus>();
+                frontLights = CabinLights(bus.tractor.transform, 2.35f, 5.15f, 7.95f);
+                rearLights = CabinLights(bus.trailer.transform, -2.05f, -5.05f);
+            }
+            if (night != cabinOn)
+            {
+                cabinOn = night;
+                SetDiffusers(frontLights.parent, night);
+                SetDiffusers(rearLights.parent, night);
+            }
+            // Keep the glowing tubes visible at distance without lighting distant snow.
+            bool near = night && (!lighting || !lighting.follow ||
+                (lighting.follow.transform.position - transform.position).sqrMagnitude < 85f * 85f);
+            if (frontLights.gameObject.activeSelf != near) frontLights.gameObject.SetActive(near);
+            if (rearLights.gameObject.activeSelf != near) rearLights.gameObject.SetActive(near);
+        }
+
+        void SetDiffusers(Transform section, bool on)
+        {
+            var interior = section.Find("Interior").GetComponent<Renderer>();
+            cabinBlock ??= new MaterialPropertyBlock();
+            interior.GetPropertyBlock(cabinBlock);
+            cabinBlock.SetColor(CabinGlow, on ? TubeColour * 1.35f : Color.black);
+            interior.SetPropertyBlock(cabinBlock);
+        }
+
+        static Transform CabinLights(Transform section, params float[] stations)
+        {
+            const string name = "Cabin lights";
+            // A copy made in the city editor already contains the light rig.
+            var root = section.Find(name);
+            if (root) return root;
+            root = new GameObject(name).transform;
+            root.SetParent(section, false);
+            foreach (float z in stations)
+            {
+                // Short ceiling cones stop above the road. Wider pools start at
+                // the windows so the floor and roof do not leak light.
+                Spot("Aisle", new Vector3(0, 1.84f, z), Vector3.down, 2.65f, 142, 3.2f);
+                for (int side = -1; side <= 1; side += 2)
+                    Spot("Window", new Vector3(side * 1.24f, 1.30f, z),
+                        new Vector3(side * .78f, -1, 0), 4.8f, 110, .85f);
+            }
+            return root;
+
+            void Spot(string label, Vector3 position, Vector3 direction, float range, float angle, float intensity)
+            {
+                var lamp = new GameObject(label, typeof(Light)).GetComponent<Light>();
+                lamp.transform.SetParent(root, false);
+                lamp.transform.localPosition = position;
+                lamp.transform.localRotation = Quaternion.LookRotation(direction, Vector3.forward);
+                lamp.type = LightType.Spot;
+                lamp.color = TubeColour;
+                lamp.range = range;
+                lamp.spotAngle = angle;
+                lamp.intensity = intensity;
+                lamp.shadows = LightShadows.None;
+            }
         }
 
         void Glow(Renderer[] lenses, Color colour)

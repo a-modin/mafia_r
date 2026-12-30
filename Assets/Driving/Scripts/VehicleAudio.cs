@@ -79,7 +79,7 @@ namespace Driving
             if (loadedEngine) loadedEngine.volume = 0f;
             if (idleEngine) idleEngine.volume = 0f;
             engineStart.volume = engineVolume * IgnitionGain;
-            engineStart.Play();
+            engineStart.PlayOutside();
             return clip.length * IgnitionCatch;
         }
         public void StopEngineStart()
@@ -164,7 +164,7 @@ namespace Driving
                 : Mathf.Lerp(.28f, .68f, Mathf.InverseLerp(MinimumCollisionSpeed, HeavyCollisionSpeed, speed));
             collisionSource.clip = clips[index];
             collisionSource.volume = material == PoleBank ? gain : ImpactGain * gain;
-            collisionSource.Play();
+            collisionSource.PlayOutside();
 
             if (material != PoleBank)
                 PlayCarBodyImpact(point, heavy, index, gain);
@@ -177,7 +177,7 @@ namespace Driving
             carBodyImpactSource.transform.position = point;
             carBodyImpactSource.clip = clips[take < 0 ? Random.Range(0, clips.Length) : take % clips.Length];
             carBodyImpactSource.volume = ImpactGain * gain * (heavy ? .78f : .44f);
-            carBodyImpactSource.Play();
+            carBodyImpactSource.PlayOutside();
         }
         internal void PlayBodyStrike(Vector3 point, bool kick)
         {
@@ -198,7 +198,7 @@ namespace Driving
             headlightBreakSource.transform.position = point;
             headlightBreakSource.volume = ImpactGain * (newBrokenHeadlights > 1 ? .42f : .34f);
             headlightBreakSource.clip = headlightBreaks[index];
-            headlightBreakSource.Play();
+            headlightBreakSource.PlayOutside();
         }
         internal void PlayHoodFold(Vector3 point, float dent)
         {
@@ -219,7 +219,7 @@ namespace Driving
             }
             windowStrikeSource.transform.position = point;
             // Keep the full decay when another pane breaks in quick succession.
-            windowStrikeSource.PlayOneShot(windowStrikeSource.clip, front ? .85f : .6f);
+            windowStrikeSource.PlayOneShotOutside(windowStrikeSource.clip, front ? .85f : .6f);
         }
         void PlayDamage(ref AudioSource source, string bank, Vector3 point, float volume)
         {
@@ -230,7 +230,7 @@ namespace Driving
             source.transform.position = point;
             source.volume = ImpactGain * volume;
             source.clip = clips[Random.Range(0, clips.Length)];
-            source.Play();
+            source.PlayOutside();
         }
         internal static AudioSource PlayTyreLeak(WheelCollider wheel)
         {
@@ -241,7 +241,7 @@ namespace Driving
             source.clip = Resources.Load<AudioClip>("TyreLeak");
             source.volume = .65f;
             source.pitch = Time.timeScale;
-            source.Play();
+            source.PlayOutside();
             return source;
         }
 
@@ -258,7 +258,7 @@ namespace Driving
             if (!source.isPlaying)
             {
                 source.time = Random.value * source.clip.length * .95f;
-                source.Play();
+                source.PlayOutside();
             }
             return source;
         }
@@ -278,7 +278,7 @@ namespace Driving
                 source.volume = .65f;
             }
             source.pitch = Time.timeScale;
-            source.PlayOneShot(tyreFlaps[hit % tyreFlaps.Length], gain);
+            source.PlayOneShotOutside(tyreFlaps[hit % tyreFlaps.Length], gain);
         }
 
         AudioSource CreateImpactSource(string sourceName) => CreateSpatialSource(sourceName, transform, SoundGroup.Impacts);
@@ -324,10 +324,10 @@ namespace Driving
             }
             else
             {
-                StartLoop(idleEngine);
-                StartLoop(loadedEngine);
+                PrepareLoop(idleEngine);
+                PrepareLoop(loadedEngine);
             }
-            StartLoop(tireSlip); StartLoop(brakeFriction);
+            PrepareLoop(tireSlip); PrepareLoop(brakeFriction);
             if (SpatialEngine)
             {
                 // Attach after EngineAudioOutput so the filter receives the rendered engine signal.
@@ -373,11 +373,15 @@ namespace Driving
             source.rolloffMode = AudioRolloffMode.Linear;
         }
         void SetOutputRate(bool deviceChanged) => mixer.outputRate = AudioSettings.outputSampleRate;
-        static void StartLoop(AudioSource source)
+        static void PrepareLoop(AudioSource source)
         {
             if(!source||!source.clip) return;
-            source.loop=true; source.volume=0;
-            if(!source.isPlaying) source.Play();
+            // Older prefabs auto-play even on parked cars. Start the filtered
+            // loop only once it has a signal, after the engine output is set up.
+            source.playOnAwake = false;
+            source.Stop();
+            source.loop = true;
+            source.volume = 0f;
         }
         float spawnTime = float.NegativeInfinity;
         float previousDistance = -1f;
@@ -448,11 +452,12 @@ namespace Driving
             if (mixer != null)
             {
                 mixer.SetControls(rpm, load * vehicle.ClutchEngagement);
-                if (vehicle.EngineRunning && !loadedEngine.isPlaying) loadedEngine.Play();
-                if (starting) loadedEngine.volume = vehicle.EngineRunning ? runningVolume : 0f;
+                if (starting)
+                {
+                    if (vehicle.EngineRunning && !loadedEngine.isPlaying) loadedEngine.PlayOutside();
+                    loadedEngine.volume = vehicle.EngineRunning ? runningVolume : 0f;
+                }
                 else SetSound(loadedEngine, vehicle.EngineRunning ? runningVolume : 0f, 1f);
-                if (!vehicle.EngineRunning && loadedEngine.volume < .001f && loadedEngine.isPlaying)
-                    loadedEngine.Stop();
             }
             else
             {
@@ -479,6 +484,8 @@ namespace Driving
             if(!source) return;
             source.volume=Mathf.Lerp(source.volume,volume,1f-Mathf.Exp(-12f*Time.deltaTime));
             source.pitch=pitch;
+            if (volume > 0f && source.clip && !source.isPlaying) source.PlayOutside();
+            else if (volume <= 0f && source.volume < .001f && source.isPlaying) source.Stop();
         }
         void OnDisable()
         {

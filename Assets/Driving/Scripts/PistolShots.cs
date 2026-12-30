@@ -171,9 +171,9 @@ namespace Driving
             }
             remove = Segment("TT remove", 0f, .32f);
             insert = Segment("TT insert", .45f, magazineSound.length);
-            Ammo.Removed += () => reload.PlayOneShot(remove, .8f);
-            Ammo.MagazineSound += () => reload.PlayOneShot(insert, .8f);
-            Ammo.ReleaseSound += () => reload.PlayOneShot(releaseSound, .55f);
+            Ammo.Removed += () => reload.PlayOneShotOutside(remove, .8f);
+            Ammo.MagazineSound += () => reload.PlayOneShotOutside(insert, .8f);
+            Ammo.ReleaseSound += () => reload.PlayOneShotOutside(releaseSound, .55f);
 
             var emitter = new GameObject("Выстрел ТТ");
             emitter.transform.SetParent(parent, false);
@@ -326,7 +326,7 @@ namespace Driving
             sound.transform.position = origin;
             UpdateShotTone();
             round.nextImpactAt = AudioSettings.dspTime + .105;
-            sound.PlayOneShot(sound.clip, .35f);
+            sound.PlayOneShotOutside(sound.clip, .35f);
 
             // The extended arm can put the muzzle inside or beyond nearby cover.
             var reach = origin - pistol.Pivot;

@@ -1,3 +1,8 @@
+using System.Collections;
+using System.Linq;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Model = Driving.CourtyardObjectEditor.Model;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -6,6 +11,41 @@ namespace Driving.Tests
 {
     public class CourtyardTyreTests
     {
+        [UnityTest]
+        public IEnumerator CityRestoresAllFourTyres()
+        {
+            yield return new EnterPlayMode();
+            var key = TestYard.Key;
+            PlayerPrefs.DeleteKey(key);
+            try
+            {
+                yield return SceneManager.LoadSceneAsync(SceneModeSwitch.CourtyardPath);
+                yield return null;
+                var editor = Object.FindFirstObjectByType<CourtyardObjectEditor>();
+                editor.SetPlacement(true);
+                var models = new[] { Model.VAZFullTyre, Model.VAZHalfTyre, Model.IkarusFullTyre, Model.IkarusHalfTyre };
+                for (int i = 0; i < models.Length; i++)
+                {
+                    Assert.IsTrue(Resources.Load<Texture2D>(models[i] + "Preview"));
+                    editor.Place(models[i], new Vector3(12 + i * 2, 0, 6));
+                }
+                yield return SceneManager.LoadSceneAsync(SceneModeSwitch.CourtyardPath);
+                yield return null;
+                var restored = Object.FindObjectsByType<CourtyardTyre>(FindObjectsSortMode.None)
+                    .OrderBy(t => t.transform.position.x).ToArray();
+                Assert.AreEqual(models.Length, restored.Length);
+                for (int i = 0; i < models.Length; i++)
+                {
+                    var collider = restored[i].GetComponent<MeshCollider>();
+                    var source = Resources.Load<GameObject>(models[i].ToString()).GetComponentInChildren<MeshCollider>();
+                    Assert.AreSame(source.sharedMesh, collider.sharedMesh);
+                    Assert.AreEqual(restored[i].transform.parent.position.y, collider.bounds.min.y, .001f);
+                }
+            }
+            finally { PlayerPrefs.DeleteKey(key); }
+            yield return new ExitPlayMode();
+        }
+
         [TestCase("VAZ", .302f, .184f, false)]
         [TestCase("Ikarus", .510f, .278f, false)]
         [TestCase("VAZ", .302f, .184f, true)]

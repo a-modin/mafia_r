@@ -26,7 +26,7 @@ namespace Driving.Tests
             editor.Place(CourtyardObjectEditor.Model.House, Vector3.right * 90);
             Invoke(editor, "Save");
             var restarted = CreateEditor(out _);
-            Invoke(restarted, "Restore");
+            Restore(restarted);
             var houses = ((Transform)Get(restarted, "courtyard")).GetComponentsInChildren<KhrushchevkaWorkshop>(true);
             Assert.That(houses.Length, Is.EqualTo(2));
             var restored = Array.Find(houses, h => h.gazoprovod);
@@ -441,7 +441,7 @@ namespace Driving.Tests
             Assert.That(PlayerPrefs.HasKey(SaveKey), Is.True, "House changes must be saved without moving an object or exporting JSON.");
 
             var restarted = CreateEditor(out var restoredOriginal);
-            Invoke(restarted, "Restore");
+            Restore(restarted);
             var restored = copy
                 ? ((Transform)Get(restarted, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true)
                 : restoredOriginal;
@@ -469,7 +469,7 @@ namespace Driving.Tests
             house.SetLitWindows(.87f);
             Invoke(editor, "Save");
             var restarted = CreateEditor(out var restoredOriginal);
-            Invoke(restarted, "Restore");
+            Restore(restarted);
             var restored = copy
                 ? ((Transform)Get(restarted, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true)
                 : restoredOriginal;
@@ -487,7 +487,7 @@ namespace Driving.Tests
             string identity = copy ? "\"copyId\":\"legacy-copy\",\"houseNumber\":30" : "\"original\":\"house:12\"";
             PlayerPrefs.SetString(SaveKey, "{\"version\":2,\"items\":[{\"model\":7," + identity + settings + "}]}");
             var editor = CreateEditor(out var original);
-            Invoke(editor, "Restore");
+            Restore(editor);
             var restored = copy
                 ? ((Transform)Get(editor, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true)
                 : original;
@@ -505,7 +505,7 @@ namespace Driving.Tests
             house.SetLitWindows(0f);
             Invoke(editor, "Save");
             var restarted = CreateEditor(out var original);
-            Invoke(restarted, "Restore");
+            Restore(restarted);
             var restored = copy
                 ? ((Transform)Get(restarted, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true)
                 : original;
@@ -548,7 +548,7 @@ namespace Driving.Tests
 
             var restarted = CreateEditor(out var restartedHouse);
             var restoredWeather = AttachWeather(restarted, restartedHouse);
-            Invoke(restarted, "Restore");
+            Restore(restarted);
             // WorldAtmosphere.Start may bind its defaults after the editor's Start.
             restoredWeather.SetHouseCount(2);
             restoredWeather.SetHouseSnowAmount(1f);
@@ -565,7 +565,7 @@ namespace Driving.Tests
             PlayerPrefs.SetString(SaveKey, "{\"version\":2,\"items\":[]" + environment + "}");
             var editor = CreateEditor(out var house);
             var weather = AttachWeather(editor, house);
-            Invoke(editor, "Restore");
+            Restore(editor);
             Invoke(editor, "Update");
             Assert.That(weather.ConfiguredHouseCount, Is.EqualTo(2));
             Assert.That(weather.HouseSnowAmount, Is.EqualTo(1f));
@@ -615,6 +615,12 @@ namespace Driving.Tests
             root.SetActive(false);
             roots.Add(root);
             return root;
+        }
+
+        static void Restore(CourtyardObjectEditor editor)
+        {
+            var steps = (System.Collections.IEnumerable)Invoke(editor, "Restore", (object)null);
+            foreach (var _ in steps) { }
         }
 
         static object Invoke(object target, string method, params object[] args) =>

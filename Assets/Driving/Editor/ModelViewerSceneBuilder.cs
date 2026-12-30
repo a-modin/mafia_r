@@ -35,6 +35,7 @@ namespace Driving.Editor
             Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
             Add(list,"Автомобили","ВАЗ-2106","Assets/Driving/Models/VAZ2106/VAZ2106 Parked.prefab");
             Add(list,"Автомобили","ВАЗ-2109","Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
+            Add(list,"Автомобили","BMW 525i E34","Assets/Driving/Models/BMW_E34/BMW E34 Parked.prefab");
             Add(list,"Персонажи","Герой","Assets/Driving/Models/TripoHero/Hero.fbx", "Assets/Driving/Models/TripoHero/Hero_WalkSource.fbx", "Assets/Driving/Models/TripoHero/Fast Run.fbx");
             Add(list,"Персонажи","Бездомная собака","Assets/Driving/Models/StrayDog/StrayDog.prefab",
                 "Assets/Driving/Models/StrayDog/StrayDog.fbx");

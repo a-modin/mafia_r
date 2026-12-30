@@ -20,6 +20,43 @@ namespace Driving
         internal WalkingPlayer visitor;
         internal int BrokenBoardCount { get; private set; }
 
+        internal string InitialBoards { get; private set; }
+
+        internal static string BoardRecipe(int seed, int missing, int broken, float ground = 0) =>
+            missing == 0 && broken == 0 ? "intact" : $"{seed}|{missing}|{broken}|{ground:R}";
+
+        internal bool ApplyInitialBoards(int missing, int broken)
+        {
+            randomizeOnPlay = false;
+            var recipe = BoardRecipe(variantSeed, missing, broken, BreakGroundHeight);
+            if (InitialBoards == recipe) { Apply(); return true; }
+            bool restored = false;
+            if (missing == 0 && broken == 0)
+            {
+                if (breaks) breaks.ClearVariants();
+                foreach (var board in Boards) board.enabled = true;
+                BrokenBoardCount = 0;
+            }
+            else
+            {
+                if (!breaks) breaks = gameObject.AddComponent<BenchBreaks>();
+                string path = CityBake.PathFor("bench1", recipe);
+                restored = CityBake.Read(path, reader =>
+                    BrokenBoardCount = breaks.Restore(reader, Boards, variantSeed));
+                if (!restored)
+                {
+                    breaks.ClearVariants();
+                    SelectMissing(missing);
+                    BrokenBoardCount = breaks.UpdateBreaks(Boards, broken, variantSeed, BreakGroundHeight);
+                    CityBake.Write(path, writer => breaks.Save(writer, Boards));
+                }
+            }
+            InitialBoards = recipe;
+            Apply();
+            if (snow) snow.RefreshBoards(Boards);
+            return restored;
+        }
+
         internal void SetSnowDepth(float metres)
         {
             if (!snow && metres > 0f) snow = gameObject.AddComponent<BenchSnow>();
@@ -28,6 +65,7 @@ namespace Driving
 
         internal void SetBrokenBoards(int count)
         {
+            InitialBoards = null;
             if (!breaks && count > 0) breaks = gameObject.AddComponent<BenchBreaks>();
             BrokenBoardCount = breaks ? breaks.UpdateBreaks(Boards, count, variantSeed, BreakGroundHeight) : 0;
             if (breaks) Apply();
@@ -46,6 +84,13 @@ namespace Driving
 
         internal int SetMissingBoards(int count)
         {
+            int removed = SelectMissing(count);
+            SetBrokenBoards(BrokenBoardCount);
+            return removed;
+        }
+
+        int SelectMissing(int count)
+        {
             var planks = Boards;
             if (planks.Length == 0) return 0;
             count = Mathf.Clamp(count, 0, planks.Length);
@@ -53,7 +98,6 @@ namespace Driving
                 variantSeed ^ 0x39C581B);
             for (int i = 0; i < planks.Length; i++)
                 planks[i].enabled = !missing[i];
-            SetBrokenBoards(BrokenBoardCount);
             return count;
         }
 

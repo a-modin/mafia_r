@@ -48,7 +48,7 @@ namespace Driving
                 if(obsolete) { obsolete.gameObject.SetActive(false); Destroy(obsolete.gameObject); }
                 bool configured=false;
                 var glassBounds=new Bounds();
-                foreach(var filter in model.GetComponentsInChildren<MeshFilter>())
+                foreach(var filter in model.GetComponentsInChildren<MeshFilter>(true))
                 {
                     var source=filter.sharedMesh; var renderer=filter.GetComponent<Renderer>();
                     if(!source || !source.isReadable || !renderer) continue;

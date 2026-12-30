@@ -9,6 +9,7 @@ namespace Driving
         public int capacity=1400;
         public float width=0.23f;
         VehicleController vehicle;
+        SnowWheelTracks snowTracks;
         GameObject marks;
         Mesh mesh;
         Vector3[] vertices;
@@ -22,7 +23,11 @@ namespace Driving
         static readonly System.Collections.Generic.List<TireMarks> activeTracks = new();
         public static bool ShouldMark(float speed,float slip,float brake)
             => speed>7f && (slip>0.22f||brake>0.65f);
-        void Start() => vehicle = GetComponent<VehicleController>();
+        void Start()
+        {
+            vehicle = GetComponent<VehicleController>();
+            snowTracks = GetComponent<SnowWheelTracks>();
+        }
 
         void CreateMesh()
         {
@@ -44,6 +49,11 @@ namespace Driving
         void LateUpdate()
         {
             if(!vehicle) return;
+            if (snowTracks && !snowTracks.DrawDetail(Camera.main))
+            {
+                System.Array.Clear(connected, 0, connected.Length);
+                return;
+            }
             bool changed=false;
             var wheels = vehicle.TrackWheels;
             for(int i=0;i<Mathf.Min(wheels.Length, connected.Length);i++)

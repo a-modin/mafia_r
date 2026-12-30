@@ -79,7 +79,10 @@ namespace Driving
         PlacedObject FindUndoObject(PlacedObject previous)
         {
             if (previous.item.original is string id && generated.TryGetValue(id, out var current)) return current;
-            return previous.root && byRoot.TryGetValue(previous.root.transform, out current) ? current : null;
+            if (previous.root && byRoot.TryGetValue(previous.root.transform, out current)) return current;
+            // Re-entering the editor rebuilds streamed copies from the same layout items.
+            return objects.Find(candidate => candidate.item == previous.item ||
+                previous.item.undoIdentity != null && previous.item.undoIdentity == candidate.item.undoIdentity);
         }
 
         void RememberObjectState(PlacedObject placed, Vector3? previousPosition = null)
@@ -92,6 +95,7 @@ namespace Driving
 
         void RememberObjectState(PlacedObject placed, Item state)
         {
+            placed.item.undoIdentity ??= new object();
             RememberUndo(() =>
             {
                 var current = FindUndoObject(placed);
@@ -100,6 +104,25 @@ namespace Driving
                 RememberDefaults(state);
                 return true;
             });
+        }
+
+        // Restoring the entire item would also reset the driver's engine, doors and lights.
+        void RememberGrime(PlacedObject placed, int previous)
+        {
+            if (settingsUndoTarget == placed) return;
+            RememberDefaults(placed.item);
+            placed.item.undoIdentity ??= new object();
+            RememberUndo(() =>
+            {
+                var current = FindUndoObject(placed);
+                if (current == null || !current.root || Locked(current) || (driver && driver.IsTransitioning) ||
+                    !current.root.TryGetComponent<VehicleGrime>(out var grime)) return false;
+                grime.Percent = previous;
+                current.item.CaptureGrime(current.root);
+                RememberDefaults(current.item);
+                return true;
+            });
+            if (DesktopInput.LeftHeld) settingsUndoTarget = placed;
         }
 
         void RememberSettings(PlacedObject placed)
@@ -126,10 +149,12 @@ namespace Driving
 
         void RememberPlacement(PlacedObject placed)
         {
+            placed.item.undoIdentity = new object();
             RememberUndo(() =>
             {
-                if (!placed.root || !SafeToEdit(placed)) return false;
-                Remove(placed);
+                var current = FindUndoObject(placed);
+                if (current == null || !current.root || !SafeToEdit(current)) return false;
+                Remove(current);
                 return true;
             });
         }

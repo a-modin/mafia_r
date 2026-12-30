@@ -41,6 +41,133 @@ namespace Driving.Tests
             Object.DestroyImmediate(lampRoot);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ShadowTilesKeepSinglePixelsAtOppositeCorners(bool reversed)
+        {
+            const int size = 32;
+            var depths = new float[size * size];
+            System.Array.Fill(depths, reversed ? 0f : 1f);
+            var bytes = new byte[depths.Length * sizeof(float)];
+            LampShadowStorage.Coverage Tiles()
+            {
+                System.Buffer.BlockCopy(depths, 0, bytes, 0, bytes.Length);
+                return new LampShadowStorage.Coverage(bytes, size, reversed);
+            }
+            Assert.IsEmpty(Tiles().vertices);
+            depths[0] = .00001f;
+            depths[^1] = .99999f;
+            var result = Tiles();
+            Assert.AreEqual(12, result.triangles.Length);
+            Assert.AreEqual(new Vector3(-1, -1), result.vertices[0]);
+            Assert.AreEqual(Vector3.zero, result.vertices[2]);
+            Assert.AreEqual(Vector3.zero, result.vertices[4]);
+            Assert.AreEqual(new Vector3(1, 1), result.vertices[6]);
+        }
+
+        [Test]
+        public void LampCacheDependsOnProjectionAndSnowButNotColourOrBrightness()
+        {
+            var lamp = lights[0];
+            lamp.type = LightType.Spot;
+            lamp.shadowCustomResolution = 1024;
+            var key = LampShadowCache.LightKey(lamp, 1);
+            lamp.intensity = 0.6f;
+            lamp.color = Color.blue;
+            Assert.AreEqual(key, LampShadowCache.LightKey(lamp, 1));
+            Assert.AreNotEqual(key, LampShadowCache.LightKey(lamp, .8f));
+            lamp.shadowCustomResolution = 512;
+            Assert.AreNotEqual(key, LampShadowCache.LightKey(lamp, 1));
+            lamp.shadowCustomResolution = 1024;
+            lamp.transform.position += Vector3.right;
+            Assert.AreNotEqual(key, LampShadowCache.LightKey(lamp, 1));
+            lamp.transform.position -= Vector3.right;
+            lamp.spotAngle += 1;
+            Assert.AreNotEqual(key, LampShadowCache.LightKey(lamp, 1));
+        }
+
+        [Test]
+        public void LampCacheDistinguishesDentsWithUnchangedTopologyAndBounds()
+        {
+            var mesh = new Mesh();
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.up, Vector3.right, Vector3.one * .25f, Vector3.one };
+                mesh.triangles = new[] { 0, 1, 3, 0, 3, 2 };
+                var key = LampShadowCaster.Geometry(mesh);
+                var vertices = mesh.vertices;
+                vertices[3] += Vector3.forward * .1f;
+                mesh.vertices = vertices;
+                Assert.AreNotEqual(key, LampShadowCaster.Geometry(mesh));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void DepthCacheRoundTripsWithoutQuantizationAndIgnoresTruncatedFiles()
+        {
+            string path = System.IO.Path.Combine(Application.temporaryCachePath, System.Guid.NewGuid() + ".bin");
+            try
+            {
+                var bytes = new byte[32 * 32 * sizeof(float)];
+                new System.Random(712).NextBytes(bytes);
+                Assert.IsTrue(LampShadowStorage.Save(path, 32, bytes).Result);
+                CollectionAssert.AreEqual(bytes, LampShadowStorage.Load(path, 32).Result);
+                using (var stream = System.IO.File.OpenWrite(path)) stream.SetLength(40);
+                Assert.IsNull(LampShadowStorage.Load(path, 32).Result);
+            }
+            finally { System.IO.File.Delete(path); }
+        }
+
+        [Test]
+        public void ShadowHandoverFadesWithoutAllocatingAFourthMap()
+        {
+            foreach (var light in lights) light.range = 30;
+            shadows.SelectShadows(lights, atmosphere.follow, lights[0].transform.position);
+            shadows.AdvanceShadows(0);
+            shadows.AdvanceShadows(.075f);
+            shadows.AdvanceShadows(.075f);
+            Assert.AreEqual(1f, lights[0].shadowStrength);
+            shadows.SelectShadows(lights, atmosphere.follow, lights[3].transform.position);
+            shadows.AdvanceShadows(.075f);
+            Assert.That(lights[0].shadowStrength, Is.InRange(.4f, .6f));
+            Assert.AreEqual(LightShadows.None, lights[3].shadows);
+            shadows.AdvanceShadows(.075f);
+            Assert.AreEqual(LightShadows.None, lights[0].shadows);
+            Assert.AreEqual(LightShadows.Soft, lights[3].shadows);
+            Assert.Less(lights[3].shadowStrength, .01f);
+            shadows.AdvanceShadows(.075f);
+            Assert.That(lights[3].shadowStrength, Is.InRange(.4f, .6f));
+            Assert.AreEqual(3, shadows.ActiveLights);
+        }
+
+        [Test]
+        public void CityShadowsStayLocalWhenCameraMoves()
+        {
+            foreach (var light in lights) light.range = 30;
+            shadows.SelectShadows(lights, atmosphere.follow, lights[0].transform.position);
+            Assert.IsTrue(shadows.Selected(lights[0]));
+            Assert.IsTrue(shadows.Selected(lights[1]));
+            Assert.IsTrue(shadows.Selected(lights[2]));
+            Assert.IsFalse(shadows.Selected(lights[3]));
+            atmosphere.follow.transform.position = new Vector3(35, 30, 0);
+            shadows.SelectShadows(lights, atmosphere.follow, lights[3].transform.position);
+            Assert.IsFalse(shadows.Selected(lights[0]));
+            Assert.IsTrue(shadows.Selected(lights[3]));
+            lights[3].gameObject.SetActive(false);
+            lights[2].intensity = 0;
+            shadows.SelectShadows(lights, atmosphere.follow, lights[3].transform.position);
+            Assert.IsFalse(shadows.Selected(lights[3]));
+            Assert.IsFalse(shadows.Selected(lights[2]));
+        }
+
+        [Test]
+        public void CityCellsStraddleOriginAndIgnoreHeight()
+        {
+            Assert.AreEqual(new Vector2Int(-1, 0), CourtyardObjectEditor.District(new Vector3(-.01f, 130, 0)));
+            Assert.AreEqual(new Vector2Int(1, -2), CourtyardObjectEditor.District(new Vector3(32, 0, -32.1f)));
+        }
+
         [Test] public void AllLampsLightingTheFrameGetFullQuality()
         {
             shadows.Refresh();

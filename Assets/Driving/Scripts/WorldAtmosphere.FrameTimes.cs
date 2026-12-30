@@ -170,6 +170,8 @@ namespace Driving
                     line.Append($" gpuSamples={gpuCount} gpuMedian_ms={gpu[gpuCount / 2]:F2} gpuP95_ms={gpu[gpuCount * 95 / 100]:F2}");
                 }
                 line.Append($" peakDraws={peakDraws} peakTris={peakTris} peakCamera={peakPosition:F1} peakAngles={peakAngles:F1} peakFov={peakFov:F1}");
+                if (weather.follow && weather.follow.TryGetComponent<CourtyardObjectEditor>(out var yard))
+                    yard.AppendPopulation(line);
                 line.Append($" target={Application.targetFrameRate} vsync={QualitySettings.vSyncCount} " +
                     $"interval={UnityEngine.Rendering.OnDemandRendering.renderFrameInterval} " +
                     $"window={UnityEditor.EditorWindow.focusedWindow?.GetType().Name}");
@@ -194,6 +196,22 @@ namespace Driving
                 for (int i = 0; i < markers.Length; i++)
                     if (owned[i]) markers[i].enabled = false;
             }
+        }
+    }
+
+    public sealed partial class CourtyardObjectEditor
+    {
+        internal void AppendPopulation(System.Text.StringBuilder line)
+        {
+            int driving = 0, ready = 0;
+            foreach (var ai in streetCars)
+            {
+                if (!ai) continue;
+                if (ai.isActiveAndEnabled) driving++;
+                if (ai.awaitingFirstTrip) ready++;
+            }
+            line.Append($" traffic={driving} staged={ready} pedestrians={pedestrians?.Count ?? 0}" +
+                $" tracks={!WorldAtmosphere.SnowTracksOff}");
         }
     }
 }

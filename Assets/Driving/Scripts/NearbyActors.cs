@@ -32,7 +32,8 @@ namespace Driving
         {
             if (!world || !world.follow || Time.unscaledTime < nextRefresh) return;
             nextRefresh = Time.unscaledTime + .2f;
-            if (world.follow.FreeMode || SceneModeSwitch.IsPaused) return;
+            bool city = gameObject.scene.path == SceneModeSwitch.CourtyardPath;
+            if ((world.follow.FreeMode && !city) || SceneModeSwitch.IsPaused) return;
             var view = world.follow.GetComponent<Camera>();
             if (!view || !view.isActiveAndEnabled) return;
             if (!driver) driver = world.traffic ? world.traffic.driver : FindFirstObjectByType<VehicleInput>();
@@ -40,11 +41,15 @@ namespace Driving
             bool scan = Time.unscaledTime >= nextScan;
             if (scan)
             {
-                Scan();
+                if (!world.follow.FreeMode) Scan();
                 nextScan = Time.unscaledTime + 1f;
             }
-            Refresh(view, driver);
+            if (world.follow.FreeMode) GeometryUtility.CalculateFrustumPlanes(view, planes);
+            else Refresh(view, driver);
             if (!scan) return;
+#if UNITY_EDITOR
+            using var measureCleanup = DriveMarkers.Measure(DrivePart.NearbyCleanup);
+#endif
             var focus = driver.vehicle ? driver.vehicle.transform.position : driver.walker.transform.position;
             TireMarks.TrimTracks(gameObject.scene, focus, planes);
             var eye = view.transform.position;
@@ -53,7 +58,7 @@ namespace Driving
                     blood.TrimGroundStains(focus, eye, planes);
             if (!snow) snow = FindFirstObjectByType<DeformableSnow>();
             if (snow && snow.gameObject.scene == gameObject.scene)
-                snow.TrimTracks(focus, planes);
+                snow.TrimTracks(focus, planes, forgetMelt: city);
         }
 
         internal static bool Keep(Bounds bounds, Vector3 focus, Plane[] planes) =>
@@ -62,6 +67,9 @@ namespace Driving
 
         void Scan()
         {
+#if UNITY_EDITOR
+            using var measureScan = DriveMarkers.Measure(DrivePart.NearbyScan);
+#endif
             actors.Clear();
             bool deadOnly = gameObject.scene.path == SceneModeSwitch.CourtyardPath;
             // Vehicles must keep participating in traffic, collisions and joint simulation off screen.

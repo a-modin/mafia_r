@@ -10,12 +10,15 @@ namespace Driving
         const int Stride = Sides + 1;
         const int WallCount = Rings * Stride;
         Mesh mesh, branches, twigs, needles, caps;
+        SpruceLod levels;
+        internal SpruceLod Levels => levels ??= new SpruceLod(mesh, branches, twigs, needles, caps, foliage.Snow, snowAmount);
         MeshRenderer branchRenderer, twigRenderer;
         MeshRenderer capRenderer;
         float snowAmount;
         CourtyardPropSnow branchSnow;
         MaterialPropertyBlock needleProperties;
         Vector3[] centers;
+        internal System.ReadOnlySpan<Vector3> BranchCenters => centers;
         readonly SpruceFoliage foliage = new();
         internal MeshRenderer NeedleRenderer { get; private set; }
         internal float Density { get; set; } = 1f;
@@ -70,6 +73,7 @@ namespace Driving
 
         void OnDestroy()
         {
+            levels?.Release();
             foreach (var part in new[] { mesh, branches, twigs, needles, caps })
             {
                 if (Application.isPlaying) Destroy(part);
@@ -183,16 +187,20 @@ namespace Driving
             NeedleRenderer.SetPropertyBlock(needleProperties);
         }
 
-        internal void FillImpactMeshes(Mesh snowCaps, Mesh wood, float amount)
+        internal void FillImpactMeshes(Mesh[] snowCaps, Mesh wood, float amount)
         {
-            foliage.Snow.Apply(snowCaps, amount);
+            Levels.UpdateSnow(foliage.Snow, amount, snowCaps);
             branchSnow.FillMesh(wood, amount * BenchSnow.MaxDepth);
         }
 
         void UpdateCaps()
         {
             capRenderer.enabled = ShowFoliage && snowAmount > 0;
-            if (capRenderer.enabled) foliage.Snow.Apply(caps, snowAmount);
+            if (capRenderer.enabled)
+            {
+                foliage.Snow.Apply(caps, snowAmount);
+                if (levels != null) levels.UpdateSnow(foliage.Snow, snowAmount, levels.snow);
+            }
         }
 
         internal void GenerateFoliage(float height, float diameter, int seed)

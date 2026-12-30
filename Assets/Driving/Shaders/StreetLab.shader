@@ -62,6 +62,23 @@ Shader "Driving/Street Lab"
             return tex2Dlod(_VehicleSoot, float4((p - _SootMap.xy) * _SootMap.z + _SootMap.w, 0, 0)).r;
         }
 
+        float _ParkingCount;
+        float4 _ParkingData[48];
+        float parkingShelter(float2 p)
+        {
+            float shelter = 0;
+            [loop] for (int n = 0; n < (int)_ParkingCount; n++)
+            {
+                float4 pose = _ParkingData[2*n];
+                float2 d = p - pose.xy;
+                float2 local = float2(dot(d,float2(pose.w,-pose.z)),dot(d,pose.zw));
+                float2 q = abs(local) - _ParkingData[2*n+1].xy + .24;
+                float edge = length(max(q,0)) + min(max(q.x,q.y),0) - .24;
+                shelter = max(shelter, 1-smoothstep(-.30,.19,edge));
+            }
+            return shelter;
+        }
+
         void vert(inout appdata_full v, out Input o)
         {
             UNITY_INITIALIZE_OUTPUT(Input,o);
@@ -74,6 +91,12 @@ Shader "Driving/Street Lab"
             // All visible tiles transition together, including the far edge of the view.
             if (v.texcoord1.y>.001)
                 v.vertex.y=lerp(v.vertex.y,v.texcoord1.x,_SnowTextureBlend);
+            // Lower loose powder only to the existing support, including on ploughed tiles.
+            UNITY_BRANCH if (_ParkingCount>0 && v.texcoord.w>=-.5 && v.texcoord1.y>.001)
+            {
+                float loose=max(0,v.vertex.y-v.texcoord1.x+v.texcoord1.y);
+                v.vertex.y-=loose*parkingShelter(v.vertex.xz);
+            }
             // Loose snow already has a physical rut. Add the shallow print only on packed surfaces.
             if (v.texcoord.w >= -.5 && v.texcoord.z > 0 && v.texcoord1.y <= .001)
             {
@@ -613,6 +636,15 @@ Shader "Driving/Street Lab"
 
         void surf(Input i, inout SurfaceOutputStandard o)
         {
+            UNITY_BRANCH if (_ParkingCount>0 && i.detail.w>=-.5 && i.detail.z>0)
+            {
+                float shelter=parkingShelter(i.worldPos.xz);
+                // Keep a wind-blown fringe, without revealing a straight rectangular edge.
+                float fringe=noise(i.worldPos.xz*6.7)-.5;
+                shelter=saturate(shelter+fringe*shelter*(1-shelter)*1.6);
+                i.detail.z=lerp(i.detail.z,0,shelter);
+                if (i.layers.z<0) i.layers.z*=1-shelter;
+            }
             streetSurface(i,o);
             // Apply after the material branches, including the fast path for
             // untouched powder. Leave ironwork and kerb faces alone.

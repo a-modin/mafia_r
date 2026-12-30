@@ -40,7 +40,10 @@ namespace Driving
             if (!catalog || !root) return;
             foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                if (skin.GetComponentInParent<LODGroup>(true)) continue;
+                // A separate skinned part (the coat hem) can be a child of the body.
+                var group = skin.GetComponentInParent<LODGroup>(true);
+                if (group && (!group.TryGetComponent<CharacterLod>(out var owner) ||
+                    owner.gameObject == skin.gameObject || owner.Far == skin)) continue;
                 foreach (var pair in catalog.models)
                 {
                     if (skin.sharedMesh != pair.full && skin.sharedMesh != pair.low) continue;
@@ -72,7 +75,8 @@ namespace Driving
 
         internal void Apply(SkinnedMeshRenderer skin)
         {
-            if (skin.GetComponentInParent<CharacterLod>(true)) return;
+            // Cloth coefficients belong to the full mesh. Its LODGroup swaps renderers.
+            if (skin.GetComponentInParent<CharacterLod>(true) || skin.TryGetComponent<Cloth>(out _)) return;
             foreach (var pair in models)
                 if (skin.sharedMesh == (Low ? pair.full : pair.low))
                 {

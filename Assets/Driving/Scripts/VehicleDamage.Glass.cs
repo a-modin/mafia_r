@@ -32,7 +32,7 @@ namespace Driving
         sealed class Glass
         {
             public Renderer pane;
-            public bool enabled, broken;
+            public bool enabled, broken, cracked;
             public float heat;
             public int hits;
             public PaneFracture fracture;
@@ -87,13 +87,27 @@ namespace Driving
             var impulse = direction * Mathf.Min(speed * .12f, 2f);
             if (laminated)
             {
-                if (!bullet) pane.hits = Mathf.Max(pane.hits + 1, laminatedCriticalHits);
+                // Frame distortion cracks the laminate across the pane. Only a
+                // projectile punctures the film and counts toward local tearing.
+                if (!bullet)
+                {
+                    if (speed >= LaminateReleaseSpeed(pane))
+                    {
+                        DropPane(pane, view.bounds.center, impulse);
+                        return;
+                    }
+                    pane.broken = pane.cracked = true;
+                    pane.fracture ??= new PaneFracture(view);
+                    pane.fracture.CrackWindshield(point, Mathf.InverseLerp(glassImpactSpeed, 22f, speed));
+                    return;
+                }
                 float load = Mathf.Clamp01((float)pane.hits / Mathf.Max(1, laminatedCriticalHits));
-                pane.broken |= load >= 1;
-                float radius = pane.broken ? criticalHoleRadius : .013f;
+                bool torn = load >= 1;
+                pane.broken |= torn;
+                float radius = torn ? criticalHoleRadius : .013f;
                 pane.fracture ??= new PaneFracture(view);
-                pane.fracture.Puncture(point, radius, crackReach, load * laminatedHaze, pane.hits, pane.broken);
-                if (pane.broken && Application.isPlaying && !view.forceRenderingOff)
+                pane.fracture.Puncture(point, radius, crackReach, load * laminatedHaze, pane.hits, torn);
+                if (torn && Application.isPlaying && !view.forceRenderingOff)
                     GetDebris().Emit(new Bounds(point, Vector3.one * radius * 2), point,
                         (body ? body.linearVelocity : Vector3.zero) + impulse, laminate: true);
                 return;
@@ -111,6 +125,12 @@ namespace Driving
             }
             else DropPane(pane, point, impulse);
         }
+
+        static float LaminateReleaseSpeed(Glass pane) => pane.cracked ? 16f : 22f;
+
+        bool CanDamageGlassInCrash(Glass pane, float speed) =>
+            !pane.broken || (TypeOfGlass(pane.pane) == GlassType.Laminated &&
+                (!pane.cracked || speed >= LaminateReleaseSpeed(pane)));
 
         void AdvanceGlass()
         {
@@ -166,7 +186,7 @@ namespace Driving
                     foreach (var shape in pane.disabledShapes)
                         if (shape) shape.enabled = true;
                 pane.disabledShapes = null;
-                pane.broken = false;
+                pane.broken = pane.cracked = false;
                 pane.heat = pane.fallAt = 0f;
                 pane.hits = 0;
             }

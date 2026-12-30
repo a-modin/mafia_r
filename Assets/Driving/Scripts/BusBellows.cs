@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Driving
 {
-    [DefaultExecutionOrder(100)] // Follow VehicleSnowCover visibility and erosion.
+    [DefaultExecutionOrder(510)] // Follow cover erosion and the roof LOD in the same frame.
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public sealed class BusBellows : MonoBehaviour
     {
@@ -81,6 +81,9 @@ namespace Driving
         readonly Vector3[] vertices = new Vector3[FrameStart + Frame.Length];
         Mesh mesh;
         SnowBridge snow;
+        bool shaped;
+        Vector3 shapedOffset;
+        Quaternion shapedBend;
 
         void Awake()
         {
@@ -125,10 +128,38 @@ namespace Driving
 
         void LateUpdate()
         {
-            Shape(transform.InverseTransformPoint(rear.position), Quaternion.Inverse(transform.rotation) * rear.rotation);
+            if (!rear) return;
+            var camera = Application.isPlaying ? Camera.main : null;
+            TopDownCamera view = null;
+            if (camera) camera.TryGetComponent(out view);
+            RefreshShape(view);
+        }
+
+        internal bool RefreshShape(TopDownCamera view)
+        {
+            var bend = Quaternion.Inverse(transform.rotation) * rear.rotation;
+            if (shaped && view && !view.SphereReachesView(transform.position, 6f))
+            {
+                // A turn out of sight can still split the snow on the roof.
+                snow?.ObserveBend(bend);
+                return false;
+            }
+            var offset = transform.InverseTransformPoint(rear.position);
+            // Compare in joint space so that moving both sections together is free.
+            if (shaped && (offset - shapedOffset).sqrMagnitude < 1e-8f &&
+                (shapedBend.Equals(bend) || Mathf.Abs(Quaternion.Dot(shapedBend, bend)) >= .99999994f))
+            {
+                snow?.Update(shapedOffset, shapedBend, rings);
+                return false;
+            }
+            Shape(offset, bend);
+            shaped = true;
+            shapedOffset = offset;
+            shapedBend = bend;
             mesh.vertices = vertices;
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            return true;
         }
 
         internal void Shape(Vector3 offset, Quaternion bend)
@@ -232,9 +263,47 @@ namespace Driving
             readonly Vector3[] full = new Vector3[Count], thin = new Vector3[Count], points = new Vector3[Count];
             readonly Vector2[] thickness = new Vector2[Count];
             readonly (int corner, float fraction)[] across = new (int, float)[Stride];
-            readonly int[] continuous, strips;
+            static readonly int[] continuous = Indices(false, false), strips = Indices(false, true);
+            static readonly int[] distant = Indices(true, false), distantStrips = Indices(true, true);
+            VehicleLod lod;
+            bool far;
+
+            // Both roof ends use the same columns. After a bend, keep every crest,
+            // valley and cut, but skip the intermediate samples inside each panel.
+            static int[] Indices(bool low, bool split)
+            {
+                var indices = new System.Collections.Generic.List<int>();
+                int previous = -1;
+                for (int j = -HalfRows; j <= HalfRows; j++)
+                {
+                    int row = Mathf.Abs(j) - 1;
+                    int sample = row % RowsPerPanel;
+                    if (row > 0 && row < FabricRows)
+                    {
+                        if (split && sample != 0 && sample != 3 && sample != 4) continue;
+                        if (!split && row % (RowsPerPanel * (low ? 8 : 2)) != 0) continue;
+                    }
+                    int current = (j + HalfRows) * Stride;
+                    bool cut = split && (j > 0 ? sample == 4 : sample == 3);
+                    if (previous >= 0 && !cut)
+                    {
+                        int left = 0;
+                        for (int right = 1; right < Stride; right++)
+                        {
+                            int column = right - 1;
+                            if (right < Stride - 1 && column % VehicleSnowGrid.RoofStep(low) != 0 &&
+                                column != 2 && column != SnowColumns - 2) continue;
+                            indices.Add(previous + left); indices.Add(current + left); indices.Add(current + right);
+                            indices.Add(previous + left); indices.Add(current + right); indices.Add(previous + right);
+                            left = right;
+                        }
+                    }
+                    previous = current;
+                }
+                return indices.ToArray();
+            }
             readonly MeshFilter filter;
-            bool broken;
+            bool broken, meshBroken;
             int initialPercent;
             readonly VehicleSnowCover cover;
             readonly MeshRenderer roof, surface;
@@ -261,15 +330,13 @@ namespace Driving
                 filter.sharedMesh = mesh;
                 surface = child.GetComponent<MeshRenderer>();
                 surface.sharedMaterial = roof.sharedMaterial;
-                continuous = new int[2 * HalfRows * (Stride - 1) * 6];
-                strips = new int[2 * (HalfRows - HalfPanels) * (Stride - 1) * 6];
+
                 for (int i = 0; i < Stride; ++i)
                 {
                     float x = InnerWidth * Mathf.Sin(Mathf.PI * (Mathf.Clamp(i-1, 0, SnowColumns)/(float)SnowColumns - .5f));
                     int corner = x > Profile[2].x ? 1 : x < Profile[3].x ? 3 : 2;
                     across[i] = (corner, Mathf.InverseLerp(Profile[corner].x, Profile[corner+1].x, x));
                 }
-                int index = 0, splitIndex = 0;
                 for (int j = -HalfRows; j <= HalfRows; j++)
                 {
                     int row = Mathf.Abs(j) - 1;
@@ -279,7 +346,6 @@ namespace Driving
                     int nearest = panel + (sample > 3 ? 1 : 0);
                     int edge = Mathf.Min(sample, RowsPerPanel - sample);
                     bool rib = (nearest & 1) != 0;
-                    bool cut = j > 0 ? sample == 4 : sample == 3;
                     float z = row < 0 ? 0 : Mathf.Lerp(FrameHalfWidth, HalfGap, along);
                     float sag = Mathf.Sin(Mathf.PI * along);
                     float valley = Mathf.Abs(Mathf.PingPong(along * HalfPanels, 2f) - 1f);
@@ -310,14 +376,6 @@ namespace Driving
                         thickness[k] = roll > 0 || edge == 3 ? new Vector2(-.005f, -.005f) :
                             new Vector2(weight * ((rib ? .114f : .092f) + variation),
                                         weight * ((rib ? .019f : .012f) + .3f*variation));
-                        if (i == 0 || j == -HalfRows) continue;
-                        continuous[index++] = k-Stride-1; continuous[index++] = k-1; continuous[index++] = k;
-                        continuous[index++] = k-Stride-1; continuous[index++] = k; continuous[index++] = k-Stride;
-                        if (!cut)
-                        {
-                            System.Array.Copy(continuous, index-6, strips, splitIndex, 6);
-                            splitIndex += 6;
-                        }
                     }
                 }
                 mesh.MarkDynamic();
@@ -348,31 +406,44 @@ namespace Driving
                 }
             }
 
-            public void Update(Vector3 offset, Quaternion bend, Vector3[] rings)
+            public void ObserveBend(Quaternion bend)
             {
-                // Keep the dynamic buffer bound even if another script accessed MeshFilter.mesh.
-                if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
-                surface.enabled = cover.isActiveAndEnabled && roof.enabled;
-                if (!surface.enabled)
+                if (!cover.isActiveAndEnabled || !roof.enabled)
                 {
                     if (cover.RemainingPercent == 0) initialPercent = 0;
                     return;
                 }
                 // A straightened joint cannot put the broken drift back together.
                 // A fresh layer can. Ignore pitch and roll over bumps.
-                bool wasBroken = broken;
                 if (initialPercent != cover.InitialPercent) broken = false;
                 initialPercent = cover.InitialPercent;
                 var forward = bend * Vector3.forward;
                 if (Mathf.Abs(Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg) >= BreakAngle) broken = true;
+            }
+
+            public void Update(Vector3 offset, Quaternion bend, Vector3[] rings)
+            {
+                ObserveBend(bend);
+                // Keep the dynamic buffer bound even if another script accessed MeshFilter.mesh.
+                if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
+                surface.enabled = cover.isActiveAndEnabled && roof.enabled;
+                if (!surface.enabled) return;
                 roof.GetPropertyBlock(block);
                 surface.SetPropertyBlock(block);
                 float loss = cover.ThicknessLoss;
-                if (broken == wasBroken && loss == lastLoss && offset == lastOffset && bend.Equals(lastBend)) return;
+                if (!lod) lod = cover.GetComponent<VehicleLod>();
+                bool low = lod && lod.DistantSnow;
+                if (far == low && broken == meshBroken && loss == lastLoss && offset == lastOffset && bend.Equals(lastBend)) return;
                 lastLoss = loss;
                 lastOffset = offset;
                 lastBend = bend;
-                if (broken != wasBroken) mesh.triangles = broken ? strips : continuous;
+                if (far != low || broken != meshBroken)
+                {
+                    meshBroken = broken;
+                    far = low;
+                    mesh.triangles = far ? (broken ? distantStrips : distant) : (broken ? strips : continuous);
+                    SceneMeshView.InvalidateEdges(mesh);
+                }
                 for (int j = -HalfRows; j <= HalfRows; j++)
                 {
                     int row = Mathf.Abs(j) - 1;
@@ -390,6 +461,7 @@ namespace Driving
                         points[k] = origin + rotation * Vector3.LerpUnclamped(full[k], thin[k], loss);
                 }
                 mesh.vertices = points;
+                SceneMeshView.RefreshVertices(mesh, points);
                 mesh.RecalculateNormals();
                 mesh.RecalculateBounds();
             }

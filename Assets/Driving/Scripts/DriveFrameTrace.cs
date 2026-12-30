@@ -92,9 +92,9 @@ namespace Driving
         const long PartBytes = 32 * 1024 * 1024;
         const string Columns = "session,scene,frame,realtime_s,frame_ms,below50,car,x,y,z,kmh," +
             "camera_x,camera_y,camera_z,width,height,draws,triangles,physics_steps,gc_count," +
-            "traffic_on,cars,pedestrians_on," +
-            "tracks_on,shadows_on,headlights_eco,lamp_shadows_on,shadow_lamps,hour," +
-            "reflections_on,snowfall_on,physics_on,vsync,gpu_delayed_ms";
+            "traffic_on,cars,pedestrians_on,walkers,active_props,spawn_queue,retire_queue," +
+            "tracks_on,shadows_on,headlights_eco,lamp_shadows_on,cache_on,shadow_lamps,cached_lamps,hour," +
+            "reflections_on,snowfall_on,physics_on,acoustics_on,vsync,gpu_delayed_ms";
 
         readonly string path, header, prefix;
         readonly char[] row = new char[4096];
@@ -185,15 +185,22 @@ namespace Driving
             Flag(!world.TrafficOff);
             Number(yard ? yard.ActiveStreetCars : world.traffic ? world.traffic.ActiveCount : 0, "F0");
             Flag(!world.PedestriansOff);
+            Number(yard ? yard.WalkerCount : 0, "F0");
+            Number(yard ? yard.AwakeCount : 0, "F0");
+            Number(yard ? yard.SpawnCount : 0, "F0");
+            Number(yard ? yard.RetireCount : 0, "F0");
             Flag(!WorldAtmosphere.SnowTracksOff);
             Flag(QualitySettings.shadows != ShadowQuality.Disable);
             Flag(WorldAtmosphere.LimitHeadlightShadows);
             Flag(lights && lights.shadowsEnabled);
+            Flag(lights && lights.cacheStaticShadows);
             Number(lights ? lights.ActiveLights : 0, "F0");
+            Number(lights ? lights.CachedLights : 0, "F0");
             Number(world.hour);
             Flag(world.reflections && world.reflections.enabled);
             Flag(world.SnowfallActive);
             Flag(!WorldAtmosphere.PhysicsOff);
+            Flag(!CourtyardReflections.Bypassed);
             Number(QualitySettings.vSyncCount, "F0");
             Number(gpuDelayed, "F3");
             foreach (double value in times) Number(value, "F3");
@@ -267,6 +274,10 @@ namespace Driving
                 return count;
             }
         }
+        internal int WalkerCount => pedestrians?.Count ?? 0;
+        internal int AwakeCount => awakeProps.Count;
+        internal int SpawnCount => requests.Count + (pendingHouse != null ? 1 : 0) + (pendingVehicle != null ? 1 : 0);
+        internal int RetireCount => retiring.Count;
     }
 }
 #endif

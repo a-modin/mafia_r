@@ -27,7 +27,8 @@ namespace Driving.Editor
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab"),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/MercedesW140/MercedesW140 FiveSpoke.prefab"),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/GAZ3102/GAZ3102 Parked.prefab"),
-                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/GAZ3102/GAZ3102 Taxi.prefab"));
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/GAZ3102/GAZ3102 Taxi.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Driving/Models/BMW_E34/BMW E34 Parked.prefab"));
             editor.Configure(
                 AssetDatabase.LoadAssetAtPath<GameObject>(BenchPath),
                 AssetDatabase.LoadAssetAtPath<GameObject>(DomeFolder + "ClimbingDome.fbx"),

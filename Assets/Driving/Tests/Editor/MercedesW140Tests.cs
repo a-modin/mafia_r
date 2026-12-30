@@ -63,6 +63,42 @@ namespace Driving.Tests
         }
 
         [UnityTest]
+        public IEnumerator DamagedTrunkKeepsOneRearPlateUntilItBreaksFree()
+        {
+            yield return new EnterPlayMode();
+            var car = Spawn(Quaternion.Euler(0, 62, 0));
+            try
+            {
+                var damage = car.GetComponent<VehicleDamage>();
+                var trunk = car.GetComponent<VehicleInteractions>().panels[5];
+                var plate = trunk.Find("Rear registration");
+                var rest = plate.localPosition;
+                void Hit(float x) => damage.ApplyImpact(car.transform.TransformPoint(x, .7f, -2.5f),
+                    car.transform.forward, 10f);
+
+                Hit(.85f);
+                var lid = plate.parent;
+                Assert.That(lid.GetComponent<PhysicalLid>(), Is.Not.Null);
+                Assert.That(plate.gameObject.activeInHierarchy, Is.True);
+                damage.Restore();
+                Assert.That(plate.parent, Is.EqualTo(trunk));
+                Assert.That(plate.localPosition, Is.EqualTo(rest));
+
+                Hit(.85f);
+                lid = plate.parent;
+                Hit(0f);
+                Assert.That(plate.GetComponent<Rigidbody>(), Is.Not.Null);
+                Assert.That(lid.Find("Rear registration"), Is.Null);
+                damage.Restore();
+                Assert.That(plate.parent, Is.EqualTo(trunk));
+                Assert.That(plate.localPosition, Is.EqualTo(rest));
+                Assert.That(plate.gameObject.activeInHierarchy, Is.True);
+            }
+            finally { Object.Destroy(car); }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator DoorsIgnitionAndWallImpactUseSpatialSounds()
         {
             yield return new EnterPlayMode();
