@@ -259,6 +259,7 @@ namespace Driving.Tests
         [TestCase("GAZ3102/GAZ3102 Parked")]
         [TestCase("GAZ3102/GAZ3102 Taxi")]
         [TestCase("BMW_E34/BMW E34 Parked")]
+        [TestCase("UAZ31512/UAZ31512Parked")]
         public void CarRendersAudibleLoopsAcrossTheDrivableRange(string prefab)
         {
             var car = AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -279,7 +280,9 @@ namespace Driving.Tests
                 Assert.That(new SerializedObject(car.GetComponent<VehicleController>()).FindProperty("idleRpm").floatValue,
                     Is.EqualTo(650f));
             }
-            AssertAudibleLoops(bank, new[] { 650f, 900f, 1750f, 3600f, 4500f, 6000f, 2400f });
+            AssertAudibleLoops(bank, prefab.StartsWith("UAZ31512/")
+                ? new[] { 700f, 900f, 1750f, 2700f, 3600f, 4000f, 2400f, 700f }
+                : new[] { 650f, 900f, 1750f, 3600f, 4500f, 6000f, 2400f });
         }
 
         [TestCase("BMW_E34", "M50B25", 750, 6000)]

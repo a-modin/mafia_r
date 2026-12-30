@@ -10,6 +10,8 @@ namespace Driving
         public bool useZhiguliDrivingPose;
         [Tooltip("Match the deeper seat and sloped backrest in the W140 FiveSpoke cabin.")]
         public bool useW140DrivingPose;
+        [Tooltip("UAZ-31512 raised footwell, upright seat and inclined steering rim.")]
+        public bool useUazDrivingPose;
         [Tooltip("Driver seat adjustment in vehicle-local metres")] public Vector3 driverSeatOffset;
         [Tooltip("Optional wheel hub for matching the Blender driving pose to the rim.")]
         public Transform driverWheel;
@@ -18,6 +20,8 @@ namespace Driving
         [Tooltip("Right wrist relative to the wheel hub, in vehicle axes. Mirrored for the left hand. Zero keeps the clip targets.")]
         public Vector3 wheelWristOffset;
         public float hoodOpenAngle=62f;
+        [Tooltip("Signed angle around local up for a side-hinged rear door. Zero retains the transverse trunk hinge.")]
+        public float rearSwingAngle;
         public Transform[] panels=new Transform[0];
         public Transform[] windows=new Transform[0];
         public Transform[] vents=new Transform[0];
@@ -536,7 +540,8 @@ namespace Driving
             for(int i=0;i<panels.Length;i++) if(panels[i])
             {
                 closedPanels[i]=panels[i].localRotation;
-                panelAxes[i]=panels[i].InverseTransformDirection(i<4?transform.up:transform.right).normalized;
+                bool vertical = i < 4 || (i == 5 && rearSwingAngle != 0f);
+                panelAxes[i]=panels[i].InverseTransformDirection(vertical?transform.up:transform.right).normalized;
             }
             windowPositions=new Vector3[windows.Length]; windowTravel=new Vector3[windows.Length];
             for(int i=0;i<windows.Length;i++) if(windows[i])
@@ -598,7 +603,7 @@ namespace Driving
         void ApplyPanel(int i,float next, bool silent = false)
         {
 
-            float angle=i<4?(i%2==0?58:-58):i==4?hoodOpenAngle:65;
+            float angle=i<4?(i%2==0?58:-58):i==4?hoodOpenAngle:i==5 && rearSwingAngle!=0f?rearSwingAngle:65f;
             panels[i].localRotation=closedPanels[i]*Quaternion.AngleAxis(angle*Mathf.SmoothStep(0,1,next),panelAxes[i]);
             if (silent) progress[i] = next;
             else RecordPanelProgress(i,next);

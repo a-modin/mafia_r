@@ -13,6 +13,8 @@ namespace Driving
         string registration;
         Material plateMaterial;
         Texture2D plateTexture;
+        Material squareMaterial;
+        Texture2D squareTexture;
 
         internal void InstallPlates()
         {
@@ -35,7 +37,16 @@ namespace Driving
             // The Volga already has both plate meshes mounted in its fixed fascia.
             var volga = transform.Find("GAZ3102");
             var e34 = transform.Find("BMW_E34");
-            if (e34)
+            var uaz = transform.Find("UAZ31512");
+            if (uaz)
+            {
+                squareTexture = DrawPlate(registration, true);
+                squareMaterial = new Material(plateMaterial) { mainTexture = squareTexture };
+                squareMaterial.SetTexture("_EmissionMap", squareTexture);
+                Mount(true, .574f, 1.872f, uaz, uaz.Find("Plate_Frame_Front"));
+                Mount(false, .825f, 1.839f, uaz, uaz.Find("Plate_Frame_Rear"), 0f);
+            }
+            else if (e34)
             {
                 Mount(true, .445f, 2.362f, e34, e34.Find("Plate_Frame_Front"));
                 Mount(false, .701f, 2.255f, e34.Find("Trunk"), e34.Find("Trunk/Plate_Frame_Rear"), -.08f);
@@ -84,14 +95,15 @@ namespace Driving
             var plate = copy ? copy.gameObject : new GameObject(label, typeof(MeshFilter), typeof(MeshRenderer));
             plate.GetComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
             var renderer = plate.GetComponent<MeshRenderer>();
-            renderer.sharedMaterial = plateMaterial;
+            bool square = !front && squareMaterial;
+            renderer.sharedMaterial = square ? squareMaterial : plateMaterial;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             plate.transform.SetParent(transform, false);
-            plate.transform.localPosition = new Vector3(0, y, front ? distance : -distance);
+            plate.transform.localPosition = new Vector3(square ? -.542f : 0f, y, front ? distance : -distance);
             // Follow the rake of the Volga's rear surround (128 mm per metre).
             float rake = frame && !front ? -Mathf.Atan(slope) * Mathf.Rad2Deg : 0f;
             plate.transform.localRotation = Quaternion.Euler(rake, front ? 180 : 0, 0);
-            plate.transform.localScale = new Vector3(.52f,.112f,1);
+            plate.transform.localScale = square ? new Vector3(.221f,.143f,1) : new Vector3(.52f,.112f,1);
             if (frame) parent = frame;
             if (parent != transform) plate.transform.SetParent(parent, true);
         }
@@ -101,6 +113,8 @@ namespace Driving
             if (registration != null) Issued.Remove(registration);
             if (plateMaterial) Destroy(plateMaterial);
             if (plateTexture) Destroy(plateTexture);
+            if (squareMaterial) Destroy(squareMaterial);
+            if (squareTexture) Destroy(squareTexture);
         }
 
         // Stroke coordinates in a 6 x 10 grid, from top left. Separate strokes use spaces.
@@ -117,9 +131,10 @@ namespace Driving
             ['S']="6150100104155566695a1a09"
         };
 
-        static Texture2D DrawPlate(string number)
+        static Texture2D DrawPlate(string number, bool square = false)
         {
-            const int w=260, h=56;
+            const int w=260;
+            int h = square ? 168 : 56;
             var pixels = new Color32[w*h];
             Color32 ink = new(24,24,23,255);
             void Rect(int x,int y,int width,int height,Color32 color)
@@ -128,10 +143,6 @@ namespace Driving
                     for(int col=x;col<x+width;col++) pixels[(h-1-row)*w+col]=color;
             }
             Rect(0,0,w,h,ink);
-            Rect(3,3,254,50,new Color32(221,220,209,255));
-            Rect(190,3,2,50,ink);
-            Rect(7,26,3,3,ink);
-            Rect(251,26,3,3,ink);
             void Glyph(char letter,int left,int top,int width,int height,int radius)
             {
                 int Decode(char c) => c=='a' ? 10 : c-'0';
@@ -151,18 +162,30 @@ namespace Driving
                     }
                 }
             }
-            for(int i=0;i<6;i++)
+            if (square)
             {
-                bool digit=i>=1 && i<=3;
-                Glyph(number[i],16+i*29,digit?9:18,19,digit?36:27,2);
+                Rect(5,5,250,158,new Color32(221,220,209,255));
+                for(int i=0;i<8;i++) Glyph(number[i],22+(i%4)*59,i<4?16:93,37,57,4);
             }
-            Glyph(number[6],202,8,16,24,1);
-            Glyph(number[7],227,8,16,24,1);
-            for(int i=0;i<3;i++) Glyph("RUS"[i],198+10*i,39,6,9,1);
-            Rect(228,38,20,12,ink);
-            Rect(229,39,18,3,Color.white);
-            Rect(229,42,18,4,new Color32(32,66,149,255));
-            Rect(229,46,18,3,new Color32(185,39,38,255));
+            else
+            {
+                Rect(3,3,254,50,new Color32(221,220,209,255));
+                Rect(190,3,2,50,ink);
+                Rect(7,26,3,3,ink);
+                Rect(251,26,3,3,ink);
+                for(int i=0;i<6;i++)
+                {
+                    bool digit=i>=1 && i<=3;
+                    Glyph(number[i],16+i*29,digit?9:18,19,digit?36:27,2);
+                }
+                Glyph(number[6],202,8,16,24,1);
+                Glyph(number[7],227,8,16,24,1);
+                for(int i=0;i<3;i++) Glyph("RUS"[i],198+10*i,39,6,9,1);
+                Rect(228,38,20,12,ink);
+                Rect(229,39,18,3,Color.white);
+                Rect(229,42,18,4,new Color32(32,66,149,255));
+                Rect(229,46,18,3,new Color32(185,39,38,255));
+            }
             var texture=new Texture2D(w,h,TextureFormat.RGBA32,true) { name=number, wrapMode=TextureWrapMode.Clamp, anisoLevel=4 };
             texture.SetPixels32(pixels);
             texture.Apply(true,true);

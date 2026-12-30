@@ -25,6 +25,7 @@ namespace Driving
         Vector3 seatedBodyOffset, hipAdjustment, wheelWristOffset;
         Transform wheelHub;
         float backrestAngle;
+        bool uaz;
 
         Animator animator;
         WalkingPlayer walker;
@@ -102,8 +103,10 @@ namespace Driving
             // The W140 backrest slopes away from the cushion. Settle the pelvis
             // farther back without moving the wheel, door or pedal targets.
             bool w140 = panels && panels.useW140DrivingPose;
+            uaz = panels && panels.useUazDrivingPose;
             seatedBodyOffset = new Vector3(0f, vaz ? -.025f : -.08f, w140 ? .105f : .16f);
-            backrestAngle = w140 ? 19f : 8f;
+            if (uaz) seatedBodyOffset = Vector3.down * .04f;
+            backrestAngle = uaz ? 5f : w140 ? 19f : 8f;
             hipAdjustment = panels ? panels.seatedHipAdjustment : Vector3.zero;
             wheelHub = panels ? panels.driverWheel : null;
             wheelWristOffset = panels ? panels.wheelWristOffset : Vector3.zero;
@@ -157,8 +160,18 @@ namespace Driving
             // Floor heights below the hinge at the left and right heel of each model.
             // The W140 cushion extends farther into the footwell.
             var footwellOrigin = seat + Vector3.forward * (vaz ? .20f : .28f);
-            leftFoot = new FootPlant(animator, true, footwellOrigin + (vaz ? .02f * Vector3.right : Vector3.zero), wheelAxes, hips, hinge.y - (vaz ? .312f : .471f), vaz ? 22f : 39f);
-            rightFoot = new FootPlant(animator, false, footwellOrigin, wheelAxes, hips, hinge.y - (vaz ? .310f : .440f), vaz ? 9f : 33f);
+            if (uaz)
+            {
+                // The sedan take extends beyond the UAZ firewall. Plant each heel
+                // on the raised mat and aim the boots at the clutch and accelerator.
+                leftFoot = new FootPlant(animator, true, new Vector3(-.564f, 0, .287f), wheelAxes, hips, .546f, 35f, true);
+                rightFoot = new FootPlant(animator, false, new Vector3(-.312f, 0, .282f), wheelAxes, hips, .546f, 33f, true);
+            }
+            else
+            {
+                leftFoot = new FootPlant(animator, true, footwellOrigin + (vaz ? .02f * Vector3.right : Vector3.zero), wheelAxes, hips, hinge.y - (vaz ? .312f : .471f), vaz ? 22f : 39f);
+                rightFoot = new FootPlant(animator, false, footwellOrigin, wheelAxes, hips, hinge.y - (vaz ? .310f : .440f), vaz ? 9f : 33f);
+            }
             origin = seat - Facing * endHip;
             seatedRootY = origin.y;
             origin.y = start.y;
@@ -331,9 +344,18 @@ namespace Driving
                     // Track the inside door pull until the left hand is free.
                     var left = wheelWristOffset;
                     left.x = -left.x;
+                    // The two hands in the source clip have different finger curls.
+                    if (uaz) left += new Vector3(.012f, -.012f, .015f);
                     leftContact.position = Vector3.Lerp(leftContact.position,
                         wheelHub.position + car.TransformVector(left), atWheel);
                     rightContact.position = wheelHub.position + car.TransformVector(wheelWristOffset);
+                    if (uaz)
+                    {
+                        leftContact.rotation = Quaternion.AngleAxis(-32f * atWheel, car.forward)
+                            * Quaternion.AngleAxis(-18f * atWheel, car.right) * leftContact.rotation;
+                        rightContact.rotation = Quaternion.AngleAxis(45f * atWheel, car.forward)
+                            * Quaternion.AngleAxis(-9f * atWheel, car.right) * rightContact.rotation;
+                    }
                 }
                 leftArm.KeepContact(leftContact, tuckedElbow, .65f * atWheel, Ease(frame, 87f, 92f));
                 rightArm.KeepContact(rightContact, -car.up - .30f * car.forward, .65f * atWheel, atWheel);
@@ -351,21 +373,22 @@ namespace Driving
             readonly float soleHeight;
             readonly float lateralKneeBend;
 
-            public FootPlant(Animator rig, bool left, Vector3 footwellOrigin, Quaternion avatarToCar, Transform hips, float floor, float toeLift)
+            public FootPlant(Animator rig, bool left, Vector3 footwellOrigin, Quaternion avatarToCar, Transform hips, float floor, float toeLift, bool useAnkleTarget = false)
             {
                 var upper = left ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg;
                 var lower = left ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg;
                 var foot = left ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot;
                 // There is less room on the door side than towards the console.
-                lateralKneeBend = left ? -.32f : .55f;
+                lateralKneeBend = useAnkleTarget ? (left ? -.085f : .085f) : (left ? -.32f : .55f);
                 thigh = rig.GetBoneTransform(upper);
                 knee = rig.GetBoneTransform(lower);
                 ankle = rig.GetBoneTransform(foot);
                 var toes = rig.GetBoneTransform(left ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes);
                 // Heel-to-ankle offset of the retargeted boot, scaled with its foot.
                 soleHeight = toes ? .75f * Vector3.Distance(ankle.position, toes.position) : .14f;
-                planted = footwellOrigin + avatarToCar * (ankle.position - hips.position);
-                planted.y = floor + soleHeight;
+                planted = useAnkleTarget ? footwellOrigin : footwellOrigin + avatarToCar * (ankle.position - hips.position);
+                // Boot pitch changes how far the heel lies below the ankle.
+                planted.y = floor + (useAnkleTarget ? (left ? .123f : .121f) : soleHeight);
                 plantedRotation = Quaternion.AngleAxis(-toeLift, Vector3.right) * avatarToCar * ankle.rotation;
                 leg = new HumanoidLimb(rig, upper, lower, foot);
             }

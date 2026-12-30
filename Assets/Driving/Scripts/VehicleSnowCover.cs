@@ -10,6 +10,8 @@ namespace Driving
         [SerializeField, HideInInspector] MeshRenderer[] caps;
         [SerializeField] Material powderMaterial;
         [SerializeField] Texture2D wiperContactMap;
+        // Project height and longitudinal position into the contact map's V range.
+        [SerializeField] Vector3 wiperProjection = new(.70710678f, -.70710678f, .25f);
         MeshRenderer windshieldDrift, windshieldFilm, rearUnderlay;
         internal MeshRenderer RearUnderlay => rearUnderlay;
         Vector4 wipeProgress;
@@ -385,9 +387,9 @@ namespace Driving
         {
             var toCar = transform.worldToLocalMatrix * panel.localToWorldMatrix;
             var u = .5f * toCar.GetRow(0);
-            var v = .70710678f * (toCar.GetRow(1) - toCar.GetRow(2));
+            var v = wiperProjection.x * toCar.GetRow(1) + wiperProjection.y * toCar.GetRow(2);
             u.w += .5f;
-            v.w += .25f;
+            v.w += wiperProjection.z;
             finish.SetVector(WiperU, u);
             finish.SetVector(WiperV, v);
             finish.SetTexture(WiperMap, wiperContactMap);

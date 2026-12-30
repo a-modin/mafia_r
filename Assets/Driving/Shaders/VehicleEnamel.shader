@@ -12,6 +12,7 @@ Shader "Driving/Vehicle enamel"
         _Color ("Enamel colour", Color) = (.8,.8,.8,1)
         [Toggle(_SIDE_LIVERY)] _SideLivery ("Side livery", Float) = 0
         [NoScaleOffset] _SideMask ("Side mask (left below, right above)", 2D) = "black" {}
+        [ToggleUI] _PaintAtlas ("Full colour UV livery", Float) = 0
         _SideSpan ("Side mask length (m)", Float) = 4
         [ToggleUI] _WrapStripe ("Straight stripe around trunk", Float) = 0
         _StripeColor ("Stripe colour", Color) = (.24,.41,.68,1)
@@ -28,7 +29,7 @@ Shader "Driving/Vehicle enamel"
         #ifdef _SIDE_LIVERY
         sampler2D _SideMask;
         fixed4 _StripeColor;
-        half _WrapStripe, _IsTrunk, _SideSpan;
+        half _WrapStripe, _IsTrunk, _SideSpan, _PaintAtlas;
         #endif
         #include "CoachSnow.cginc"
         half _CoachFinish;
@@ -50,6 +51,10 @@ Shader "Driving/Vehicle enamel"
             o.car=mul(_GrimePanelToCar,v.vertex).xyz;
             o.panel=v.vertex.xyz * float3(length(unity_ObjectToWorld._m00_m10_m20),
                 length(unity_ObjectToWorld._m01_m11_m21),length(unity_ObjectToWorld._m02_m12_m22));
+            #ifdef _SIDE_LIVERY
+            // Reuse two panel coordinates for a UV livery. ForwardBase has no free interpolators.
+            if (_PaintAtlas > .5) o.panel.xz = v.texcoord.xy;
+            #endif
             // Use the closed panel orientation so the pattern stays put when the hood opens.
             float3 carNormal = mul((float3x3)_GrimePanelToCar,v.normal);
             float norm2 = dot(carNormal,carNormal);
@@ -73,6 +78,9 @@ Shader "Driving/Vehicle enamel"
             o.Occlusion = 1;
             #endif
             float2 p=IN.panel.xz+IN.panel.y*float2(.37,.81);
+            #ifdef _SIDE_LIVERY
+            if (_PaintAtlas > .5) p = IN.car.xz + IN.car.y*float2(.37,.81);
+            #endif
             if (_CoachFinish > .5) p = coachSurface(IN.car,IN.upward);
             float film=enamelGrain(p*2.8+11)*.7+enamelGrain(p*10)*.3;
             float salt=(1-smoothstep(.15,.9,IN.upward))*smoothstep(.34,.85,film);
@@ -89,11 +97,13 @@ Shader "Driving/Vehicle enamel"
                 uv.x = clamp(uv.x - side * .027, .31, .69);
                 uv.y = clamp((IN.car.y - .831) * 1.28 + .3, 0, .5) + .5 * step(0, side);
             }
-            half mask = tex2D(_SideMask, uv).r;
+            half3 livery = tex2D(_SideMask, _PaintAtlas > .5 ? IN.panel.xz : uv).rgb;
+            half mask = livery.r;
             bool rear = _WrapStripe > .5 && (_IsTrunk > .5 || (IN.car.z < -1.84 && IN.car.y > .81));
             if (rear) mask = 1;
             if ((abs(IN.car.x) > .72 || rear) && finishMask > -.5)
                 enamel = lerp(enamel, _StripeColor.rgb, mask);
+            if (_PaintAtlas > .5) enamel = livery;
             #endif
             o.Albedo=lerp(enamel*.94,float3(.29,.27,.24),salt*.19);
             o.Smoothness=saturate(_Glossiness-.06*film-.24*salt);

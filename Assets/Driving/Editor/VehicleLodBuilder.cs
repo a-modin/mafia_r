@@ -31,7 +31,8 @@ namespace Driving
                     if (!mesh || !filter.GetComponent<MeshRenderer>() || !seen.Add(mesh)) continue;
                     string path = AssetDatabase.GetAssetPath(mesh);
                     if (path.EndsWith("/W140 Engine.fbx") || path.EndsWith("/VAZ2107 Engine.asset") ||
-                        path.EndsWith("/W140 Engine Bay.fbx") || filter.name == "BayAccessories")
+                        path.EndsWith("/W140 Engine Bay.fbx") || filter.name == "BayAccessories" ||
+                        path == "Assets/Driving/Models/UAZ31512/Meshes/EngineBay.asset")
                     {
                         underHood.Add(mesh);
                         continue;

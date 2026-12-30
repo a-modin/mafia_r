@@ -218,7 +218,12 @@ namespace Driving.Tests
 
             var driver = Object.FindFirstObjectByType<VehicleInput>();
             var camera = Camera.main.GetComponent<TopDownCamera>();
-            Assert.That(driver.vehicles, Has.Length.EqualTo(10));
+            Assert.That(driver.vehicles, Has.Length.EqualTo(11));
+            var uaz = driver.vehicles.Single(c => c.transform.Find("UAZ31512"));
+            Assert.That(uaz.transform.position.x, Is.EqualTo(-18.5f).Within(.1f));
+            Assert.IsTrue(uaz.HandbrakeApplied);
+            Assert.IsFalse(uaz.EngineRunning);
+            Assert.IsFalse(uaz.GetComponent<VehiclePaint>().Lightbar.Flashing);
             var bmw = driver.vehicles.Single(c => c.transform.Find("BMW_E34"));
             Assert.That(bmw.GetComponent<VehiclePaint>().ColourName, Is.EqualTo("086 Schwarz"));
             Assert.That(bmw.transform.position.x, Is.EqualTo(7f).Within(.1f));
@@ -238,6 +243,7 @@ namespace Driving.Tests
             var nine = driver.vehicles.Single(c => c.name.Contains("2109"));
             Assert.That(six.transform.position.x, Is.EqualTo(-11f).Within(.1f));
             Assert.That(nine.transform.position.x, Is.EqualTo(-14.5f).Within(.1f));
+            Assert.That(uaz.transform.position.z, Is.EqualTo(nine.transform.position.z).Within(.1f));
             Assert.That(six.transform.position.z, Is.EqualTo(nine.transform.position.z).Within(.1f));
             Assert.That(six.GetComponent<VehiclePaint>().Lightbar.Flashing, Is.False);
             Assert.That(nine.GetComponent<VehiclePaint>().Lightbar.Flashing, Is.False);
