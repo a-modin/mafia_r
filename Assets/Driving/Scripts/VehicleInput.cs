@@ -45,6 +45,9 @@ namespace Driving
         BlenderExitPlayback exitPlayback;
         void Awake()
         {
+            if (gameObject.scene.path is SceneModeSwitch.CourtyardPath or SceneModeSwitch.SparringPath
+                or SceneModeSwitch.GamePath or SceneModeSwitch.DamagePath)
+                VehicleAudio.PrepareImpactSounds();
             if (vehicle) VehicleAntenna.Install(vehicle, primary: true);
             Vector3 customSpawn = default;
             bool hasCustomSpawn = gameObject.scene.path == SceneModeSwitch.GamePath &&
@@ -742,7 +745,7 @@ namespace Driving
             animatedEntry=false; accessCar=null; accessPanels=null;
             if(readyToDrive) SetView(vehicle.transform,vehicle.body);
         }
-        void Enter(VehicleController next)
+        internal void Enter(VehicleController next)
         {
             if(vehicle) { vehicle.ParkWithCurrentSteering(); var old=vehicle.GetComponent<TrafficDriver>(); if(old) old.enabled=true; }
             vehicle=next;

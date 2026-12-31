@@ -80,8 +80,12 @@ namespace Driving
                 Array.Clear(totals, 0, totals.Length);
             }
 
+            static readonly Unity.Profiling.ProfilerMarker writeFrame = new("Driving.FrameCounters");
+            static readonly Unity.Profiling.ProfilerMarker summary = new("Driving.FrameSummary");
+
             internal void Sample(WorldAtmosphere weather)
             {
+                using var counterSample = writeFrame.Auto();
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (SceneModeSwitch.IsPaused || (!Application.isFocused && !Application.isBatchMode) ||
                     UnityEditor.EditorApplication.isCompiling)
@@ -144,6 +148,7 @@ namespace Driving
                     ResetWindow();
                     return;
                 }
+                using var summarySample = summary.Auto();
                 // Retain steady windows too, so a dip can be compared to recovery.
                 Array.Sort(frames, 0, count);
                 var cam = Camera.main;

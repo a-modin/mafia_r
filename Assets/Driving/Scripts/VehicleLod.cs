@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Driving
 {
@@ -16,10 +17,11 @@ namespace Driving
         // end of the morph, when the removed faces already have zero area.
         sealed class Shape
         {
-            public Mesh low, nearSnow;
+            public Mesh low, nearSnow, movingShadow;
+            int firstShadowSlot;
             readonly Vector3[] start;
             readonly ushort[] map;
-            readonly Vector3[] scratch;
+            Vector3[] scratch;
 
             public Shape(VehicleLodCatalog.Entry entry)
             {
@@ -27,7 +29,6 @@ namespace Driving
                 map = new ushort[source.vertexCount];
                 System.Buffer.BlockCopy(entry.targets, 0, map, 0, entry.targets.Length);
                 start = source.vertices;
-                scratch = new Vector3[start.Length];
                 low = Instantiate(source);
                 low.name = source.name + " LOD1";
                 bool snow = source.name.StartsWith("Snow ") && source.subMeshCount == 1;
@@ -48,10 +49,90 @@ namespace Driving
             public void Morph(Mesh mesh, float amount, Vector3[] points)
             {
                 points ??= start;
+                scratch ??= new Vector3[start.Length];
                 for (int i = 0; i < scratch.Length; i++)
                     scratch[i] = Vector3.LerpUnclamped(points[i], points[map[i]], amount);
                 mesh.SetVertices(scratch, 0, scratch.Length, UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds);
                 SceneMeshView.RefreshVertices(mesh, scratch);
+            }
+
+            // Only solid materials with an unchanged silhouette can share a
+            // caster. Coach hardware and enamel fall back to Diffuse and Standard.
+            public Material PrepareMovingShadow(MeshRenderer view, List<Material> slots)
+            {
+                if (low.subMeshCount < 2 || view.shadowCastingMode != ShadowCastingMode.On) return null;
+                view.GetSharedMaterials(slots);
+                if (slots.Count != low.subMeshCount) return null;
+                int first = 0;
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    var mat = slots[i];
+                    if (!mat || mat.renderQueue > 2000) return null;
+                    switch (mat.shader.name)
+                    {
+                        case "Driving/Winter tyre" when i == 0:
+                            // Unlike the metal, this surface shader has no fallback.
+                            if (mat.FindPass("ShadowCaster") < 0) first = 1;
+                            break;
+                        case "Standard":
+                        case "Driving/Coach hardware":
+                        case "Driving/Vehicle enamel":
+                            break;
+                        default: return null;
+                    }
+                }
+                if (slots.Count - first < 2) return null;
+                if (!movingShadow)
+                {
+                    firstShadowSlot = first;
+                    int skip = first == 0 ? 0 : (int)low.GetIndexCount(0);
+                    var indices = low.triangles;
+                    movingShadow = Instantiate(low);
+                    movingShadow.name = low.name + " shadow";
+                    movingShadow.subMeshCount = 1;
+                    movingShadow.SetTriangles(indices, skip, indices.Length - skip, 0, false);
+                    movingShadow.UploadMeshData(true);
+                }
+                return first == firstShadowSlot ? slots[slots.Count - 1] : null;
+            }
+        }
+
+        // Each wheel or folding leaf keeps its own pivot. Only merge the
+        // material slots in its shadow pass at the settled low detail level.
+        sealed class MovingShadow
+        {
+            public MeshFilter filter;
+            public MeshRenderer renderer;
+            public Shape shape;
+            public Material material;
+            bool active;
+
+            public void Restore()
+            {
+                if (active && renderer) renderer.shadowCastingMode = ShadowCastingMode.On;
+                active = false;
+            }
+
+            public void Draw()
+            {
+                // A punctured tyre gets an independently deforming mesh.
+                if (!renderer || !renderer.enabled || renderer.forceRenderingOff ||
+                    !renderer.gameObject.activeInHierarchy || !filter || filter.sharedMesh != shape.low)
+                {
+                    Restore();
+                    return;
+                }
+                if (!active)
+                {
+                    if (renderer.shadowCastingMode != ShadowCastingMode.On) return;
+                    renderer.shadowCastingMode = ShadowCastingMode.Off;
+                    active = true;
+                }
+                var rp = new RenderParams(material)
+                {
+                    layer = renderer.gameObject.layer, shadowCastingMode = ShadowCastingMode.ShadowsOnly
+                };
+                Graphics.RenderMesh(rp, shape.movingShadow, 0, renderer.localToWorldMatrix);
             }
         }
 
@@ -113,6 +194,7 @@ namespace Driving
         }
 
         readonly List<Part> parts = new();
+        readonly List<MovingShadow> movingShadows = new();
         readonly List<MeshRenderer> engine = new();
         VehicleInteractions controls;
         int engineLidIndex;
@@ -138,6 +220,7 @@ namespace Driving
             foreach (var shape in shapes.Values)
             {
                 if (shape.low) Destroy(shape.low);
+                if (shape.movingShadow) Destroy(shape.movingShadow);
                 if (shape.nearSnow) Destroy(shape.nearSnow);
             }
             shapes.Clear();
@@ -147,9 +230,8 @@ namespace Driving
 
         void Start() => Prepare(gameObject.scene.path is SceneModeSwitch.CourtyardPath or SceneModeSwitch.SparringPath);
 
-        internal void Prepare(bool batchParkedCar = false)
+        static void LoadCatalog()
         {
-            if (parts.Count != 0 || engine.Count != 0) return;
             if (entries.Count == 0)
             {
                 var catalog = Resources.Load<VehicleLodCatalog>("VehicleLodCatalog");
@@ -159,6 +241,43 @@ namespace Driving
                     if (entry.source && entry.targets.Length == entry.source.vertexCount * 2)
                         entries[entry.source] = entry;
             }
+        }
+
+        // Prepare the shared topology during city loading, before the first
+        // district containing each model streams in. No car instances needed.
+        internal static void PrepareCityShapes(IEnumerable<GameObject> templates)
+        {
+            if (!Application.isPlaying) return;
+            LoadCatalog();
+            var filters = new List<MeshFilter>();
+            var slots = new List<Material>();
+            foreach (var template in templates)
+            {
+                if (!template || !template.TryGetComponent<VehicleController>(out _)) continue;
+                template.GetComponentsInChildren(true, filters);
+                foreach (var filter in filters)
+                {
+                    var mesh = filter.sharedMesh;
+                    if (!mesh || shapes.ContainsKey(mesh) || !entries.TryGetValue(mesh, out var entry)) continue;
+                    var shape = new Shape(entry);
+                    shapes.Add(mesh, shape);
+                    if (mesh.subMeshCount > 1 && (filter.name.StartsWith("Wheel") || filter.name.StartsWith("Door ")) &&
+                        filter.TryGetComponent<MeshRenderer>(out var view)) shape.PrepareMovingShadow(view, slots);
+                }
+            }
+        }
+
+        internal static bool IsCatalogMesh(Mesh mesh)
+        {
+            LoadCatalog();
+            return entries.ContainsKey(mesh);
+        }
+
+        internal void Prepare(bool batchParkedCar = false)
+        {
+            if (parts.Count != 0 || engine.Count != 0) return;
+            LoadCatalog();
+            if (entries.Count == 0) return;
             controls = GetComponent<VehicleInteractions>();
             engineLidIndex = controls && controls.rearEngine ? 5 : 4;
             if (controls && controls.panels.Length > engineLidIndex) hood = controls.panels[engineLidIndex];
@@ -194,6 +313,24 @@ namespace Driving
                 if (cap != null) part.SetSnow(full, cap.Points, cap.Normals);
                 if (lid && lid.transform == filter.transform) hoodPart = part;
                 parts.Add(part);
+            }
+            var bus = GetComponent<IkarusEquipment>();
+            if ((traffic || batchParkedCar || bus) && Application.isPlaying &&
+                TryGetComponent<VehicleVisuals>(out var wheels) && wheels.visuals != null)
+            {
+                var slots = new List<Material>();
+                foreach (var part in parts)
+                {
+                    if (part.shape.low.subMeshCount < 2) continue;
+                    var t = part.filter.transform;
+                    if (System.Array.IndexOf(wheels.visuals, t) < 0 &&
+                        !(bus && (System.Array.IndexOf(bus.jambLeaves, t) >= 0 ||
+                                  System.Array.IndexOf(bus.foldingLeaves, t) >= 0))) continue;
+                    if (!part.filter.TryGetComponent<MeshRenderer>(out var view)) continue;
+                    var material = part.shape.PrepareMovingShadow(view, slots);
+                    if (material) movingShadows.Add(new MovingShadow
+                        { filter = part.filter, renderer = view, shape = part.shape, material = material });
+                }
             }
             if ((traffic || batchParkedCar) && controls && Application.isPlaying &&
                 !bodyDamaged && !(damage && damage.HasExploded) && !GetComponent<ArticulatedBus>())
@@ -275,18 +412,26 @@ namespace Driving
                 float amount = Mathf.SmoothStep(0, 1, blend);
                 foreach (var part in parts) part.Apply(amount, far);
             }
+            foreach (var shadow in movingShadows)
+                if (blend >= 1) shadow.Draw();
+                else shadow.Restore();
             if (batch == null) return;
-            // Outside the view let Unity cull the original renderers. They can
-            // still cast shadows into the frame without per-part RenderMesh calls.
-            if (bodyDamaged || (blend > 0 && blend < 1) ||
-                (camera && camera.TryGetComponent<TopDownCamera>(out var view) && !view.SphereReachesView(transform.position, 4f)))
+            if (bodyDamaged || (blend > 0 && blend < 1))
                 batch.Restore();
-            else batch.Draw(blend >= 1);
+            else batch.Draw(blend >= 1, !camera || !camera.TryGetComponent<TopDownCamera>(out var view) ||
+                view.SphereReachesView(transform.position, 4f));
+        }
+
+        internal void RestoreWheelShadow(Transform wheel)
+        {
+            foreach (var shadow in movingShadows)
+                if (shadow.filter && shadow.filter.transform == wheel) shadow.Restore();
         }
 
         void OnDisable()
         {
             batch?.Restore();
+            foreach (var shadow in movingShadows) shadow.Restore();
             HideEngine(false);
             initialized = false;
             foreach (var part in parts) part.Apply(0);

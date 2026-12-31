@@ -27,15 +27,17 @@ namespace Driving
         StreetLightShadows streetShadows;
         StreetLampOptics lampOptics;
         StreetLampSnow lampSnow;
-        void ConfigureLampOptics()
+        void ConfigureLampOptics(bool streaming = false)
         {
             lampOptics=GetComponent<StreetLampOptics>();
             if(!lampOptics) lampOptics=gameObject.AddComponent<StreetLampOptics>();
-            lampOptics.Configure(this);
+            lampOptics.Configure(this, streaming);
             lampSnow=GetComponent<StreetLampSnow>();
             if(!lampSnow) lampSnow=gameObject.AddComponent<StreetLampSnow>();
-            lampSnow.Configure(this);
+            lampSnow.Configure(this, streaming);
             lampSnow.SetAmount(houseSnowAmount);
+            // The city refreshes halos once with its active subset in RefreshLocalLights.
+            if (streaming && gameObject.scene.path == SceneModeSwitch.CourtyardPath) return;
             var glow=transform.Find("Street lamp glow");
             if(glow && glow.TryGetComponent<StreetLampHalos>(out var halos)) halos.Initialize(streetLights);
         }
@@ -124,6 +126,11 @@ namespace Driving
         void OnEnable()
         {
             if(!Application.isPlaying) return;
+            if (gameObject.scene.path == SceneModeSwitch.CourtyardPath)
+            {
+                Camera.onPreCull += BeginProbeFace;
+                Camera.onPostRender += EndProbeFace;
+            }
             PlayWinterBreeze();
             streetShadows=GetComponent<StreetLightShadows>();
             if(!streetShadows) streetShadows=gameObject.AddComponent<StreetLightShadows>();
@@ -261,7 +268,7 @@ namespace Driving
             if (copiedLampsPending)
             {
                 copiedLampsPending = false;
-                ConfigureLampOptics();
+                ConfigureLampOptics(true);
             }
             if (SnowfallActive)
             {
@@ -274,6 +281,9 @@ namespace Driving
         }
         void OnDisable()
         {
+            Camera.onPreCull -= BeginProbeFace;
+            Camera.onPostRender -= EndProbeFace;
+            if (faceCamera) EndProbeFace(faceCamera);
             RestoreTemporaryOverrides();
 #if UNITY_EDITOR
             frameLog?.Dispose();
@@ -286,6 +296,32 @@ namespace Driving
             Shader.SetGlobalFloat(GlassSnowClock, 0f);
             Shader.SetGlobalFloat("_GarlandNight", 0f);
             Shader.SetGlobalFloat("_ClearSunlight", 0f);
+        }
+
+        // Unity's forward cubemap pass redraws each mesh for every overlapping
+        // headlight and street lamp. Use the same deferred lighting as the city
+        // camera for this probe only. Unity reuses its hidden camera across scenes.
+        Camera faceCamera;
+        RenderingPath savedPath;
+
+        void BeginProbeFace(Camera face)
+        {
+            if (face.cameraType != CameraType.Reflection || faceCamera || !limitedProbe ||
+                !limitedProbe.enabled || face.orthographic || face.actualRenderingPath != RenderingPath.Forward ||
+                SystemInfo.supportedRenderTargetCount < 4 ||
+                (face.transform.position - limitedProbe.transform.position).sqrMagnitude > .001f ||
+                !follow || !follow.TryGetComponent<Camera>(out var main) ||
+                main.actualRenderingPath != RenderingPath.DeferredShading) return;
+            savedPath = face.renderingPath;
+            faceCamera = face;
+            face.renderingPath = RenderingPath.DeferredShading;
+        }
+
+        void EndProbeFace(Camera face)
+        {
+            if (face != faceCamera) return;
+            face.renderingPath = savedPath;
+            faceCamera = null;
         }
 
         void SetDrivingReflectionProbe(ReflectionProbe probe)
@@ -351,18 +387,25 @@ namespace Driving
                 controls.SetClearDay(ClearWeather && !VehicleLightsOn);
                 if (controls.ikarus) controls.ikarus.lighting = this;
             }
-            var effects=new System.Collections.Generic.List<VehicleEffects>(vehicleEffects); effects.Add(car.GetComponent<VehicleEffects>()); vehicleEffects=effects.ToArray();
+            var effect = car.GetComponent<VehicleEffects>();
+            System.Array.Resize(ref vehicleEffects, (vehicleEffects?.Length ?? 0) + 1);
+            vehicleEffects[^1] = effect;
+            if (effect) effect.nightAmount = VehicleLightsOn ? 1f : 0f;
+            Renderer[] renderers = null;
             var lamps=new System.Collections.Generic.List<Light>(headlights); var lenses=new System.Collections.Generic.List<Renderer>(headlightLenses);
             foreach(var lamp in car.GetComponentsInChildren<Light>(true)) if(lamp.name=="Headlight beam")
             {
                 Renderer nearest=null; float distance=float.MaxValue;
-                foreach(var lens in car.GetComponentsInChildren<Renderer>(true)) if(lens.name=="Headlight")
+                renderers ??= car.GetComponentsInChildren<Renderer>(true);
+                foreach(var lens in renderers) if(lens.name=="Headlight")
                 { float d=Vector3.Distance(lamp.transform.position,lens.transform.position); if(d<distance) { nearest=lens; distance=d; } }
                 lamps.Add(lamp); lenses.Add(nearest);
             }
             headlights=lamps.ToArray(); headlightLenses=lenses.ToArray();
             if (headlightHalos) headlightHalos.Initialize(headlights, true);
-            ApplyLighting();
+            // A streamed car has no effect on daylight, GI or probe scheduling.
+            // ApplyLighting also resets the cooldown for the entire district.
+            UpdateHeadlights();
         }
         internal void UnregisterVehicle(VehicleController car)
         {
@@ -619,13 +662,15 @@ namespace Driving
                     beamWeight = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(75f, 125f, distance));
                 }
                 if (headlightHalos) headlightHalos.SetHeadlightLit(i, lit);
-                lamp.intensity = lit ? 1.25f * beamWeight : 0f;
+                float intensity = lit ? 1.25f * beamWeight : 0f;
+                if (lamp.intensity != intensity) lamp.intensity = intensity;
                 bool shadowBudget = !useBudget || playerLamp || (allVisible
                     ? follow.LightReachesView(lamp)
                     : shadowCar && lamp.transform.IsChildOf(shadowCar.transform));
-                lamp.shadows=lit && shadowBudget && (!damage || damage.BurningPercent <= 0f)
+                var shadows = lit && shadowBudget && (!damage || damage.BurningPercent <= 0f)
                     ? LightShadows.Soft : LightShadows.None;
-                lamp.color=HalogenColour;
+                if (lamp.shadows != shadows) lamp.shadows = shadows;
+                if (lamp.color != HalogenColour) lamp.color = HalogenColour;
                 if(lens&&!broken) SetLensGlow(lens,HalogenColour*(lightsOn?0.9f:0), emission);
             }
         }

@@ -49,6 +49,24 @@ namespace Driving
         class Indicator { public Renderer lens; public Light light; public bool lensEnabled,lightEnabled,broken; }
         List<Indicator> indicators=new List<Indicator>();
         public bool IsLampBroken(Renderer lens) { foreach(var lamp in lamps) if(lamp.lens==lens) return lamp.broken; return false; }
+        // Only immutable imported sources qualify. Each car still has its own
+        // runtime mesh, editable vertex array and (possibly torn) topology.
+        static readonly Dictionary<(Mesh, bool), (Vector3[] points, Vector3[] normals)> restGeometry = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ClearRestGeometry() => restGeometry.Clear();
+
+        static (Vector3[] points, Vector3[] normals) RestGeometry(Mesh source, Mesh instance, bool preserve)
+        {
+            bool reuse = Application.isPlaying && VehicleLod.IsCatalogMesh(source);
+            if (reuse && restGeometry.TryGetValue((source, preserve), out var cached)) return cached;
+            var points = instance.vertices;
+            var normals = preserve ? instance.normals : new Vector3[points.Length];
+            if (!preserve) VehicleMeshNormals.Calculate(points, instance, normals);
+            if (reuse) restGeometry.Add((source, preserve), (points, normals));
+            return (points, normals);
+        }
+
         internal enum PanelPart { None, Hood, Fender, Grille, Body, Trunk, RearLamp, TrunkLiner }
         [System.Serializable]
         class Panel
@@ -242,7 +260,9 @@ namespace Driving
             audi80 = transform.Find("Audi80");
             bool panelCrush = vazFront || useW140Panels;
             bool separateHousings = transform.Find("GAZ3102") || transform.Find("UAZ31512");
-            foreach(var filter in GetComponentsInChildren<MeshFilter>())
+            using var filterPool = UnityEngine.Pool.ListPool<MeshFilter>.Get(out var filters);
+            GetComponentsInChildren(false, filters);
+            foreach(var filter in filters)
             {
                 string name=filter.name;
                 if (name is "Front registration" or "Rear registration")
@@ -329,10 +349,14 @@ namespace Driving
                             : transform.InverseTransformPoint(filter.transform.TransformPoint(vent));
                     }
                     // Legacy primitive cars need subdivided cubes; imported panels keep their authored topology.
-                    var mesh=filter.sharedMesh.name=="Cube"?PanelMesh():Instantiate(filter.sharedMesh);
-                    mesh.name=filter.sharedMesh.name+" · damaged instance";
-                    if (!preservePanelCreases) VehicleMeshNormals.Recalculate(mesh);
-                    panelState.panels.Add(new Panel{preserveCreases=preservePanelCreases,part=partType,filter=filter,mesh=mesh,original=filter.sharedMesh,rest=mesh.vertices,vertices=mesh.vertices,restNormals=mesh.normals});
+                    var source = filter.sharedMesh;
+                    var mesh = source.name == "Cube" ? PanelMesh() : Instantiate(source);
+                    mesh.name = source.name + " · damaged instance";
+                    var (rest, normals) = RestGeometry(source, mesh, preservePanelCreases);
+                    if (!preservePanelCreases) mesh.normals = normals;
+                    panelState.panels.Add(new Panel { preserveCreases = preservePanelCreases, part = partType,
+                        filter = filter, mesh = mesh, original = source, rest = rest,
+                        vertices = (Vector3[])rest.Clone(), restNormals = normals });
                     filter.sharedMesh=mesh;
                 }
                 bool small = name is "Mirror_L" or "Mirror_R" or "Mirror";
@@ -376,8 +400,9 @@ namespace Driving
                 {
                     bayRearVertex = ClosestVertex(panelState.bayRear, transform.TransformPoint(hoodVentPosition));
                     float frontZ = hoodVentPosition.z;
+                    var hoodToCar = transform.worldToLocalMatrix * panelState.hoodPanel.filter.transform.localToWorldMatrix;
                     foreach (var vertex in panelState.hoodPanel.rest)
-                        frontZ = Mathf.Max(frontZ, transform.InverseTransformPoint(panelState.hoodPanel.filter.transform.TransformPoint(vertex)).z);
+                        frontZ = Mathf.Max(frontZ, hoodToCar.MultiplyPoint3x4(vertex).z);
                     bayFrontVertex = ClosestVertex(panelState.bayFront, transform.TransformPoint(0f, hoodVentPosition.y, frontZ));
                 }
             }
@@ -389,14 +414,7 @@ namespace Driving
                 bayRearVertex = ClosestVertex(panelState.bayRear, transform.TransformPoint(0, .8f, -1.92f));
                 bayFrontVertex = ClosestVertex(panelState.bayRear, transform.TransformPoint(0, .87f, -1.2f));
             }
-            PrepareLamps();
-            foreach(var pane in GetComponentsInChildren<Renderer>(true))
-            {
-                if (!pane.name.StartsWith("Glass_")) continue;
-                var state = new Glass { pane = pane, enabled = pane.enabled };
-                glass.Add(state);
-                if (pane.name == "Glass_Windshield") windshield = state;
-            }
+            PrepareLampsAndGlass();
             var controls=GetComponent<VehicleInteractions>();
             if(controls)
                 for(int i=0;i<controls.indicatorLenses.Length;i++)
@@ -415,13 +433,24 @@ namespace Driving
             }
         }
 
-        void PrepareLamps()
+        void PrepareLampsAndGlass()
         {
-            var lights = GetComponentsInChildren<Light>(true);
-            foreach (var lens in GetComponentsInChildren<Renderer>(true))
+            using var lightPool = UnityEngine.Pool.ListPool<Light>.Get(out var lights);
+            using var rendererPool = UnityEngine.Pool.ListPool<Renderer>.Get(out var renderers);
+            GetComponentsInChildren(true, lights);
+            GetComponentsInChildren(true, renderers);
+            foreach (var lens in renderers)
             {
-                bool runningLamp = useW140Panels && (lens.name is "TailLamp_L" or "TailLamp_R");
-                if (!runningLamp && !(zj && lens.name is "Fog_L" or "Fog_R" or "StopStrip") && lens.name != "Headlight" && lens.name != "Tail light" && lens.name != "Reverse light") continue;
+                string part = lens.name;
+                if (part.StartsWith("Glass_", System.StringComparison.Ordinal))
+                {
+                    var state = new Glass { pane = lens, enabled = lens.enabled };
+                    glass.Add(state);
+                    if (part == "Glass_Windshield") windshield = state;
+                    continue;
+                }
+                bool runningLamp = useW140Panels && (part is "TailLamp_L" or "TailLamp_R");
+                if (!runningLamp && !(zj && part is "Fog_L" or "Fog_R" or "StopStrip") && part != "Headlight" && part != "Tail light" && part != "Reverse light") continue;
                 var lamp = new Lamp { lens = lens, intact = lens.sharedMaterial, initiallyVisible = lens.enabled };
                 lamps.Add(lamp);
                 if (IsRearLampChild(lens.transform))
@@ -432,7 +461,7 @@ namespace Driving
                     if (lamp.support != null) lamp.mountVertex = ClosestVertex(lamp.support, lens.transform.position);
                     continue;
                 }
-                if (lens.name != "Headlight") continue;
+                if (part != "Headlight") continue;
                 var position = lens.transform.position;
                 bool left = transform.InverseTransformPoint(position).x < 0f;
                 string fender = useW140Panels ? (left ? "FenderFront_L" : "FenderFront_R")
@@ -501,12 +530,65 @@ namespace Driving
         static float MountDisplacement(Panel panel, int vertex) =>
             panel.filter.transform.TransformVector(panel.vertices[vertex] - panel.rest[vertex]).magnitude;
 
+#if ENABLE_MONO && (UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN)
+        static bool impactCodeReady;
+
+        // Mono compiles a method the first time it is called. Request native
+        // entry points during loading without creating a fake crash or debris.
+        internal static void PrepareImpactCode()
+        {
+            if (impactCodeReady) return;
+            impactCodeReady = true;
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly;
+            void PrepareType(System.Type type)
+            {
+                if (type.ContainsGenericParameters || type.IsEnum || typeof(System.Delegate).IsAssignableFrom(type)) return;
+                foreach (var method in type.GetMethods(flags))
+                {
+                    if (method.IsAbstract || method.ContainsGenericParameters) continue;
+                    method.MethodHandle.GetFunctionPointer();
+                }
+                foreach (var nested in type.GetNestedTypes(flags)) PrepareType(nested);
+            }
+            try
+            {
+                PrepareType(typeof(VehicleDamage));
+                PrepareType(typeof(VehicleMeshNormals));
+                PrepareType(typeof(VehicleAudio));
+                PrepareType(typeof(PaneFracture));
+                PrepareType(typeof(DamagedLid));
+                PrepareType(typeof(GlassDebris));
+                PrepareType(typeof(VehicleSnowCover));
+                // First activation of a streamed coach also runs its bellows,
+                // wipers and articulated suspension before the first frame.
+                PrepareType(typeof(BusBellows));
+                PrepareType(typeof(ArticulatedBus));
+                PrepareType(typeof(IkarusWipers));
+                PrepareType(typeof(IkarusEquipment));
+            }
+            catch (System.Exception e)
+            {
+                // Optional warmup must never prevent loading a city.
+                Debug.LogWarning("Impact code warmup skipped: " + e.Message);
+            }
+        }
+#endif
+
+        // Physics callbacks precede streaming and cache uploads. Leave the
+        // next frame available even during a sustained pile-up.
+        static int impactFrame = -2;
+        internal static bool ImpactThisFrame => impactFrame == Time.frameCount;
+
         public float LastCollisionSpeed { get; private set; }
         public float LastCollisionImpulse { get; private set; }
         void OnCollisionEnter(Collision collision)
         {
 #if UNITY_EDITOR
             using var measureCollision = DriveMainTrace.Measure(MainPart.VehicleCollision);
+#elif UNITY_STANDALONE_WIN
+            using var measureCollision = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.VehicleCollision);
 #endif
             if(collision.contactCount==0) return;
             Prepare();
@@ -534,6 +616,7 @@ namespace Driving
                 : 1f;
             speed *= massFactor;
             LastCollisionSpeed=speed; LastCollisionImpulse=collision.impulse.magnitude;
+            if (speed >= 2.5f && Time.frameCount - impactFrame > 1) impactFrame = Time.frameCount;
             if (TryGetComponent<VehicleAudio>(out var audio))
                 audio.PlayCollision(soundSpeed * massFactor, soundContact.point, soundContact.normal, soundContact.otherCollider);
             if (TryGetComponent<VehicleController>(out var controller))
@@ -1120,6 +1203,9 @@ namespace Driving
         {
             var wheel = mount.wheel;
             wheelViews.UnloadTyre(wheel);
+            // The loose copy no longer has a VehicleLod to submit a shadow for it.
+            var lod = GetComponent<VehicleLod>();
+            if (lod) lod.RestoreWheelShadow(mount.visual);
             var loose = Instantiate(mount.visual.gameObject, mount.visual.position, mount.visual.rotation);
             UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(loose, gameObject.scene);
             loose.name = mount.visual.name + " · detached";
@@ -1137,7 +1223,7 @@ namespace Driving
             var hull = tread.AddComponent<MeshCollider>();
             hull.convex = true;
             var wheelFilter = tread.GetComponent<MeshFilter>();
-            hull.sharedMesh = TryGetComponent<VehicleLod>(out var lod) ? lod.FullMesh(wheelFilter) : wheelFilter.sharedMesh;
+            hull.sharedMesh = lod ? lod.FullMesh(wheelFilter) : wheelFilter.sharedMesh;
             var rigid = loose.AddComponent<Rigidbody>();
             rigid.mass = wheel.mass;
             rigid.maxAngularVelocity = 180f;
@@ -1197,6 +1283,10 @@ namespace Driving
             public bool InRange(Vector3 rest) =>
                 (rear ? -rest.z > 1.32f : rest.z > 1.10f) &&
                 rest.x > span.x - .56f && rest.x < span.y + .56f;
+
+            public bool Overlaps(Bounds rest) =>
+                (rear ? -rest.min.z > 1.32f : rest.max.z > 1.10f) &&
+                rest.max.x > span.x - .56f && rest.min.x < span.y + .56f;
 
             // Input and result are cumulative displacements in the car's rest frame.
             public Vector3 Bend(PanelPart part, Vector3 rest, Vector3 previous)
@@ -1369,12 +1459,26 @@ namespace Driving
             }
         }
 
+        // Conservative bounds of a rotated, scaled panel. Keep a little slack
+        // for the different rounding of the individual transformed vertices.
+        internal static Bounds ImpactBounds(Bounds bounds, Matrix4x4 matrix)
+        {
+            var e = bounds.extents;
+            var extent = new Vector3(
+                Mathf.Abs(matrix.m00)*e.x + Mathf.Abs(matrix.m01)*e.y + Mathf.Abs(matrix.m02)*e.z,
+                Mathf.Abs(matrix.m10)*e.x + Mathf.Abs(matrix.m11)*e.y + Mathf.Abs(matrix.m12)*e.z,
+                Mathf.Abs(matrix.m20)*e.x + Mathf.Abs(matrix.m21)*e.y + Mathf.Abs(matrix.m22)*e.z);
+            return new Bounds(matrix.MultiplyPoint3x4(bounds.center), 2f * extent + Vector3.one * .002f);
+        }
+
         void ApplyBodyImpact(Vector3 point, Vector3 direction, float speed, Collider obstacle = null,
             bool deferNormals = false)
         {
             if(speed<2.5f) return;
 #if UNITY_EDITOR
             using var measureImpact = DriveMainTrace.Measure(MainPart.BodyImpact);
+#elif UNITY_STANDALONE_WIN
+            using var measureImpact = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.BodyImpact);
 #endif
             Prepare();
             direction=direction.normalized;
@@ -1427,6 +1531,9 @@ namespace Driving
                 return Vector3.Distance(lens.bounds.ClosestPoint(point), point) < radius;
             }
             bool hoodDetached = panelState.damagedHood?.Detached == true;
+            var worldToCar = transform.worldToLocalMatrix;
+            var carUp = transform.up;
+            float radiusSquared = dentRadius * dentRadius;
             foreach(var panel in panelState.panels)
             {
                 if(!panel.filter||!panel.filter.transform.IsChildOf(transform)) continue;
@@ -1437,12 +1544,18 @@ namespace Driving
                 bool crushRear = rearHit && (panel.part is PanelPart.Trunk or PanelPart.TrunkLiner or PanelPart.Body or PanelPart.RearLamp);
                 bool endCrush = (crushFront && panelState.frontSupport != null) || crushRear;
                 var toWorld = view.localToWorldMatrix;
-                var fromWorld = view.worldToLocalMatrix;
-                var worldToCar = transform.worldToLocalMatrix;
                 var toCar = worldToCar * toWorld;
-                var fromCar = toCar.inverse;
                 var bounds = panel.original.bounds;
-                var carUp = transform.up;
+                // End loads act on the original sheet even after earlier dents.
+                // Radial contacts instead test the current, already bent surface.
+                if (endCrush)
+                {
+                    if (!crush.Overlaps(ImpactBounds(bounds, toCar))) continue;
+                }
+                else if (!crushFront && ImpactBounds(panel.mesh.bounds, toWorld).SqrDistance(point) > radiusSquared)
+                    continue;
+                var fromWorld = endCrush ? default : view.worldToLocalMatrix;
+                var fromCar = endCrush ? toCar.inverse : default;
                 for(int i=0;i<panel.vertices.Length;i++)
                 {
                     if (endCrush)
@@ -1479,7 +1592,9 @@ namespace Driving
                     else
                     {
                         var world = toWorld.MultiplyPoint3x4(panel.vertices[i]);
-                        weight = Mathf.Clamp01(1f - Vector3.Distance(world, point) / dentRadius);
+                        var delta = world - point;
+                        if (delta.sqrMagnitude > radiusSquared) continue;
+                        weight = Mathf.Clamp01(1f - delta.magnitude / dentRadius);
                     }
                     if(weight<=0 && buckle.sqrMagnitude==0f) continue;
                     var offset=fromWorld.MultiplyVector(direction*depth*Mathf.SmoothStep(0,1,weight) + buckle);

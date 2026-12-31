@@ -15,7 +15,7 @@ namespace Driving
         {
             readonly List<int> indices = new();
             Vector3[] weighted, unit;
-            int[] heads, next;
+            int[] heads, next, seams;
             Vector3Int[] positions;
             public Vector3[] result;
 
@@ -23,6 +23,8 @@ namespace Driving
             {
 #if UNITY_EDITOR
                 using var measureNormals = DriveMainTrace.Measure(MainPart.DentNormals);
+#elif UNITY_STANDALONE_WIN
+                using var measureNormals = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.DentNormals);
 #endif
                 int count = vertices.Length;
                 if (weighted == null || weighted.Length < count)
@@ -34,6 +36,7 @@ namespace Driving
                     positions = new Vector3Int[capacity];
                     heads = new int[capacity * 2];
                     next = new int[capacity];
+                    seams = new int[capacity / 2];
                 }
                 else Array.Clear(weighted, 0, count);
 
@@ -51,9 +54,12 @@ namespace Driving
                         float qx = q.x - origin.x, qy = q.y - origin.y, qz = q.z - origin.z;
                         // Area-weighted cross product. Accumulate in place on the hot path.
                         float x = py * qz - pz * qy, y = pz * qx - px * qz, z = px * qy - py * qx;
-                        weighted[a].x += x; weighted[a].y += y; weighted[a].z += z;
-                        weighted[b].x += x; weighted[b].y += y; weighted[b].z += z;
-                        weighted[c].x += x; weighted[c].y += y; weighted[c].z += z;
+                        ref var wa = ref weighted[a];
+                        ref var wb = ref weighted[b];
+                        ref var wc = ref weighted[c];
+                        wa.x += x; wa.y += y; wa.z += z;
+                        wb.x += x; wb.y += y; wb.z += z;
+                        wc.x += x; wc.y += y; wc.z += z;
                     }
                 }
 
@@ -62,6 +68,8 @@ namespace Driving
                 // preserves the original summation order for every vertex.
                 int size = Mathf.NextPowerOfTwo(Math.Max(16, count)) * 2;
                 Array.Clear(heads, 0, size);
+                output ??= result;
+                int seamCount = 0;
                 for (int i = count - 1; i >= 0; i--)
                 {
                     var p = vertices[i];
@@ -72,33 +80,40 @@ namespace Driving
                     while (heads[slot] != 0 && positions[heads[slot] - 1] != key)
                         slot = (slot + 1) & (size - 1);
                     next[i] = heads[slot] - 1;
+                    // Visit a bucket again only if a second vertex shared it.
+                    // There can be at most count / 2 such buckets.
+                    if (next[i] >= 0 && next[next[i]] < 0) seams[seamCount++] = slot;
                     heads[slot] = i + 1;
-                    unit[i] = Unit(weighted[i]);
+                    var sum = weighted[i];
+                    float square = sum.sqrMagnitude;
+                    if (square > 1e-24f) output[i] = unit[i] = sum / (float)Math.Sqrt(square);
+                    else
+                    {
+                        unit[i] = Vector3.zero;
+                        output[i] = Vector3.up;
+                    }
                 }
 
-                output ??= result;
-                for (int slot = 0; slot < size; slot++)
+                for (int s = 0; s < seamCount; s++)
                 {
-                    int first = heads[slot] - 1;
-                    if (first < 0) continue;
-                    if (next[first] < 0)
-                    {
-                        output[first] = weighted[first].sqrMagnitude > 1e-24f ? unit[first] : Vector3.up;
-                        continue;
-                    }
+                    int first = heads[seams[s]] - 1;
                     for (int i = first; i >= 0; i = next[i])
                     {
                         var sum = weighted[i];
+                        bool welded = false;
                         for (int j = first; j >= 0; j = next[j])
                             if (j != i && Vector3.Dot(unit[i], unit[j]) >= Crease)
+                            {
                                 sum += weighted[j];
-                        output[i] = sum.sqrMagnitude > 1e-24f ? Unit(sum) : Vector3.up;
+                                welded = true;
+                            }
+                        if (!welded) continue;
+                        float square = sum.sqrMagnitude;
+                        output[i] = square > 1e-24f ? sum / (float)Math.Sqrt(square) : Vector3.up;
                     }
                 }
             }
         }
-
-        static Vector3 Unit(Vector3 v) => v.sqrMagnitude > 1e-24f ? v / (float)Math.Sqrt(v.sqrMagnitude) : Vector3.zero;
 
         internal static void Calculate(Vector3[] vertices, Mesh mesh, Vector3[] output) =>
             (scratch ??= new Workspace()).Calculate(vertices, mesh, output);

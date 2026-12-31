@@ -60,6 +60,33 @@ namespace Driving.Tests
             Settle(); Assert.That(car.SpeedKph,Is.LessThan(1f));
             Assert.That(car.body.position.y,Is.InRange(0.25f,1.2f));
         }
+        [TestCase(false), TestCase(true)]
+        public void ParkedCarSleepsWithLiveCollidersAndRespondsToForceAndDriver(bool idling)
+        {
+            car.SetInput(0,0,true);
+            car.SetEngineRunning(idling);
+            Settle();
+            Assert.IsTrue(car.body.IsSleeping());
+            Assert.AreEqual(idling, car.EngineRunning);
+            Assert.AreEqual(idling ? 900f : 0f, car.EngineRpm);
+            Assert.IsFalse(car.body.isKinematic);
+            foreach (var wheel in car.wheels) Assert.IsTrue(wheel.enabled);
+            float startX = car.body.position.x;
+            car.body.AddForce(Vector3.right * 2f, ForceMode.VelocityChange);
+            Step(1);
+            // The tyres oppose the impulse immediately. Test wake-up and
+            // displacement rather than assuming a particular residual slip.
+            Assert.IsFalse(car.body.IsSleeping());
+            Assert.That(car.body.position.x, Is.GreaterThan(startX + .001f));
+            Assert.That(car.body.linearVelocity.x, Is.Positive);
+            Settle();
+            Assert.IsTrue(car.body.IsSleeping());
+            car.SetEngineRunning(true);
+            car.SetInput(1,0,false);
+            Step(1);
+            Assert.IsFalse(car.body.IsSleeping());
+            Assert.That(car.wheels[2].motorTorque, Is.GreaterThan(0));
+        }
         [Test] public void FrontImpactBrieflyRaisesTheRearWithoutGroundRebound()
         {
             Settle();

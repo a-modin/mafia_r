@@ -11,6 +11,7 @@ namespace Driving
         internal Vector3 Point, Normal, Velocity, StepAside;
         internal float Speed, Rollover;
         internal bool YieldOnly;
+        internal bool NearBody;
         internal bool Severe => Car && Speed >= 30f / 3.6f;
 
         internal static bool TryFind(Bounds bounds, ref Collider[] candidates, float vehicleKnockdownSpeed,
@@ -29,6 +30,10 @@ namespace Driving
             {
                 var shape = candidates[i];
                 var body = shape.attachedRigidbody;
+                // Reuse the impact broad phase to restore full-rate walking near
+                // traffic, other walkers or movable props, before actual contact.
+                if (body || (shape is CharacterController && walker && shape != walker.controller))
+                    hit.NearBody = true;
                 if (!body || shape is WheelCollider) continue;
                 bool vehicle = body.TryGetComponent<VehicleController>(out var car);
                 if (!vehicle)

@@ -4,6 +4,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.TestTools;
 
 namespace Driving.Tests
@@ -119,6 +120,96 @@ namespace Driving.Tests
             ai.gameObject.SetActive(false);
             Assert.IsFalse(body.forceRenderingOff);
             Object.Destroy(ai.gameObject);
+            VehicleLod.Mode = VehicleLod.Detail.Auto;
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator OutsideViewKeepsOneBodyShadowAndOriginalColourForReflections()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            VehicleLod.Mode = VehicleLod.Detail.Low;
+            foreach (var view in Camera.allCameras)
+                if (view.CompareTag("MainCamera")) view.tag = "Untagged";
+            var camera = new GameObject("Car view") { tag = "MainCamera" }.AddComponent<Camera>();
+            camera.gameObject.AddComponent<TopDownCamera>().enabled = false;
+            camera.transform.position = Vector3.forward * 40;
+            var car = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab"));
+            car.GetComponent<Rigidbody>().isKinematic = true;
+            car.GetComponent<VehicleDamage>().Prepare();
+            if (!car.TryGetComponent<VehicleLod>(out var lod)) lod = car.AddComponent<VehicleLod>();
+            lod.Prepare(batchParkedCar: true);
+            var views = car.GetComponentsInChildren<MeshRenderer>();
+            var body = views.First(r => r.name == "Body");
+            var trunk = views.First(r => r.name == "Trunk");
+            var glass = views.First(r => r.name == "Glass_Windshield");
+            yield return null;
+            yield return null;
+            Assert.IsFalse(body.forceRenderingOff);
+            Assert.AreEqual(ShadowCastingMode.Off, body.shadowCastingMode);
+            Assert.AreEqual(ShadowCastingMode.Off, trunk.shadowCastingMode);
+            Assert.AreEqual(ShadowCastingMode.On, glass.shadowCastingMode);
+            camera.transform.rotation = Quaternion.Euler(0, 180, 0);
+            yield return null;
+            Assert.IsTrue(body.forceRenderingOff);
+            Assert.IsFalse(trunk.forceRenderingOff);
+            Assert.AreEqual(ShadowCastingMode.Off, trunk.shadowCastingMode);
+            camera.transform.rotation = Quaternion.identity;
+            yield return null;
+            Assert.IsFalse(body.forceRenderingOff);
+            Assert.AreEqual(ShadowCastingMode.Off, body.shadowCastingMode);
+            lod.SetBodyDamaged(true);
+            Assert.AreEqual(ShadowCastingMode.On, body.shadowCastingMode);
+            Assert.AreEqual(ShadowCastingMode.On, trunk.shadowCastingMode);
+            lod.SetBodyDamaged(false);
+            yield return null;
+            Assert.AreEqual(ShadowCastingMode.Off, body.shadowCastingMode);
+            car.SetActive(false);
+            Assert.AreEqual(ShadowCastingMode.On, body.shadowCastingMode);
+            Assert.AreEqual(ShadowCastingMode.On, trunk.shadowCastingMode);
+            Object.Destroy(car);
+            Object.Destroy(camera.gameObject);
+            VehicleLod.Mode = VehicleLod.Detail.Auto;
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator MovingWheelRestoresIndependentShadowOnPunctureAndDetachment()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            VehicleLod.Mode = VehicleLod.Detail.Low;
+            var bmw = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/BMW_E34/BMW E34 Parked.prefab"));
+            bmw.GetComponent<Rigidbody>().isKinematic = true;
+            bmw.GetComponent<VehicleDamage>().Prepare();
+            if (!bmw.TryGetComponent<VehicleLod>(out var wheelLod)) wheelLod = bmw.AddComponent<VehicleLod>();
+            wheelLod.Prepare(batchParkedCar: true);
+            yield return null;
+            yield return null;
+            var wheels = bmw.GetComponent<VehicleVisuals>();
+            var wheel = wheels.visuals[0].GetComponent<MeshRenderer>();
+            var filter = wheel.GetComponent<MeshFilter>();
+            var low = filter.sharedMesh;
+            var full = wheelLod.FullMesh(filter);
+            Assert.AreNotSame(full, low);
+            Assert.AreEqual(ShadowCastingMode.Off, wheel.shadowCastingMode);
+            Assert.IsFalse(wheel.forceRenderingOff);
+            var hit = wheel.transform.position + wheel.transform.up * (wheels.wheels[0].radius * .87f);
+            Assert.IsTrue(wheels.TryPuncture(wheel, 0, hit));
+            yield return null;
+            Assert.AreEqual(ShadowCastingMode.On, wheel.shadowCastingMode);
+            Assert.AreEqual(full.vertexCount, filter.sharedMesh.vertexCount);
+            Assert.AreEqual(full.triangles.Length, filter.sharedMesh.triangles.Length);
+            wheels.RestoreTyres();
+            yield return null;
+            Assert.AreSame(low, filter.sharedMesh);
+            Assert.AreEqual(ShadowCastingMode.Off, wheel.shadowCastingMode);
+            wheelLod.RestoreWheelShadow(wheel.transform);
+            Assert.AreEqual(ShadowCastingMode.On, wheel.shadowCastingMode);
+            Object.Destroy(bmw);
             VehicleLod.Mode = VehicleLod.Detail.Auto;
             yield return new ExitPlayMode();
         }
@@ -304,9 +395,34 @@ namespace Driving.Tests
                 .Where(f => f.name is "Body" or "Interior").ToArray();
             Assert.AreEqual(4, parts.Length);
             var original = parts.ToDictionary(f => f, f => f.sharedMesh);
+            var wheels = bus.GetComponent<VehicleVisuals>().visuals.Select(t => t.GetComponent<MeshFilter>()).ToArray();
+            Assert.AreEqual(6, wheels.Length);
+            var wheelMeshes = wheels.ToDictionary(f => f, f => f.sharedMesh);
+            var doors = bus.GetComponent<IkarusEquipment>();
+            var leaves = doors.jambLeaves.Concat(doors.foldingLeaves).Select(t => t.GetComponent<MeshRenderer>()).ToArray();
+            Assert.AreEqual(16, leaves.Length);
             camera.transform.position = Vector3.left * 80f;
             yield return new WaitForSecondsRealtime(.6f);
             Assert.IsTrue(lod.DistantSnow);
+            foreach (var wheel in wheels)
+            {
+                var full = wheelMeshes[wheel];
+                var low = wheel.sharedMesh;
+                Assert.Less(low.triangles.Length, full.triangles.Length, full.name);
+                Assert.AreEqual(full.subMeshCount, low.subMeshCount);
+                Assert.AreEqual(full.bounds, low.bounds);
+                Assert.AreEqual(ShadowCastingMode.Off, wheel.GetComponent<MeshRenderer>().shadowCastingMode);
+            }
+            var closed = leaves[0].transform.localRotation;
+            doors.Restore(15);
+            yield return null;
+            Assert.AreNotEqual(closed, leaves[0].transform.localRotation);
+            foreach (var leaf in leaves)
+            {
+                Assert.IsFalse(leaf.forceRenderingOff);
+                Assert.AreEqual(ShadowCastingMode.Off, leaf.shadowCastingMode);
+            }
+            doors.Restore(0);
             var distant = parts.ToDictionary(f => f, f => f.sharedMesh);
             foreach (var part in parts)
             {
@@ -335,6 +451,12 @@ namespace Driving.Tests
             camera.transform.position = Vector3.left * 3f;
             yield return new WaitForSecondsRealtime(.6f);
             foreach (var part in parts) Assert.AreSame(original[part], part.sharedMesh);
+            foreach (var wheel in wheels)
+            {
+                Assert.AreSame(wheelMeshes[wheel], wheel.sharedMesh);
+                Assert.AreEqual(ShadowCastingMode.On, wheel.GetComponent<MeshRenderer>().shadowCastingMode);
+            }
+            foreach (var leaf in leaves) Assert.AreEqual(ShadowCastingMode.On, leaf.shadowCastingMode);
             Object.Destroy(bus.gameObject);
             Object.Destroy(camera.gameObject);
             yield return new ExitPlayMode();

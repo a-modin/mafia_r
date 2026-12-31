@@ -39,10 +39,11 @@ namespace Driving
                         continue;
                     }
                     bool snow = filter.name.StartsWith("Снег") || filter.name.Contains("snow");
-                    // Keep the articulated bus glazing, lights and running gear independent.
-                    // The entrance steps and chassis include the passenger deck.
+                    // Keep glazing and lights intact. The six independently
+                    // rotating wheels use the same tolerances as car wheels.
+                    bool busWheel = bus && filter.name.StartsWith("Wheel_");
                     if (bus && !snow && filter.name is not ("Body" or "Interior" or "Chassis" or "Hatch")
-                        && !filter.name.StartsWith("Door ") && !filter.name.StartsWith("Entry ")) continue;
+                        && !busWheel && !filter.name.StartsWith("Door ") && !filter.name.StartsWith("Entry ")) continue;
                     bool panel = filter.name is "Body" or "Hood" or "Trunk" or "Tailgate" || filter.name.StartsWith("Door_");
                     // The E34 has separate bulbs, reflectors and lenses for damage.
                     // Even the small meshes add up across the separate lamp assemblies.
@@ -59,7 +60,7 @@ namespace Driving
                              "Steering_Wheel" or "Luggage" or "Trunk_Fittings" or "Handbrake");
                     if (!mesh.isReadable || mesh.vertexCount > ushort.MaxValue ||
                         mesh.triangles.Length < (e34Detail || cruiserDetail ? 180 : snow || panel ? 600 : 1050)) continue;
-                    var map = Collapse(mesh, snow, panel || (bus && !snow), e34Detail, cruiserDetail);
+                    var map = Collapse(mesh, snow, panel || (bus && !snow && !busWheel), e34Detail, cruiserDetail);
                     if (map == null) continue;
                     var bytes = new byte[map.Length * 2];
                     System.Buffer.BlockCopy(map, 0, bytes, 0, bytes.Length);

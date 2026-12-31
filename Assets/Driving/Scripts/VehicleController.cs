@@ -183,6 +183,7 @@ namespace Driving
         float impactRecovery;
         float nextRearLiftAt;
         float[] forwardGrip=new float[4];
+        readonly float?[] suspensionTravel = new float?[4];
         const float EngineStallImpactSpeed = 15f;
         public float ImpactRecovery => impactRecovery;
         public void ReactToImpact(float normalSpeed, Vector3 point, Vector3 normal,
@@ -293,6 +294,8 @@ namespace Driving
 
         void OnDisable()
         {
+            settledTime = 0f;
+            parkedAsleep = false;
             if (wheelViews) wheelViews.StopRimSounds();
             var remaining = new HashSet<int>(chassisIds);
             remaining.Remove(contactBodyId);
@@ -536,6 +539,8 @@ namespace Driving
 
         public void CaptureSpawnPose()
         {
+            settledTime = 0f;
+            parkedAsleep = false;
             if (!body) body=GetComponent<Rigidbody>();
             spawnPosition=body.position; spawnRotation=body.rotation;
             if (snowTracks) snowTracks.ResetParking();
@@ -620,6 +625,28 @@ namespace Driving
                 body.AddForce(Vector3.up * Mathf.Min(.36f, travel.magnitude * .12f), ForceMode.VelocityChange);
         }
 
+        // Even tiny anti-roll forces keep PhysX awake. Only release the suspension
+        // to sleep after it has settled on four stationary, level wheel contacts.
+        // Keep the dynamic body and all colliders so impulses still wake the car.
+        const float SettleSeconds = .5f;
+        float settledTime;
+        bool parkedAsleep;
+        bool CanRest()
+        {
+            if (!handbrake || EngineStarting || EquipmentDisabled || body.isKinematic ||
+                throttleDemand != 0 || serviceBrakeDemand != 0 || steeringDemand != steering ||
+                rearGripBlend < 1f || blastBrakeRelease > 0 || impactRecovery > 0 || reboundWindow > 0 ||
+                frontalContact || body.linearVelocity.sqrMagnitude > .0004f || body.angularVelocity.sqrMagnitude > .0001f)
+                return false;
+            // Ignition and misfires still advance every step. Wait for neutral
+            // pedal pressure, completed shifts and idle RPM before skipping drive.
+            if (EngineRunning && (throttle != 0f || shiftTime > 0f || Mathf.Abs(EngineRpm - idleRpm) > .01f))
+                return false;
+            for (int i = 0; i < 4; i++)
+                if (!wheels[i].enabled || (wheelViews && wheelViews.PunctureAt(i) != null)) return false;
+            return true;
+        }
+
         void FixedUpdate()
         {
             if (WorldAtmosphere.PhysicsOff)
@@ -641,10 +668,18 @@ namespace Driving
             }
             if (wheels == null || wheels.Length != 4 || !body) return;
             for(int i=0;i<4;i++) if(!wheels[i]) return;
-            PassOverPedestrians();
             velocityBeforePhysics = body.linearVelocity;
             velocitySampleTime = Time.fixedTime;
             float dt=Time.fixedDeltaTime;
+            bool settling = CanRest();
+            if (parkedAsleep)
+            {
+                if (settling && body.IsSleeping()) return;
+                if (!body.isKinematic) body.WakeUp();
+                parkedAsleep = false;
+                settledTime = 0f;
+            }
+            PassOverPedestrians();
             bool coastingAfterBlast = blastBrakeRelease > 0f;
             bool parkBrakeEngaged = handbrake && !coastingAfterBlast;
             blastBrakeRelease = Mathf.Max(0f, blastBrakeRelease - dt);
@@ -722,6 +757,12 @@ namespace Driving
                 wheel.brakeTorque=coastingAfterBlast ? 0f :
                     ((BrakeBurnout && rear ? 0f : brake)*brakeTorque+coast+(rear && parkBrakeEngaged ? handbrakeTorque : 0f))*collisionGrip;
                 bool inContact = wheel.GetGroundHit(out var contact);
+                // Anti-roll uses the same suspension sample as the tyre forces.
+                suspensionTravel[i] = inContact
+                    ? (-wheel.transform.InverseTransformPoint(contact.point).y - wheel.radius) / wheel.suspensionDistance
+                    : null;
+                if (settling && (!inContact || contact.normal.y < .999f || contact.collider.attachedRigidbody ||
+                    Mathf.Abs(wheel.rpm) > 1f)) settling = false;
                 if (inContact && flat != null && !body.isKinematic && !body.IsSleeping())
                 {
                     // Drag at the contact patch also turns the car towards the flat.
@@ -781,7 +822,19 @@ namespace Driving
                 float assist = Mathf.InverseLerp(.01f, .09f, Mathf.Abs(drive)) * Mathf.InverseLerp(5f, 2f, Mathf.Abs(speed));
                 body.AddForce(travel * (kerbResistance * assist));
             }
-            ApplyAntiRoll(wheels[0],wheels[1]); ApplyAntiRoll(wheels[2],wheels[3]);
+            settledTime = settling ? settledTime + dt : 0f;
+            // Never swallow forces queued by another component earlier in this step.
+            if (settledTime >= SettleSeconds && body.GetAccumulatedForce(dt).sqrMagnitude == 0f &&
+                body.GetAccumulatedTorque(dt).sqrMagnitude == 0f)
+            {
+                body.Sleep();
+                DrivenWheelSpeedKph = 0f;
+                if (EngineRunning) EngineRpm = idleRpm;
+                parkedAsleep = true;
+                return;
+            }
+            ApplyAntiRoll(0);
+            ApplyAntiRoll(2);
             if (grounded >= 2)
             {
                 float yawRate = Vector3.Dot(body.angularVelocity, transform.up);
@@ -802,20 +855,22 @@ namespace Driving
             var velocity=body.linearVelocity;
             body.AddForce(-velocity*velocity.magnitude*aerodynamicDrag);
         }
-        void ApplyAntiRoll(WheelCollider left, WheelCollider right)
+        void ApplyAntiRoll(int axle)
         {
+            var left = wheels[axle];
+            var right = wheels[axle + 1];
             if (!left.enabled || !right.enabled) return;
-            bool onLeft=left.GetGroundHit(out WheelHit leftHit);
-            bool onRight=right.GetGroundHit(out WheelHit rightHit);
-            float a=onLeft ? (-left.transform.InverseTransformPoint(leftHit.point).y-left.radius)/left.suspensionDistance : 1f;
-            float b=onRight ? (-right.transform.InverseTransformPoint(rightHit.point).y-right.radius)/right.suspensionDistance : 1f;
-            float force=Mathf.Clamp(a-b,-1f,1f)*antiRoll;
-            if(onLeft) body.AddForceAtPosition(left.transform.up*-force,left.transform.position);
-            if(onRight) body.AddForceAtPosition(right.transform.up*force,right.transform.position);
+            var a = suspensionTravel[axle];
+            var b = suspensionTravel[axle + 1];
+            float force = Mathf.Clamp((a ?? 1f) - (b ?? 1f), -1f, 1f) * antiRoll;
+            if (a.HasValue) body.AddForceAtPosition(left.transform.up * -force, left.transform.position);
+            if (b.HasValue) body.AddForceAtPosition(right.transform.up * force, right.transform.position);
         }
         public void ResetVehicle()
         {
             if(!body) return;
+            parkedAsleep = false;
+            settledTime = 0f;
             reboundWindow = 0f;
             blastBrakeRelease = 0f;
             frontalContact = null;

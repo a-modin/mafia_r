@@ -364,7 +364,7 @@ namespace Driving
             var wallMaterial = settings.gazoprovod ? materials.mosaic : settings.panelFacade ? materials.panel : materials.brick;
             if (settings.panelFacade || settings.gazoprovod)
             {
-                var joint = Part(materials.joint, null);
+                var joint = Part(materials.joint, JointGroup(x));
                 float left = x - bayWidth / 2;
                 joint.Seal(left + .045f, bottom, FloorHeight, side, true, settings.seed);
                 if (floor > 0) joint.Seal(left, bottom, bayWidth, side, false, settings.seed);
@@ -896,7 +896,9 @@ namespace Driving
 
         void SnowCap(float x, float y, float z, float width, float depth, float thickness, bool pitched = false, bool canopy = false, bool round = false, float slope = 0, CornerBreak chip = default)
         {
-            var cap = Part(materials.snow, "Снег");
+            string group = SplitNine && !pitched && y < Eaves
+                ? (x < 0 ? "Снег слева" : "Снег справа") : "Снег";
+            var cap = Part(materials.snow, group);
             bool sill = slope != 0f;
             float spacing = canopy ? .065f : pitched ? .25f : .13f;
             int columns = Mathf.Max(4, Mathf.CeilToInt(width / spacing));
@@ -1541,12 +1543,19 @@ namespace Driving
                 return source.triangles.Count;
             }
 
-            internal Mesh ToMesh(string name, out Vector3 center)
+            internal Bounds LocalBounds()
             {
-                var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
                 var bounds = new Bounds(vertices[0], Vector3.zero);
                 foreach (var vertex in vertices) bounds.Encapsulate(vertex);
-                center = bounds.center;
+                return bounds;
+            }
+
+            internal Mesh ToMesh(string name, out Vector3 center, Vector3? sharedCenter = null)
+            {
+                var format = sharedCenter.HasValue && vertices.Count <= ushort.MaxValue
+                    ? IndexFormat.UInt16 : IndexFormat.UInt32;
+                var mesh = new Mesh { name = name, indexFormat = format };
+                center = sharedCenter ?? LocalBounds().center;
                 for (int i = 0; i < vertices.Count; i++) vertices[i] -= center;
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(normals);

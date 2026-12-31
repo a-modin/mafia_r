@@ -15,6 +15,7 @@ namespace Driving
         Vector3 home;
         Quaternion facing;
         bool walking;
+        float pendingTime;
         float phase, heading, target, nextTurn;
 
         internal void Initialize(CourtyardObjectEditor yard, StreetWorkshop street)
@@ -34,6 +35,7 @@ namespace Driving
 
         void OnDisable()
         {
+            pendingTime = 0;
             if (!walking) return;
             transform.SetPositionAndRotation(home, facing);
             walk.SampleAnimation(gameObject, 0);
@@ -71,6 +73,18 @@ namespace Driving
             }
             float dt = Time.deltaTime;
             if (dt <= 0) return;
+            // Keep the walk and its home radius active behind the camera.
+            // No renderer can show the bones there, so sample the clip again
+            // only when the bird approaches the frame (with room for shadows).
+            var view = editor ? editor.ViewController : null;
+            bool animate = !view || !view.OverheadView || view.SphereReachesView(transform.position, 6f);
+            if (!animate && pendingTime + dt < .08f)
+            {
+                pendingTime += dt;
+                return;
+            }
+            dt += pendingTime;
+            pendingTime = 0;
             var here = Ground(transform.position);
             var towardHome = home - here;
             towardHome.y = 0;
@@ -96,7 +110,7 @@ namespace Driving
             }
             phase = Mathf.Repeat(phase + dt / walk.length, 1);
             transform.SetPositionAndRotation(Ground(here + forward * (Stride * dt / walk.length)), rotation);
-            walk.SampleAnimation(gameObject, phase * walk.length);
+            if (animate) walk.SampleAnimation(gameObject, phase * walk.length);
         }
     }
 }

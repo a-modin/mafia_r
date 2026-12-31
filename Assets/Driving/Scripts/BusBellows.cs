@@ -245,6 +245,10 @@ namespace Driving
             return new Vector3(x,y,0);
         }
 
+        // The two roof profiles and the four index buffers depend only on the
+        // bus design. Warm them behind the loading screen for streamed buses.
+        internal static void PrepareSnowGeometry() => SnowBridge.Prepare();
+
         // A fresh drift bridges the roofs. After the first bend its strips ride
         // the same solved edge vertices as the rubber, including under pitch/roll.
         sealed class SnowBridge
@@ -260,9 +264,10 @@ namespace Driving
             const int FabricRows = HalfPanels * RowsPerPanel;
             const int HalfRows = FabricRows + 1;
             const int Count = (2 * HalfRows + 1) * Stride;
-            readonly Vector3[] full = new Vector3[Count], thin = new Vector3[Count], points = new Vector3[Count];
-            readonly Vector2[] thickness = new Vector2[Count];
-            readonly (int corner, float fraction)[] across = new (int, float)[Stride];
+            static readonly Vector3[] full = new Vector3[Count], thin = new Vector3[Count];
+            readonly Vector3[] points = new Vector3[Count];
+            static readonly Vector2[] thickness = new Vector2[Count];
+            static readonly (int corner, float fraction)[] across = new (int, float)[Stride];
             static readonly int[] continuous = Indices(false, false), strips = Indices(false, true);
             static readonly int[] distant = Indices(true, false), distantStrips = Indices(true, true);
             VehicleLod lod;
@@ -331,6 +336,17 @@ namespace Driving
                 surface = child.GetComponent<MeshRenderer>();
                 surface.sharedMaterial = roof.sharedMaterial;
 
+                mesh.MarkDynamic();
+                mesh.vertices = full;
+                mesh.SetUVs(0, full);
+                mesh.triangles = continuous;
+            }
+
+            // Calling this method triggers the explicit static constructor once.
+            internal static void Prepare() { }
+
+            static SnowBridge()
+            {
                 for (int i = 0; i < Stride; ++i)
                 {
                     float x = InnerWidth * Mathf.Sin(Mathf.PI * (Mathf.Clamp(i-1, 0, SnowColumns)/(float)SnowColumns - .5f));
@@ -378,10 +394,6 @@ namespace Driving
                                         weight * ((rib ? .019f : .012f) + .3f*variation));
                     }
                 }
-                mesh.MarkDynamic();
-                mesh.vertices = full;
-                mesh.SetUVs(0, full);
-                mesh.triangles = continuous;
             }
 
             void PlaceStrip(Vector3[] rings, int row, int first, bool rear, Vector3 up, float loss)

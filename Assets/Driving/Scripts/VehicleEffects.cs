@@ -27,20 +27,61 @@ namespace Driving
             if(exhaust) ConfigureExhaust();
             if(reverseLights!=null) foreach(var lamp in reverseLights) if(lamp) lamp.range=2.2f;
         }
-        void LateUpdate() => UpdateEffects(Time.deltaTime);
-        public void UpdateEffects(float deltaTime)
+        VehicleInteractions controls;
+        float lastRunning, lastGlow, lastReverse;
+        bool lightsReady, lastSign;
+
+        void OnEnable() => lightsReady = false;
+
+        // A broken/disabled lamp can change independently of the controls.
+        // Damage clears its block, and repairs must light it on the next frame.
+        static bool Intact(Renderer[] lenses)
+        {
+            if (lenses == null) return true;
+            foreach (var lens in lenses)
+                if (!lens || !lens.enabled || !lens.HasPropertyBlock()) return false;
+            return true;
+        }
+
+        static bool AtIntensity(Light[] lamps, float intensity)
+        {
+            if (lamps == null) return true;
+            foreach (var lamp in lamps)
+                if (!lamp || lamp.intensity != (lamp.enabled ? intensity : 0f)) return false;
+            return true;
+        }
+
+        void LateUpdate() => ApplyEffects(Time.deltaTime, true);
+        public void UpdateEffects(float deltaTime) => ApplyEffects(deltaTime, false);
+        void ApplyEffects(float deltaTime, bool reuse)
         {
             if(!vehicle) return;
             glow=vehicle.EquipmentDisabled ? 0f : Mathf.MoveTowards(glow,vehicle.BrakeAmount,deltaTime*14f);
             if(block==null) block=new MaterialPropertyBlock();
             if(!damage) damage=GetComponent<VehicleDamage>();
-            var controls=GetComponent<VehicleInteractions>();
+            if (!controls) TryGetComponent(out controls);
             float running=controls?(controls.ResolveHeadlights(nightAmount>.5f)?1:0):Mathf.Clamp01(nightAmount);
+            float reverse = !vehicle.EquipmentDisabled && vehicle.ForwardSpeed < -.15f ? 1f : 0f;
+            bool sign = TaxiSignOn && !vehicle.EquipmentDisabled;
+            if (reuse && !inArena && lightsReady && running == lastRunning && glow == lastGlow &&
+                reverse == lastReverse && sign == lastSign && (!taxiSign || taxiSign.HasPropertyBlock()) &&
+                Intact(runningLenses) && Intact(brakeLenses) && Intact(reverseLenses) &&
+                AtIntensity(brakeLights, Mathf.Lerp(running * .48f, 2.8f, glow)) &&
+                AtIntensity(reverseLights, reverse * .35f))
+            {
+                if (exhaust) UpdateExhaust(deltaTime);
+                return;
+            }
+            lastRunning = running;
+            lastGlow = glow;
+            lastReverse = reverse;
+            lastSign = sign;
+            lightsReady = true;
             if (inArena && damage) damage.ApplyArenaHeadlights(running > 0f, block);
             if (taxiSign)
             {
                 taxiSign.GetPropertyBlock(block);
-                block.SetColor(Emission, TaxiSignOn && !vehicle.EquipmentDisabled
+                block.SetColor(Emission, sign
                     ? new Color(2.4f, 1.65f, .8f) : Color.black);
                 taxiSign.SetPropertyBlock(block);
                 block.Clear();
@@ -62,7 +103,6 @@ namespace Driving
             if(brakeLenses!=null) foreach(var lens in brakeLenses) if(lens) { if(!lens.enabled || (damage&&damage.IsLampBroken(lens))) lens.SetPropertyBlock(null); else lens.SetPropertyBlock(block); }
             if(brakeLights!=null) for(int i=0;i<brakeLights.Length;i++) if(brakeLights[i])
                 brakeLights[i].intensity=!brakeLights[i].enabled || (damage&&brakeLenses!=null&&i<brakeLenses.Length&&damage.IsLampBroken(brakeLenses[i]))?0f:Mathf.Lerp(running*0.48f,2.8f,glow);
-            float reverse=!vehicle.EquipmentDisabled && vehicle.ForwardSpeed < -0.15f ? 1f : 0f;
             block.SetColor(Emission,Color.white*reverse*.85f);
             block.SetColor(Tint,Color.Lerp(reverseLensTint,Color.white,reverse));
             if(reverseLenses!=null) foreach(var lens in reverseLenses) if(lens)

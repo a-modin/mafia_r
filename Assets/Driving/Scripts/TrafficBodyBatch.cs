@@ -12,6 +12,7 @@ namespace Driving
         internal static bool Hidden(Renderer part) => part.forceRenderingOff && !batched.Contains(part);
 
         readonly List<MeshRenderer> sources = new();
+        readonly List<MeshRenderer> shadowSources = new();
         readonly List<(MeshRenderer renderer, MeshFilter filter, Material material, int slot)> paint = new();
         readonly List<Material> trim = new();
         readonly int layer;
@@ -24,7 +25,7 @@ namespace Driving
         readonly VehicleInteractions controls;
         readonly Transform root;
         readonly int includedPanels;
-        bool active;
+        bool active, combined;
 
         internal TrafficBodyBatch(TrafficDriver driver, VehicleInteractions controls, Dictionary<MeshFilter, Mesh> low,
             List<MeshRenderer> engine)
@@ -73,7 +74,7 @@ namespace Driving
                     painted |= mat.shader == enamel;
                 }
                 // Independent blocks control lamps, indicators, signs and glass.
-                if (!eligible || (painted ? slots.Count == 1 : renderer.HasPropertyBlock())) continue;
+                if (!eligible || (!painted && renderer.HasPropertyBlock())) continue;
                 var matrix = Matrix4x4.identity;
                 if (sources.Count > 0 && renderer.gameObject.layer != layer) continue;
                 int panels = 0;
@@ -93,13 +94,21 @@ namespace Driving
                 if (!eligible || matrix.determinant <= 0) continue;
                 includedPanels |= panels;
                 layer = renderer.gameObject.layer;
-                sources.Add(renderer);
+                shadowSources.Add(renderer);
                 int[] indices = new int[slots.Count];
                 // Key by asset, but pack the pristine runtime normals from VehicleDamage.
                 var source = damage ? damage.PanelSource(filter, out _) : mesh;
                 full.Add(mesh);
                 low.TryGetValue(filter, out var small);
                 pieces.Add(new Piece(source, small, matrix, indices));
+                // Paint-only panels already cost one colour draw. Keep the
+                // renderer (and its live property block) for that pass.
+                if (painted && slots.Count == 1)
+                {
+                    indices[0] = -1;
+                    continue;
+                }
+                sources.Add(renderer);
                 for (int i = 0; i < slots.Count; i++)
                 {
                     var mat = slots[i];
@@ -159,7 +168,7 @@ namespace Driving
             Geometry(List<Piece> pieces, List<Mesh> full, int count)
             {
                 this.pieces = pieces;
-                var builder = new TrimMesh(count);
+                var builder = TrimMesh.Begin(count);
                 for (int i = 0; i < pieces.Count; i++) builder.Add(full[i], pieces[i].matrix, pieces[i].slots);
                 near = builder.Build();
                 for (int i = 0; i < pieces.Count; i++)
@@ -199,13 +208,21 @@ namespace Driving
         {
             readonly List<Vector3> vertices = new(), normals = new(), positions = new(), directions = new();
             readonly List<int> indices = new();
-            readonly List<int>[] faces;
+            readonly List<List<int>> faces = new();
+            int subMeshes;
             int[] map = System.Array.Empty<int>();
 
-            public TrimMesh(int count)
+            // Both detail levels are built synchronously on Unity's main
+            // thread. Retain buffers only for the largest single car.
+            static readonly TrimMesh scratch = new();
+            public static TrimMesh Begin(int count)
             {
-                faces = new List<int>[count + 1];
-                for (int i = 0; i < faces.Length; i++) faces[i] = new();
+                scratch.vertices.Clear();
+                scratch.normals.Clear();
+                scratch.subMeshes = count + 1;
+                while (scratch.faces.Count < scratch.subMeshes) scratch.faces.Add(new List<int>());
+                foreach (var list in scratch.faces) list.Clear();
+                return scratch;
             }
 
             public void Add(Mesh mesh, Matrix4x4 matrix, int[] slots)
@@ -228,7 +245,7 @@ namespace Driving
                             map[src] = vertices.Count;
                         }
                         dest?.Add(map[src] - 1);
-                        faces[faces.Length - 1].Add(map[src] - 1);
+                        faces[subMeshes - 1].Add(map[src] - 1);
                     }
                 }
             }
@@ -238,8 +255,8 @@ namespace Driving
                 var mesh = new Mesh { name = "Traffic trim", indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(normals);
-                mesh.subMeshCount = faces.Length;
-                for (int i = 0; i < faces.Length; i++)
+                mesh.subMeshCount = subMeshes;
+                for (int i = 0; i < subMeshes; i++)
                 {
                     mesh.SetTriangles(faces[i], i, false);
                     faces[i].Clear();
@@ -252,18 +269,28 @@ namespace Driving
             }
         }
 
+        void CombineColour(bool value)
+        {
+            if (combined == value) return;
+            combined = value;
+            foreach (var r in sources)
+            {
+                if (value) batched.Add(r);
+                else batched.Remove(r);
+                if (r) r.forceRenderingOff = value;
+            }
+        }
+
         internal void Restore()
         {
             if (!active) return;
             active = false;
-            foreach (var r in sources)
-            {
-                batched.Remove(r);
-                if (r) r.forceRenderingOff = false;
-            }
+            CombineColour(false);
+            foreach (var r in shadowSources)
+                if (r) r.shadowCastingMode = ShadowCastingMode.On;
         }
 
-        internal void Draw(bool far)
+        internal void Draw(bool far, bool visible)
         {
             if ((driver && (!driver.enabled || !driver.StreetRoute)) || geometry == null || (finish && finish.colourIndex != colour) ||
                 (grime && grime.SootPercent != 0) || !controls || !controls.ClosedForBatch(includedPanels))
@@ -273,13 +300,12 @@ namespace Driving
             }
             if (!active)
             {
-                foreach (var r in sources)
-                {
-                    r.forceRenderingOff = true;
-                    batched.Add(r);
-                }
+                foreach (var r in shadowSources) r.shadowCastingMode = ShadowCastingMode.Off;
                 active = true;
             }
+            // Outside the main view, let Unity cull the original colour passes
+            // (including reflections), but keep the one combined shadow caster.
+            CombineColour(visible);
             var matrix = root.localToWorldMatrix;
             var rp = new RenderParams(null)
             {
@@ -291,6 +317,7 @@ namespace Driving
             rp.material = trim[0];
             rp.layer = layer;
             Graphics.RenderMesh(rp, mesh, trim.Count, matrix);
+            if (!visible) return;
             rp.shadowCastingMode = ShadowCastingMode.Off;
             for (int i = 0; i < trim.Count; i++)
             {

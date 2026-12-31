@@ -8,6 +8,33 @@ namespace Driving.Tests
     public class ImportedVehicleTrafficTests
     {
         [Test]
+        public void PooledTrafficRestoresGrimeWithoutRecapturingOpenPanelPose()
+        {
+            var root = new GameObject("Traffic finish");
+            var paint = new Material(Shader.Find("Driving/Vehicle enamel"));
+            try
+            {
+                var door = new GameObject("Door");
+                door.transform.SetParent(root.transform, false);
+                var renderer = door.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = paint;
+                var grime = root.AddComponent<VehicleGrime>();
+                grime.KeepTrafficBindings();
+                var block = new MaterialPropertyBlock();
+                renderer.GetPropertyBlock(block);
+                var closed = block.GetMatrix("_GrimePanelToCar");
+                root.SetActive(false);
+                door.transform.localRotation = Quaternion.Euler(0, 40, 0);
+                grime.Percent = 42;
+                root.SetActive(true);
+                renderer.GetPropertyBlock(block);
+                Assert.AreEqual(.42f, block.GetFloat("_RoadGrime"), .001f);
+                Assert.AreEqual(closed, block.GetMatrix("_GrimePanelToCar"));
+            }
+            finally { Object.DestroyImmediate(root); Object.DestroyImmediate(paint); }
+        }
+
+        [Test]
         public void PreparingAStreetCarTwiceKeepsItsDriverAndBody()
         {
             EditorSceneManager.OpenScene("Assets/Driving/Scenes/NewCourtyard.unity");

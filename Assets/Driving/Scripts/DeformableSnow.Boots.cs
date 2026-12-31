@@ -220,6 +220,9 @@ namespace Driving
                 }
                 // A bilinear surface stays below its highest corner.
                 if (highest + .00001f < lowestContact) return 0f;
+                // Street samples are absolute, with VisualBaseHeight identically
+                // zero. The thin film on a packed road cannot form a deep groove.
+                if (streets != null && highest + .00001f < Mathf.Max(minLayer, floorAboveGround)) return 0f;
             }
             bool changed=false;
             for(int z=minZ;z<=maxZ;z++)
@@ -276,8 +279,7 @@ namespace Driving
         {
             if(walkingGrooves.Count==0) return 0;
             float u=x/GrooveStep,v=z/GrooveStep;int i=Mathf.FloorToInt(u),j=Mathf.FloorToInt(v);
-            walkingGrooves.TryGetValue(new Vector2Int(i,j),out float a);walkingGrooves.TryGetValue(new Vector2Int(i+1,j),out float b);
-            walkingGrooves.TryGetValue(new Vector2Int(i,j+1),out float c);walkingGrooves.TryGetValue(new Vector2Int(i+1,j+1),out float d);
+            walkingGrooves.Corners(i,j,out float a,out float b,out float c,out float d);
             float depression=Mathf.Lerp(Mathf.Lerp(a,b,u-i),Mathf.Lerp(c,d,u-i),v-j);
             if (depression <= 0f) return depression;
             return Mathf.Min(depression,Mathf.Max(0,surface-VisualBaseHeight(x,z)-Residual));
@@ -287,8 +289,7 @@ namespace Driving
             if (soles.Count == 0) return 0f;
             float u=x/BootStep,v=z/BootStep;
             int i=Mathf.FloorToInt(u),j=Mathf.FloorToInt(v);
-            soles.TryGetValue(new Vector2Int(i,j),out float a);soles.TryGetValue(new Vector2Int(i+1,j),out float b);
-            soles.TryGetValue(new Vector2Int(i,j+1),out float c);soles.TryGetValue(new Vector2Int(i+1,j+1),out float d);
+            soles.Corners(i,j,out float a,out float b,out float c,out float d);
             return Mathf.Lerp(Mathf.Lerp(a,b,u-i),Mathf.Lerp(c,d,u-i),v-j)*Mathf.Min(DepthScale,1f);
         }
         struct BootVertex

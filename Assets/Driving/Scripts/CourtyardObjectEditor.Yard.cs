@@ -89,7 +89,7 @@ namespace Driving
         internal const string TestYardSession = "Driving.TestYardSession";
         internal static string YardKey => UnityEditor.SessionState.GetString(TestYardSession, LiveYardKey);
 #else
-        internal const string YardKey = LiveYardKey;
+        internal static string YardKey => CityDriveBenchmark.Active ? CityDriveBenchmark.LayoutKey : LiveYardKey;
 #endif
         const string YardFormat = "NewCourtyard.Layout";
         static readonly string[] YardTabs = { "Объекты", "Машины", "NPC", "Растения" };
@@ -98,6 +98,8 @@ namespace Driving
 
         internal static string CityJson(string key, bool useDefault)
         {
+            if (key == CityDriveBenchmark.LayoutKey && CityDriveBenchmark.Active)
+                return System.IO.File.ReadAllText("CityPerfMap.json");
             // A deliberately cleared map is a valid save. Never merge it with the shipped layout.
             if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetString(key);
             if (!useDefault) return null;

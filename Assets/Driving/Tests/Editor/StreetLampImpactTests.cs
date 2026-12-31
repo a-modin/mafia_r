@@ -30,6 +30,58 @@ namespace Driving.Tests
         [TearDown] public void Cleanup() { Object.DestroyImmediate(root); Object.DestroyImmediate(source); }
         void Settle() { for (int i = 0; i < 160; i++) impact.Advance(.02f); }
 
+        [UnityTest] public IEnumerator StreamingOtherLightsPreservesThePoseOfBentLamps()
+        {
+            yield return new EnterPlayMode();
+            var weather = new GameObject("Street lamps");
+            var mesh = new Mesh { name = "Test / glass without bolts" };
+            var finish = new Material(Shader.Find("Standard"));
+            try
+            {
+                var world = weather.AddComponent<WorldAtmosphere>();
+                mesh.vertices = new[] { new Vector3(-1,6,0), new Vector3(0,6,1), new Vector3(1,6,0) };
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(new[] { 0,1,2 }, 0);
+                mesh.SetTriangles(new[] { 0,1,2 }, 1);
+                mesh.RecalculateNormals();
+                Light Add()
+                {
+                    var post = new GameObject("Street post");
+                    post.transform.SetParent(weather.transform);
+                    var visual = new GameObject("Imported lamp visual");
+                    visual.transform.SetParent(post.transform);
+                    visual.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    visual.AddComponent<MeshRenderer>().sharedMaterial = finish;
+                    var light = new GameObject("Warm lamp").AddComponent<Light>();
+                    light.transform.SetParent(post.transform);
+                    world.RegisterCopiedLamp(post);
+                    return light;
+                }
+                var existing = Add();
+                yield return null;
+                var bent = new Vector3(.3f, 5.85f, .5f);
+                existing.transform.localPosition = bent;
+                var incoming = Add();
+                yield return null;
+                Assert.AreEqual(bent, existing.transform.localPosition);
+                Assert.AreEqual(LightType.Spot, incoming.type);
+                Assert.AreEqual(2, world.streetBulbs.Length);
+                Assert.AreEqual(2, weather.GetComponent<StreetLampSnow>().LampCount);
+                world.UnregisterStreetLamp(incoming);
+                yield return null;
+                Assert.AreEqual(1, world.streetBulbs.Length);
+                Assert.AreEqual(1, weather.GetComponent<StreetLampSnow>().LampCount);
+                Assert.AreEqual(bent, existing.transform.localPosition);
+            }
+            finally
+            {
+                Object.Destroy(weather);
+                Object.Destroy(mesh);
+                Object.Destroy(finish);
+            }
+            yield return new ExitPlayMode();
+        }
+
         [Test] public void CopiedLampWithPickingTriggerGetsOneSolidShaft()
         {
             var light = new GameObject("Warm lamp").AddComponent<Light>();

@@ -8,6 +8,33 @@ namespace Driving.Tests
 {
     public sealed class CollisionAudioTests
     {
+#if ENABLE_MONO && UNITY_EDITOR_WIN
+        [Test]
+        public void PreparingImpactCodeDoesNotCreateVehiclesOrDebris()
+        {
+            var before = Object.FindObjectsByType<Rigidbody>(FindObjectsSortMode.InstanceID);
+            VehicleDamage.PrepareImpactCode();
+            VehicleDamage.PrepareImpactCode();
+            CollectionAssert.AreEqual(before, Object.FindObjectsByType<Rigidbody>(FindObjectsSortMode.InstanceID));
+        }
+#endif
+        [Test]
+        public void ImpactBanksAreReadyBeforeDrivingAndSharedOnRestart()
+        {
+            VehicleAudio.PrepareImpactSounds();
+            var banks = (System.Collections.Generic.Dictionary<string, AudioClip[]>)typeof(VehicleAudio)
+                .GetField("impactBanks", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            foreach (var bank in new[] { "CarLight", "CarHeavy", "TreeLight", "TreeHeavy", "Light", "Heavy",
+                "WallLight", "WallHeavy", "CarBody/Light", "CarBody/Heavy", "Headlight", "Hood", "Windshield" })
+            {
+                Assert.AreEqual(3, banks[bank].Length, bank);
+                foreach (var clip in banks[bank]) Assert.IsTrue(clip, bank);
+            }
+            var hood = banks["Hood"];
+            VehicleAudio.PrepareImpactSounds();
+            Assert.AreSame(hood, banks["Hood"]);
+        }
+
         [UnityTest]
         public IEnumerator BurningAndExplodingDoNotCreateAudioEmitters()
         {

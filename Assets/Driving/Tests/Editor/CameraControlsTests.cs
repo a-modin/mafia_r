@@ -200,6 +200,27 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void RegisteringStreetCarKeepsTheScheduledReflectionAndLightsTheCar()
+        {
+            var world = new GameObject("Weather").AddComponent<WorldAtmosphere>();
+            world.vehicleEffects = new VehicleEffects[0];
+            world.headlightLenses = new Renderer[0];
+            world.headlights = new Light[0];
+            world.hour = 0;
+            world.ApplyLighting();
+            var schedule = typeof(WorldAtmosphere).GetField("nextReflection", BindingFlags.Instance | BindingFlags.NonPublic);
+            float next = Time.time + 2;
+            schedule.SetValue(world, next);
+            var vehicle = car.gameObject.AddComponent<VehicleController>();
+            var lamp = new GameObject("Headlight beam").AddComponent<Light>();
+            lamp.transform.SetParent(car.transform);
+            lamp.intensity = 0;
+            world.RegisterVehicle(vehicle);
+            Assert.That((float)schedule.GetValue(world), Is.EqualTo(next));
+            Assert.That(lamp.intensity, Is.GreaterThan(0));
+        }
+
+        [Test]
         public void DrivingLimitsReflectionCaptureWithoutChangingTheMainCamera()
         {
             var world = new GameObject("Weather").AddComponent<WorldAtmosphere>();

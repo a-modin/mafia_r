@@ -7,6 +7,52 @@ namespace Driving.Tests
     public sealed class StreetLanesTests
     {
         [Test]
+        public void TrafficPagesMatchContinuousTracksAcrossTheOriginAndFilteredEdges()
+        {
+            var road = new Street(Feature.Road, new(-45, 0), new(45, 0));
+            var plan = new StreetPlan { items = { road }, cover = Cover.Packed };
+            var tracks = StreetTraffic.PrepareAsync(plan, tiled: true).GetAwaiter().GetResult();
+            Assert.IsNull(tracks.Page(new Vector2(300, 410), out _));
+            var original = tracks.Upload(true);
+            try
+            {
+                foreach (int x in new[] { -10, 0 })
+                foreach (int y in new[] { -10, 0 })
+                {
+                    var page = tracks.Page(new Vector2(x, y), out var map, true);
+                    Assert.IsNotNull(page);
+                    try
+                    {
+                        Assert.AreEqual(224, page.width);
+                        float scale = original.width / tracks.span;
+                        int left = Mathf.RoundToInt(map.x * scale + original.width * .5f);
+                        int bottom = Mathf.RoundToInt(map.y * scale + original.height * .5f);
+                        Assert.AreEqual(0, (left | bottom) & 15);
+                        Assert.AreEqual(scale, page.width * map.z, .0001f);
+                        for (int mip = 0; mip <= 3; mip++)
+                        {
+                            var full = original.GetPixelData<byte>(mip);
+                            var small = page.GetPixelData<byte>(mip);
+                            int side = page.width >> mip;
+                            int nonzero = 0;
+                            for (int j = 0; j < side; j++)
+                            for (int i = 0; i < side; i++)
+                            {
+                                int expected = full[((bottom >> mip) + j) * (original.width >> mip) + (left >> mip) + i];
+                                if (expected > 0) nonzero++;
+                                if (Mathf.Abs(small[j * side + i] - expected) > 1)
+                                    Assert.Fail($"Track mismatch at ({x}, {y}), mip {mip}, pixel ({i}, {j})");
+                            }
+                            Assert.Positive(nonzero);
+                        }
+                    }
+                    finally { Object.DestroyImmediate(page); }
+                }
+            }
+            finally { Object.DestroyImmediate(original); }
+        }
+
+        [Test]
         public void BackgroundTrafficUsesSnapshotAndMatchesMainThread()
         {
             var road = new Street(Feature.Road, new(-65, 0), new(65, 0));

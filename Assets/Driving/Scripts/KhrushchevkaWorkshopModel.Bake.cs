@@ -27,7 +27,7 @@ namespace Driving
             if (recipe.schoolBays > 0)
                 return CityBake.PathFor("school7", $"{recipe.schoolBays}|{KhrushchevkaWorkshop.ResolveSchoolFloors(recipe.schoolFloors)}|{recipe.seed}");
             // Light levels, address, snow and weather are applied by the instance.
-            return CityBake.PathFor("house4", $"{recipe.gazoprovod}|{recipe.panelFacade}|{recipe.flatRoof}|" +
+            return CityBake.PathFor(recipe.gazoprovod ? "house5" : "house4", $"{recipe.gazoprovod}|{recipe.panelFacade}|{recipe.flatRoof}|" +
                 $"{recipe.tripleLandingWindows}|{recipe.seed}|{recipe.entrances}|{recipe.glazing:R}|{recipe.grilles:R}");
         }
 
@@ -126,15 +126,38 @@ namespace Driving
             if (lighting != null && lighting.grouped && lighting.Rooms.Count > 0) PackInteriors();
             pieces = new(parts.Count);
             hasShadow = shadow != null;
+            // Snow drift uses local vertex height. Preserve the unsplit origins
+            // while letting each mesh calculate its own tight culling bounds.
+            Vector3? snowCenter = SplitNine ? SharedCenter(materials.snow) : null;
+            Vector3? jointCenter = SplitNine ? SharedCenter(materials.joint) : null;
             foreach (var pair in parts)
             {
-                var mesh = pair.Value.ToMesh(pair.Key.group ?? pair.Key.material.name, out var center);
+                var shared = pair.Key.material == materials.snow ? snowCenter :
+                    pair.Key.material == materials.joint ? jointCenter : null;
+                var mesh = pair.Value.ToMesh(pair.Key.group ?? pair.Key.material.name, out var center, shared);
                 pieces.Add(new Piece { group = pair.Key.group, material = pair.Key.material, mesh = mesh,
                     center = center, caster = pair.Value == shadow });
             }
             if (bakePath == null) return;
             bakedName = name;
             CityBake.Write(bakePath, WriteHouse);
+        }
+
+        Vector3 SharedCenter(Material material)
+        {
+            Bounds? bounds = null;
+            foreach (var pair in parts)
+            {
+                if (pair.Key.material != material) continue;
+                var piece = pair.Value.LocalBounds();
+                if (bounds is Bounds combined)
+                {
+                    combined.Encapsulate(piece);
+                    bounds = combined;
+                }
+                else bounds = piece;
+            }
+            return bounds.Value.center;
         }
 
         // Preserve room order so a change of lighting never rebuilds the house.
@@ -203,17 +226,41 @@ namespace Driving
             return result;
         }
 
+        // The city assembles one house at a time. Return the read buffer after
+        // all mesh uploads, never while a suspended iterator still uses it.
+        const int HouseBufferBytes = 32 * 1024 * 1024;
+        static byte[] spareHouse;
+
+        // Grow once behind the loading screen, instead of asking the managed
+        // heap for another 20-30 MiB whenever a larger block comes into view.
+        internal static void PrepareHouseBuffer()
+        {
+            var current = System.Threading.Volatile.Read(ref spareHouse);
+            if (current == null || current.Length < HouseBufferBytes)
+                System.Threading.Interlocked.CompareExchange(ref spareHouse, new byte[HouseBufferBytes], current);
+        }
+
+        static ArraySegment<byte> ReadHouseBytes(string path)
+        {
+            using var input = File.OpenRead(path);
+            int size = checked((int)input.Length);
+            var buffer = System.Threading.Interlocked.Exchange(ref spareHouse, null);
+            return CityBake.ReadBlock(input, size, buffer);
+        }
+
         // Only disk IO runs on a worker. Yield between mesh uploads, renderers and
         // entrances so the city scheduler can stop when this frame's time is spent.
         internal IEnumerable<int> PrepareAsync()
         {
             string path = BakePath(settings.CaptureSettings());
             if (!File.Exists(path)) yield break;
-            var bytes = System.Threading.Tasks.Task.Run(() => File.ReadAllBytes(path));
+            var bytes = System.Threading.Tasks.Task.Run(() => ReadHouseBytes(path));
             while (!bytes.IsCompleted) yield return -1;
             if (bytes.IsFaulted) { Debug.LogWarning(bytes.Exception.Message); yield break; }
-            using (var input = new BinaryReader(new MemoryStream(bytes.Result, false)))
+            var data = bytes.Result;
+            try
             {
+                using var input = new BinaryReader(new MemoryStream(data.Array, data.Offset, data.Count, false, true));
                 if (input.BaseStream.Length < 8 || input.ReadInt64() != input.BaseStream.Length) yield break;
                 using var steps = ReadSteps(input).GetEnumerator();
                 while (true)
@@ -229,6 +276,11 @@ namespace Driving
                     if (!more) break;
                     yield return 0;
                 }
+            }
+            finally
+            {
+                if (data.Array.Length <= HouseBufferBytes)
+                    System.Threading.Interlocked.Exchange(ref spareHouse, data.Array);
             }
             var root = new GameObject(bakedName);
             root.SetActive(false);

@@ -8,6 +8,24 @@ namespace Driving.Tests
     public class DamageAndMarksTests
     {
         [Test]
+        public void ImpactBoundsIncludeAllCornersOfScaledRotatedPanels()
+        {
+            var bounds = new Bounds(new Vector3(.1f, 0, -.2f), new Vector3(.5f, .8f, 1.3f));
+            var matrix = Matrix4x4.TRS(new Vector3(31, .3f, -411), Quaternion.Euler(12, 72, -15), new Vector3(-2, .5f, 3));
+            var transformed = VehicleDamage.ImpactBounds(bounds, matrix);
+            for (int i = 0; i < 8; i++)
+            {
+                var vertex = new Vector3((i & 1) == 0 ? bounds.min.x : bounds.max.x,
+                    (i & 2) == 0 ? bounds.min.y : bounds.max.y, (i & 4) == 0 ? bounds.min.z : bounds.max.z);
+                Assert.IsTrue(transformed.Contains(matrix.MultiplyPoint3x4(vertex)));
+            }
+            var load = new VehicleDamage.EndCrush { span = new Vector2(-.5f, .5f) };
+            Assert.IsFalse(load.Overlaps(new Bounds(Vector3.back * 2f, Vector3.one)));
+            load.rear = true;
+            Assert.IsTrue(load.Overlaps(new Bounds(Vector3.back * 2f, Vector3.one)));
+        }
+
+        [Test]
         public void DentNormalsSmoothUvSeamsByAreaButKeepSharpEdgesAndFollowRemovedFaces()
         {
             var mesh = new Mesh();
@@ -29,6 +47,14 @@ namespace Driving.Tests
                 Assert.That(Vector3.Distance(normals[0], expected), Is.LessThan(1e-6f));
                 Assert.That(normals[3], Is.EqualTo(normals[0]));
                 Assert.That(normals[6], Is.EqualTo(Vector3.right));
+
+                // A moving seam can split and weld again in consecutive contacts.
+                vertices[3] = Vector3.right * .001f;
+                VehicleMeshNormals.Calculate(vertices, mesh, normals);
+                Assert.That(normals[0], Is.EqualTo(Vector3.forward));
+                vertices[3] = Vector3.zero;
+                VehicleMeshNormals.Calculate(vertices, mesh, normals);
+                Assert.That(Vector3.Distance(normals[3], expected), Is.LessThan(1e-6f));
 
                 mesh.SetTriangles(System.Array.Empty<int>(), 1);
                 VehicleMeshNormals.Calculate(vertices, mesh, normals);

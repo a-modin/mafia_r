@@ -37,7 +37,7 @@ namespace Driving
             if (ManagedByEditor) return;
             bool crate = TryGetComponent<MarketCrate>(out _);
             if (!accumulationSurface && !automaticSnow && !crate) return;
-            weather = FindFirstObjectByType<WorldAtmosphere>();
+            if (!weather) weather = FindFirstObjectByType<WorldAtmosphere>();
             if (crate && !weather) return; // Manual depth in the model viewer.
             if (weather) weather.HouseSnowChanged += ApplyWeather;
             ApplyWeather(weather ? weather.HouseSnowAmount : 1f);
@@ -94,12 +94,14 @@ namespace Driving
         internal static string LilacPath(Quaternion q, float scale, float amount) =>
             CityBake.PathFor("lilacSnow1", $"{q.x:R}|{q.y:R}|{q.z:R}|{q.w:R}|{scale:R}|{amount:R}");
 
-        internal static void InitialLilac(GameObject root, string path, float amount)
+        internal static void InitialLilac(GameObject root, string path, float amount, WorldAtmosphere atmosphere = null,
+            byte[] ready = null)
         {
             if (amount <= 0) return;
             var parts = root.GetComponentsInChildren<CourtyardPropSnow>(true);
             foreach (var part in parts)
             {
+                part.weather = atmosphere;
                 part.EnsureRenderer(null, null);
                 part.initializedCover = true;
             }
@@ -107,7 +109,7 @@ namespace Driving
             {
                 if (reader.ReadInt32() != parts.Length) throw new System.IO.InvalidDataException();
                 foreach (var part in parts) CityBake.LoadMesh(reader, part.mesh);
-            }))
+            }, ready))
             {
                 foreach (var part in parts)
                 {
@@ -134,6 +136,26 @@ namespace Driving
         // Store all three finished LOD meshes. A subsequent weather or lock
         // change can rebuild the editable surface on demand.
         bool restoredCover, initializedCover;
+
+        // The entire drift is a deterministic function of the pose and depth.
+        // Restore the exact mesh on arrival. Weather changes still regenerate
+        // the editable surface using the original noise and rim functions.
+        internal void InitialSubstation(string path, float depth, bool allowWrite, byte[] ready = null)
+        {
+            EnsureRenderer(null, null);
+            initializedCover = true;
+            if (CityBake.Read(path, reader => CityBake.LoadMesh(reader, mesh), ready))
+            {
+                currentDepth = depth;
+                surfaceDirty = false;
+                restoredCover = true;
+                cover.enabled = !burning && depth > 0;
+                return;
+            }
+            surfaceDirty = true;
+            SetDepth(depth);
+            if (allowWrite) CityBake.Write(path, writer => CityBake.SaveMesh(writer, mesh));
+        }
 
         internal static string RoofPath(Vector3 point, bool shell, bool padlock, float depth) =>
             CityBake.PathFor("garageSnow1", $"{point.x:R}|{point.z:R}|{shell}|{padlock}|{depth:R}");

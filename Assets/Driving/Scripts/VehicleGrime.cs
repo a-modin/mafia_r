@@ -138,6 +138,11 @@ namespace Driving
 
         MaterialPropertyBlock block;
         int applied;
+        bool pooled;
+
+        // The street pool retains the same body and glazing. Detached panels
+        // already update these lists through Bind/UnbindPhysicalPanel.
+        internal void KeepTrafficBindings() => pooled = true;
 
         public int Percent
         {
@@ -151,6 +156,14 @@ namespace Driving
 
         void OnEnable()
         {
+            if (pooled && block != null)
+            {
+                // OnDisable zeroes the finish. Reapply it without enumerating
+                // every shared material, including the newly seated occupant.
+                Apply(percent);
+                ApplySoot(sootPercent);
+                return;
+            }
             block = new MaterialPropertyBlock();
             panels.Clear();
             windows.Clear();

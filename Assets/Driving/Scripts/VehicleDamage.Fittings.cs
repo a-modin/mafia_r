@@ -20,29 +20,53 @@ namespace Driving
             }
         }
 
-        static SurfaceMount BindMount(Panel panel, int[] indices, Matrix4x4 toMount, float x, Vector3 world)
+        // Synchronous main-thread scratch, also used by the first collision.
+        // Both plate bolts use one projection and the current, possibly torn mesh.
+        static Vector3[] projected = System.Array.Empty<Vector3>();
+        static readonly List<int> mountIndices = new();
+
+        static (SurfaceMount left, SurfaceMount right) BindMounts(Panel panel, Matrix4x4 toMount,
+            Vector3 leftPoint, Vector3 rightPoint = default, float halfWidth = 0f)
         {
-            float best = .15f;
-            SurfaceMount result = default;
-            for (int i = 0; i < indices.Length; i += 3)
+            if (projected.Length < panel.rest.Length)
+                projected = new Vector3[Mathf.NextPowerOfTwo(panel.rest.Length)];
+            for (int i = 0; i < panel.rest.Length; i++)
+                projected[i] = toMount.MultiplyPoint3x4(panel.rest[i]);
+            float leftDepth = .15f, rightDepth = .15f;
+            SurfaceMount left = default, right = default;
+            for (int sub = 0; sub < panel.mesh.subMeshCount; sub++)
             {
-                int a = indices[i], b = indices[i+1], c = indices[i+2];
-                var p = toMount.MultiplyPoint3x4(panel.rest[a]);
-                var q = toMount.MultiplyPoint3x4(panel.rest[b]) - p;
-                var r = toMount.MultiplyPoint3x4(panel.rest[c]) - p;
-                float det = q.x*r.y - q.y*r.x;
-                if (Mathf.Abs(det) < 1e-9f) continue;
-                float u = ((x-p.x)*r.y + p.y*r.x)/det;
-                float v = (-p.y*q.x - (x-p.x)*q.y)/det;
-                if (u < 0 || v < 0 || u+v > 1) continue;
-                float depth = Mathf.Abs(p.z + q.z*u + r.z*v);
-                if (depth >= best) continue;
-                best = depth;
-                result = new SurfaceMount { a = a, b = b, c = c, u = u, v = v };
+                panel.mesh.GetTriangles(mountIndices, sub);
+                for (int i = 0; i < mountIndices.Count; i += 3)
+                {
+                    int a = mountIndices[i], b = mountIndices[i+1], c = mountIndices[i+2];
+                    var p = projected[a];
+                    var q = projected[b];
+                    var r = projected[c];
+                    if ((p.y > 0 && q.y > 0 && r.y > 0) || (p.y < 0 && q.y < 0 && r.y < 0)) continue;
+                    q -= p;
+                    r -= p;
+                    float det = q.x*r.y - q.y*r.x;
+                    if (Mathf.Abs(det) < 1e-9f) continue;
+                    Check(-halfWidth, ref leftDepth, ref left);
+                    if (halfWidth > 0) Check(halfWidth, ref rightDepth, ref right);
+
+                    void Check(float x, ref float best, ref SurfaceMount result)
+                    {
+                        float u = ((x-p.x)*r.y + p.y*r.x)/det;
+                        float v = (-p.y*q.x - (x-p.x)*q.y)/det;
+                        if (u < 0 || v < 0 || u+v > 1) return;
+                        float depth = Mathf.Abs(p.z + q.z*u + r.z*v);
+                        if (depth >= best) return;
+                        best = depth;
+                        result = new SurfaceMount { a = a, b = b, c = c, u = u, v = v };
+                    }
+                }
             }
             // A recess or an open rail can leave the ray over empty space.
-            if (best == .15f) result.a = ClosestVertex(panel, world);
-            return result;
+            if (leftDepth == .15f) left.a = ClosestVertex(panel, leftPoint);
+            if (halfWidth > 0 && rightDepth == .15f) right.a = ClosestVertex(panel, rightPoint);
+            return (left, right);
         }
 
         [System.Serializable]
@@ -88,10 +112,8 @@ namespace Driving
                 rotation = guard.localRotation;
                 span = 2 * halfWidth;
                 var toGuard = guard.worldToLocalMatrix * bumper.filter.transform.localToWorldMatrix;
-                var indices = bumper.mesh.triangles;
-                SurfaceMount Bolt(float x) => BindMount(bumper, indices, toGuard, x, guard.TransformPoint(x, 0, 0));
-                left = Bolt(-halfWidth);
-                right = Bolt(halfWidth);
+                (left, right) = BindMounts(bumper, toGuard, guard.TransformPoint(-halfWidth, 0, 0),
+                    guard.TransformPoint(halfWidth, 0, 0), halfWidth);
             }
 
             public void Follow(Panel bumper)
@@ -149,8 +171,6 @@ namespace Driving
 
         void BindDoorMounts()
         {
-            int[] indices = null;
-            Panel previous = null;
             foreach (var mount in mountsOnDoors)
             {
                 var parent = mount.view.parent;
@@ -161,12 +181,7 @@ namespace Driving
                 mount.point = parent.InverseTransformPoint(world);
                 // Probe across the car at the socket, not at the mirror's outer edge.
                 var projection = Matrix4x4.TRS(world, transform.rotation * Quaternion.Euler(0,90,0), Vector3.one).inverse;
-                if (door != previous)
-                {
-                    indices = door.mesh.triangles;
-                    previous = door;
-                }
-                mount.bolt = BindMount(door, indices, projection * parent.localToWorldMatrix, 0, world);
+                mount.bolt = BindMounts(door, projection * parent.localToWorldMatrix, world).left;
                 var mirror = parts.Find(p => p.view == mount.view);
                 if (mirror == null) continue;
                 mirror.support = door;

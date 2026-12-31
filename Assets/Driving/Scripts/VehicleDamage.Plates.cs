@@ -62,9 +62,8 @@ namespace Driving
                 {
                     var sheet = plate.filter.transform;
                     var toSheet = sheet.worldToLocalMatrix * plate.support.filter.transform.localToWorldMatrix;
-                    var indices = plate.support.mesh.triangles;
-                    plate.left = BindMount(plate.support, indices, toSheet, -.375f, sheet.TransformPoint(-.375f,0,0));
-                    plate.right = BindMount(plate.support, indices, toSheet, .375f, sheet.TransformPoint(.375f,0,0));
+                    (plate.left, plate.right) = BindMounts(plate.support, toSheet,
+                        sheet.TransformPoint(-.375f,0,0), sheet.TransformPoint(.375f,0,0), .375f);
                 }
             }
             var panel = plate.support;

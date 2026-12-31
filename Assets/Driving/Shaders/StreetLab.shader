@@ -19,7 +19,7 @@ Shader "Driving/Street Lab"
         [HideInInspector] _ReliefMap ("Relief coordinates", Vector) = (0,0,0,0)
         [HideInInspector] _SnowTextureBlend ("Snow relief crossfade", Range(0,1)) = 0
         _TrackOrigin ("Tile coordinates", Vector) = (0,0,0,0)
-        _Span ("Area", Float) = 120
+        _TrafficMap ("Earlier traffic origin and scale", Vector) = (0,0,1,0)
     }
     SubShader
     {
@@ -30,7 +30,8 @@ Shader "Driving/Street Lab"
         sampler2D _BootTrail, _SnowNoise, _Traffic, _Tracks, _Asphalt, _Footway, _KerbConcrete;
         #include "PackedFootpaths.cginc"
         float4 _TrackOrigin, _BootTrail_TexelSize;
-        float _Span, _ClearSunlight;
+        float4 _TrafficMap;
+        float _ClearSunlight;
         float4 _SnowNoise_TexelSize;
         float snowNoise(float2 p)
         {
@@ -527,9 +528,9 @@ Shader "Driving/Street Lab"
                 return;
             }
 
-            float2 uv=p/_Span+.5;
+            float2 uv=(p-_TrafficMap.xy)*_TrafficMap.z;
 
-            float2 trafficUV=uv+float2(fine-.5,medium-.5)*.035/_Span;
+            float2 trafficUV=uv+float2(fine-.5,medium-.5)*.035*_TrafficMap.z;
             float laneMask=road*(1-buried)*(1-smoothstep(.3,.81,-i.layers.w));
             float tyre=tex2D(_Traffic,trafficUV).r*laneMask;
             float traffic=tex2Dlod(_Traffic,float4(trafficUV,0,3)).r*laneMask;
@@ -557,10 +558,10 @@ Shader "Driving/Street Lab"
             {
                 // Filtered samples span a tyre shoulder. Differentiating the
                 // raw bilinear mask directly would reveal every texel under lamps.
-                float2 centre=uv+float2(medium-.5,broad-.5)*.055/_Span;
+                float2 centre=uv+float2(medium-.5,broad-.5)*.055*_TrafficMap.z;
                 // Three equidistant samples estimate compression and both
                 // slope components on the same 12 cm filtered footprint.
-                float r=.073/_Span;
+                float r=.073*_TrafficMap.z;
                 float3 h=float3(tex2Dlod(_Traffic,float4(centre+float2(r,0),0,1)).r,
                     tex2Dlod(_Traffic,float4(centre+float2(-.5,.866)*r,0,1)).r,
                     tex2Dlod(_Traffic,float4(centre+float2(-.5,-.866)*r,0,1)).r);

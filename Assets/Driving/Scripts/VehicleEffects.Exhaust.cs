@@ -11,6 +11,7 @@ namespace Driving
         ArticulatedBus dieselBus;
         IkarusDamage frontSection, rearSection;
         float previousLoad, surge;
+        bool exhaustOff;
 
         void ConfigureExhaust()
         {
@@ -32,6 +33,7 @@ namespace Driving
             var material = Resources.Load<Material>("ExhaustVapour");
             ConfigureLayer(exhaust, material, true);
             ConfigureLayer(plume, material, false);
+            exhaustOff = false;
             UpdateExhaust(0f);
         }
 
@@ -108,6 +110,8 @@ namespace Driving
         void UpdateExhaust(float dt)
         {
             bool running = vehicle && vehicle.EngineRunning;
+            if (exhaustOff && !running) return;
+            exhaustOff = !running;
             float load = running ? (dieselBus ? dieselBus.EngineLoad : vehicle.EngineLoad) : 0f;
             float speed = running ? vehicle.SpeedKph : 0f;
             bool moving = speed >= .3f; // Ignore suspension movement at rest.

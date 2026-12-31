@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Unity.Jobs;
 using UnityEngine;
 
 namespace Driving.Streets
@@ -20,11 +21,39 @@ namespace Driving.Streets
         int planVersion;
         readonly List<Tile> wanted = new(), retire = new();
         readonly Collider[] overlaps = new Collider[48];
-        Task<byte[][]> incoming;
+        // Reuse at most one batch. A detached reader retains only its own buffers.
+        byte[][] roadBuffers;
+        Task<System.ArraySegment<byte>[]> incoming;
         Tile[] batch;
         int nextUpload;
         Vector2 lastCentre, lastPlayer;
         float lastRange, nextPlan;
+        static readonly Unity.Profiling.ProfilerMarker loadMarker = new("Driving.LoadRoadTile");
+
+        // Only cook separate, immutable contact meshes in the background. The
+        // visual surface can change independently while the car approaches.
+        struct CookContact : IJob
+        {
+            public EntityId mesh;
+            public MeshColliderCookingOptions options;
+            public void Execute() => Physics.BakeMesh(mesh, false, options);
+        }
+
+        readonly List<(Tile tile, JobHandle job)> cooking = new();
+        void FinishContacts(bool force)
+        {
+            for (int i = cooking.Count - 1; i >= 0; i--)
+            {
+                var (tile, job) = cooking[i];
+                if (!force && !job.IsCompleted) continue;
+                job.Complete();
+                cooking.RemoveAt(i);
+                tile.cooking = false;
+                if (!tile.collider) continue;
+                tile.collider.sharedMesh = tile.contact;
+                tile.collider.enabled = driving;
+            }
+        }
 
         static Vector2 Centre(Tile tile) => tile.origin + Vector2.one * (Size * .5f);
         bool AtStart(Tile tile) => (Centre(tile) - initialCentre).sqrMagnitude <= PlayerRadius * PlayerRadius;
@@ -64,7 +93,8 @@ namespace Driving.Streets
             tile.renderer = null;
             tile.collider = null;
             tile.mesh = tile.distant = tile.contact = null;
-            tile.roadPaint = tile.bootTrail = null;
+            if (tile.ruts) Release(tile.ruts);
+            tile.ruts = tile.roadPaint = tile.bootTrail = null;
             tile.steps = null;
         }
 
@@ -77,6 +107,8 @@ namespace Driving.Streets
 
         void ResetRequests()
         {
+            FinishContacts(true);
+            roadBuffers = null;
             incoming = null;
             batch = null;
             nextUpload = 0;
@@ -120,8 +152,9 @@ namespace Driving.Streets
 
         // All IO in the steady state runs on the worker. Only abrupt player
         // teleports and switching back to the full editor need synchronous reads.
-        void LoadSurface(Tile tile, BinaryReader input)
+        void LoadSurface(Tile tile, BinaryReader input, bool backgroundContact = false)
         {
+            using var measure = loadMarker.Auto();
             try
             {
                 if (input.BaseStream is FileStream) input.BaseStream.Position = tile.baselineOffset;
@@ -138,11 +171,22 @@ namespace Driving.Streets
                 Flush(1);
                 if (painted.TryGetValue(tile, out var paint)) ApplyRoadPaint(tile, paint);
             }
-            if (driving)
+            if (driving && backgroundContact && tile.contact && tile.contact.vertexCount >= 256)
+            {
+                var job = new CookContact
+                {
+                    mesh = tile.contact.GetEntityId(),
+                    options = tile.collider.cookingOptions
+                };
+                cooking.Add((tile, job.Schedule()));
+                tile.cooking = true;
+            }
+            else if (driving)
             {
                 tile.collider.sharedMesh = tile.contact ? tile.contact : tile.mesh;
                 tile.collider.enabled = true;
             }
+            if (traffic != null) UpdateTraffic(tile);
             TrackSurface(tile);
         }
 
@@ -156,10 +200,14 @@ namespace Driving.Streets
             for (int x = x0; x <= x1; x++)
             {
                 var tile = tiles[y * TileCount + x];
-                float distance = (Centre(tile) - point).sqrMagnitude;
+                float dx = tile.origin.x + Size * .5f - point.x;
+                float dz = tile.origin.y + Size * .5f - point.y;
+                float distance = dx * dx + dz * dz;
                 if (distance > reach * reach) continue;
                 tile.keepVersion = planVersion;
-                if (tile.renderer || distance > radius * radius) continue;
+                // ReleaseSurface clears this reference synchronously. Avoid a
+                // native Unity object check per cell for every overlapping actor.
+                if (tile.renderer is not null || distance > radius * radius) continue;
                 float score = distance - (urgent ? 100000 : 0);
                 if (tile.requestVersion != planVersion)
                 {
@@ -184,7 +232,10 @@ namespace Driving.Streets
             var cells = SupportCells(position, padding);
             for (int z = cells.yMin; z < cells.yMax; z++)
             for (int x = cells.xMin; x < cells.xMax; x++)
-                if (!tiles[z * TileCount + x].collider) return false;
+            {
+                var tile = tiles[z * TileCount + x];
+                if (tile.cooking || !tile.collider) return false;
+            }
             return true;
         }
 
@@ -197,6 +248,7 @@ namespace Driving.Streets
             for (int x = cells.xMin; x < cells.xMax; x++)
             {
                 var tile = tiles[z * TileCount + x];
+                if (tile.cooking) FinishContacts(true);
                 if (!tile.renderer) LoadSurface(tile, input);
             }
         }
@@ -217,12 +269,20 @@ namespace Driving.Streets
             return occupied;
         }
 
-        internal void StreamRoads(Vector3 eye, float range, Vector3 focus, List<Vector3> traffic)
+        internal void StreamRoads(Vector3 eye, float range, Vector3 focus, List<Vector3> traffic,
+            bool reserveForProps = false)
         {
 #if UNITY_EDITOR
             using var measureStreamRoads = DriveMarkers.Measure(DrivePart.StreamRoads);
+#elif UNITY_STANDALONE_WIN
+            using var measureStreamRoads = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.StreamRoads);
 #endif
             if (!streaming) return;
+            // Count planning against the slice too. A deferred prop or parked
+            // car gets a turn before ordinary background uploads. Never defer
+            // critical support around the camera, traffic or pedestrians.
+            double until = Time.realtimeSinceStartupAsDouble + .0015;
+            FinishContacts(false);
             var centre = new Vector2(eye.x, eye.z);
             var player = new Vector2(focus.x, focus.z);
             if (Time.unscaledTime >= nextPlan || (lastCentre - centre).sqrMagnitude >= 16 ||
@@ -252,7 +312,6 @@ namespace Driving.Streets
                     if (tile.keepVersion != planVersion && !touched.Contains(tile)) retire.Add(tile);
                 wanted.Sort((a,b) => b.priority.CompareTo(a.priority));
             }
-            double until = Time.realtimeSinceStartupAsDouble + .0015;
             if (incoming != null && incoming.IsCompleted)
             {
                 if (incoming.IsFaulted)
@@ -267,22 +326,29 @@ namespace Driving.Streets
                     while (nextUpload < batch.Length)
                     {
                         var tile = batch[nextUpload];
-                        byte[] bytes = blocks[nextUpload++];
-                        if (tile.keepVersion != planVersion || tile.renderer) continue;
-                        using var reader = new BinaryReader(new MemoryStream(bytes, false));
-                        LoadSurface(tile, reader);
-                        if (Time.realtimeSinceStartupAsDouble >= until) break;
+                        if (tile.keepVersion != planVersion || tile.renderer)
+                        {
+                            nextUpload++;
+                            continue;
+                        }
+                        bool urgent = tile.requestVersion == planVersion && tile.priority < 0;
+                        if (reserveForProps && !urgent) break;
+                        var bytes = blocks[nextUpload++];
+                        using var reader = new BinaryReader(new MemoryStream(bytes.Array, bytes.Offset, bytes.Count, false, true));
+                        LoadSurface(tile, reader, backgroundContact: !urgent);
+                        if (reserveForProps || Time.realtimeSinceStartupAsDouble >= until) break;
                     }
                     if (nextUpload == batch.Length) incoming = null;
                 }
             }
+            if (cooking.Count != 0) JobHandle.ScheduleBatchedJobs();
             if (incoming == null && wanted.Count > 0) BeginRead();
-            if (Time.realtimeSinceStartupAsDouble >= until) return;
+            if (reserveForProps || Time.realtimeSinceStartupAsDouble >= until) return;
             for (int i = 0; i < 16 && retire.Count > 0; i++)
             {
                 var tile = retire[^1];
                 retire.RemoveAt(retire.Count - 1);
-                if (!touched.Contains(tile) && !Occupied(tile))
+                if (!tile.cooking && !touched.Contains(tile) && !Occupied(tile))
                 {
                     ReleaseSurface(tile);
                     resident.Remove(tile);
@@ -307,15 +373,17 @@ namespace Driving.Streets
             var reads = new (long offset, int length)[batch.Length];
             for (int i = 0; i < batch.Length; i++)
                 reads[i] = (batch[i].baselineOffset, batch[i].baselineLength);
+            var buffers = roadBuffers ??= new byte[ReadBatch][];
             incoming = Task.Run(() =>
             {
-                using var input = new BinaryReader(new FileStream(path, FileMode.Open, FileAccess.Read,
-                    FileShare.Read | FileShare.Delete, 65536));
-                var blocks = new byte[reads.Length][];
+                using var input = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete);
+                var blocks = new System.ArraySegment<byte>[reads.Length];
                 for (int i = 0; i < reads.Length; i++)
                 {
-                    input.BaseStream.Position = reads[i].offset;
-                    blocks[i] = input.ReadBytes(reads[i].length);
+                    input.Position = reads[i].offset;
+                    blocks[i] = CityBake.ReadBlock(input, reads[i].length, buffers[i]);
+                    if (blocks[i].Count <= 1024 * 1024) buffers[i] = blocks[i].Array;
                 }
                 return blocks;
             });

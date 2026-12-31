@@ -13,6 +13,11 @@ namespace Driving
         const string Gas = "Газопровод";
         static float NineX(int i) => (i - (NineBays - 1) * .5f) * NineBayWidth;
 
+        // A 64 m facade spans several reflection faces, even when only one end
+        // is near the car. Keep the roof separate and cut both sides at a bay.
+        bool SplitNine => settings.gazoprovod && settings.placedInWorld && !settings.IsSchool;
+        string JointGroup(float x) => SplitNine && x > 0 ? "Межпанельные швы справа" : null;
+
         GameObject BuildGazoprovod()
         {
             materials.Apply(settings.wear, settings.night, settings.roofWear);
@@ -191,8 +196,8 @@ namespace Driving
             for (int f = 0; f < NineFloors; f++)
             {
                 float y = Base + FloorHeight * f;
-                Box(materials.joint, edge, y, -mid, .039f, .075f, width);
-                Box(materials.joint, edge, y + FloorHeight / 2, -mid, .037f, FloorHeight, .075f);
+                Box(materials.joint, edge, y, -mid, .039f, .075f, width, JointGroup(edge));
+                Box(materials.joint, edge, y + FloorHeight / 2, -mid, .037f, FloorHeight, .075f, JointGroup(edge));
                 Box(materials.concrete, center, y - .057f, mid, Projection, .15f, width, Loggias);
                 Box(materials.recess, center, y + FloorHeight - .14f, mid, .66f, .025f, .76f);
                 for (int k = 0; k < 2; k++)

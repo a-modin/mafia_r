@@ -1,4 +1,3 @@
-#if UNITY_EDITOR
 using System;
 using System.Globalization;
 using System.IO;
@@ -7,6 +6,7 @@ using UnityEngine;
 
 namespace Driving
 {
+#if UNITY_EDITOR
     internal enum DrivePart
     {
         Districts, StreamObjects, StreamRoads, StreetTraffic, TrafficAI, Pedestrians,
@@ -263,6 +263,7 @@ namespace Driving
         }
     }
 
+#endif
     public sealed partial class CourtyardObjectEditor
     {
         internal int ActiveStreetCars
@@ -280,4 +281,3 @@ namespace Driving
         internal int RetireCount => retiring.Count;
     }
 }
-#endif

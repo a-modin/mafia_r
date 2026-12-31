@@ -63,8 +63,9 @@ namespace Driving
             return Mathf.Lerp(.80f, .48f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Residual, .15f, depth)));
         }
 
-        // Cache only the authored courtyard layer. Wheel cuts and raised surfaces
-        // are read live. A collision replaces one entry, never another cell's height.
+        // Cache only the authored layer, including the street bank elevation.
+        // Cuts and raised surfaces are read live. ResetStreetBanks invalidates
+        // the cache after a map edit. Hash collisions replace one entry.
         struct LayerSample
         {
             public Vector2Int key;
@@ -78,14 +79,14 @@ namespace Driving
         }
         float OriginalLayer(Vector2Int key)
         {
-            if (streets != null) return BankProfile(key).x;
-            if (network == null) return snowHeight;
+            if (streets == null && network == null) return snowHeight;
             layerCache ??= new LayerSample[8192];
             int slot = unchecked(key.x * 73856093 ^ key.y * 19349663) & (layerCache.Length - 1);
             ref var sample = ref layerCache[slot];
             if (!sample.valid || sample.key != key)
             {
-                sample.height = UndisturbedDepthAt(key.x * CutStep, key.y * CutStep);
+                sample.height = streets != null ? BankProfile(key).x :
+                    UndisturbedDepthAt(key.x * CutStep, key.y * CutStep);
                 sample.key = key;
                 sample.valid = true;
             }

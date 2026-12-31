@@ -17,7 +17,6 @@ namespace Driving
         AudioSource collisionSource, carBodyImpactSource, headlightBreakSource;
         AudioSource hoodSource, windshieldSource, windowStrikeSource;
         static readonly System.Collections.Generic.Dictionary<string, AudioClip[]> impactBanks = new();
-        static AudioClip[] headlightBreaks;
         const string PoleBank = ""; // Original Light/Heavy clips are at the bank root.
         int lastLightCollision = -1, lastHeavyCollision = -1, lastCollisionBand;
         int lastHeadlightBreak = -1;
@@ -97,6 +96,19 @@ namespace Driving
             if (!impactBanks.TryGetValue(folder, out var clips))
                 impactBanks[folder] = clips = Resources.LoadAll<AudioClip>("VAZ2107Impacts/" + folder);
             return clips;
+        }
+        // These short PCM clips preload on import. Resolve their resource paths
+        // during scene setup so the first impact never does synchronous file IO.
+        internal static void PrepareImpactSounds()
+        {
+            foreach (var surface in new[] { PoleBank, "Car", "Tree", "Wall", "CarBody/" })
+            {
+                ImpactBank(surface + "Light");
+                ImpactBank(surface + "Heavy");
+            }
+            ImpactBank("Headlight");
+            ImpactBank("Hood");
+            ImpactBank("Windshield");
         }
         internal static string ImpactMaterial(Collider surface)
         {
@@ -188,7 +200,7 @@ namespace Driving
         {
             if (!Application.isPlaying || !isActiveAndEnabled || SceneModeSwitch.IsPaused || (!strike && !HasImpactSounds))
                 return;
-            headlightBreaks ??= Resources.LoadAll<AudioClip>("VAZ2107Impacts/Headlight");
+            var headlightBreaks = ImpactBank("Headlight");
             if (headlightBreaks.Length == 0) return;
             int index = Random.Range(0, lastHeadlightBreak >= 0 && headlightBreaks.Length > 1
                 ? headlightBreaks.Length - 1 : headlightBreaks.Length);
@@ -466,11 +478,11 @@ namespace Driving
                 SetSound(loadedEngine,vehicle.EngineRunning?runningVolume*pullMix*Mathf.Lerp(.45f,1f,vehicle.ClutchEngagement)*Mathf.Lerp(0.45f,1f,load):0,Mathf.Clamp(rpm/2200f,0.65f,2.4f));
             }
             float slip=0;
-            if(vehicle.wheels!=null)
+            float moving=Mathf.InverseLerp(2,12,Mathf.Max(speed,vehicle.DrivenWheelSpeedKph));
+            if(moving > 0 && GameAudio.TiresEnabled && vehicle.wheels!=null)
                 foreach(var wheel in vehicle.wheels)
                     if(wheel && wheel.enabled && wheel.GetGroundHit(out WheelHit hit))
                         slip=Mathf.Max(slip,Mathf.Max(Mathf.Abs(hit.sidewaysSlip),Mathf.Abs(hit.forwardSlip)));
-            float moving=Mathf.InverseLerp(2,12,Mathf.Max(speed,vehicle.DrivenWheelSpeedKph));
             float sliding=Mathf.InverseLerp(slipThreshold,0.8f,slip)*moving;
             // Older prefabs muted these recordings at the source. Only opt in via the audio menu.
             float tires = GameAudio.TiresEnabled ? (tireVolume > 0 ? tireVolume : .3f) : 0f;

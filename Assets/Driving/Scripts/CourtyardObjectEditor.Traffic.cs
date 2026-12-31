@@ -13,6 +13,7 @@ namespace Driving
         readonly List<float> routeWidths = new(), routeOffsets = new();
         Vector2 startCentre;
         float nextCar;
+        int trafficLaunchFrame = -1;
         [SerializeField] GameObject standardMercedes, cleanMercedes;
         internal void ConfigureTrafficMercedes(GameObject standard, GameObject clean)
         {
@@ -44,6 +45,8 @@ namespace Driving
                     if (patrol) paint.ApplyLightbarPaint();
                 }
                 var ai = root.AddComponent<TrafficDriver>();
+                if (!string.IsNullOrEmpty(id) && root.TryGetComponent<VehicleGrime>(out var grime))
+                    grime.KeepTrafficBindings();
                 ai.trafficId = id;
                 ai.vehicle = root.GetComponent<VehicleController>();
                 return ai;
@@ -149,18 +152,26 @@ namespace Driving
             nextCar = 0;
         }
 
+        static readonly Unity.Profiling.ProfilerMarker carStartsMarker = new("Driving.TrafficStarts");
+        static readonly Unity.Profiling.ProfilerMarker carRouteMarker = new("Driving.TrafficRoute");
+        static readonly Unity.Profiling.ProfilerMarker carCreateMarker = new("Driving.TrafficCreate");
+        static readonly Unity.Profiling.ProfilerMarker carReuseMarker = new("Driving.TrafficReuse");
+        static readonly Unity.Profiling.ProfilerMarker carLaunchMarker = new("Driving.TrafficLaunch");
         void UpdateStreetCars()
         {
 #if UNITY_EDITOR
             using var measureStreetTraffic = DriveMarkers.Measure(DrivePart.StreetTraffic);
+#elif UNITY_STANDALONE_WIN
+            using var measureStreetTraffic = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.StreetTraffic);
 #endif
-            if (Time.time < nextCar || !vazPrefab) return;
+            if (Time.time < nextCar || !vazPrefab || VehicleDamage.ImpactThisFrame) return;
             nextCar = Time.time + .6f;
             var focus = cameraMode.FreeMode ? transform.position :
                 driver.vehicle ? driver.vehicle.transform.position : driver.walker.transform.position;
             var centre = new Vector2(focus.x, focus.z);
             if (streetLanes == null || (centre - startCentre).sqrMagnitude > 100)
             {
+                using var measure = carStartsMarker.Auto();
                 streetLanes ??= new StreetLanes(streets.plan);
                 startCentre = centre;
                 carStarts.Clear();
@@ -210,7 +221,8 @@ namespace Driving
                 spawn.y = streets.HeightAt(spawn) + (bus ? ArticulatedBus.GroundOffset : .1f);
                 var half = bus ? new Vector3(1.4f, 1.3f, 10f) : new Vector3(1.15f, .65f, 6f);
                 if (Physics.CheckBox(spawn + Vector3.up * .86f, half, rotation, ~0, QueryTriggerInteraction.Ignore)) continue;
-                var route = streetLanes.Route(lane, at, routeWidths, routeOffsets);
+                Vector3[] route;
+                using (carRouteMarker.Auto()) route = streetLanes.Route(lane, at, routeWidths, routeOffsets);
                 if (route.Length < 6) continue;
                 if (bus)
                 {
@@ -233,6 +245,7 @@ namespace Driving
                 if (AwaitingObstacle(spawn)) return;
                 if (!free)
                 {
+                    using var measure = carCreateMarker.Auto();
                     free = model.Create(spawn, rotation, streets.transform);
                     free.citySlot = slot;
                     if (streetCars.Count >= CityFleet.Count + MaxStreetCars)
@@ -252,6 +265,7 @@ namespace Driving
                 }
                 else
                 {
+                    using var measure = carReuseMarker.Auto();
                     free.transform.SetPositionAndRotation(spawn, rotation);
                     free.gameObject.SetActive(true);
                     free.vehicle.body.position = spawn;
@@ -269,6 +283,7 @@ namespace Driving
                         free.vehicle.ResetVehicle();
                     }
                 }
+                using var measureLaunch = carLaunchMarker.Auto();
                 var car = free.vehicle;
                 var speeds = TrafficDriver.StreetSpeeds(route, routeWidths, Random.value);
                 free.FollowStreet(route, speeds[0], speeds, routeWidths.ToArray(), routeOffsets.ToArray());
@@ -281,6 +296,7 @@ namespace Driving
                 car.body.linearVelocity = free.transform.forward * speed;
                 if (bus) free.GetComponent<ArticulatedBus>().trailer.linearVelocity = car.body.linearVelocity;
                 car.MatchRollingGear(speed);
+                trafficLaunchFrame = Time.frameCount;
                 return;
             }
         }

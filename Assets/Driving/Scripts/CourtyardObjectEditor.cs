@@ -415,6 +415,11 @@ namespace Driving
                 foreach (var step in Restore(loading)) yield return step;
                 if (streets)
                 {
+                    VehicleLod.PrepareCityShapes(copySources.Values);
+                    KhrushchevkaWorkshopModel.PrepareHouseBuffer();
+#if ENABLE_MONO && (UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN)
+                    VehicleDamage.PrepareImpactCode();
+#endif
                     while (PrepareNextStreetCar())
                     {
                         if (!loading) continue;
@@ -671,7 +676,7 @@ namespace Driving
                 placed.localPickBounds = null;
                 return;
             }
-            float maxDepth = type switch { Model.Dome => .028f, Model.Swing => BenchSnow.MaxDepth, Model.RuinedWall => .025f, Model.Substation => .12f, _ => .045f };
+            float maxDepth = type switch { Model.Dome => .028f, Model.Swing => BenchSnow.MaxDepth, Model.RuinedWall => .025f, Model.Substation => SubstationSnowDepth, _ => .045f };
             placed.snow.SetDepth(snowAmount * maxDepth);
         }
 
@@ -993,7 +998,9 @@ namespace Driving
             if ((Model)item.model == Model.TrafficLight) ApplySnow(placed);
         }
 
-        PlacedObject Spawn(Item item, bool variant = false)
+        PlacedObject Spawn(Item item, bool variant = false) => SpawnWithSnow(item, variant, null);
+
+        PlacedObject SpawnWithSnow(Item item, bool variant, byte[] snowBake)
         {
             var type = (Model)item.model;
             if (variant && type is Model.Tree or Model.Lilac or Model.Spruce or Model.LargeSpruce or Model.NewYearSpruce or Model.Linden or Model.Rowan)
@@ -1092,7 +1099,12 @@ namespace Driving
             if (type == Model.Sandbox || item.bench == null) ApplyDamage(placed, item.damage);
             ApplySettings(placed);
             if (type == Model.Lilac)
-                CourtyardPropSnow.InitialLilac(root, CourtyardPropSnow.LilacPath(item.Rotation, item.plantScale, snowAmount), snowAmount);
+                CourtyardPropSnow.InitialLilac(root, CourtyardPropSnow.LilacPath(item.Rotation, item.plantScale, snowAmount), snowAmount, weather, snowBake);
+            if (type == Model.Substation && streets && !open && snowAmount > 0)
+            {
+                placed.snow = root.GetComponent<CourtyardPropSnow>();
+                placed.snow.InitialSubstation(SubstationSnowPath(item), SubstationSnowDepth * snowAmount, !districtsReady, snowBake);
+            }
             if (type is not (Model.Sandbox or Model.Crate)) ApplySnow(placed);
             return placed;
         }
@@ -1118,6 +1130,7 @@ namespace Driving
             root.transform.SetPositionAndRotation(item.position, item.Rotation);
             var house = root.AddComponent<KhrushchevkaWorkshop>();
             house.placedInWorld = true;
+            house.atmosphere = weather;
             house.houseNumber = item.houseNumber;
             house.palette = template.palette;
             house.courtyardBenchPrefab = template.courtyardBenchPrefab;
@@ -1560,10 +1573,18 @@ namespace Driving
             }
         }
 
+        static readonly Unity.Profiling.ProfilerMarker updateMarker = new("Driving.CityUpdate");
+        static readonly Unity.Profiling.ProfilerMarker residentsMarker = new("Driving.Residents");
+        static readonly Unity.Profiling.ProfilerMarker pileMarker = new("Driving.Pile");
+        static readonly Unity.Profiling.ProfilerMarker worldSyncMarker = new("Driving.SyncWorldObjects");
+        static readonly Unity.Profiling.ProfilerMarker saveMarker = new("Driving.SaveCity");
+        static readonly Unity.Profiling.ProfilerMarker backupMarker = new("Driving.BackupCity");
+        static readonly Unity.Profiling.ProfilerMarker captureMarker = new("Driving.CaptureHouseChanges");
         void Update()
         {
+            using var measure = updateMarker.Auto();
             if (restoringCity) return;
-            if (streets) CheckCityBackup();
+            if (streets) using (backupMarker.Auto()) CheckCityBackup();
             if (streets && (open || streets.enabled || !driver || !driver.isActiveAndEnabled))
                 ClearTraffic();
             else if (streets && !SceneModeSwitch.IsPaused)
@@ -1580,14 +1601,14 @@ namespace Driving
                     pedestrians.Update(Time.deltaTime);
                 }
             }
-            if (!SceneModeSwitch.IsPaused) residents.Advance(driver, Time.deltaTime);
-            UpdatePile();
+            if (!SceneModeSwitch.IsPaused) using (residentsMarker.Auto()) residents.Advance(driver, Time.deltaTime);
+            using (pileMarker.Auto()) UpdatePile();
             RestoreHouseEnvironment();
-            if (worldObjectsDirty) SyncWorldObjects();
+            if (worldObjectsDirty) using (worldSyncMarker.Auto()) SyncWorldObjects();
             double streamUntil = Time.realtimeSinceStartupAsDouble + .0015;
             RefreshDistricts();
             StreamDistricts(streamUntil);
-            CaptureHouseChanges(districtsReady ? awakeProps : objects);
+            using (captureMarker.Auto()) CaptureHouseChanges(districtsReady ? awakeProps : objects);
             if (selection.RemoveAll(p => !p.root || !p.hidden && !p.root.activeInHierarchy) > 0) SyncSelection();
             if (scatterStroke != null && (!DesktopInput.LeftHeld || tool != Tool.Scatter || !open))
                 scatterStroke = null;
@@ -1595,7 +1616,7 @@ namespace Driving
             if (!DesktopInput.LeftHeld)
             {
                 settingsUndoTarget = null;
-                if (savePending) Save();
+                if (savePending) using (saveMarker.Auto()) Save();
             }
             if (SceneModeSwitch.ChoosingView) return;
             if (DesktopInput.Pressed(Key.B)) HandlePlacementShortcut(DesktopInput.CityEditorShortcut);

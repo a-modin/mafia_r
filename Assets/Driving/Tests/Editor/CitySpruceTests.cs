@@ -221,15 +221,18 @@ namespace Driving.Tests
                 var needles = crown.sharedMesh;
                 int TrianglesWithOneShadow()
                 {
-                    int count = 0;
+                    int visible = 0, shadowCount = 0;
                     foreach (var part in tree.GetComponentsInChildren<MeshRenderer>())
                     {
                         if (!part.enabled || part.forceRenderingOff) continue;
                         var mesh = part.GetComponent<MeshFilter>().sharedMesh;
-                        int passes = part.shadowCastingMode == ShadowCastingMode.On ? 2 : 1;
-                        count += (int)mesh.GetIndexCount(0) / 3 * passes;
+                        int triangles = (int)mesh.GetIndexCount(0) / 3;
+                        if (part.shadowCastingMode != ShadowCastingMode.ShadowsOnly) visible += triangles;
+                        if (part.shadowCastingMode != ShadowCastingMode.Off) shadowCount += triangles;
                     }
-                    return count;
+                    TestContext.WriteLine($"Spruce model={model} visible={visible} shadow={shadowCount} " +
+                        $"caps={capFilter.sharedMesh.GetIndexCount(0) / 3} capShadow={shadow.sharedMesh.GetIndexCount(0) / 3}");
+                    return visible + shadowCount;
                 }
                 Assert.AreSame(full, first.Find("Снежные шапки").GetComponent<MeshFilter>().sharedMesh);
                 Assert.Less(full.GetIndexCount(0) / 3, 200000);

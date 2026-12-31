@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -7,7 +8,12 @@ namespace Driving.Streets
     internal sealed partial class StreetGround
     {
         readonly List<Tile> pendingRelief = new();
+        // Keep the zoom-in catch-up bounded even on a long motorway drive.
+        const int DeferredLimit = 4;
+        readonly List<Tile> deferredRelief = new(DeferredLimit);
+        internal int DeferredReliefCount => deferredRelief.Count;
         readonly SnowBrush brush = new();
+        readonly TrailPressure trailPressure = new();
         readonly List<Tile> visibleDisplacement = new();
         int displacementCursor;
 
@@ -40,6 +46,8 @@ namespace Driving.Streets
             if (!camera) return;
             float blend = TrackBlend(camera, detailedSnow);
             material.SetFloat(TextureBlend, blend);
+            if (blend < 1 && snow)
+                while (deferredRelief.Count != 0) ApplyRelief(deferredRelief[^1], snow);
             var eye = camera.transform.position;
             float span = camera.orthographic ? camera.orthographicSize * 2 : 0;
             GeometryUtility.CalculateFrustumPlanes(camera, trailPlanes);
@@ -147,11 +155,14 @@ namespace Driving.Streets
             }
             // Bound the work on a camera jump. Start with the nearest visible tile.
             if (next == null) return;
+            // Keep the existing mesh (and painted tracks) until this tile is ready.
+            float[] prepared = null;
+            if (streaming && Application.isPlaying && !trailPressure.TryPrepare(next.steps, out prepared)) return;
             DropTrailDetail(next);
             next.trailLod = nextLod;
             next.trailDetail = Object.Instantiate(next.relief ? next.relief : nextLod >= 2 && next.distant ? next.distant : next.mesh);
             next.trailDetail.MarkDynamic();
-            brush.Apply(next, snow, next.trailDetail, true);
+            brush.Apply(next, snow, next.trailDetail, true, prepared: prepared);
             next.useDistant = false;
             next.filter.sharedMesh = next.trailDetail;
         }
@@ -177,13 +188,14 @@ namespace Driving.Streets
                     block.SetFloat(TextureBlend, 0f);
                     tile.renderer.SetPropertyBlock(block);
                 }
+                bool existing = tile.pending || deferredRelief.Contains(tile);
                 if (!tile.pending)
                 {
                     touched.Add(tile);
                     pendingRelief.Add(tile);
-                    tile.disturbed = new Rect(min, max - min);
                     tile.pending = true;
                 }
+                if (!existing) tile.disturbed = new Rect(min, max - min);
                 else
                 {
                     tile.disturbed.min = Vector2.Min(tile.disturbed.min, min);
@@ -214,17 +226,23 @@ namespace Driving.Streets
                 block.SetVector("_ReliefMap", new Vector4(tile.origin.x, tile.origin.y, 1f/(grid*pitch), 1.5f/grid));
                 tile.renderer.SetPropertyBlock(block);
             }
-            var pixels = tile.displacement.GetPixelData<byte>(0);
+            var pixels = tile.displacement.GetPixelData<byte>(0).AsSpan();
             var origin = Vector2Int.RoundToInt(tile.origin / pitch) - Vector2Int.one;
             var min = Vector2Int.FloorToInt(tile.unmapped.min / pitch) - origin;
             var max = Vector2Int.CeilToInt(tile.unmapped.max / pitch) - origin;
+            int first = Mathf.Max(0, min.x);
+            int width = Mathf.Max(0, Mathf.Min(grid-1, max.x) - first + 1);
+            System.Span<float> row = stackalloc float[width];
             for (int z = Mathf.Max(0,min.y); z <= Mathf.Min(grid-1,max.y); z++)
-            for (int x = Mathf.Max(0,min.x); x <= Mathf.Min(grid-1,max.x); x++)
             {
-                float change = snow.StreetDisplacement(origin + new Vector2Int(x,z));
-                int k = (z*grid + x)*2;
-                pixels[k] = (byte)Mathf.Clamp(-change * (255f/.32f), 0, 255);
-                pixels[k+1] = (byte)Mathf.Clamp(change * (255f/.08f), 0, 255);
+                snow.StreetDisplacementRow(origin.x + first, origin.y + z, row);
+                int k = (z*grid + first)*2;
+                for (int x = 0; x < width; x++, k += 2)
+                {
+                    float change = row[x];
+                    pixels[k] = (byte)Mathf.Clamp(-change * (255f/.32f), 0, 255);
+                    pixels[k+1] = (byte)Mathf.Clamp(change * (255f/.08f), 0, 255);
+                }
             }
             tile.displacement.Apply(true);
             tile.unmapped = default;
@@ -252,12 +270,28 @@ namespace Driving.Streets
                     tile.unmapped.min = Vector2.Min(tile.unmapped.min, tile.disturbed.min);
                     tile.unmapped.max = Vector2.Max(tile.unmapped.max, tile.disturbed.max);
                 }
-                brush.Apply(tile, snow, tile.relief);
-                if (tile.trailDetail) brush.Apply(tile, snow, tile.trailDetail);
                 tile.pending = false;
-                tile.patches?.Clear();
+                // The distant pass shows the displacement texture. Merge
+                // successive edits to the unused close mesh, preserving all
+                // patches and flushing before it can become visible again.
+                if (tile.useDistant && !tile.melted && !tile.trailDetail)
+                {
+                    if (deferredRelief.Contains(tile)) continue;
+                    if (deferredRelief.Count == DeferredLimit) ApplyRelief(deferredRelief[0], snow);
+                    deferredRelief.Add(tile);
+                }
+                else ApplyRelief(tile, snow);
             }
+            if (pendingRelief.Count == 0 && deferredRelief.Count > 0) ApplyRelief(deferredRelief[0], snow);
             pendingRelief.Clear();
+        }
+
+        void ApplyRelief(Tile tile, DeformableSnow snow)
+        {
+            deferredRelief.Remove(tile);
+            brush.Apply(tile, snow, tile.relief);
+            if (tile.trailDetail) brush.Apply(tile, snow, tile.trailDetail);
+            tile.patches?.Clear();
         }
 
         // Keep each contact's resolution local, even when two wheels or a
@@ -295,6 +329,71 @@ namespace Driving.Streets
             patches.Add((area, spacing));
         }
 
+        const float TrailPitch = DeformableSnow.GrooveStep;
+        // The one-sample border keeps the smoothing kernel identical at tile seams.
+        const int TrailGrid = (int)(Size / TrailPitch) + 3;
+
+        // One reusable grid for the whole streamed city. Only the main thread reads
+        // the completed grid and it consumes it before submitting another request.
+        internal sealed class TrailPressure
+        {
+            readonly List<(Vector2 point, Vector2 axis, float depth)> snapshot = new();
+            List<(Vector2 point, Vector2 axis, float depth)> source;
+            float[] grid;
+            Task pending;
+
+            internal bool TryPrepare(List<(Vector2 point, Vector2 axis, float depth)> steps, out float[] ready)
+            {
+                ready = null;
+                if (pending != null)
+                {
+                    if (!pending.IsCompleted) return false;
+                    if (pending.IsFaulted)
+                    {
+                        Debug.LogException(pending.Exception);
+                        pending = null;
+                        return true; // Fall back to the synchronous workshop path.
+                    }
+                    // Painting replaces the list or appends steps. Unloading drops it.
+                    if (steps == source && steps.Count == snapshot.Count)
+                    {
+                        ready = grid;
+                        return true;
+                    }
+                }
+                source = steps;
+                snapshot.Clear();
+                snapshot.AddRange(steps);
+                grid ??= new float[TrailGrid * TrailGrid];
+                pending = Task.Run(() => RasterizeSteps(snapshot, grid));
+                return false;
+            }
+
+            internal static void RasterizeSteps(List<(Vector2 point, Vector2 axis, float depth)> steps, float[] pressure)
+            {
+                System.Array.Clear(pressure, 0, pressure.Length);
+                foreach (var (centre, axis, depth) in steps)
+                {
+                    var point = centre + Vector2.one * TrailPitch;
+                    const float reach = .26f;
+                    int x0 = Mathf.Max(0, Mathf.CeilToInt((point.x - reach) / TrailPitch));
+                    int x1 = Mathf.Min(TrailGrid - 1, Mathf.FloorToInt((point.x + reach) / TrailPitch));
+                    int z0 = Mathf.Max(0, Mathf.CeilToInt((point.y - reach) / TrailPitch));
+                    int z1 = Mathf.Min(TrailGrid - 1, Mathf.FloorToInt((point.y + reach) / TrailPitch));
+                    for (int z = z0; z <= z1; z++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float dx = x * TrailPitch - point.x, dz = z * TrailPitch - point.y;
+                        float sink = DeformableSnow.TrailPress(dx * axis.x + dz * axis.y,
+                            dx * axis.y - dz * axis.x, depth);
+                        ref float old = ref pressure[z * TrailGrid + x];
+                        if (sink > 0) old = Mathf.Max(old, sink);
+                        else if (old <= 0) old = Mathf.Min(old, sink);
+                    }
+                }
+            }
+        }
+
         // Split only edges reached by the brush. The decision depends on the
         // two endpoints, so adjacent triangles agree even across tile borders.
         // UV1 retains the original top and depth. Never re-cook the support mesh.
@@ -308,50 +407,23 @@ namespace Driving.Streets
             readonly Dictionary<(int, int), int> midpoints = new();
             float left, right, bottom, top;
 
-            const float Pitch = DeformableSnow.GrooveStep;
-            // The one-sample border keeps the smoothing kernel identical at tile seams.
-            const int Grid = (int)(Size / Pitch) + 3;
-            float[] pressure;
-
-            void RasterizeSteps(Tile tile)
-            {
-                pressure ??= new float[Grid * Grid];
-                System.Array.Clear(pressure, 0, pressure.Length);
-                foreach (var (centre, axis, depth) in tile.steps)
-                {
-                    var point = centre + Vector2.one * Pitch;
-                    const float reach = .26f;
-                    int x0 = Mathf.Max(0, Mathf.CeilToInt((point.x - reach) / Pitch));
-                    int x1 = Mathf.Min(Grid - 1, Mathf.FloorToInt((point.x + reach) / Pitch));
-                    int z0 = Mathf.Max(0, Mathf.CeilToInt((point.y - reach) / Pitch));
-                    int z1 = Mathf.Min(Grid - 1, Mathf.FloorToInt((point.y + reach) / Pitch));
-                    for (int z = z0; z <= z1; z++)
-                    for (int x = x0; x <= x1; x++)
-                    {
-                        float dx = x * Pitch - point.x, dz = z * Pitch - point.y;
-                        float sink = DeformableSnow.TrailPress(dx * axis.x + dz * axis.y,
-                            dx * axis.y - dz * axis.x, depth);
-                        ref float old = ref pressure[z * Grid + x];
-                        if (sink > 0) old = Mathf.Max(old, sink);
-                        else if (old <= 0) old = Mathf.Min(old, sink);
-                    }
-                }
-            }
+            float[] pressure, scratch;
 
             float Packed(int k) => .32f * pressure[k] + .17f *
-                (pressure[k-1] + pressure[k+1] + pressure[k-Grid] + pressure[k+Grid]);
+                (pressure[k-1] + pressure[k+1] + pressure[k-TrailGrid] + pressure[k+TrailGrid]);
 
             float TrailSink(float x, float z)
             {
-                x = Mathf.Clamp(x / Pitch + 1, 1, Grid - 2);
-                z = Mathf.Clamp(z / Pitch + 1, 1, Grid - 2);
-                int i = Mathf.Min((int)x, Grid - 3), j = Mathf.Min((int)z, Grid - 3);
-                int k = j * Grid + i;
+                x = Mathf.Clamp(x / TrailPitch + 1, 1, TrailGrid - 2);
+                z = Mathf.Clamp(z / TrailPitch + 1, 1, TrailGrid - 2);
+                int i = Mathf.Min((int)x, TrailGrid - 3), j = Mathf.Min((int)z, TrailGrid - 3);
+                int k = j * TrailGrid + i;
                 return Mathf.Lerp(Mathf.Lerp(Packed(k), Packed(k+1), x-i),
-                    Mathf.Lerp(Packed(k+Grid), Packed(k+Grid+1), x-i), z-j);
+                    Mathf.Lerp(Packed(k+TrailGrid), Packed(k+TrailGrid+1), x-i), z-j);
             }
 
-            internal void Apply(Tile tile, DeformableSnow snow, Mesh mesh, bool buildTrail = false, bool rebuild = false)
+            internal void Apply(Tile tile, DeformableSnow snow, Mesh mesh, bool buildTrail = false, bool rebuild = false,
+                float[] prepared = null)
             {
                 mesh.GetVertices(points);
                 mesh.GetUVs(1, layers);
@@ -368,7 +440,11 @@ namespace Driving.Streets
                 }
                 bool detailed = mesh == tile.trailDetail;
                 bool resampleLive = !buildTrail || tile.relief;
-                if (buildTrail) RasterizeSteps(tile);
+                if (buildTrail)
+                {
+                    pressure = prepared ?? (scratch ??= new float[TrailGrid * TrailGrid]);
+                    if (prepared == null) TrailPressure.RasterizeSteps(tile.steps, pressure);
+                }
                 var min = tile.disturbed.min;
                 var max = tile.disturbed.max;
                 for (int i = 0; i < points.Count; i++)

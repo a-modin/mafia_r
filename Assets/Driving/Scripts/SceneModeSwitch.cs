@@ -77,6 +77,7 @@ namespace Driving
         {
             get
             {
+                if (CityDriveBenchmark.Active) return CourtyardPath;
                 var path = PlayerPrefs.GetString(LastSceneKey, StartupPath);
                 if (System.Array.IndexOf(Paths, path) < 0) return StartupPath;
 #if UNITY_EDITOR
@@ -94,7 +95,8 @@ namespace Driving
 
         internal static void RememberScene(string path)
         {
-            if (System.Array.IndexOf(Paths, path) < 0 || PlayerPrefs.GetString(LastSceneKey) == path) return;
+            if (CityDriveBenchmark.Active || System.Array.IndexOf(Paths, path) < 0 ||
+                PlayerPrefs.GetString(LastSceneKey) == path) return;
             PlayerPrefs.SetString(LastSceneKey, path);
             PlayerPrefs.Save();
         }

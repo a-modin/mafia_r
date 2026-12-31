@@ -39,10 +39,25 @@ namespace Driving
             light.shadows == LightShadows.Soft && light.shadowCustomResolution is 512 or 1024 &&
             !light.useShadowMatrixOverride && (light.cullingMask | Mask) == -1;
 
-        internal static bool Near(Light[] lamps, Bounds bounds)
+        // Read each native light only once per pass. A single block can
+        // contain hundreds of mesh renderers inside the same three volumes.
+        readonly List<(Vector3 centre, float radiusSquared)> volumes = new(3);
+
+        internal void SampleVolumes(Light[] lamps)
         {
-            foreach (var light in lamps)
-                if (Eligible(light) && bounds.SqrDistance(light.transform.position) <= light.range * light.range) return true;
+            volumes.Clear();
+            foreach (var lamp in lamps)
+            {
+                if (!Eligible(lamp)) continue;
+                float range = lamp.range;
+                volumes.Add((lamp.transform.position, range * range));
+            }
+        }
+
+        internal bool Near(Bounds bounds)
+        {
+            foreach (var volume in volumes)
+                if (bounds.SqrDistance(volume.centre) <= volume.radiusSquared) return true;
             return false;
         }
 
@@ -61,9 +76,10 @@ namespace Driving
             return key;
         }
 
-        void Gather(CourtyardObjectEditor city, Light[] lamps)
+        void Gather(CourtyardObjectEditor city)
         {
-            city.GatherLampCasters(lamps, candidates);
+            if (volumes.Count == 0) return;
+            city.GatherLampCasters(this, candidates);
             geometry.Clear();
             foreach (var r in candidates)
             {
@@ -83,8 +99,10 @@ namespace Driving
         Hash128 Key(Light light)
         {
             keys.Clear();
+            Vector3 position = light.transform.position;
+            float radius = light.range;
             foreach (var caster in casters)
-                if (caster.bounds.SqrDistance(light.transform.position) <= light.range * light.range)
+                if (caster.bounds.SqrDistance(position) <= radius * radius)
                     keys.Add(caster.fingerprint);
             if (keys.Count == 0) return default;
             keys.Sort();
@@ -97,6 +115,8 @@ namespace Driving
         {
 #if UNITY_EDITOR
             using var measureLampCache = DriveMarkers.Measure(DrivePart.LampCache);
+#elif UNITY_STANDALONE_WIN
+            using var measureLampCache = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.LampCache);
 #endif
             if (!material) return;
             if (!city.CanCacheShadows || QualitySettings.shadows == ShadowQuality.Disable)
@@ -105,17 +125,19 @@ namespace Driving
                 return;
             }
             bool weather = snow != city.ShadowSnow;
+            refresh |= weather;
+            if (refresh) SampleVolumes(lamps);
             snow = city.ShadowSnow;
             for (int i = casters.Count - 1; i >= 0; i--)
             {
                 var caster = casters[i];
-                if (!weather && caster.Valid && (!refresh || Near(lamps, caster.bounds))) continue;
+                if (!weather && caster.Valid && (!refresh || Near(caster.bounds))) continue;
                 caster.Release();
                 casters.RemoveAt(i);
+                if (!refresh) SampleVolumes(lamps);
                 refresh = true;
             }
-            refresh |= weather;
-            if (refresh) Gather(city, lamps);
+            if (refresh) Gather(city);
 
             for (int i = slots.Count - 1; i >= 0; i--)
             {
@@ -137,7 +159,9 @@ namespace Driving
             }
 
             Active = 0;
-            bool uploaded = false;
+            // Keep existing shadows live. Wait a frame to install a new
+            // static map if physics is already deforming a vehicle.
+            bool uploaded = VehicleDamage.ImpactThisFrame;
             foreach (var slot in slots)
             {
                 if (slot.merge != null) { Active++; continue; }
@@ -147,7 +171,7 @@ namespace Driving
                     StopCapture(slot);
                     if (slot.data != null)
                     {
-                        writing = LampShadowStorage.Save(slot.path, slot.size, slot.data);
+                        slot.writer = writing = LampShadowStorage.Save(slot.path, slot.size, slot.data);
                         slot.PrepareCoverage();
                     }
                     else
@@ -178,7 +202,7 @@ namespace Driving
                     texture.Apply(false, true);
                     slot.texture = texture;
                 }
-                slot.data = null;
+                slot.Recycle();
                 Connect(slot);
                 uploaded = true;
             }
@@ -222,7 +246,11 @@ namespace Driving
             {
                 if (slot != baking || slot.finished) return;
                 slot.finished = true;
-                if (!request.hasError) slot.data = request.GetData<byte>().ToArray();
+                if (request.hasError) return;
+                var source = request.GetData<byte>();
+                if (source.Length != slot.size * slot.size * sizeof(float)) return;
+                slot.data = LampShadowStorage.RentDepth(slot.size);
+                source.CopyTo(slot.data);
             });
             copy.AddCommandBuffer(LightEvent.AfterShadowMap, cb);
         }
@@ -260,6 +288,9 @@ namespace Driving
         void Release(Slot slot)
         {
             if (slot == baking) StopCapture(slot);
+            // An abandoned task may still read its array. Let it finish and
+            // drop the reference instead of racing it for a pooled buffer.
+            if (slot.coverage == null || slot.coverage.IsCompleted) slot.Recycle();
             if (slot.merge != null)
             {
                 if (slot.light)
@@ -285,7 +316,11 @@ namespace Driving
         internal void Dispose()
         {
             Clear();
-            if (material) Object.Destroy(material);
+            if (material)
+            {
+                if (Application.isPlaying) Object.Destroy(material);
+                else Object.DestroyImmediate(material);
+            }
         }
 
         sealed class Slot
@@ -296,6 +331,13 @@ namespace Driving
             internal readonly int size;
             internal readonly float readyAt;
             internal Task<byte[]> read;
+            internal Task writer;
+            internal void Recycle()
+            {
+                LampShadowStorage.RecycleDepth(data, writer);
+                data = null;
+                writer = null;
+            }
             internal Texture texture;
             internal Mesh tiles;
             internal Task<LampShadowStorage.Coverage> coverage;

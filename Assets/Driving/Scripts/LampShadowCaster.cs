@@ -13,7 +13,7 @@ namespace Driving
 
         // Only inspect resident objects. Everything absent from this allowlist,
         // including deformable snow, bending shrubs and animated LODs, stays live.
-        internal void GatherLampCasters(Light[] lamps, List<MeshRenderer> result)
+        internal void GatherLampCasters(LampShadowCache cache, List<MeshRenderer> result)
         {
             result.Clear();
             foreach (var prop in awakeProps)
@@ -23,14 +23,14 @@ namespace Driving
                     or Model.Dome or Model.Slide or Model.HockeyRink or Model.Substation or Model.RuinedWall)) continue;
                 var root = prop.root;
                 if (!root || !root.activeInHierarchy ||
-                    !LampShadowCache.Near(lamps, new Bounds(root.transform.position, Vector3.one * (2 * Margin(model))))) continue;
+                    !cache.Near(new Bounds(root.transform.position, Vector3.one * (2 * Margin(model))))) continue;
                 if (model is (Model.LargeSpruce or Model.NewYearSpruce) && root.TryGetComponent<SpruceImpact>(out var tree) && tree.HasLocalSnow) continue;
                 var garage = model == Model.MetalGarage ? root.GetComponent<MetalGarage>() : null;
                 root.GetComponentsInChildren(false, shadowParts);
                 foreach (var r in shadowParts)
                 {
                     if (r.gameObject.layer != 0 || !r.enabled || r.forceRenderingOff ||
-                        !LampShadowCache.Near(lamps, r.bounds)) continue;
+                        !cache.Near(r.bounds)) continue;
                     if (model == Model.House && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly) continue;
                     if (garage && (r.transform.IsChildOf(garage.left) || r.transform.IsChildOf(garage.right) ||
                         r.transform.IsChildOf(garage.wicket) || (garage.padlock && r.transform.IsChildOf(garage.padlock.transform)))) continue;

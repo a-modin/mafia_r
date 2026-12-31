@@ -111,10 +111,30 @@ namespace Driving
 
         // The distant shader needs the signed change, independent of the base
         // mesh. Groove samples already sit on the texture lattice.
-        internal float StreetDisplacement(Vector2Int key)
+        internal void StreetDisplacementRow(int firstX, int z, System.Span<float> row)
         {
-            walkingGrooves.TryGetValue(key, out float sink);
-            return BankShift(key.x * GrooveStep, key.y * GrooveStep) - sink;
+            walkingGrooves.ReadRow(firstX, z, row);
+            if (offsets.Count == 0)
+            {
+                for (int x = 0; x < row.Length; x++) row[x] = -row[x];
+                return;
+            }
+            // Ten successive groove samples normally share the same four
+            // plough heights. Keep the interpolation identical to BankShift.
+            float v = z * GrooveStep / CutStep;
+            int j = Mathf.FloorToInt(v), previous = int.MinValue;
+            Vector4 corners = default;
+            for (int x = 0; x < row.Length; x++)
+            {
+                float u = (firstX + x) * GrooveStep / CutStep;
+                int i = Mathf.FloorToInt(u);
+                if (i != previous)
+                {
+                    offsets.Corners(i,j,out corners.x,out corners.y,out corners.z,out corners.w);
+                    previous = i;
+                }
+                row[x] = InterpolateSurface(corners, u-i, v-j) - row[x];
+            }
         }
 
         float BankShift(float x, float z)
@@ -122,10 +142,7 @@ namespace Driving
             if (offsets.Count == 0) return 0;
             float u = x / CutStep, v = z / CutStep;
             int i = Mathf.FloorToInt(u), j = Mathf.FloorToInt(v);
-            offsets.TryGetValue(new Vector2Int(i,j), out float a);
-            offsets.TryGetValue(new Vector2Int(i+1,j), out float b);
-            offsets.TryGetValue(new Vector2Int(i,j+1), out float c);
-            offsets.TryGetValue(new Vector2Int(i+1,j+1), out float d);
+            offsets.Corners(i,j,out float a,out float b,out float c,out float d);
             return InterpolateSurface(new Vector4(a,b,c,d), u-i, v-j);
         }
 

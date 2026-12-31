@@ -27,6 +27,38 @@ namespace Driving.Tests
         {
             var m=interactions.GetType().GetMethod(method); Assert.That(m,Is.Not.Null,"Missing "+method); return m.Invoke(interactions,args);
         }
+        [Test] public void ReusedLightingRespondsToReverseAndRepairs()
+        {
+            var effects = root.AddComponent<VehicleEffects>();
+            effects.vehicle = car;
+            var lens = GameObject.CreatePrimitive(PrimitiveType.Cube).GetComponent<Renderer>();
+            var light = new GameObject("Reverse lamp").AddComponent<Light>();
+            effects.reverseLenses = new[] { lens };
+            effects.reverseLights = new[] { light };
+            var tick = typeof(VehicleEffects).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+            void Step() => tick.Invoke(effects, null);
+            Step();
+            Step();
+            Assert.Zero(light.intensity);
+            car.body.linearVelocity = Vector3.back;
+            Step();
+            Assert.AreEqual(.35f, light.intensity);
+            lens.enabled = light.enabled = false;
+            Step();
+            Assert.IsFalse(lens.HasPropertyBlock());
+            Assert.Zero(light.intensity);
+            lens.enabled = light.enabled = true;
+            Step();
+            Assert.IsTrue(lens.HasPropertyBlock());
+            Assert.AreEqual(.35f, light.intensity);
+            lens.SetPropertyBlock(null);
+            Step();
+            Assert.IsTrue(lens.HasPropertyBlock());
+            car.body.linearVelocity = Vector3.zero;
+            Step();
+            Assert.Zero(light.intensity);
+        }
+
         [Test] public void DoorsAndLidsAnimateAndCloseExactly()
         {
             AddInteractions(); var panels=(Transform[])interactions.GetType().GetField("panels").GetValue(interactions);
@@ -52,6 +84,23 @@ namespace Driving.Tests
             controls.SetPanelOpen(0, false);
             controls.Advance(.5f);
             Assert.That(Quaternion.Angle(controls.panels[0].localRotation, Quaternion.identity), Is.LessThan(.01f));
+        }
+        [Test] public void IdleCarDoesNotDirtyPanelAndWindowTransforms()
+        {
+            AddInteractions();
+            var controls = (VehicleInteractions)interactions;
+            var window = new GameObject("Window").transform;
+            window.SetParent(controls.panels[0]);
+            controls.windows = new[] { window };
+            controls.Advance(.02f);
+            foreach (var panel in controls.panels) panel.hasChanged = false;
+            window.hasChanged = false;
+            controls.Advance(.02f);
+            foreach (var panel in controls.panels) Assert.IsFalse(panel.hasChanged);
+            Assert.IsFalse(window.hasChanged);
+            controls.SetPanelOpen(0, true);
+            controls.Advance(.02f);
+            Assert.IsTrue(controls.panels[0].hasChanged);
         }
         [Test]
         public void ClearDayTurnsOffLitCarsAndAllowsManualHeadlightsUntilDusk()

@@ -17,6 +17,8 @@ namespace Driving
         readonly List<Vector3> centres = new();
         readonly List<Vector3> directions = new();
         readonly List<Color> colours = new();
+        readonly List<Vector2> corners = new();
+        readonly List<int> triangles = new();
 
         public void Initialize(Light[] lamps, bool movingHeadlights = false)
         {
@@ -38,13 +40,18 @@ namespace Driving
             material.SetFloat("_Brightness", 1f);
             mesh.Clear();
             UpdateLights();
-            var corners = new List<Vector2>(centres.Count);
-            var triangles = new List<int>();
+            corners.Clear();
+            triangles.Clear();
             for (int first = 0; first < centres.Count; first += 4)
             {
                 for (int i = 0; i < 4; i++)
                     corners.Add(new Vector2((i & 1) * 2 - 1, (i >> 1) * 2 - 1));
-                triangles.AddRange(new[] { first, first+1, first+2, first+2, first+1, first+3 });
+                triangles.Add(first);
+                triangles.Add(first + 1);
+                triangles.Add(first + 2);
+                triangles.Add(first + 2);
+                triangles.Add(first + 1);
+                triangles.Add(first + 3);
             }
             mesh.SetUVs(0, corners);
             mesh.SetTriangles(triangles, 0, false);

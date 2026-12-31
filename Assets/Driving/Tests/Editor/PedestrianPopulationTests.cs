@@ -9,6 +9,106 @@ namespace Driving.Tests
     public sealed class PedestrianPopulationTests
     {
         [Test]
+        public void NearbyPavementSpansNegativeBlocksAndCountsSharedSeamsOnce()
+        {
+            var map = new PedestrianMap();
+            var points = new List<Vector2Int>();
+            for (int x = -512; x <= 512; x += 2)
+                for (int y = -192; y <= 192; y += 16) points.Add(new Vector2Int(x, y));
+            map.Add(points);
+            map.Add(points);
+            var starts = new List<Vector2>();
+            foreach (var centre in new[] { Vector2.zero, new Vector2(-32.1f, 16.25f), new Vector2(192, -32) })
+            {
+                map.Nearby(centre, starts);
+                var expected = new HashSet<Vector2>(points.Select(PedestrianMap.Point)
+                    .Where(p => (p - centre).sqrMagnitude >= 100 && (p - centre).sqrMagnitude <= 8100));
+                Assert.AreEqual(expected.Count, starts.Count);
+                Assert.IsTrue(expected.SetEquals(starts));
+            }
+        }
+
+        [Test]
+        public void RouteSearchReusesLocalWindowOnEitherSideOfTheOrigin()
+        {
+            var map = new PedestrianMap();
+            var cells = new List<Vector2Int>();
+            foreach (int centre in new[] { -640, 640 })
+                for (int i = -90; i <= 90; i++) cells.Add(new Vector2Int(centre + i, centre));
+            map.Add(cells);
+            var route = new List<Vector2>();
+            var random = Random.state;
+            try
+            {
+                foreach (int centre in new[] { -640, 640, -640 })
+                {
+                    var p = PedestrianMap.Point(new Vector2Int(centre, centre));
+                    Assert.IsTrue(map.Route(p, route, Vector2.right));
+                    Assert.That(route[0].x - p.x, Is.InRange(6f, 40f));
+                    Assert.AreEqual(p.x + PedestrianMap.Step, route[^1].x);
+                    Assert.IsTrue(route.TrueForAll(map.Contains));
+                }
+            }
+            finally { Random.state = random; }
+        }
+
+        [Test]
+        public void ApproachingAnotherControllerRestoresDistantWalkerBeforeContact()
+        {
+            WithPavement((population, root) =>
+            {
+                var walker = Person(population, root, 0, 0);
+                var other = Person(population, root, 0, 1);
+                walker.SetDetail(false);
+                other.SetDetail(false);
+                Physics.SyncTransforms();
+                var shapes = new Collider[16];
+                var bounds = walker.actor.controller.bounds;
+                Assert.IsFalse(PedestrianImpact.TryFind(bounds, ref shapes, 2f, walker.actor, out var close));
+                Assert.IsTrue(close.NearBody);
+                other.actor.controller.enabled = false;
+                Physics.SyncTransforms();
+                Assert.IsFalse(PedestrianImpact.TryFind(bounds, ref shapes, 2f, walker.actor, out var alone));
+                Assert.IsFalse(alone.NearBody);
+            });
+        }
+
+        [Test]
+        public void OffscreenWalkerCombinesShortStepsAndResumesAtFullRate()
+        {
+            WithPavement((population, root) =>
+            {
+                var walker = Person(population, root, 0, 0);
+                Physics.SyncTransforms();
+                walker.Tick(.02f);
+                float start = walker.Position.x;
+                walker.SetDetail(false);
+                int moves = 0;
+                for (int i = 0; i < 60; i++)
+                {
+                    float before = walker.Position.x;
+                    walker.Tick(.02f);
+                    if (walker.Position.x > before + .001f) moves++;
+                    Assert.Less(walker.Position.x - before, .08f);
+                }
+                Assert.That(moves, Is.InRange(19, 23));
+                Assert.That(walker.Position.x - start, Is.EqualTo(1.5f).Within(.055f));
+                for (int i = 0; i < 5; i++)
+                {
+                    float before = walker.Position.x;
+                    walker.Tick(.02f, nearBody: true);
+                    Assert.Greater(walker.Position.x, before + .02f);
+                }
+                walker.Tick(.02f);
+                walker.SetDetail(true);
+                float restored = walker.Position.x;
+                walker.Tick(.02f);
+                Assert.Greater(walker.Position.x, restored + .02f);
+                Assert.That(walker.Position.x - start, Is.EqualTo(67 * .025f).Within(.01f));
+            });
+        }
+
+        [Test]
         public void DistantWalkerKeepsItsControllerAndRestoresOriginalAnimationSettings()
         {
             WithPavement((population, root) =>

@@ -7,6 +7,71 @@ namespace Driving.Tests
     public class DeformableSnowTests
     {
         [Test]
+        public void StreetHeightCacheKeepsWheelCutsLiveAndResetsAfterAnEdit()
+        {
+            var root = new GameObject("Street snow cache");
+            var ground = new Streets.StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                var workshop = root.AddComponent<Streets.StreetWorkshop>();
+                ground.Build(new Streets.StreetPlan { cover = Streets.Cover.Packed, groundSnowCm = 45, snowReliefCm = 0 });
+                var snow = DeformableSnow.CreateStreetBanks(workshop, ground, null, null);
+                var point = new Vector2(-1, -2);
+                Assert.AreEqual(.45f, snow.SnowSurfaceY(point), .001f);
+                snow.StampStreetTyre(new Vector3(-1, .025f, -3), new Vector3(-1, .025f, -1));
+                Assert.Less(snow.SnowSurfaceY(point), .1f);
+                Assert.AreEqual(.45f, snow.VehicleSurfaceY(point), .001f);
+                // Include one sample across each tile seam, just like the GPU texture.
+                var row = new float[643];
+                void CheckDisplacement()
+                {
+                    snow.StreetDisplacementRow(-321, -64, row);
+                    for (int i = 0; i < row.Length; i++)
+                    {
+                        float x = (i - 321) * DeformableSnow.GrooveStep;
+                        Assert.AreEqual(snow.StreetSurfaceY(x, -2f, .45f, .425f) - .45f, row[i], .00001f);
+                    }
+                }
+                CheckDisplacement();
+                snow.PushSnow(new Vector2(1f, -1.5f), Vector2.up, .85f, Vector2.one * .025f, 1.4f);
+                Assert.Less(snow.VehicleSurfaceY(new Vector2(1f, -2f)), .3f);
+                CheckDisplacement();
+                ground.Build(new Streets.StreetPlan { cover = Streets.Cover.Packed, groundSnowCm = 32, snowReliefCm = 0 });
+                snow.ResetStreetBanks();
+                Assert.AreEqual(.32f, snow.SnowSurfaceY(point), .001f);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); ground.Dispose(); }
+        }
+
+        [Test]
+        public void GrooveInterpolationMatchesAcrossFourRegionsAndEmptyNeighbours()
+        {
+            var root = new GameObject("Snow sample borders");
+            try
+            {
+                var snow = root.AddComponent<DeformableSnow>();
+                snow.SetSnowHeight(.3f);
+                snow.Initialize();
+                const float step = DeformableSnow.GrooveStep;
+                float Press(float centre)
+                {
+                    var point = new Vector3(centre, 0, centre);
+                    Assert.Greater(snow.PressLegPath(point, point, 1f), 0);
+                    Assert.That(snow.SnowSurfaceY(Vector2.one * centre), Is.EqualTo(.027f).Within(.00001f));
+                    return snow.SnowSurfaceY(Vector2.one * (centre - .5f * step));
+                }
+
+                float middle = Press(3f);
+                Assert.That(middle, Is.InRange(.028f, .29f));
+                Assert.AreEqual(.3f, snow.SnowSurfaceY(Vector2.one * -.5f * step), .00001f);
+                Assert.AreEqual(middle, Press(0f), .00001f);
+                Assert.AreEqual(middle, Press(-10f), .00001f);
+                Assert.AreEqual(middle, Press(10f), .00001f);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void CrateMeltIsGradualAndDoesNotStackOrRefillExistingCuts()
         {
             var root = new GameObject("Crate melt");

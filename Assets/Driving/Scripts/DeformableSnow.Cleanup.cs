@@ -50,10 +50,56 @@ namespace Driving
 
             public bool TryGetValue(Vector2Int key, out T value)
             {
-                var region = Region(key, false);
+                var region = Count == 0 ? null : Region(key, false);
                 if (region != null) return region.TryGetValue(Index(key), out value);
                 value = default;
                 return false;
+            }
+
+            // Read a contiguous row, including the extra samples from adjacent
+            // tiles used for displacement filtering. Resolve each region once.
+            public void ReadRow(int x, int z, System.Span<T> row)
+            {
+                while (!row.IsEmpty)
+                {
+                    var key = new Vector2Int(x, z);
+                    var region = Region(key, false);
+                    int count = Mathf.Min(row.Length, origin.x + span - x);
+                    if (region == null) row.Slice(0, count).Clear();
+                    else
+                    {
+                        int start = Index(key);
+                        for (int i = 0; i < count; i++) region.TryGetValue(start + i, out row[i]);
+                    }
+                    x += count;
+                    row = row.Slice(count);
+                }
+            }
+
+            // Bilinear sampling normally needs one region lookup. Near a seam the
+            // four corners can belong to four different regions, including empty ones.
+            public void Corners(int x, int z, out T a, out T b, out T c, out T d)
+            {
+                var key = new Vector2Int(x, z);
+                var region = Region(key, false);
+                if (x == origin.x + span - 1 || z == origin.y + span - 1)
+                {
+                    TryGetValue(key, out a);
+                    TryGetValue(new Vector2Int(x + 1, z), out b);
+                    TryGetValue(new Vector2Int(x, z + 1), out c);
+                    TryGetValue(new Vector2Int(x + 1, z + 1), out d);
+                    return;
+                }
+                if (region == null)
+                {
+                    a = b = c = d = default;
+                    return;
+                }
+                int index = Index(key);
+                region.TryGetValue(index, out a);
+                region.TryGetValue(index + 1, out b);
+                region.TryGetValue(index + span, out c);
+                region.TryGetValue(index + span + 1, out d);
             }
 
             public T this[Vector2Int key]

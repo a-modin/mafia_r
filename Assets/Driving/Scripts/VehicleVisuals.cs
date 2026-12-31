@@ -92,7 +92,10 @@ namespace Driving
                 if (!wheel || !wheel.enabled || !visuals[i]) continue;
                 wheel.GetWorldPose(out Vector3 position, out Quaternion rotation);
                 if (rotationOffsets != null && i < rotationOffsets.Length) rotation *= rotationOffsets[i];
-                visuals[i].SetPositionAndRotation(position, rotation);
+                var visual = visuals[i];
+                visual.GetPositionAndRotation(out var current, out var orientation);
+                if (!position.Equals(current) || !rotation.Equals(orientation))
+                    visual.SetPositionAndRotation(position, rotation);
                 punctures?[i]?.Deform();
             }
         }

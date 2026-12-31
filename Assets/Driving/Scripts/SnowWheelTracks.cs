@@ -177,10 +177,16 @@ namespace Driving
                 return;
             }
             bool grounded=false, rearGrounded=false;
+            float dt = Time.fixedDeltaTime;
+            float maximum = Mathf.Max(1.5f,vehicle.SpeedKph/3.6f*dt*3f);
+            int hitMask = 0;
             for(int i=0;i<Mathf.Min(connected.Length,wheels.Length);i++)
             {
                 var wheel=wheels[i];
                 if(!wheel || !wheel.enabled || !wheel.GetGroundHit(out var hit)) { connected[i]=false; continue; }
+                // SweepHull uses these same contacts before the next physics step.
+                hitMask |= 1 << i;
+                wheelBottoms[i] = hit.point.y;
                 bool onSnowMap = snowy && (streetBanks ? snow.StreetContact(hit) : DeformableSnow.Covers(hit.point));
                 if (i < 4) grounded |= onSnowMap;
                 else rearGrounded |= onSnowMap;
@@ -188,9 +194,11 @@ namespace Driving
                 var motion=Vector3.ProjectOnPlane(body.GetPointVelocity(hit.point),hit.normal);
                 float speed=motion.magnitude;
                 bool onRim = vehicle.OnRim(i);
-                float rolling = Mathf.Max(speed, Mathf.Abs(wheel.rpm) * wheel.radius * (Mathf.PI / 30f));
-                if (!onRim && rolling > .08f)
-                    UpdateTreadSnow(i, onSnowMap && snow.PacksTyre(hit.point), rolling, Time.fixedDeltaTime);
+                float radius = wheel.radius;
+                float treadSpeed = wheel.rpm * radius * (Mathf.PI / 30f);
+                float rolling = Mathf.Max(speed, Mathf.Abs(treadSpeed));
+                if (!onRim && tyres[i] && rolling > .08f)
+                    UpdateTreadSnow(i, onSnowMap && snow.PacksTyre(hit.point), rolling, dt);
                 if (!tracks)
                 {
                     connected[i] = false;
@@ -207,20 +215,19 @@ namespace Driving
                 if(brake>0f)
                 {
                     float forwardSpeed=Mathf.Abs(Vector3.Dot(motion,hit.forwardDir));
-                    float treadSpeed=Mathf.Abs(wheel.rpm)*wheel.radius*(2f*Mathf.PI/60f);
-                    float lockup=Mathf.Clamp01((forwardSpeed-treadSpeed)/Mathf.Max(.5f,forwardSpeed));
+                    float lockup=Mathf.Clamp01((forwardSpeed-Mathf.Abs(treadSpeed))/Mathf.Max(.5f,forwardSpeed));
                     braking=brake*Mathf.InverseLerp(.1f,1f,speed)*Mathf.Lerp(.35f,1f,lockup);
                 }
                 bool burnout = i >= 2 && i < 4 && vehicle.BrakeBurnout && vehicle.EngineRunning;
                 float spin;
+                float torque = wheel.motorTorque;
                 if (burnout)
                 {
                     // A shift cuts drive torque while the tyre is still throwing snow.
-                    float treadSpeed = wheel.rpm * wheel.radius * (2f * Mathf.PI / 60f);
                     float excess = treadSpeed - Vector3.Dot(motion, hit.forwardDir);
                     spin = Mathf.InverseLerp(.4f, 4f, excess);
                 }
-                else spin = wheel.motorTorque!=0f ? Wheelspin(wheel,hit,motion) : 0f;
+                else spin = torque!=0f ? Wheelspin(torque,treadSpeed,hit,motion) : 0f;
                 float jet = spin * (1f - Mathf.InverseLerp(.5f, 2f, speed));
                 if(snow.WheelSprayEnabled && (onSnowMap || jet > 0f || slide > 0f || burnout && spin > 0f))
                 {
@@ -228,17 +235,17 @@ namespace Driving
                     bool spinning = slide <= 0f && (burnout || jet > 0f);
                     float rate = burnout && spinning ? 160f * spin : Mathf.Min(speed,15f)*1.5f + slip*48f
                         + jet * (spinning ? 96f : 16f);
-                    sprayCarry[i] += rate * Time.fixedDeltaTime;
+                    sprayCarry[i] += rate * dt;
                     int count=Mathf.FloorToInt(sprayCarry[i]);
                     sprayCarry[i]-=count;
                     bool dirt = count > 0 && (!onSnowMap || snow.DirtyAt(hit.point));
                     if (count > 0 && spinning)
                     {
                         // Drive torque can briefly drop to zero during a burnout shift.
-                        float direction = burnout ? 1f : Mathf.Sign(wheel.motorTorque);
+                        float direction = burnout ? 1f : Mathf.Sign(torque);
                         var backward = -hit.forwardDir.normalized * direction;
                         var outward = i % 2 == 0 ? -side : side;
-                        var origin = hit.point + backward * (wheel.radius * .7f);
+                        var origin = hit.point + backward * (radius * .7f);
                         if (snow.WithinSnowBounds(origin.x, origin.z))
                             origin.y = Mathf.Max(origin.y, snow.SnowSurfaceY(GroundPoint(origin)));
                         snow.ThrowSpinSpray(origin, backward, outward, spin, dirt, count);
@@ -254,14 +261,13 @@ namespace Driving
                     {
                         var outward=i%2==0 ? -side : side;
                         var kick=motion*.5f+outward*(1f+slip)+side*lateral*.3f
-                            -hit.forwardDir*(Mathf.Sign(wheel.motorTorque)*spin*5f);
+                            -hit.forwardDir*(Mathf.Sign(torque)*spin*5f);
                         snow.ThrowWheelSpray(hit.point,new Vector3(kick.x,0,kick.z),dirt,count);
                     }
                 }
                 if (!onSnowMap) { connected[i]=false; continue; }
                 float distance=Vector3.Distance(previous[i],hit.point);
                 // Reject resets/pooling teleports, not ordinary high-speed FixedUpdate segments.
-                float maximum=Mathf.Max(1.5f,vehicle.SpeedKph/3.6f*Time.fixedDeltaTime*3f);
                 bool join=connected[i] && wasOnRim[i]==onRim && (streetBanks || surfaces[i]==hit.collider) && distance<maximum;
                 float skid=Mathf.Max(spin,Mathf.Max(slide,braking));
                 if(!join || distance>0.015f || skid>previousSkid[i]+1f/255f)
@@ -292,11 +298,11 @@ namespace Driving
             }
             if (!tracks) return;
             if (grounded && wheels.Length >= 4 && wheels[0] && wheels[1] && wheels[2] && wheels[3])
-                SweepHull(snow, tractor, vehicle.body, 0, 2);
+                SweepHull(snow, tractor, vehicle.body, 0, 2, hitMask);
             else tractor.active = false;
             if (trailer == null) return;
             if (rearGrounded && wheels.Length == 6 && wheels[4] && wheels[5] && trailer.hull)
-                SweepHull(snow, trailer, trailer.hull.attachedRigidbody, 4, 4);
+                SweepHull(snow, trailer, trailer.hull.attachedRigidbody, 4, 4, hitMask);
             else trailer.active = false;
         }
         internal void UpdateTreadSnow(int index, bool freshSnow, float speed, float dt)
@@ -321,27 +327,26 @@ namespace Driving
             treadBlock.SetFloat(TreadSnow, amount);
             tyre.SetPropertyBlock(treadBlock);
         }
-        float Wheelspin(WheelCollider wheel,WheelHit hit,Vector3 motion)
+        float Wheelspin(float torque,float treadSpeed,WheelHit hit,Vector3 motion)
         {
-            float direction=Mathf.Sign(wheel.motorTorque);
-            float tread=wheel.rpm*wheel.radius*(2f*Mathf.PI/60f)*direction;
+            float direction=Mathf.Sign(torque);
+            float tread=treadSpeed*direction;
             float road=Vector3.Dot(motion,hit.forwardDir)*direction;
             float excess=tread-road;
             // Both tests matter: RPM oscillates near rest, and at speed a small
             // tread/road mismatch is normal even when the tyre has traction.
             float spin=Mathf.InverseLerp(.08f,.85f,excess)*Mathf.InverseLerp(.05f,.24f,excess/Mathf.Max(1f,tread));
-            spin*=Mathf.InverseLerp(.08f,.45f,Mathf.Abs(wheel.motorTorque)/Mathf.Max(1f,vehicle.rearWheelTorque));
+            spin*=Mathf.InverseLerp(.08f,.45f,Mathf.Abs(torque)/Mathf.Max(1f,vehicle.rearWheelTorque));
             return tread<.2f ? 0f : spin;
         }
         static Vector2 GroundPoint(Vector3 point) => new Vector2(point.x,point.z);
-        static float WheelBottom(WheelCollider wheel)
+        static float AirborneWheelBottom(WheelCollider wheel)
         {
             if (!wheel.enabled) return wheel.transform.position.y - wheel.radius;
-            if(wheel.GetGroundHit(out var hit)) return hit.point.y;
             wheel.GetWorldPose(out var centre,out _);
             return centre.y-wheel.radius*Mathf.Abs(wheel.transform.lossyScale.y);
         }
-        void SweepHull(DeformableSnow snow, HullSweep sweep, Rigidbody body, int front, int rear)
+        void SweepHull(DeformableSnow snow, HullSweep sweep, Rigidbody body, int front, int rear, int hitMask)
         {
             if (sweep.active && body.IsSleeping()) return;
             var wheels = vehicle.TrackWheels;
@@ -368,7 +373,8 @@ namespace Driving
                 Mathf.Max(1.5f, body.linearVelocity.magnitude * Time.fixedDeltaTime * 3f);
             sweep.lastCentre = centre;
             sweep.active = true;
-            for (int i = front; i <= rear+1; i++) wheelBottoms[i] = WheelBottom(wheels[i]);
+            for (int i = front; i <= rear+1; i++)
+                if ((hitMask & (1 << i)) == 0) wheelBottoms[i] = AirborneWheelBottom(wheels[i]);
 
             SweepFace(snow, body, ref sweep.faces[0], centre + forward*halfLength, forward, halfWidth, track, front, front+1, reset);
             SweepFace(snow, body, ref sweep.faces[1], centre - forward*halfLength, -forward, halfWidth, track, rear+1, rear, reset);

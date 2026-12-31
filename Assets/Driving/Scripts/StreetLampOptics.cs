@@ -14,7 +14,18 @@ namespace Driving
         HashSet<string> glassFaces,boltFaces;
         public int RemovedBoltTriangles { get; private set; }
         public int ConfiguredLights { get; private set; }
-        public void Configure(WorldAtmosphere world)
+        // A streamed neighbour must not move a light that has already bent
+        // in a collision. Keep bindings only for the current set of posts.
+        Dictionary<Light, Renderer[]> bindings = new(), spare = new();
+        Renderer[] configuredBulbs;
+        internal bool TryGetBulbs(Light light, Renderer[] bulbs, out Renderer[] local)
+        {
+            local = null;
+            return configuredBulbs == bulbs && bindings.TryGetValue(light, out local);
+        }
+
+        public void Configure(WorldAtmosphere world) => Configure(world, false);
+        internal void Configure(WorldAtmosphere world, bool streaming)
         {
             if(world.streetLights==null) return;
             if(glassFaces==null)
@@ -37,10 +48,20 @@ namespace Driving
                 lensMaterial.SetFloat("_Glossiness",.25f); lensMaterial.EnableKeyword("_EMISSION");
                 lensMaterial.globalIlluminationFlags=MaterialGlobalIlluminationFlags.None;
             }
-            var bulbs=new List<Renderer>(); ConfiguredLights=0;
+            var bulbs = new List<Renderer>(world.streetLights.Length);
+            ConfiguredLights = 0;
+            spare.Clear();
             foreach(var light in world.streetLights)
             {
                 if(!light) continue;
+                if (streaming && bindings.TryGetValue(light, out var existing))
+                {
+                    spare[light] = existing;
+                    bulbs.AddRange(existing);
+                    ConfiguredLights++;
+                    continue;
+                }
+                int firstBulb = bulbs.Count;
                 var post=light.transform.parent;
                 var model=post?post.Find("Imported lamp visual"):null;
                 if(!model) continue;
@@ -77,9 +98,15 @@ namespace Driving
                 light.transform.localPosition=new Vector3(glassBounds.center.x,glassBounds.min.y-.12f,glassBounds.center.z);
                 light.type=LightType.Spot; light.spotAngle=145f; light.innerSpotAngle=100f;
                 light.transform.localRotation=Quaternion.Euler(90,0,0);
+                var local = new Renderer[bulbs.Count - firstBulb];
+                bulbs.CopyTo(firstBulb, local, 0, local.Length);
+                spare[light] = local;
                 ConfiguredLights++;
             }
-            if(bulbs.Count>0) world.streetBulbs=bulbs.ToArray();
+            (bindings, spare) = (spare, bindings);
+            spare.Clear();
+            if (bulbs.Count > 0 || (configuredBulbs != null && configuredBulbs == world.streetBulbs))
+                world.streetBulbs = configuredBulbs = bulbs.ToArray();
         }
         Mesh SplitGlass(Mesh source)
         {

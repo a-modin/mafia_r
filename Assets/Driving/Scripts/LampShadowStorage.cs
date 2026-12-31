@@ -54,6 +54,34 @@ namespace Driving
             }
         }
 
+        // Three simultaneous lamp slots. Return a depth buffer only after
+        // coverage, upload and any background compression have finished.
+        static readonly Stack<byte[]> full = new(3), half = new(3);
+
+        internal static byte[] RentDepth(int size)
+        {
+            var pool = size == 1024 ? full : size == 512 ? half : null;
+            if (pool != null)
+                lock (pool)
+                    if (pool.Count > 0) return pool.Pop();
+            return new byte[checked(size * size * sizeof(float))];
+        }
+
+        internal static void ReturnDepth(byte[] data)
+        {
+            var pool = data?.Length == 1024 * 1024 * sizeof(float) ? full : data?.Length == 512 * 512 * sizeof(float) ? half : null;
+            if (pool == null) return;
+            lock (pool)
+                if (pool.Count < 3) pool.Push(data);
+        }
+
+        internal static void RecycleDepth(byte[] data, Task writer)
+        {
+            if (data == null) return;
+            if (writer == null || writer.IsCompleted) ReturnDepth(data);
+            else writer.ContinueWith(_ => ReturnDepth(data), TaskScheduler.Default);
+        }
+
         internal static Task<byte[]> Load(string path, int size) => Task.Run(() =>
         {
             byte[] data = null;
@@ -61,7 +89,7 @@ namespace Driving
             {
                 if (reader.ReadInt32() != size) throw new InvalidDataException();
                 using var gzip = new GZipStream(reader.BaseStream, CompressionMode.Decompress);
-                data = new byte[size * size * sizeof(float)];
+                data = RentDepth(size);
                 for (int i = 0; i < data.Length;)
                 {
                     int n = gzip.Read(data, i, data.Length - i);
@@ -70,7 +98,9 @@ namespace Driving
                 }
                 if (gzip.ReadByte() != -1) throw new InvalidDataException();
             });
-            return ok ? data : null;
+            if (ok) return data;
+            ReturnDepth(data);
+            return null;
         });
 
         internal static Task<bool> Save(string path, int size, byte[] data) => Task.Run(() =>

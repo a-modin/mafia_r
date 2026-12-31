@@ -295,6 +295,7 @@ namespace Driving
         public void SetWalking(bool walking,Vector3 position)
         {
             StopEscape();
+            passer?.CancelDeferredStep();
             passer?.LeaveBench();
             if (TryGetComponent<ShotReaction>(out var reaction)) reaction.ResetPose();
             punch = finishingPose = null;
@@ -448,6 +449,7 @@ namespace Driving
 
         void Fall(Vector3 velocity, Vector3 contact, float rollover, bool recover, FallCause cause = FallCause.Other, bool severeStrike = false)
         {
+            passer?.CancelDeferredStep();
             passer?.LeaveBench();
             getUp = null;
             HitsTaken = 0;
@@ -1022,6 +1024,7 @@ namespace Driving
             if (!IsWalking || (ControlsLocked && getUp == null) || !controller || !controller.enabled) return;
             if (PedestrianImpact.TryFind(controller.bounds, ref impactCandidates, vehicleKnockdownSpeed, this, out var hit))
             {
+                passer?.CancelDeferredStep();
                 if (hit.YieldOnly)
                 {
                     controller.Move(hit.StepAside);
@@ -1050,7 +1053,7 @@ namespace Driving
             }
             if (getUp != null) return;
             if (Fleeing) RunFromGunfire(Time.fixedDeltaTime);
-            else if (passer != null) passer.Tick(Time.fixedDeltaTime);
+            else if (passer != null) passer.Tick(Time.fixedDeltaTime, hit.NearBody);
             else if (HasPatrol) WalkPatrol(Time.fixedDeltaTime);
         }
 

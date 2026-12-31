@@ -9,11 +9,33 @@ namespace Driving.Streets
         internal static Vector2Int Cell(Vector2 p) => Vector2Int.RoundToInt(p / Step);
         internal static Vector2 Point(Vector2Int cell) => (Vector2)cell * Step;
         readonly HashSet<Vector2Int> cells = new();
+        const float BlockSize = 32f;
+        readonly Dictionary<Vector2Int, List<Vector2>> startsByBlock = new();
         readonly List<Vector2> lane = new();
         readonly List<Vector2Int> frontier = new();
-        readonly Dictionary<Vector2Int, Vector2Int> parent = new();
+        // Only nodes strictly inside the search radius expand. Their neighbours
+        // fit in this fixed window, including the outermost ring. Store the
+        // parent's frontier index + 1 so zero means unvisited.
+        const int Radius = 80, Side = 2 * Radius + 1;
+        readonly ushort[] parent = new ushort[Side * Side];
 
-        internal void Add(List<Vector2Int> tile) => cells.UnionWith(tile);
+        static int Slot(Vector2Int p, Vector2Int start)
+            => (p.y - start.y + Radius) * Side + (p.x - start.x + Radius);
+
+        static Vector2Int Block(Vector2 point) => Vector2Int.FloorToInt(point / BlockSize);
+
+        internal void Add(List<Vector2Int> tile)
+        {
+            foreach (var cell in tile)
+            {
+                if (!cells.Add(cell)) continue; // Tile edges overlap.
+                var point = Point(cell);
+                var block = Block(point);
+                if (!startsByBlock.TryGetValue(block, out var starts))
+                    startsByBlock.Add(block, starts = new List<Vector2>());
+                starts.Add(point);
+            }
+        }
         internal bool Contains(Vector2 p) => cells.Contains(Cell(p));
 
         // A shove or a fall may leave a walker outside the baked grid.
@@ -40,12 +62,19 @@ namespace Driving.Streets
 
         internal void Nearby(Vector2 centre, List<Vector2> starts)
         {
+            const float radius = 90f;
             starts.Clear();
-            foreach (var cell in cells)
+            var first = Block(centre - Vector2.one * radius);
+            var last = Block(centre + Vector2.one * radius);
+            for (int x = first.x; x <= last.x; x++)
+            for (int y = first.y; y <= last.y; y++)
             {
-                var point = Point(cell);
-                float distance = (point - centre).sqrMagnitude;
-                if (distance >= 10 * 10 && distance <= 90 * 90) starts.Add(point);
+                if (!startsByBlock.TryGetValue(new Vector2Int(x, y), out var points)) continue;
+                foreach (var point in points)
+                {
+                    float distance = (point - centre).sqrMagnitude;
+                    if (distance >= 10 * 10 && distance <= radius * radius) starts.Add(point);
+                }
             }
         }
 
@@ -57,9 +86,9 @@ namespace Driving.Streets
             var start = Cell(position);
             if (!cells.Contains(start)) return false;
             frontier.Clear();
-            parent.Clear();
+            System.Array.Clear(parent, 0, parent.Length);
             frontier.Add(start);
-            parent.Add(start, start);
+            parent[Slot(start, start)] = 1;
             int trips = 0, onward = 0;
             var continuation = start;
             var goal = start;
@@ -80,21 +109,22 @@ namespace Driving.Streets
                     if (Vector2.Dot(Point(p - start).normalized, heading) > .25f &&
                         Random.Range(0, ++onward) == 0) continuation = p;
                 }
-                if (distance >= 80 * 80) continue;
+                if (distance >= Radius * Radius) continue;
                 for (int x = -1; x <= 1; x++)
                 for (int y = -1; y <= 1; y++)
                 {
                     var q = p + new Vector2Int(x, y);
-                    if (!cells.Contains(q) || parent.ContainsKey(q)) continue;
+                    int slot = Slot(q, start);
+                    if (parent[slot] != 0 || !cells.Contains(q)) continue;
                     if (x != 0 && y != 0 && !cells.Contains(new(p.x, q.y)) && !cells.Contains(new(q.x, p.y))) continue;
-                    parent.Add(q, p);
+                    parent[slot] = (ushort)(i + 1);
                     frontier.Add(q);
                 }
             }
             // Short disconnected paths still allow a walk to the far end.
             if (trips == 0 && farthest < 4 * 4) return false;
             if (onward > 0) goal = continuation;
-            for (var p = goal; p != start; p = parent[p]) path.Add(Point(p));
+            for (var p = goal; p != start; p = frontier[parent[Slot(p, start)] - 1]) path.Add(Point(p));
             KeepRight(position, path);
             return true;
         }

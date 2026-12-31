@@ -15,9 +15,12 @@ namespace Driving
         readonly Dictionary<Vector2Int, List<PlacedObject>> sleepingDistricts = new();
         readonly Dictionary<Item, int> pendingSlots = new();
         readonly List<PlacedObject> awakeProps = new();
-        // Only static kiosks retain a small warm cache. Cars must reload their authored state.
+        // Keep only intact, stationary props warm. Cars, displaced crates and
+        // destructible items still reload their authored state on return.
         const int SleepingKioskLimit = 6;
         readonly List<PlacedObject> sleepingKiosks = new(SleepingKioskLimit);
+        const int SleepingCrateLimit = 24;
+        readonly List<PlacedObject> sleepingCrates = new(SleepingCrateLimit);
         readonly List<Vector3> trafficFocus = new();
         readonly HashSet<Vector2Int> visitedDistricts = new();
         bool districtsReady;
@@ -47,7 +50,22 @@ namespace Driving
             if (Within(item.position, start, 80 + Margin(model))) return false;
             // Prime expensive generators once during initial loading, never at a
             // district crossing. Identical buildings then share their disk recipe.
+            if (model == Model.Car && item.source == BusSource) BusBellows.PrepareSnowGeometry();
             if (model is Model.MetalGarage or Model.ShellGarage) PrimeGarage(item, model);
+            if (model == Model.Substation && snowAmount > 0)
+            {
+                string path = SubstationSnowPath(item);
+                if (!System.IO.File.Exists(path))
+                {
+                    var scratch = Instantiate(substationPrefab, item.position, item.Rotation * substationPrefab.transform.rotation, courtyard);
+                    try { scratch.GetComponent<CourtyardPropSnow>().InitialSubstation(path, SubstationSnowDepth * snowAmount, true); }
+                    finally
+                    {
+                        scratch.SetActive(false);
+                        Destroy(scratch);
+                    }
+                }
+            }
             if (model == Model.Lilac && snowAmount > 0)
             {
                 var path = CourtyardPropSnow.LilacPath(item.Rotation, item.plantScale, snowAmount);
@@ -85,6 +103,15 @@ namespace Driving
             }
             unbuilt.Add(item);
             return true;
+        }
+
+        const float SubstationSnowDepth = .12f;
+        string SubstationSnowPath(Item item)
+        {
+            var q = item.Rotation;
+            var p = item.position;
+            return CityBake.PathFor("substationSnow1",
+                $"{p.x:R}|{p.y:R}|{p.z:R}|{q.x:R}|{q.y:R}|{q.z:R}|{q.w:R}|{snowAmount * SubstationSnowDepth:R}");
         }
 
         void PrimeGarage(Item item, Model model)
@@ -129,6 +156,8 @@ namespace Driving
 
         void RestoreDistricts(bool build)
         {
+            snowRead = null;
+            snowRequest = null;
             CancelVehicle();
             if (houseSteps != null)
             {
@@ -137,7 +166,9 @@ namespace Driving
             }
             requests.Clear();
             retiring.Clear();
+            deferredProps = false;
             sleepingKiosks.Clear();
+            sleepingCrates.Clear();
             districtsReady = false;
             awakeProps.Clear();
             sleepingDistricts.Clear();
@@ -199,6 +230,14 @@ namespace Driving
         AsyncInstantiateOperation<GameObject> vehicleLoad;
         GameObject vehicleStage;
         Item pendingVehicle;
+        static readonly Unity.Profiling.ProfilerMarker parkedMarker = new("Driving.CompleteParkedVehicle");
+        static readonly Unity.Profiling.ProfilerMarker spawnMarker = new("Driving.SpawnCityProp");
+#if UNITY_EDITOR
+        static readonly Unity.Profiling.ProfilerMarker[] spawnByModel =
+            System.Array.ConvertAll(System.Enum.GetNames(typeof(Model)), name => new Unity.Profiling.ProfilerMarker("Driving.Spawn." + name));
+#endif
+        static readonly Unity.Profiling.ProfilerMarker houseMarker = new("Driving.StreamHouse");
+        static readonly Unity.Profiling.ProfilerMarker evictMarker = new("Driving.EvictCityProp");
 
         void BeginVehicle(Item item)
         {
@@ -222,6 +261,7 @@ namespace Driving
 
         void CompleteVehicle()
         {
+            using var measure = parkedMarker.Auto();
             var item = pendingVehicle;
             if (pendingSlots.ContainsKey(item) && vehicleLoad.Result is { Length: > 0 } &&
                 (streets.Ground == null || streets.Ground.Supported(item.position, 10)))
@@ -244,18 +284,59 @@ namespace Driving
             houseSteps = null;
         }
 
+        // A single outstanding read bounds memory even when the map changes
+        // quickly. No scene objects or Unity APIs are accessed by the worker.
+        Item snowRequest;
+        float requestedAmount;
+        System.Threading.Tasks.Task<byte[]> snowRead;
+
+        bool NeedsSnowBake(Item item) => snowAmount > 0 && (Model)item.model is Model.Lilac or Model.Substation;
+
+        void PrefetchSnow()
+        {
+            if (snowRead != null)
+            {
+                if (!snowRead.IsCompleted) return;
+                if (requestedAmount == snowAmount && requests.Exists(p => p.item == snowRequest)) return;
+                snowRead = null;
+                snowRequest = null;
+            }
+            float distance = float.PositiveInfinity;
+            foreach (var request in requests)
+                if (request.distance < distance && NeedsSnowBake(request.item))
+                {
+                    snowRequest = request.item;
+                    distance = request.distance;
+                }
+            if (snowRequest == null) return;
+            requestedAmount = snowAmount;
+            string path = snowRequest.model == (int)Model.Substation ? SubstationSnowPath(snowRequest) :
+                CourtyardPropSnow.LilacPath(snowRequest.Rotation, snowRequest.plantScale, snowAmount);
+            snowRead = System.Threading.Tasks.Task.Run(() =>
+            {
+                try { return System.IO.File.ReadAllBytes(path); }
+                catch (System.IO.IOException) { return System.Array.Empty<byte>(); }
+                catch (System.UnauthorizedAccessException) { return System.Array.Empty<byte>(); }
+            });
+        }
+
         bool deferredProps;
         void StreamDistricts(double until)
         {
 #if UNITY_EDITOR
             using var measureStreamObjects = DriveMarkers.Measure(DrivePart.StreamObjects);
+#elif UNITY_STANDALONE_WIN
+            using var measureStreamObjects = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.StreamObjects);
 #endif
             if (!districtsReady) return;
+            if (requests.Count != 0) PrefetchSnow();
             // Never start a second prefab in the same frame. A single native
             // operation (mesh upload, Instantiate) cannot itself be preempted.
             // Road uploads and props share one time slice. Give props a turn
             // after one deferral even if road work keeps overrunning.
-            if (Time.realtimeSinceStartupAsDouble >= until)
+            // A street launch has already activated a full vehicle hierarchy.
+            // Give the next frame to the deferred prop instead of stacking both.
+            if (VehicleDamage.ImpactThisFrame || trafficLaunchFrame == Time.frameCount || Time.realtimeSinceStartupAsDouble >= until)
             {
                 if (!deferredProps)
                 {
@@ -263,18 +344,20 @@ namespace Driving
                         houseSteps != null || vehicleLoad != null;
                     return;
                 }
-                until = Time.realtimeSinceStartupAsDouble + .0015;
+                until = Time.realtimeSinceStartupAsDouble + .0005;
             }
             deferredProps = false;
-            for (int i = 0; i < 2 && retiring.Count > 0; i++)
-            {
-                Evict(retiring.Dequeue());
-                if (Time.realtimeSinceStartupAsDouble >= until) return;
-            }
+            // Activating a hierarchy can be expensive. Do not combine it with
+            // destroying other hierarchies or a house assembly step.
             if (vehicleLoad != null && vehicleLoad.isDone)
             {
                 CompleteVehicle();
                 return;
+            }
+            for (int i = 0; i < 2 && retiring.Count > 0; i++)
+            {
+                Evict(retiring.Dequeue());
+                if (Time.realtimeSinceStartupAsDouble >= until) return;
             }
             if (requests.Count != 0)
             {
@@ -283,6 +366,8 @@ namespace Driving
                 {
                     if (houseSteps != null && requests[i].item.model == (int)Model.House) continue;
                     var itemType = (Model)requests[i].item.model;
+                    if (NeedsSnowBake(requests[i].item) && (snowRequest != requests[i].item ||
+                        requestedAmount != snowAmount || !snowRead.IsCompleted)) continue;
                     if (itemType == Model.Car && pendingVehicle != null) continue;
                     if (itemType is Model.Car or Model.Crate or Model.Bench or Model.Dumpster or Model.PhoneBooth or Model.OpenPhoneBooth &&
                         streets.Ground != null && !streets.Ground.Supported(requests[i].item.position, itemType == Model.Car ? 10 : 5))
@@ -303,7 +388,19 @@ namespace Driving
                     }
                     else
                     {
-                        var restored = Spawn(item);
+                        using var measure = spawnMarker.Auto();
+#if UNITY_EDITOR
+                        using var measureModel = spawnByModel[item.model].Auto();
+#endif
+                        byte[] ready = null;
+                        if (item == snowRequest && snowRead.IsCompleted)
+                        {
+                            if (snowRead.IsFaulted) Debug.LogWarning(snowRead.Exception.Message);
+                            else if (requestedAmount == snowAmount) ready = snowRead.Result;
+                            snowRead = null;
+                            snowRequest = null;
+                        }
+                        var restored = SpawnWithSnow(item, false, ready);
                         if (LocalModel((Model)item.model)) awakeProps.Add(restored);
                         if (restored.crateBody) PrintCrateBase(restored);
                         RemovePending(item);
@@ -312,6 +409,7 @@ namespace Driving
             }
             while (houseSteps != null && Time.realtimeSinceStartupAsDouble < until)
             {
+                using var measure = houseMarker.Auto();
                 if (!houseSteps.MoveNext()) { CompleteHouse(); break; }
                 if (houseSteps.Current is int step && step < 0) break;
             }
@@ -320,17 +418,22 @@ namespace Driving
         void RetireOrKeep(PlacedObject prop, Model model)
         {
             if (!CanRelease(prop, model)) return;
-            if (model != Model.Kiosk)
+            if (model == Model.Kiosk) Keep(prop, sleepingKiosks, SleepingKioskLimit);
+            else if (model == Model.Crate && prop.crateBody && !prop.crateBody.Loose &&
+                     !prop.crateBody.Burning && prop.root.activeSelf &&
+                     (prop.root.transform.position - prop.item.position).sqrMagnitude < .0001f)
+                Keep(prop, sleepingCrates, SleepingCrateLimit);
+            else retiring.Enqueue(prop);
+        }
+
+        void Keep(PlacedObject prop, List<PlacedObject> cache, int capacity)
+        {
+            if (cache.Count == capacity)
             {
-                retiring.Enqueue(prop);
-                return;
+                retiring.Enqueue(cache[0]);
+                cache.RemoveAt(0);
             }
-            if (sleepingKiosks.Count == SleepingKioskLimit)
-            {
-                retiring.Enqueue(sleepingKiosks[0]);
-                sleepingKiosks.RemoveAt(0);
-            }
-            sleepingKiosks.Add(prop);
+            cache.Add(prop);
         }
 
         static bool CanRelease(PlacedObject prop, Model model)
@@ -366,9 +469,10 @@ namespace Driving
 
         void Evict(PlacedObject prop)
         {
+            using var measure = evictMarker.Auto();
             if (!prop.asleep || !prop.root || !CanRelease(prop, (Model)prop.item.model)) return;
             // An older eviction may still be queued after a wake/sleep cycle.
-            if (sleepingKiosks.Contains(prop)) return;
+            if (sleepingKiosks.Contains(prop) || sleepingCrates.Contains(prop)) return;
             var root = prop.root;
             if (root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
             {
@@ -440,6 +544,8 @@ namespace Driving
         {
 #if UNITY_EDITOR
             using var measureDistricts = DriveMarkers.Measure(DrivePart.Districts);
+#elif UNITY_STANDALONE_WIN
+            using var measureDistricts = CityDriveBenchmark.Measure(CityDriveBenchmark.Part.Districts);
 #endif
             if (!streets || !view || !driver || !cameraMode || !Application.isPlaying) return;
             if (open || streets.enabled)
@@ -459,7 +565,9 @@ namespace Driving
                 // the road pass. Check actual residency even after a camera cut.
                 streets.Ground.EnsureSupport(view.transform.position, 5);
                 streets.Ground.EnsureSupport(focus, 10);
-                streets.Ground.StreamRoads(eye, radius, focus, trafficFocus);
+                streets.Ground.StreamRoads(eye, radius, focus, trafficFocus,
+                    VehicleDamage.ImpactThisFrame || deferredProps || trafficLaunchFrame == Time.frameCount ||
+                    (vehicleLoad != null && vehicleLoad.isDone));
             }
             if (!spawn.HasValue && districtsReady && Time.unscaledTime < nextDistrictCheck &&
                 Within(eye, lastEye, 5) && Within(focus, lastFocus, 5) && Mathf.Abs(radius - lastRadius) < 4) return;
@@ -575,6 +683,11 @@ namespace Driving
                         prop.asleep = false;
                         if (model == Model.Kiosk) sleepingKiosks.Remove(prop);
                         prop.root.SetActive(true);
+                        if (model == Model.Crate && sleepingCrates.Remove(prop))
+                        {
+                            prop.crateBody.ResetPose(prop.item.position, prop.item.Rotation * prop.baseRotation, prop.item.noCollisions);
+                            PrintCrateBase(prop);
+                        }
                         awakeProps.Add(prop);
                         list.RemoveAt(i);
                         lightsChanged |= model == Model.StreetLamp;

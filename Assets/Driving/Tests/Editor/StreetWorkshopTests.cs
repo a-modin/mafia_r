@@ -138,6 +138,46 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void StreamingSpreadsVisibleTrackUploadsAcrossFramesWithoutDroppingMarks()
+        {
+            var root = new GameObject("Streaming tracks");
+            var ground = new StreetGround(root.transform, Shader.Find("Driving/Street Lab"), null, null, null);
+            try
+            {
+                ground.Build(new StreetPlan { cover = Cover.Packed });
+                ground.StartStreetStreaming();
+                var view = new GameObject("View").AddComponent<Camera>();
+                view.transform.SetParent(root.transform);
+                view.enabled = false;
+                view.orthographic = true;
+                view.orthographicSize = 42;
+                view.aspect = 1;
+                view.transform.SetPositionAndRotation(new Vector3(30, 8, 5), Quaternion.Euler(90, 0, 0));
+                for (int x = 5; x < 60; x += 10)
+                    ground.StampTyre(new(x, 4), new(x, 6));
+                int first = ground.FlushTracks(view);
+                Assert.That(first, Is.InRange(1, 4));
+                // Add a second print to a tile still queued. Both mip chains
+                // should eventually reach the renderer in a single upload.
+                ground.StampTyre(new(56, 4), new(56, 6));
+                int total = first;
+                for (int i = 0; i < 6; i++) total += ground.FlushTracks(view);
+                Assert.AreEqual(6, total);
+                var block = new MaterialPropertyBlock();
+                var renderers = root.GetComponentsInChildren<MeshRenderer>();
+                for (int x = 0; x < 60; x += 10)
+                {
+                    renderers.Single(r => r.name == $"Покрытие {x} / 0").GetPropertyBlock(block);
+                    var marks = (Texture2D)block.GetTexture("_Tracks");
+                    Assert.Greater(marks.GetPixelBilinear(.5f, .5f, 1).r, .3f);
+                    if (x == 50) Assert.Greater(marks.GetPixelBilinear(.6f, .5f, 1).r, .3f);
+                }
+                Assert.Zero(ground.FlushTracks());
+            }
+            finally { ground.Dispose(); Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void OffscreenTracksUploadTogetherOnReturnAndUnchangedTracksStayClean()
         {
             var root = new GameObject("Street tracks");
@@ -617,6 +657,35 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void StreamedTrailIgnoresReplacedAndAppendedStepsAndMatchesWorkshop()
+        {
+            var pressure = new StreetGround.TrailPressure();
+            var old = new System.Collections.Generic.List<(Vector2, Vector2, float)>
+                { (Vector2.one, Vector2.up, .1f) };
+            var current = new System.Collections.Generic.List<(Vector2, Vector2, float)>
+                { (Vector2.one * 2, Vector2.right, .08f) };
+            Assert.IsFalse(pressure.TryPrepare(old, out _));
+
+            float[] grid = null;
+            void Verify()
+            {
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(
+                    () => pressure.TryPrepare(current, out grid), 5000));
+                Assert.NotNull(grid);
+                var expected = new float[grid.Length];
+                StreetGround.TrailPressure.RasterizeSteps(current, expected);
+                Assert.IsTrue(expected.Any(value => value > 0));
+                Assert.IsTrue(expected.SequenceEqual(grid));
+                Assert.IsTrue(pressure.TryPrepare(current, out var cached));
+                Assert.AreSame(grid, cached);
+            }
+            Verify();
+            current.Add((Vector2.one * 3, new Vector2(.6f, .8f), .12f));
+            Assert.IsFalse(pressure.TryPrepare(current, out _));
+            Verify();
+        }
+
+        [Test]
         public void SnowQualityKeepsLiveGeometryAtWalkingHeightAndScalesItToAnyDistance()
         {
             var root = new GameObject("Snow quality");
@@ -676,6 +745,20 @@ namespace Driving.Tests
                 var map = (Texture2D)block.GetTexture("_SnowRelief");
                 var uv = block.GetVector("_ReliefMap");
                 Assert.Greater(map.GetPixelBilinear(2*uv.z+uv.w,2*uv.z+uv.w).r, .85f);
+                // At high altitude only the displacement map is drawn. A zoom
+                // must reveal both edits even if no idle frame occurred.
+                foreach (float z in new[] { 6.5f, 8.5f })
+                {
+                    snow.PressLegPath(new(1,.025f,z), new(4,.025f,z), 1);
+                    ground.FlushRelief(snow);
+                    At(120,false,1);
+                    Assert.Greater(map.GetPixelBilinear(2*uv.z+uv.w,z*uv.z+uv.w).r, .7f);
+                }
+                Assert.Greater(ground.DeferredReliefCount, 0);
+                At(4,false);
+                Assert.Zero(ground.DeferredReliefCount);
+                foreach (float z in new[] { 6.5f, 8.5f })
+                    Assert.IsTrue(filter.sharedMesh.vertices.Any(p => p.x < 4 && Mathf.Abs(p.z-z)<.1f && p.y<.12f));
                 view.orthographic = true;
                 view.orthographicSize = 60;
                 At(120,true);
@@ -2210,15 +2293,29 @@ namespace Driving.Tests
                     Physics.SyncTransforms();
                     var tile = root.GetComponentsInChildren<MeshCollider>().Single(c =>
                         c.bounds.Contains(new Vector3(ray.origin.x, c.bounds.center.y, ray.origin.z)));
-                    var traffic = tile.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Traffic") as Texture2D;
+                    var renderer = tile.GetComponent<MeshRenderer>();
+                    Assert.AreSame(Texture2D.blackTexture, renderer.sharedMaterial.GetTexture("_Traffic"));
+                    var props = new MaterialPropertyBlock();
+                    renderer.GetPropertyBlock(props);
+                    var traffic = props.GetTexture("_Traffic") as Texture2D;
                     if (cover == Cover.Packed)
                     {
-                        Assert.That(traffic.width, Is.EqualTo(2048));
+                        Assert.That(traffic.width, Is.EqualTo(StreetTraffic.Tracks.PageSize));
                         Assert.That(traffic.isReadable, Is.False, "Do not retain the baked mask on the CPU.");
                     }
-                    else Assert.That(traffic, Is.EqualTo(Texture2D.blackTexture));
+                    else Assert.IsNull(traffic);
                     Assert.That(tile.Raycast(ray, out var hit, 4), Is.True, cover.ToString());
-                    float expected = new StreetSurface(plan).Sample(new Vector2(1.7f,-22)).height;
+                    var full = new StreetSurface(plan);
+                    foreach (float x in new[] { -10f, -.001f, 0f, 1.7f, 10f, 100f })
+                    foreach (float z in new[] { -22f, -10.001f, -10f, 0f, 30f })
+                    {
+                        var point = new Vector2(x, z);
+                        var sample = full.Sample(point);
+                        Assert.AreEqual(sample.drive, ground.HeightAt(point), .00001f);
+                        Assert.AreEqual(cover == Cover.Dry ? 0f : Mathf.Max(0, sample.bed - sample.drive),
+                            ground.BankProfile(point).y, .001f);
+                    }
+                    float expected = full.Sample(new Vector2(1.7f,-22)).height;
                     Assert.That(hit.point.y, Is.EqualTo(expected).Within(.002f));
                     ground.Drive(false);
                     if (cover != Cover.Packed) continue;
@@ -2227,7 +2324,8 @@ namespace Driving.Tests
                     var p = new Vector2(12, 5);
                     plan.items.Add(new Street(Feature.Footpath, p, p) { stroke = new[] { p } });
                     ground.Build(plan);
-                    Assert.AreSame(traffic, mat.GetTexture("_Traffic"));
+                    renderer.GetPropertyBlock(props);
+                    Assert.AreSame(traffic, props.GetTexture("_Traffic"));
                     Assert.AreNotSame(Texture2D.blackTexture, mat.GetTexture("_Footpaths"));
                     plan.items.RemoveAt(1);
                     ground.Build(plan);

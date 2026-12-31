@@ -93,7 +93,7 @@ namespace Driving
 
         [SerializeField, HideInInspector] internal bool placedInWorld;
         [SerializeField, HideInInspector] internal int houseNumber = 12;
-        WorldAtmosphere atmosphere;
+        internal WorldAtmosphere atmosphere;
         GameObject preview;
         MeshFilter garlands;
         Mesh[] previewMeshes = Array.Empty<Mesh>();
@@ -127,8 +127,9 @@ namespace Driving
             if (!Application.isPlaying) return;
             if (placedInWorld)
             {
-                foreach (var root in gameObject.scene.GetRootGameObjects())
-                    if ((atmosphere = root.GetComponentInChildren<WorldAtmosphere>(true))) break;
+                if (!atmosphere)
+                    foreach (var root in gameObject.scene.GetRootGameObjects())
+                        if ((atmosphere = root.GetComponentInChildren<WorldAtmosphere>(true))) break;
             }
             else SceneManager.activeSceneChanged += OnActiveSceneChanged;
             RefreshRuntime();
@@ -305,7 +306,21 @@ namespace Driving
             apartmentLights = new ApartmentLights(seed, placedInWorld);
             var model = new KhrushchevkaWorkshopModel(this, previewMaterials, apartmentLights);
             foreach (var step in model.PrepareAsync()) yield return step;
-            if (model.Prepared) preparedModel = model;
+            if (!model.Prepared) yield break;
+            // Prepare each entrance independently before publishing the root.
+            // OnEnable used to rebuild all snow and room indices in one frame.
+            yield return 0;
+            courtyardBenches = model.Prepared.GetComponentsInChildren<BenchMetalWear>(true);
+            displayedBenchSnow = snowAmount;
+            foreach (var bench in courtyardBenches)
+            {
+                bench.SetSnowDepth(BenchSnow.MaxDepth * displayedBenchSnow);
+                yield return 0;
+            }
+            displayedLitWindows = -1;
+            SetLitWindows(litWindows);
+            preparedModel = model;
+            yield return -1;
         }
 
         internal void RefreshRuntime()
@@ -344,15 +359,18 @@ namespace Driving
                     preview = model.Build();
                 }
                 previewMeshes = model.OwnedMeshes();
-                courtyardBenches = placedInWorld ? preview.GetComponentsInChildren<BenchMetalWear>(true) : null;
-                displayedBenchSnow = -1f;
+                if (model.Prepared != preview)
+                {
+                    courtyardBenches = placedInWorld ? preview.GetComponentsInChildren<BenchMetalWear>(true) : null;
+                    displayedBenchSnow = -1f;
+                    displayedLitWindows = -1;
+                }
                 SceneManager.MoveGameObjectToScene(preview, gameObject.scene);
                 preview.transform.SetParent(transform, false);
                 preview.SetActive(true);
                 displayedSeed = seed;
                 displayedGlazing = balconyCount;
                 displayedGrilles = grilleCount;
-                displayedLitWindows = -1;
                 if (placedInWorld && atmosphere) atmosphere.NotifyHouseObjectsChanged();
             }
             if (courtyardBenches != null && displayedBenchSnow != snowAmount)

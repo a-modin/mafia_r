@@ -17,15 +17,24 @@ namespace Driving
         MaterialPropertyBlock snowFinish;
         public float Amount { get; private set; }=1f;
         public int LampCount => renderers.Count;
-        public void Configure(WorldAtmosphere world)
+        Dictionary<Light, MeshRenderer> installed = new(), spare = new();
+        public void Configure(WorldAtmosphere world) => Configure(world, false);
+        internal void Configure(WorldAtmosphere world, bool streaming)
         {
             renderers.Clear();
+            spare.Clear();
             snowFinish ??=new MaterialPropertyBlock();
             snowFinish.SetFloat("_SnowBrightness",1.5f);
             if(world.streetLights==null) return;
             foreach(var light in world.streetLights)
             {
                 if(!light || !light.transform.parent) continue;
+                if (streaming && installed.TryGetValue(light, out var existing) && existing)
+                {
+                    spare[light] = existing;
+                    renderers.Add(existing);
+                    continue;
+                }
                 var post=light.transform.parent;
                 var model=post.Find("Imported lamp visual");
                 if(!model) continue;
@@ -53,7 +62,10 @@ namespace Driving
                 impact.Configure(world,renderer);
                 renderer.enabled=Amount>0 && !impact.SnowShed;
                 renderers.Add(renderer);
+                spare[light] = renderer;
             }
+            (installed, spare) = (spare, installed);
+            spare.Clear();
         }
         public void SetAmount(float amount)
         {

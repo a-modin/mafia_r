@@ -87,6 +87,34 @@ namespace Driving.Tests
         }
 
         [Test]
+        public void FrameRowsDoNotAllocatePerCounter()
+        {
+            string path = Path.GetTempFileName();
+            var root = new GameObject("Frame trace allocations");
+            root.SetActive(false);
+            try
+            {
+                var world = root.AddComponent<WorldAtmosphere>();
+                var names = DriveMarkers.Names(new[] { "Camera.Render" });
+                var times = new double[names.Length];
+                times[0] = 9.125;
+                using var trace = new DriveFrameTrace("NewCourtyard", names, path);
+                trace.Write(world, 10, 4, 20, 1, 0, -1, times);
+                trace.Write(world, 11, 4.1, 20, 1, 0, -1, times);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 12; i < 22; i++)
+                    trace.Write(world, i, 4.1 + i * .01, 20, 1, 0, -1, times);
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Less(bytes, 4096, "No temporary format buffers per counter");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                File.Delete(path);
+            }
+        }
+
+        [Test]
         public void RecordsSlowFramesAndRecoveryWithoutLocaleOrBufferLoss()
         {
             string path = Path.GetTempFileName();

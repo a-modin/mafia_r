@@ -10,7 +10,111 @@ namespace Driving.Tests
 {
     public sealed class CityBakeTests
     {
+        [Test]
+        public void CityLoadingReservesOneReusableHouseBuffer()
+        {
+            var field = typeof(KhrushchevkaWorkshopModel).GetField("spareHouse",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var prior = field.GetValue(null);
+            try
+            {
+                field.SetValue(null, new byte[128]);
+                KhrushchevkaWorkshopModel.PrepareHouseBuffer();
+                var first = (byte[])field.GetValue(null);
+                Assert.AreEqual(32 * 1024 * 1024, first.Length);
+                KhrushchevkaWorkshopModel.PrepareHouseBuffer();
+                Assert.AreSame(first, field.GetValue(null));
+            }
+            finally { field.SetValue(null, prior); }
+        }
+
+        [Test]
+        public void RecycledCityBuffersKeepRecordLengthsAndRejectTruncation()
+        {
+            var bytes = new byte[] { 1, 2, 3, 4, 5 };
+            using var input = new MemoryStream(bytes);
+            byte[] scratch = new byte[128];
+            var first = CityBake.ReadBlock(input, 3, scratch);
+            Assert.AreSame(scratch, first.Array);
+            CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, first);
+            var second = CityBake.ReadBlock(input, 2, scratch);
+            Assert.AreSame(scratch, second.Array);
+            CollectionAssert.AreEqual(new byte[] { 4, 5 }, second);
+            Assert.Throws<EndOfStreamException>(() => CityBake.ReadBlock(input, 1, scratch));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TrafficLaunchDefersPropWorkByOneTurnWithoutStarvation(bool collision)
+        {
+            const System.Reflection.BindingFlags flags =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var impact = typeof(VehicleDamage).GetField("impactFrame",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var prior = impact.GetValue(null);
+            var fixture = new GameObject("District budget");
+            fixture.SetActive(false);
+            try
+            {
+                var editor = fixture.AddComponent<CourtyardObjectEditor>();
+                var type = typeof(CourtyardObjectEditor);
+                var prop = System.Activator.CreateInstance(type.GetNestedType("PlacedObject", System.Reflection.BindingFlags.NonPublic));
+                var queue = type.GetField("retiring", flags).GetValue(editor);
+                queue.GetType().GetMethod("Enqueue").Invoke(queue, new[] { prop });
+                type.GetField("districtsReady", flags).SetValue(editor, true);
+                var launched = type.GetField("trafficLaunchFrame", flags);
+                var step = type.GetMethod("StreamDistricts", flags);
+                if (collision) impact.SetValue(null, Time.frameCount);
+                else launched.SetValue(editor, Time.frameCount);
+                step.Invoke(editor, new object[] { double.PositiveInfinity });
+                Assert.AreEqual(1, editor.RetireCount);
+                launched.SetValue(editor, Time.frameCount - 1);
+                step.Invoke(editor, new object[] { 0d });
+                Assert.Zero(editor.RetireCount);
+            }
+            finally
+            {
+                impact.SetValue(null, prior);
+                Object.DestroyImmediate(fixture);
+            }
+        }
+
+        [Test]
+        public void StreamedSubstationSnowKeepsRoofAndRespondsToWeather()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(Driving.Editor.SubstationInstaller.PrefabPath);
+            var position = new Vector3(-129.4f, .1f, 104f);
+            var rotation = Quaternion.Euler(0, 27, 0);
+            var source = Object.Instantiate(prefab, position, rotation);
+            var copy = Object.Instantiate(prefab, position, rotation);
+            var path = Path.Combine(Application.temporaryCachePath, System.Guid.NewGuid() + ".bin");
+            try
+            {
+                var cold = source.GetComponent<CourtyardPropSnow>();
+                var warm = copy.GetComponent<CourtyardPropSnow>();
+                cold.InitialSubstation(path, .12f, true);
+                Assert.IsTrue(File.Exists(path));
+                warm.InitialSubstation(path, .12f, false, File.ReadAllBytes(path));
+                CollectionAssert.AreEqual(cold.CoverMesh.vertices, warm.CoverMesh.vertices);
+                CollectionAssert.AreEqual(cold.CoverMesh.triangles, warm.CoverMesh.triangles);
+                CollectionAssert.AreEqual(cold.CoverMesh.normals, warm.CoverMesh.normals);
+                warm.SetDepth(0f);
+                Assert.IsFalse(warm.CoverRenderer.enabled);
+                cold.SetDepth(.05f);
+                warm.SetDepth(.05f);
+                Assert.IsTrue(warm.CoverRenderer.enabled);
+                CollectionAssert.AreEqual(cold.CoverMesh.vertices, warm.CoverMesh.vertices);
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(copy);
+                File.Delete(path);
+            }
+        }
+
         [TestCase((int)CourtyardObjectEditor.Model.Kiosk, 6, "sleepingKiosks")]
+        [TestCase((int)CourtyardObjectEditor.Model.Crate, 24, "sleepingCrates")]
         public void SleepingCopiesKeepTheNewestRootsAndClearOnEdit(int id, int capacity, string field)
         {
             const System.Reflection.BindingFlags flags =
@@ -32,6 +136,16 @@ namespace Driving.Tests
                     itemType.GetField("model").SetValue(item, id);
                     copies[i] = System.Activator.CreateInstance(propType);
                     propType.GetField("item").SetValue(copies[i], item);
+                    if (id == (int)CourtyardObjectEditor.Model.Crate)
+                    {
+                        var box = new GameObject("Crate");
+                        box.transform.SetParent(fixture.transform);
+                        var impact = box.AddComponent<CrateImpact>();
+                        typeof(CrateImpact).GetMethod("Awake", flags).Invoke(impact, null);
+                        box.GetComponent<Rigidbody>().useGravity = false;
+                        propType.GetField("root").SetValue(copies[i], box);
+                        propType.GetField("crateBody").SetValue(copies[i], impact);
+                    }
                     retire.Invoke(editor, new object[] { copies[i], (CourtyardObjectEditor.Model)id });
                     Assert.AreEqual(Mathf.Min(capacity, i + 1), recent.Count);
                     Assert.AreEqual(i == capacity ? 1 : 0, editor.RetireCount);
@@ -54,6 +168,7 @@ namespace Driving.Tests
             var root = new GameObject("Window batching test");
             var settings = root.AddComponent<KhrushchevkaWorkshop>();
             settings.gazoprovod = nine;
+            settings.flatRoof = nine;
             var palette = prefab.GetComponent<KhrushchevkaWorkshop>().palette.CreatePreview(.5f, 1, .3f);
             var original = new ApartmentLights(settings.seed);
             var grouped = new ApartmentLights(settings.seed, grouped: true);
@@ -61,7 +176,9 @@ namespace Driving.Tests
             try
             {
                 separate = new KhrushchevkaWorkshopModel(settings, palette, original).Build();
+                settings.placedInWorld = nine;
                 combined = new KhrushchevkaWorkshopModel(settings, palette, grouped).Build();
+                if (nine) CheckGazoprovodCulling(separate, combined, palette);
                 var interior = combined.transform.Find(ApartmentLights.InteriorGroup);
                 var mesh = interior.GetComponent<MeshFilter>().sharedMesh;
                 var renderer = interior.GetComponent<MeshRenderer>();
@@ -146,6 +263,43 @@ namespace Driving.Tests
                 foreach (var material in palette.PreviewInstances()) Object.DestroyImmediate(material);
                 Object.DestroyImmediate(root);
             }
+        }
+
+        static void CheckGazoprovodCulling(GameObject preview, GameObject city, WorkshopMaterials palette)
+        {
+            // House 35 and the probe position at the turn on the city route.
+            city.transform.SetPositionAndRotation(new Vector3(228.84f, 0, -28.54f), Quaternion.Euler(0, 325, 0));
+            var probe = new Bounds(new Vector3(225.44f, 3.06f, -.3f), Vector3.one * 44);
+            foreach (var material in new[] { palette.snow, palette.joint })
+            {
+                var original = preview.GetComponentsInChildren<MeshRenderer>().Single(r => r.sharedMaterial == material);
+                var pieces = city.GetComponentsInChildren<MeshRenderer>().Where(r => r.sharedMaterial == material).ToArray();
+                Assert.AreEqual(material == palette.snow ? 3 : 2, pieces.Length);
+                Assert.AreEqual(1, pieces.Count(r => r.bounds.Intersects(probe)));
+                var source = original.GetComponent<MeshFilter>().sharedMesh;
+                var meshes = pieces.Select(r => r.GetComponent<MeshFilter>().sharedMesh).ToArray();
+                Assert.AreEqual(source.vertexCount, meshes.Sum(m => m.vertexCount));
+                Assert.AreEqual((int)source.GetIndexCount(0), meshes.Sum(m => (int)m.GetIndexCount(0)));
+                foreach (var piece in pieces)
+                {
+                    Assert.AreEqual(ShadowCastingMode.Off, piece.shadowCastingMode);
+                    Assert.Less(Vector3.Distance(original.transform.localPosition, piece.transform.localPosition), .001f);
+                    var mesh = piece.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.AreEqual(IndexFormat.UInt16, mesh.indexFormat);
+                    if (material == palette.snow)
+                        Assert.AreEqual(4, mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord1));
+                }
+            }
+            var vents = city.GetComponent<WindowVents>();
+            foreach (int i in new[] { 0, vents.Leaves.Length - 1 })
+            {
+                var leaf = vents.Leaves[i];
+                var outward = Vector3.Cross(Vector3.up, leaf.across.normalized) * Mathf.Sign(leaf.swing);
+                var start = leaf.hinge + leaf.across * .5f + outward * 2;
+                Assert.AreEqual(i, vents.Pick(new Ray(city.transform.TransformPoint(start),
+                    city.transform.TransformDirection(-outward))));
+            }
+            city.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
         }
 
         [TestCase("MetalGarage")]
@@ -305,7 +459,7 @@ namespace Driving.Tests
             {
                 CourtyardPropSnow.InitialLilac(a, path, 1);
                 Assert.IsTrue(File.Exists(path));
-                CourtyardPropSnow.InitialLilac(b, path, 1);
+                CourtyardPropSnow.InitialLilac(b, path, 1, ready: File.ReadAllBytes(path));
                 var originals = a.GetComponentsInChildren<CourtyardPropSnow>(true);
                 var copies = b.GetComponentsInChildren<CourtyardPropSnow>(true);
                 Assert.AreEqual(3, copies.Length);
@@ -385,6 +539,34 @@ namespace Driving.Tests
                 Object.DestroyImmediate(original);
                 Object.DestroyImmediate(restored);
             }
+        }
+
+        [TestCase(IndexFormat.UInt16)]
+        [TestCase(IndexFormat.UInt32)]
+        public void StreamingReadsMeshFromOffsetWithoutConsumingNextRecord(IndexFormat format)
+        {
+            var source = new Mesh { indexFormat = format };
+            var copy = new Mesh();
+            try
+            {
+                source.vertices = new[] { Vector3.zero, Vector3.forward, Vector3.right };
+                source.triangles = new[] { 0, 1, 2 };
+                using var buffer = new MemoryStream();
+                using var writer = new BinaryWriter(buffer);
+                writer.Write((byte)42);
+                CityBake.SaveMesh(writer, source);
+                writer.Write(7123);
+                writer.Flush();
+                var bytes = buffer.ToArray();
+                using var reader = new BinaryReader(new MemoryStream(bytes, 1, bytes.Length - 1, false, true));
+                Assert.IsTrue(CityBake.LoadMesh(reader, copy));
+                Assert.AreEqual(7123, reader.ReadInt32());
+                CollectionAssert.AreEqual(source.vertices, copy.vertices);
+                CollectionAssert.AreEqual(source.triangles, copy.triangles);
+                using var shortReader = new BinaryReader(new MemoryStream(bytes, 1, bytes.Length - 6, false, true));
+                Assert.Throws<EndOfStreamException>(() => CityBake.LoadMesh(shortReader, copy));
+            }
+            finally { Object.DestroyImmediate(source); Object.DestroyImmediate(copy); }
         }
 
         [TestCase(IndexFormat.UInt16)]
@@ -527,7 +709,13 @@ namespace Driving.Tests
                 foreach (var _ in ground.BuildSteps(plan, path)) { }
                 ground.Drive(true);
                 Assert.IsFalse(Find(250));
-                ground.EnsureSupport(target, 10);
+                // Approach with the camera still elsewhere. Exercise worker reads,
+                // mesh uploads and collider cooking before the car can spawn.
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
+                {
+                    ground.StreamRoads(Vector3.zero, 48, target, traffic);
+                    return ground.Supported(target, 10);
+                }, 5000), "Streamed road never became driveable");
                 var restored = Find(250).GetComponent<MeshCollider>();
                 Assert.IsTrue(restored.Raycast(new Ray(target + Vector3.up * 10, Vector3.down), out var again, 20));
                 Assert.That(again.point.y, Is.EqualTo(hit.point.y).Within(.0001f));

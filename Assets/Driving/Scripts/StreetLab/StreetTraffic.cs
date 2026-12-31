@@ -223,6 +223,45 @@ namespace Driving.Streets
                 return ref block[y % Side * Side + x % Side];
             }
 
+            // A 10 m tile spans at most 171 pixels. Align both edges to the
+            // same filtering grid, leaving at least 16 guard pixels for mip 3
+            // and the offset samples used to reconstruct the tyre shoulder.
+            internal const int PageSize = 224;
+            internal Texture2D Page(Vector2 origin, out Vector4 mapping, bool keepReadable = false)
+            {
+                float density = size / span;
+                int Start(float v) => 16 * (Mathf.FloorToInt((v * density + size * .5f) / 16) - 1);
+                int left = Start(origin.x), bottom = Start(origin.y);
+                mapping = new Vector4((left - size * .5f) / density, (bottom - size * .5f) / density,
+                    density / PageSize, 0);
+                int x0 = Mathf.Max(0, left), y0 = Mathf.Max(0, bottom);
+                int x1 = Mathf.Min(size, left + PageSize), y1 = Mathf.Min(size, bottom + PageSize);
+                if (x1 <= x0 || y1 <= y0) return null;
+                Texture2D page = null;
+                System.Span<byte> pixels = default;
+                for (int by = y0 / Side; by * Side < y1; by++)
+                for (int bx = x0 / Side; bx * Side < x1; bx++)
+                {
+                    var src = blocks[by * columns + bx];
+                    if (src == null) continue;
+                    if (!page)
+                    {
+                        page = new Texture2D(PageSize, PageSize, TextureFormat.R8, true, true)
+                            { name = "Packed traffic tile", wrapMode = TextureWrapMode.Clamp };
+                        pixels = page.GetPixelData<byte>(0).AsSpan();
+                        pixels.Clear();
+                    }
+                    int x = Mathf.Max(x0, bx * Side);
+                    int width = Mathf.Min(x1, (bx + 1) * Side) - x;
+                    int end = Mathf.Min(y1, (by + 1) * Side);
+                    for (int y = Mathf.Max(y0, by * Side); y < end; y++)
+                        new System.ReadOnlySpan<byte>(src, y % Side * Side + x % Side, width)
+                            .CopyTo(pixels.Slice((y - bottom) * PageSize + x - left, width));
+                }
+                if (page) page.Apply(true, !keepReadable);
+                return page;
+            }
+
             internal Texture2D Upload(bool keepReadable = false)
             {
                 var map = new Texture2D(size, size, TextureFormat.R8, true, true)
@@ -242,9 +281,9 @@ namespace Driving.Streets
             }
         }
 
-        internal static Task<Tracks> PrepareAsync(StreetPlan plan)
+        internal static Task<Tracks> PrepareAsync(StreetPlan plan, bool tiled = false)
         {
-            int limit = SystemInfo.maxTextureSize;
+            int limit = tiled ? int.MaxValue : SystemInfo.maxTextureSize;
             var roads = new List<Street>();
             foreach (var street in plan.items)
                 if (!street.Area && street.kind == Feature.Road) roads.Add(street.CopyProfile());

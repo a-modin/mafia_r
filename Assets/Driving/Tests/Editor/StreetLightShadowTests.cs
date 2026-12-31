@@ -5,6 +5,7 @@ namespace Driving.Tests
 {
     public class StreetLightShadowTests
     {
+        UnityEngine.SceneManagement.Scene testScene;
         GameObject fixture;
         GameObject lampRoot;
         WorldAtmosphere atmosphere;
@@ -14,6 +15,12 @@ namespace Driving.Tests
         [SetUp] public void SetUp()
         {
             fixture=new GameObject("Shadow quality tests");
+            // The city intentionally limits casters. Test unrestricted lighting
+            // independently of the scene left active by previous editor tests.
+            testScene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(
+                UnityEditor.SceneManagement.NewSceneSetup.EmptyScene,
+                UnityEditor.SceneManagement.NewSceneMode.Additive);
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(fixture, testScene);
             fixture.SetActive(false);
             atmosphere=fixture.AddComponent<WorldAtmosphere>();
             atmosphere.follow=fixture.AddComponent<TopDownCamera>();
@@ -39,6 +46,55 @@ namespace Driving.Tests
         {
             Object.DestroyImmediate(fixture);
             Object.DestroyImmediate(lampRoot);
+            UnityEditor.SceneManagement.EditorSceneManager.CloseScene(testScene, true);
+        }
+
+        [Test]
+        public void ShadowBuffersWaitForCompressionAndKeepResolutionsSeparate()
+        {
+            var busy = LampShadowStorage.RentDepth(512);
+            var compression = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            LampShadowStorage.RecycleDepth(busy, compression.Task);
+            var next = LampShadowStorage.RentDepth(512);
+            try
+            {
+                Assert.AreNotSame(busy, next);
+                Assert.AreEqual(512 * 512 * sizeof(float), next.Length);
+                LampShadowStorage.ReturnDepth(next);
+                Assert.AreSame(next, LampShadowStorage.RentDepth(512));
+                var high = LampShadowStorage.RentDepth(1024);
+                Assert.AreEqual(1024 * 1024 * sizeof(float), high.Length);
+                LampShadowStorage.ReturnDepth(high);
+            }
+            finally
+            {
+                LampShadowStorage.ReturnDepth(next);
+                compression.SetResult(true);
+            }
+        }
+
+        [Test]
+        public void LampVolumesKeepBoundaryCastersAndFollowMovingLights()
+        {
+            var cache = new LampShadowCache();
+            try
+            {
+                var lamp = lights[0];
+                lamp.type = LightType.Spot;
+                lamp.shadows = LightShadows.Soft;
+                lamp.shadowCustomResolution = 512;
+                var edge = new Bounds(lamp.transform.position + 3f * Vector3.right, 2f * Vector3.one);
+                cache.SampleVolumes(lights);
+                Assert.IsTrue(cache.Near(edge));
+                lamp.transform.position -= Vector3.right;
+                cache.SampleVolumes(lights);
+                Assert.IsFalse(cache.Near(edge));
+                lamp.transform.position += Vector3.right;
+                lamp.enabled = false;
+                cache.SampleVolumes(lights);
+                Assert.IsFalse(cache.Near(edge));
+            }
+            finally { cache.Dispose(); }
         }
 
         [TestCase(true)]

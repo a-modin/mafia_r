@@ -18,12 +18,15 @@ namespace Driving
             return Path.Combine(folder, kind + "-" + Hash128.Compute(Application.unityVersion + "|" + recipe) + ".bin");
         }
 
-        internal static bool Read(string file, Action<BinaryReader> restore)
+        internal static bool Read(string file, Action<BinaryReader> restore, byte[] ready = null)
         {
-            if (!File.Exists(file)) return false;
+            if (ready == null && !File.Exists(file)) return false;
+            if (ready?.Length == 0) return false;
             try
             {
-                using var input = new BinaryReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536));
+                using var input = new BinaryReader(ready == null
+                    ? new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536)
+                    : new MemoryStream(ready, 0, ready.Length, false, true));
                 if (input.ReadInt64() != input.BaseStream.Length) throw new InvalidDataException();
                 restore(input);
                 return true;
@@ -99,6 +102,36 @@ namespace Driving
             w.Write(indices.ToArray());
         }
 
+        // A short read must never expose bytes left from an earlier district.
+        internal static ArraySegment<byte> ReadBlock(Stream input, int length, byte[] buffer)
+        {
+            if (buffer == null || buffer.Length < length) buffer = new byte[length];
+            int offset = 0;
+            while (offset < length)
+            {
+                int read = input.Read(buffer, offset, length - offset);
+                if (read == 0) throw new EndOfStreamException();
+                offset += read;
+            }
+            return new ArraySegment<byte>(buffer, 0, length);
+        }
+
+        // Streamed tile payloads are already in memory. Unity copies the selected
+        // byte range synchronously, so avoid a second large allocation per buffer.
+        internal static ArraySegment<byte> ReadPayload(BinaryReader reader, int length)
+        {
+            if (reader.BaseStream is MemoryStream stream && stream.TryGetBuffer(out var bytes))
+            {
+                if (length > stream.Length - stream.Position) throw new EndOfStreamException();
+                var slice = new ArraySegment<byte>(bytes.Array, bytes.Offset + (int)stream.Position, length);
+                stream.Position += length;
+                return slice;
+            }
+            var data = reader.ReadBytes(length);
+            if (data.Length != length) throw new EndOfStreamException();
+            return new ArraySegment<byte>(data);
+        }
+
         internal static bool LoadMesh(BinaryReader r, Mesh mesh, bool deferLarge = false)
         {
             int count = Count(r, 2000000);
@@ -127,18 +160,17 @@ namespace Driving
                     throw new InvalidDataException();
                 return false;
             }
-            var data = r.ReadBytes(length);
+            var data = ReadPayload(r, length);
             bool wide = r.ReadBoolean();
             int size = wide ? 4 : 2;
             int indexBytes = Count(r, 64000000);
-            var indices = r.ReadBytes(indexBytes);
-            if (indices.Length != indexBytes || data.Length != length || indexBytes % (size * 3) != 0)
-                throw new EndOfStreamException();
+            if (indexBytes % (size * 3) != 0) throw new EndOfStreamException();
+            var indices = ReadPayload(r, indexBytes);
             mesh.Clear(false);
             mesh.SetVertexBufferParams(count, attributes);
-            mesh.SetVertexBufferData(data, 0, 0, data.Length);
+            mesh.SetVertexBufferData(data.Array, data.Offset, 0, data.Count);
             mesh.SetIndexBufferParams(indexBytes / size, wide ? IndexFormat.UInt32 : IndexFormat.UInt16);
-            mesh.SetIndexBufferData(indices, 0, 0, indexBytes);
+            mesh.SetIndexBufferData(indices.Array, indices.Offset, 0, indices.Count);
             mesh.subMeshCount = 1;
             mesh.SetSubMesh(0, new SubMeshDescriptor(0, indexBytes / size));
             mesh.bounds = bounds;

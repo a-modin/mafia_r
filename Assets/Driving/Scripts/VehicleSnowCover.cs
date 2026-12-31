@@ -203,7 +203,10 @@ namespace Driving
         internal void SetInitialPercent(int percent)
         {
             percent = Mathf.Clamp(percent, 0, 100);
-            if (percent == InitialPercent) return;
+            // The arena clears only the two coach roofs. An explicit new snow
+            // setting must restore them even if the bumper layer is still at 100%.
+            if (percent == InitialPercent && clearedRoofs == null) return;
+            clearedRoofs = null;
             SetRemainingPercent(percent);
         }
 
@@ -849,7 +852,9 @@ namespace Driving
 #if UNITY_EDITOR
             using var measureVehicleSnow = DriveMainTrace.Measure(MainPart.VehicleSnow);
 #endif
-            if (Application.IsPlaying(gameObject) && covered && !traffic && panels != null && damage)
+            // OnEnable already disables parked snow caps on every traffic spawn.
+            if (traffic) return;
+            if (Application.IsPlaying(gameObject) && covered && panels != null && damage)
                 MeltSnow(damage.BurningPercent, Time.deltaTime);
             UpdateVisibility();
         }

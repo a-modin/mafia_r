@@ -71,11 +71,10 @@ namespace Driving.Streets
         static Texture2D ReadMask(BinaryReader input, int size, string name, int anisotropy)
         {
             if (!input.ReadBoolean()) return null;
-            var pixels = input.ReadBytes(size * size);
-            if (pixels.Length != size * size) throw new EndOfStreamException();
+            var pixels = CityBake.ReadPayload(input, size * size);
             var mask = new Texture2D(size, size, TextureFormat.R8, true, true)
                 { name = name, wrapMode = TextureWrapMode.Clamp, anisoLevel = anisotropy };
-            mask.SetPixelData(pixels, 0);
+            mask.SetPixelData(pixels.Array, 0, pixels.Offset);
             mask.Apply();
             return mask;
         }

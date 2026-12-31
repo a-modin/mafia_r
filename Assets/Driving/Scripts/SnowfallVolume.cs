@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.ParticleSystemJobs;
 namespace Driving
 {
     // Keep a populated world-space snow volume around the player while travelling.
@@ -8,17 +9,62 @@ namespace Driving
     public sealed class SnowfallVolume : MonoBehaviour
     {
         ParticleSystem snow;
-        ParticleSystem.Particle[] particles;
+        // The storm is already simulated in world space. Keep the particles in
+        // Unity's buffers, writing only the axes that cross the moving boundary.
+        struct WrapBatch : IJobParticleSystemParallelForBatch
+        {
+            public Vector3 centre;
+            public float half;
+            public void Execute(ParticleSystemJobData data, int startIndex, int count)
+            {
+                var x = data.positions.x;
+                var z = data.positions.z;
+                float left = centre.x - half, right = centre.x + half;
+                float back = centre.z - half, front = centre.z + half;
+                for (int i = startIndex; i < startIndex + count; i++)
+                {
+                    float px = x[i], pz = z[i];
+                    if (px < left || px >= right) x[i] = WrapAxis(px, centre.x, half);
+                    if (pz < back || pz >= front) z[i] = WrapAxis(pz, centre.z, half);
+                }
+            }
+        }
+        static float WrapAxis(float value, float origin, float half) =>
+            origin + Mathf.Repeat(value - origin + half, 2 * half) - half;
         Vector3 previousCentre;
         bool initialized;
-        public int LastParticleCount {get;private set;}
+        public int LastParticleCount => snow ? snow.particleCount : 0;
         public static Vector3 WrapPosition(Vector3 point,Vector3 centre,float halfExtent)
         {
-            point.x=centre.x+Mathf.Repeat(point.x-centre.x+halfExtent,2*halfExtent)-halfExtent;
-            point.z=centre.z+Mathf.Repeat(point.z-centre.z+halfExtent,2*halfExtent)-halfExtent;
+            point.x = WrapAxis(point.x, centre.x, halfExtent);
+            point.z = WrapAxis(point.z, centre.z, halfExtent);
             return point;
         }
-        void LateUpdate()=>WrapNow();
+        WrapBatch pending;
+        bool wrapPending;
+
+        void LateUpdate()
+        {
+            if (!snow) snow = GetComponent<ParticleSystem>();
+            if (!snow.isPlaying) return;
+            var centre = transform.position;
+            var delta = centre - previousCentre;
+            delta.y = 0;
+            if (initialized && delta.sqrMagnitude < .25f && !wrapPending) return;
+            pending = new WrapBatch { centre = centre, half = Mathf.Max(8, snow.shape.scale.x * .5f) };
+            wrapPending = true;
+        }
+
+        void OnParticleUpdateJobScheduled()
+        {
+            if (!wrapPending) return;
+            pending.ScheduleBatch(snow, 512);
+            wrapPending = false;
+            previousCentre = pending.centre;
+            initialized = true;
+        }
+
+        // Explicit editor calls can run outside the particle simulation loop.
         public void WrapNow()
         {
             if(!snow) snow=GetComponent<ParticleSystem>();
@@ -26,14 +72,13 @@ namespace Driving
             var delta=centre-previousCentre; delta.y=0;
             if(initialized&&delta.sqrMagnitude<.25f) return;
             previousCentre=centre; initialized=true;
-            int capacity=Mathf.NextPowerOfTwo(Mathf.Max(256, snow.particleCount));
-            if(particles==null||particles.Length<capacity) particles=new ParticleSystem.Particle[capacity];
-            LastParticleCount=snow.GetParticles(particles);
-            float halfExtent=Mathf.Max(8,snow.shape.scale.x*.5f);
-            for(int i=0;i<LastParticleCount;i++) {
-                var particle=particles[i]; particle.position=WrapPosition(particle.position,centre,halfExtent); particles[i]=particle;
-            }
-            snow.SetParticles(particles,LastParticleCount);
+            wrapPending = false;
+            var particles = new ParticleSystem.Particle[snow.particleCount];
+            int count = snow.GetParticles(particles);
+            float half = Mathf.Max(8, snow.shape.scale.x * .5f);
+            for (int i = 0; i < count; i++)
+                particles[i].position = WrapPosition(particles[i].position, centre, half);
+            snow.SetParticles(particles, count);
         }
     }
 }

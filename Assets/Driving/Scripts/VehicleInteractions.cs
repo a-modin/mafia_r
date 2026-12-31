@@ -762,20 +762,34 @@ namespace Driving
             {
                 if(controlledPanels[i] || !panels[i].gameObject.activeSelf) continue;
                 if (i<swingingDoors.Length && swingingDoors[i]?.contact is BoxCollider contact && contact && contact.enabled) continue;
-                ApplyPanel(i,Mathf.MoveTowards(progress[i],open[i]?1:0,deltaTime/.35f));
+                // Reassigning an unchanged transform dirties its entire hierarchy,
+                // including closed doors on every parked car and traffic vehicle.
+                float target = open[i] ? 1f : 0f;
+                if (progress[i] != target || (target == 0f && panels[i].localRotation != closedPanels[i]))
+                    ApplyPanel(i, Mathf.MoveTowards(progress[i], target, deltaTime/.35f));
                 if (Application.isPlaying && i<swingingDoors.Length && open[i] && progress[i]>=1f) StartSwing(i);
             }
-            windowProgress=Mathf.MoveTowards(windowProgress,WindowsOpen?1:0,deltaTime/.6f);
-            float travel = Mathf.SmoothStep(0, 1, windowProgress);
-            for (int i = 0; i < windows.Length; i++) if (windows[i])
+            float windowTarget = WindowsOpen ? 1f : 0f;
+            if (windowProgress != windowTarget)
             {
-                windows[i].localPosition = windowPositions[i] + windowTravel[i] * travel;
-                if (windowTilt != 0)
-                    windows[i].localRotation = closedWindows[i] * Quaternion.AngleAxis(
-                        (i % 2 == 0 ? 1 : -1) * windowTilt * travel, Vector3.forward);
+                windowProgress = Mathf.MoveTowards(windowProgress, windowTarget, deltaTime/.6f);
+                float travel = Mathf.SmoothStep(0, 1, windowProgress);
+                for (int i = 0; i < windows.Length; i++) if (windows[i])
+                {
+                    windows[i].localPosition = windowPositions[i] + windowTravel[i] * travel;
+                    if (windowTilt != 0)
+                        windows[i].localRotation = closedWindows[i] * Quaternion.AngleAxis(
+                            (i % 2 == 0 ? 1 : -1) * windowTilt * travel, Vector3.forward);
+                }
             }
-            ventProgress=Mathf.MoveTowards(ventProgress,VentsOpen?1:0,deltaTime/.35f);
-            for(int i=0;i<vents.Length;i++) if(vents[i]) vents[i].localRotation=closedVents[i]*Quaternion.AngleAxis((i==0?45:-45)*Mathf.SmoothStep(0,1,ventProgress),ventAxes[i]);
+            float ventTarget = VentsOpen ? 1f : 0f;
+            if (ventProgress != ventTarget)
+            {
+                ventProgress = Mathf.MoveTowards(ventProgress, ventTarget, deltaTime/.35f);
+                float angle = 45f * Mathf.SmoothStep(0, 1, ventProgress);
+                for (int i = 0; i < vents.Length; i++) if (vents[i])
+                    vents[i].localRotation = closedVents[i] * Quaternion.AngleAxis(i%2==0 ? angle : -angle, ventAxes[i]);
+            }
             AdvanceWipers(deltaTime);
             if(HazardsEnabled) signalTime=Mathf.Repeat(signalTime+deltaTime,1f);
             bool showHazard=HazardLit;

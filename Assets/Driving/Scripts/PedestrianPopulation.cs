@@ -20,6 +20,7 @@ namespace Driving
         readonly List<Vector2> starts = new();
         Vector2 centre;
         float cooldown;
+        int nextPhase;
         bool indexed;
 
         internal PedestrianPopulation(StreetWorkshop streets, VehicleInput driver,
@@ -61,20 +62,14 @@ namespace Driving
             using var measurePedestrians = DriveMarkers.Measure(DrivePart.Pedestrians);
 #endif
             cooldown -= dt;
-            if (cooldown > 0) return;
-            cooldown = .3f;
             var focus = Flat(driver.vehicle ? driver.vehicle.transform.position : driver.walker.transform.position);
-            if (!indexed || (centre - focus).sqrMagnitude > 25)
-            {
-                indexed = true;
-                centre = focus;
-                map.Nearby(centre, starts);
-            }
             var camera = Camera.main;
             if (camera) GeometryUtility.CalculateFrustumPlanes(camera, viewPlanes);
             for (int i = walkers.Count - 1; i >= 0; i--)
             {
                 var w = walkers[i];
+                // Wake culled walkers as soon as the view approaches, even on a camera cut.
+                if (cooldown > 0 && (w.Detailed || !w.actor)) continue;
                 // NearbyActors measures fallen pedestrians from the pelvis, which can
                 // still be in view after the disabled walking capsule leaves this area.
                 if (w.actor && (w.actor.IsFallen || (w.Position - focus).sqrMagnitude < 115 * 115))
@@ -83,8 +78,18 @@ namespace Driving
                         GeometryUtility.TestPlanesAABB(viewPlanes, new Bounds(w.actor.transform.position, Vector3.one * 6f)));
                     continue;
                 }
+                if (cooldown > 0) continue;
                 if (w.actor) Object.Destroy(w.actor.gameObject);
                 walkers.RemoveAt(i);
+            }
+            if (cooldown > 0) return;
+            cooldown = .3f;
+            if (walkers.Count >= Capacity) return;
+            if (!indexed || (centre - focus).sqrMagnitude > 25)
+            {
+                indexed = true;
+                centre = focus;
+                map.Nearby(centre, starts);
             }
             if (starts.Count == 0 || walkers.Count >= Mathf.Clamp(starts.Count / 120, 1, Capacity)) return;
             for (int attempt = 0; attempt < 8; attempt++)
@@ -138,8 +143,7 @@ namespace Driving
             AnimatorCullingMode originalCulling;
             SkinnedMeshRenderer[] alwaysUpdated;
 
-            // Only ordinary walkers far from both player and view can skip bone
-            // updates. Keep the controller, collisions and route running normally.
+            // Only ordinary walkers far from both player and view can skip bone updates.
             internal void SetDetail(bool nearby)
             {
                 bool detailed = nearby || actor.IsFallen || actor.Fleeing || actor.InGuard ||
@@ -203,12 +207,16 @@ namespace Driving
             Walker overtaking;
             Vector2 along, lane;
             float elapsed;
+            float deferredTime;
+            int phase;
             internal float Pace => overtaking != null ? 1.65f : actor.walkSpeed;
 
             internal Walker(PedestrianPopulation owner, bool isMan)
             {
                 population = owner;
                 this.isMan = isMan;
+                phase = owner.nextPhase;
+                owner.nextPhase = (owner.nextPhase + 1) % 3;
             }
 
             internal static bool PassingLane(PedestrianMap map, Vector2 start, Vector2 slower,
@@ -369,6 +377,7 @@ namespace Driving
 
             internal void InterruptRoute()
             {
+                CancelDeferredStep();
                 LeaveBench();
                 overtaking = null;
                 wait = passing = blocked = 0;
@@ -376,16 +385,32 @@ namespace Driving
                 path.Clear();
             }
 
-            internal void Tick(float dt)
+            internal void CancelDeferredStep() => deferredTime = 0f;
+
+            internal void Tick(float dt, bool nearBody = false)
             {
-#if UNITY_EDITOR
-                using var measureWalkerTick = DriveMainTrace.Measure(MainPart.WalkerTick);
-#endif
                 if (fighter.Retaliating)
                 {
                     InterruptRoute();
                     return;
                 }
+                // The impact query still runs every physics step. Stagger distant walkers
+                // and sweep the accumulated stride through the normal controller (up to
+                // 10 cm at city walking speeds). Never defer a close interaction.
+                phase = (phase + 1) % 3;
+                bool canDefer = deferredTime + 2f * dt <= .06f;
+                dt += deferredTime;
+                if (!Detailed && phase != 0 && canDefer && !nearBody &&
+                    rejoin < 0 && overtaking == null && passing <= 0f && Visit == null &&
+                    !actor.InGuard && actor.controller.isGrounded)
+                {
+                    deferredTime = dt;
+                    return;
+                }
+                deferredTime = 0f;
+#if UNITY_EDITOR
+                using var measureWalkerTick = DriveMainTrace.Measure(MainPart.WalkerTick);
+#endif
                 var p = Position;
                 var map = population.map;
                 if (canUseBench && rejoin < 0 && wait <= 0 && passing <= 0)

@@ -79,8 +79,11 @@ namespace Driving
                 bool atPracticeLot=post.parent && post.parent.name=="Practice lot perimeter lights";
                 state.courtyard=inCourtyard && !atPracticeLot;
                 state.mercury=inCourtyard || atPracticeLot;
-                if(streetBulbs!=null) foreach(var bulb in streetBulbs)
-                    if(bulb && bulb.transform.IsChildOf(post)) state.bulbs.Add(bulb);
+                if (lampOptics && lampOptics.TryGetBulbs(light, streetBulbs, out var local))
+                    state.bulbs.AddRange(local);
+                else if (streetBulbs != null)
+                    foreach (var bulb in streetBulbs)
+                        if (bulb && bulb.transform.IsChildOf(post)) state.bulbs.Add(bulb);
                 if (post.TryGetComponent<KioskStreetLamp>(out _))
                 {
                     state.mercury = true;
