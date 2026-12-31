@@ -108,8 +108,7 @@ namespace Driving.Editor
                 }
             }
             var top = SpruceTrunk.Axis(24,.84f,1,1);
-            Tube(top,top+Vector3.up,.075f,Gold);
-            Star(top+Vector3.up*1.02f);
+            Star(top, .5f);
             for (int i=0;i<3;i++)
             {
                 var lamp = new GameObject("Отсвет гирлянды").AddComponent<Light>();
@@ -122,21 +121,23 @@ namespace Driving.Editor
             }
         }
 
-        void Star(Vector3 p)
+        void Star(Vector3 top, float scale)
         {
+            Tube(top, top + Vector3.up * scale, .075f * scale, Gold);
+            var p = top + Vector3.up * (1.02f * scale);
             var center = new Color(1f, .045f, .008f, .85f);
             var rim = new Color(.9f, .006f, .01f, .29f);
-            Halo(p, new Color(1f, .018f, .004f), 2.45f);
+            Halo(p, new Color(1f, .018f, .004f), 2.45f * scale);
             Vector3 Point(int i)
             {
                 float a = i*PI/5;
-                return p + new Vector3(Sin(a),Cos(a),0)*(i%2==0 ? 1.15f : .52f);
+                return p + new Vector3(Sin(a),Cos(a),0)*(i%2==0 ? 1.15f : .52f)*scale;
             }
             for (int side=-1;side<=1;side+=2)
             for (int i=0;i<10;i++)
             {
                 int n = vertices.Count;
-                vertices.Add(p + Vector3.forward*(side*.36f));
+                vertices.Add(p + Vector3.forward*(side*.36f*scale));
                 vertices.Add(Point(i));
                 vertices.Add(Point(i-side));
                 colors.Add(center);

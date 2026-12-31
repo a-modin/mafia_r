@@ -12,6 +12,46 @@ namespace Driving.Tests
             typeof(SceneModeSwitch).GetMethod(method, System.Reflection.BindingFlags.Instance |
                 System.Reflection.BindingFlags.NonPublic).Invoke(modes, null);
 
+        [TestCase(1920,1080)]
+        [TestCase(1366,768)]
+        [TestCase(1080,1920)]
+        [TestCase(3840,2160)]
+        public void ReelsPreviewFitsDesktop(int width, int height)
+        {
+            var size = ReelsMode.PreviewSize(width, height);
+            Assert.Less(size.x, width);
+            Assert.Less(size.y, height);
+            Assert.AreEqual(9 * size.y, 16 * size.x);
+        }
+
+#if UNITY_EDITOR_WIN
+        [Test]
+        public void ReelsRendersPortraitAndRestoresCamera()
+        {
+            var cam = new GameObject("Test camera").AddComponent<Camera>();
+            var output = ReelsOutput.Create();
+            try
+            {
+                cam.allowDynamicResolution = true;
+                output.Bind(cam);
+                Assert.AreEqual(1080, cam.targetTexture.width);
+                Assert.AreEqual(1920, cam.targetTexture.height);
+                Assert.AreEqual(9f/16, cam.aspect);
+                Assert.IsFalse(cam.allowDynamicResolution);
+                Assert.IsTrue(cam.targetTexture.IsCreated());
+                Assert.IsNotNull(Resources.Load("SpoutResources"));
+                output.Bind(null);
+                Assert.IsNull(cam.targetTexture);
+                Assert.IsTrue(cam.allowDynamicResolution);
+            }
+            finally
+            {
+                output.StopOutput();
+                Object.DestroyImmediate(cam.gameObject);
+            }
+        }
+#endif
+
         [TestCase(true)]
         [TestCase(false)]
         public void ReelsKeepsHudHiddenUntilF12AndRestoresFrameSettings(bool visible)

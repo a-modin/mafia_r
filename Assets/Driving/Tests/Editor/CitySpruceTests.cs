@@ -16,13 +16,17 @@ namespace Driving.Tests
             var glass = decorations.Find("SpruceGlass").GetComponent<MeshFilter>().sharedMesh;
             var colors = glass.colors;
             var points = glass.vertices;
-            var center = SpruceTrunk.Axis(24, .84f, 1, 1) + Vector3.up * 1.02f;
+            var center = SpruceTrunk.Axis(24, .84f, 1, 1) + Vector3.up * .51f;
             int faces = 0;
             for (int i = 0; i < points.Length; i++)
             {
-                if (Mathf.Abs(Mathf.Abs(points[i].z - center.z) - .36f) > .001f ||
+                if (Mathf.Abs(Mathf.Abs(points[i].z - center.z) - .18f) > .001f ||
                     Mathf.Abs(points[i].y - center.y) > .001f) continue;
                 faces++;
+                float a = Vector3.Distance(points[i+1], center);
+                float b = Vector3.Distance(points[i+2], center);
+                Assert.That(Mathf.Max(a,b), Is.EqualTo(.575f).Within(.001f));
+                Assert.That(Mathf.Min(a,b), Is.EqualTo(.26f).Within(.001f));
                 Assert.Greater(colors[i].a, .7f);
                 for (int k = i; k < i + 3; k++)
                 {
@@ -32,7 +36,12 @@ namespace Driving.Tests
             }
             Assert.AreEqual(20, faces);
             var glow = decorations.Find("SpruceGlow");
-            CollectionAssert.Contains(glow.GetComponent<MeshFilter>().sharedMesh.vertices, center);
+            var halo = glow.GetComponent<MeshFilter>().sharedMesh;
+            int index = System.Array.IndexOf(halo.vertices, center);
+            Assert.GreaterOrEqual(index, 0);
+            var offsets = new System.Collections.Generic.List<Vector3>();
+            halo.GetUVs(0, offsets);
+            Assert.That(offsets[index].z, Is.EqualTo(1.225f).Within(.001f));
             Assert.IsFalse(glow.GetComponent<MeshRenderer>().sharedMaterial.IsKeywordEnabled("WINDOW_BLINK"));
         }
 
