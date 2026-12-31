@@ -10,6 +10,8 @@ These are synthesized sound designs using Engine Simulator. Vehicle choices are 
 | [Kamaz4310](Kamaz4310Audio/README.md) | KamAZ-740 naturally aspirated diesel V8 (combustion approximation) | 600 / 2600 |
 | LC80 | HDJ80 1HD-FT turbo diesel I6 | 700 / 4100 |
 | ZAZ968M | MeMZ-968 air-cooled petrol V4 | 800 / 4200 |
+| [Audi80](Audi80Audio/README.md) | 80 B3 1.8 S PM petrol I4 | 850 / 5904 |
+| [ZJ](ZJAudio/README.md) | Grand Cherokee Magnum 5.2 petrol V8 | 700 / 5040 |
 
 From Assets/Driving/Audio/<folder>, assign the Engine asset to VehicleAudio.engineBank and the Start WAV to VehicleAudio.ignitionClip. Set VehicleController.idleRpm to the first speed above. Each bank uses 12 speeds and 4 loads.
 

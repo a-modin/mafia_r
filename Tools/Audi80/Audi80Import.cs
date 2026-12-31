@@ -317,8 +317,8 @@ public static class Audi80Import
         damage.FindProperty("separateRearGlass").boolValue = true;
         damage.ApplyModifiedPropertiesWithoutUndo();
         var audio = root.GetComponent<VehicleAudio>();
-        audio.engineBank = AssetDatabase.LoadAssetAtPath<EngineSoundBank>(Audio + "Zhiguli/Zhiguli Engine.asset");
-        audio.ignitionClip = AssetDatabase.LoadAssetAtPath<AudioClip>(Audio + "Resources/VAZ2107EngineStart.wav");
+        audio.engineBank = AssetDatabase.LoadAssetAtPath<EngineSoundBank>(Audio + "Audi80/Audi80 Engine.asset");
+        audio.ignitionClip = AssetDatabase.LoadAssetAtPath<AudioClip>(Audio + "Audi80/PMStart.wav");
         audio.idleEngine.transform.localPosition = audio.loadedEngine.transform.localPosition = new Vector3(0, .55f, 1.50f);
         audio.idleEngine.clip = null; audio.loadedEngine.clip = null;
         if (!audio.engineBank || !audio.ignitionClip) throw new Exception("Missing engine");

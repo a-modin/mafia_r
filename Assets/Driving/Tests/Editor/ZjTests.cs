@@ -63,8 +63,8 @@ namespace Driving.Tests
             {
                 var car = a.GetComponent<VehicleController>();
                 var audio = a.GetComponent<VehicleAudio>();
-                Assert.AreEqual("Zhiguli Engine", audio.engineBank.name);
-                Assert.AreEqual("VAZ2107EngineStart", audio.ignitionClip.name);
+                Assert.AreEqual("ZJ Engine", audio.engineBank.name);
+                Assert.AreEqual("Magnum52Start", audio.ignitionClip.name);
                 Assert.IsTrue(car.allWheelDrive);
                 var panel = car.GetComponent<VehicleInteractions>();
                 Assert.IsFalse(panel.rearEngine);

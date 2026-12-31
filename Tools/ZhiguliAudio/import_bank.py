@@ -21,11 +21,13 @@ PROFILES = {
     "Ikarus": ("D2156", 6, .35), "BMW_E34": ("M50B25", 6, .48),
     "UAZ31512": ("UMZ4178", 4, .33), "LC80": ("1HDFT", 6, .72),
     "ZAZ968M": ("MeMZ968", 4, .22),
+    "Audi80": ("PM", 4, .68), "ZJ": ("Magnum52", 8, .45),
     "Zil130": ("ZIL130", 8, .68), "Kamaz4310": ("KamAZ740", 8, .35),
 }
 # Cranking duration, starter shaft speed and ignition clip length in seconds.
 STARTS = {"M50B25": (.58, 310, 1.5), "UMZ4178": (.74, 280, 1.8),
           "1HDFT": (.82, 280, 2.), "MeMZ968": (.69, 330, 1.72),
+          "PM": (.60, 320, 1.55), "Magnum52": (.71, 270, 1.75),
           "ZIL130": (.88, 245, 2.1), "KamAZ740": (1.14, 215, 2.55)}
 
 
@@ -95,6 +97,10 @@ def colour_loop(signal, prefix, cycles, rpm, load):
         layer = fan + .55*np.exp(-11*((phase*4) % 1))*band(1200, 540)
     elif prefix == "UMZ4178":
         layer = .11*np.sin(2*np.pi*phase*2) + .39*np.exp(-10*((phase*4) % 1))*band(690, 390)
+    elif prefix == "PM":
+        layer = .10*load*(rpm/6000)*band(1050, 480)
+    elif prefix == "Magnum52":
+        layer = .12*load*band(350+rpm*.08, 230)
     else:
         # Intake grows brighter on the upper part of the M50 sweep.
         layer = .13*load*(rpm/6000)*band(480+rpm*.15, 390)
@@ -115,6 +121,7 @@ def import_start(source, dest, audio_meta, prefix):
         signal /= max(signal.std(), 1)
         # Compression strokes slow the pinion and modulate the brush noise.
         strokes = {"M50B25": 11, "UMZ4178": 6.4, "1HDFT": 8.6, "MeMZ968": 7.6,
+                   "PM": 7.2, "Magnum52": 12,
                    "ZIL130": 11.2, "KamAZ740": 9.6}[prefix]
         spin = 1-np.exp(-np.maximum(t-.024,0)/.048)
         pulse = 2*np.pi*strokes*np.cumsum(spin)/48000

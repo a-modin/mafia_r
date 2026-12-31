@@ -158,6 +158,16 @@ MonoBehaviour:
     waveform: []
     bank: {fileID: 11400000, guid: d88b97838b2158669e4cb10d860c3959, type: 2}
   - category: "Двигатели"
+    title: "Jeep Grand Cherokee ZJ"
+    clip: {fileID: 0}
+    waveform: []
+    bank: {fileID: 11400000, guid: b4332d5d3b4a5dc7b93ed85718298b80, type: 2}
+  - category: "Двигатели"
+    title: "Audi 80 B3"
+    clip: {fileID: 0}
+    waveform: []
+    bank: {fileID: 11400000, guid: 48110be4400357129b305d8c8fd6dd2f, type: 2}
+  - category: "Двигатели"
     title: "BMW E34"
     clip: {fileID: 0}
     waveform: []
@@ -259,6 +269,12 @@ MonoBehaviour:
   - category: "Запуск"
     title: "КамАЗ-4310 · КамАЗ-740"
     clip: {fileID: 8300000, guid: 3acc802557b450ebba548d58dcd3646c, type: 3}
+  - category: "Запуск"
+    title: "Jeep Grand Cherokee ZJ · Magnum 5.2"
+    clip: {fileID: 8300000, guid: 71ff14ee99325a7493a08ff718c2a6de, type: 3}
+  - category: "Запуск"
+    title: "Audi 80 B3 · PM"
+    clip: {fileID: 8300000, guid: f7b9be604fd257b9be929c74ce450097, type: 3}
   - category: "Запуск"
     title: "BMW E34 · M50B25"
     clip: {fileID: 8300000, guid: 48cde0fd18d2556482272fa43639104d, type: 3}

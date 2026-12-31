@@ -288,8 +288,8 @@ public static class ZjImport
         damage.FindProperty("separateRearGlass").boolValue = true;
         damage.ApplyModifiedPropertiesWithoutUndo();
         var audio = root.GetComponent<VehicleAudio>();
-        audio.engineBank = AssetDatabase.LoadAssetAtPath<EngineSoundBank>(Audio + "Zhiguli/Zhiguli Engine.asset");
-        audio.ignitionClip = AssetDatabase.LoadAssetAtPath<AudioClip>(Audio + "Resources/VAZ2107EngineStart.wav");
+        audio.engineBank = AssetDatabase.LoadAssetAtPath<EngineSoundBank>(Audio + "ZJ/ZJ Engine.asset");
+        audio.ignitionClip = AssetDatabase.LoadAssetAtPath<AudioClip>(Audio + "ZJ/Magnum52Start.wav");
         audio.idleEngine.transform.localPosition = audio.loadedEngine.transform.localPosition = new Vector3(0, .75f, 1.34f);
         audio.idleEngine.clip = null; audio.loadedEngine.clip = null;
         if (!audio.engineBank || !audio.ignitionClip) throw new Exception("Missing engine");

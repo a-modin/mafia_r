@@ -293,6 +293,8 @@ namespace Driving.Tests
                 : new[] { 650f, 900f, 1750f, 3600f, 4500f, 6000f, 2400f });
         }
 
+        [TestCase("Audi80", "PM", 850, 5904)]
+        [TestCase("ZJ", "Magnum52", 700, 5040)]
         [TestCase("Zil130", "ZIL130", 500, 3200)]
         [TestCase("Kamaz4310", "KamAZ740", 600, 2600)]
         [TestCase("BMW_E34", "M50B25", 750, 6000)]
