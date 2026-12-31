@@ -5,11 +5,15 @@ These are synthesized sound designs using Engine Simulator. Vehicle choices are 
 | Folder | Engine | Idle / highest loop (rpm) |
 | --- | --- | --- |
 | BMW_E34 | 525i M50B25 petrol I6 | 750 / 6000 |
-| UAZ31512 | UMZ-4178 petrol I4 | 700 / 4000 |
+| UAZ31512 | UAZ-31512 and UAZ-2206 Bukhanka, UMZ-4178 petrol I4 | 700 / 4000 |
+| [Zil130](Zil130Audio/README.md) | ZIL-130 petrol V8 | 500 / 3200 |
+| [Kamaz4310](Kamaz4310Audio/README.md) | KamAZ-740 naturally aspirated diesel V8 (combustion approximation) | 600 / 2600 |
 | LC80 | HDJ80 1HD-FT turbo diesel I6 | 700 / 4100 |
 | ZAZ968M | MeMZ-968 air-cooled petrol V4 | 800 / 4200 |
 
 From Assets/Driving/Audio/<folder>, assign the Engine asset to VehicleAudio.engineBank and the Start WAV to VehicleAudio.ignitionClip. Set VehicleController.idleRpm to the first speed above. Each bank uses 12 speeds and 4 loads.
+
+The [UAZ-2206 minibus](https://uazbuka.ru/files/Model_range_2005.pdf#page=21) with the UMZ-4178 uses the same [engine preset](UAZ31512Audio/umz4178.mr), 48 loops and starter as the UAZ-31512. The library lists both vehicles in one entry per category. Body and exhaust routing differences are not modeled separately.
 
 ## Regeneration
 

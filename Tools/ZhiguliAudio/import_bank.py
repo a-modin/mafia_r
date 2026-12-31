@@ -21,10 +21,12 @@ PROFILES = {
     "Ikarus": ("D2156", 6, .35), "BMW_E34": ("M50B25", 6, .48),
     "UAZ31512": ("UMZ4178", 4, .33), "LC80": ("1HDFT", 6, .72),
     "ZAZ968M": ("MeMZ968", 4, .22),
+    "Zil130": ("ZIL130", 8, .68), "Kamaz4310": ("KamAZ740", 8, .35),
 }
 # Cranking duration, starter shaft speed and ignition clip length in seconds.
 STARTS = {"M50B25": (.58, 310, 1.5), "UMZ4178": (.74, 280, 1.8),
-          "1HDFT": (.82, 280, 2.), "MeMZ968": (.69, 330, 1.72)}
+          "1HDFT": (.82, 280, 2.), "MeMZ968": (.69, 330, 1.72),
+          "ZIL130": (.88, 245, 2.1), "KamAZ740": (1.14, 215, 2.55)}
 
 
 def meta(path, template):
@@ -69,6 +71,25 @@ def colour_loop(signal, prefix, cycles, rpm, load):
         spool = load*np.clip((rpm-1050)/1400, 0, 1)
         whistle = np.sin(2*np.pi*phase*48)
         layer = .86*knock*min(1, 980/rpm) + spool*(.10*band(2200, 850)+.12*whistle)
+    elif prefix == "KamAZ740":
+        # Naturally aspirated 740. A short pressure rise on each injection,
+        # with a periodic noise bed shared by all loads at this speed.
+        stroke = (phase * 8) % 1
+        burst = (1 - np.exp(-130*stroke)) * np.exp(-12*stroke)
+        layer = (1.25 + .48*load)*burst*band(1540, 670)*min(1, 1250/rpm)
+        layer += .16*band(540, 230) + .11*(rpm/2600)*band(2550, 850)
+    elif prefix == "ZIL130":
+        # Carburettor induction and low valve-train chatter.
+        layer = .18*load*band(310+rpm*.085, 180)
+        stroke = (phase * 8) % 1
+        layer += .23*(1-np.exp(-100*stroke))*np.exp(-10*stroke)*band(770, 350)
+        # Reinforce the captured firing harmonics near closed-throttle idle.
+        # Preserve their phases and the common output gain for the whole bank.
+        idle = np.clip((675-rpm)/175, 0, 1)*np.clip(1-load/.28, 0, 1)
+        if idle:
+            spectrum = np.fft.rfft(signal)
+            spectrum[[8*cycles, 16*cycles]] *= 1 + .85*idle
+            signal = np.fft.irfft(spectrum, n=len(signal))
     elif prefix == "MeMZ968":
         fan = .14*band(880, 480) + .11*np.sin(2*np.pi*phase*22)
         layer = fan + .55*np.exp(-11*((phase*4) % 1))*band(1200, 540)
@@ -93,7 +114,8 @@ def import_start(source, dest, audio_meta, prefix):
         signal -= signal.mean()
         signal /= max(signal.std(), 1)
         # Compression strokes slow the pinion and modulate the brush noise.
-        strokes = {"M50B25": 11, "UMZ4178": 6.4, "1HDFT": 8.6, "MeMZ968": 7.6}[prefix]
+        strokes = {"M50B25": 11, "UMZ4178": 6.4, "1HDFT": 8.6, "MeMZ968": 7.6,
+                   "ZIL130": 11.2, "KamAZ740": 9.6}[prefix]
         spin = 1-np.exp(-np.maximum(t-.024,0)/.048)
         pulse = 2*np.pi*strokes*np.cumsum(spin)/48000
         angle = 2*np.pi*speed*np.cumsum(spin*(1-.12*np.sin(pulse)))/48000

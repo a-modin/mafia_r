@@ -148,6 +148,16 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   entries:
   - category: "Двигатели"
+    title: "ЗИЛ-130"
+    clip: {fileID: 0}
+    waveform: []
+    bank: {fileID: 11400000, guid: 1adf8ae182515a3a92a8e6d906608543, type: 2}
+  - category: "Двигатели"
+    title: "КамАЗ-4310"
+    clip: {fileID: 0}
+    waveform: []
+    bank: {fileID: 11400000, guid: d88b97838b2158669e4cb10d860c3959, type: 2}
+  - category: "Двигатели"
     title: "BMW E34"
     clip: {fileID: 0}
     waveform: []
@@ -168,7 +178,7 @@ MonoBehaviour:
     waveform: []
     bank: {fileID: 11400000, guid: 39b8f68b2708587ab628ec8ec2eb2aa7, type: 2}
   - category: "Двигатели"
-    title: "УАЗ-31512"
+    title: "УАЗ-31512 / УАЗ-2206 «Буханка»"
     clip: {fileID: 0}
     waveform: []
     bank: {fileID: 11400000, guid: 4f968cc767f65d1d97e6d0922ea39d4e, type: 2}
@@ -244,6 +254,12 @@ MonoBehaviour:
     title: "Удар в корпус  02"
     clip: {fileID: 8300000, guid: 190c3f223579f4e1fa4a0df38200cfd3, type: 3}
   - category: "Запуск"
+    title: "ЗИЛ-130 · ЗИЛ-130 V8"
+    clip: {fileID: 8300000, guid: e7d365cb45fa5747af8261515e6e1b74, type: 3}
+  - category: "Запуск"
+    title: "КамАЗ-4310 · КамАЗ-740"
+    clip: {fileID: 8300000, guid: 3acc802557b450ebba548d58dcd3646c, type: 3}
+  - category: "Запуск"
     title: "BMW E34 · M50B25"
     clip: {fileID: 8300000, guid: 48cde0fd18d2556482272fa43639104d, type: 3}
   - category: "Запуск"
@@ -265,7 +281,7 @@ MonoBehaviour:
     title: "Икарус · D2156"
     clip: {fileID: 8300000, guid: 04922aab28cc549ab567ed68b68d9ec6, type: 3}
   - category: "Запуск"
-    title: "УАЗ-31512 · UMZ4178"
+    title: "УАЗ-31512 / УАЗ-2206 «Буханка» · УМЗ-4178"
     clip: {fileID: 8300000, guid: e91ba72c0ff155fb871aa9010123b18e, type: 3}
   - category: "Колёса"
     title: "Занос"
