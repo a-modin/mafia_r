@@ -18,6 +18,9 @@ namespace Driving
             public Mesh original, bent;
             public Vector3[] rest, points;
         }
+        // The tractor exhaust and the section lights have no vertices of their own
+        // in the parent mesh. Sample the same dent at their mounting points.
+        readonly Dictionary<Transform, Vector3> fittings = new();
         readonly Dictionary<MeshFilter, Skin> skins = new();
         readonly Dictionary<Renderer, PaneFracture> cracks = new();
         readonly List<(Renderer pane, float time, Vector3 local)> falling = new();
@@ -150,6 +153,30 @@ namespace Driving
                 skin.bent.vertices = skin.points;
                 skin.bent.RecalculateNormals();
                 skin.bent.RecalculateBounds();
+            }
+
+            void Follow(Transform item, Vector3 socket)
+            {
+                if (!item || !item.parent) return;
+                if (!fittings.TryGetValue(item, out var rest)) rest = item.localPosition;
+                var toSection = transform.worldToLocalMatrix * item.parent.localToWorldMatrix;
+                var previous = toSection.MultiplyVector(item.localPosition - rest);
+                var shift = Bend(socket, previous);
+                if ((shift - previous).sqrMagnitude < 1e-10f) return;
+                fittings[item] = rest;
+                item.localPosition = rest + toSection.inverse.MultiplyVector(shift);
+            }
+            if (!rear && transform.Find("Chassis/Exhaust_Tips") is Transform pipe)
+            {
+                var socket = pipe.GetComponent<MeshFilter>().sharedMesh.bounds;
+                var joint = new Vector3(socket.max.x, socket.max.y, socket.max.z);
+                Follow(pipe, transform.InverseTransformPoint(pipe.parent.TransformPoint(joint)));
+            }
+            foreach (var lamp in lamps)
+            {
+                if (!lamp || !lamp.TryGetComponent<MeshFilter>(out var lens) || !skins.TryGetValue(lens, out var skin)) continue;
+                var light = lamp.GetComponentInChildren<Light>(true);
+                if (light) Follow(light.transform, transform.InverseTransformPoint(lamp.transform.TransformPoint(skin.original.bounds.center)));
             }
 
             // The headlamps and the three lenses of each rear cluster have
@@ -296,6 +323,9 @@ namespace Driving
                 Release(pair.Value.bent);
             }
             skins.Clear();
+            foreach (var pair in fittings)
+                if (pair.Key) pair.Key.localPosition = pair.Value;
+            fittings.Clear();
             foreach (var pair in cracks)
             {
                 pair.Value.Release();

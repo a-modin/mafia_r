@@ -14,6 +14,8 @@ namespace Driving
         public WheelCollider[] wheels = new WheelCollider[4];
         [Header("Engine & brakes")]
         public bool frontWheelDrive;
+        [Tooltip("Drive both axles equally. First-gear torque is specified per driven wheel.")]
+        public bool allWheelDrive;
         [Min(0)] public float rearWheelTorque = 1250f;
         [SerializeField, Min(1)] float idleRpm = DefaultIdleRpm;
         [Min(1)] public float maxSpeedKph = 120f;
@@ -41,6 +43,7 @@ namespace Driving
         const float DefaultIdleRpm = 900f;
         [SerializeField] float[] forwardGears;
         [SerializeField] float finalDrive = 4.1f, reverseRatio = 3.65f;
+        [SerializeField] float downshiftRpm = 2100f;
         [SerializeField] float upshiftRpm = 4600f, limiterStart = 5100f, limiterEnd = 5800f;
         [SerializeField, Range(.75f, 1f)] float speedFadeStart = .82f;
         [SerializeField] AnimationCurve relativeTorque;
@@ -79,7 +82,16 @@ namespace Driving
             bool wasStarting = EngineStarting;
             ignitionRemaining = 0f;
             engineRunning = running;
-            if (!running && articulatedBus) articulatedBus.StopStarter();
+            if (!running)
+            {
+                throttle = 0f;
+                if (articulatedBus) articulatedBus.StopStarter();
+                // A restart can begin before the next physics step. Never carry
+                // the previous gear's torque into the starter interval.
+                else if (wheels != null)
+                    foreach (var wheel in wheels)
+                        if (wheel && wheel.enabled) wheel.motorTorque = 0f;
+            }
             ResetMisfire();
             ResetTransmission();
             if (TryGetComponent<VehicleAudio>(out var audio))
@@ -121,14 +133,21 @@ namespace Driving
 
         float TransmissionTorque(float drive, float dt)
         {
-            int axle = frontWheelDrive ? 0 : 2;
-            var left = wheels[axle];
-            var right = wheels[axle + 1];
-            float leftRpm = left.enabled ? Mathf.Abs(left.rpm) : 0f;
-            float rightRpm = right.enabled ? Mathf.Abs(right.rpm) : 0f;
-            int count = Mathf.Max(1, (left.enabled ? 1 : 0) + (right.enabled ? 1 : 0));
-            float wheelRpm = (leftRpm + rightRpm) / count;
-            DrivenWheelSpeedKph = (leftRpm * left.radius + rightRpm * right.radius) * Mathf.PI * .12f / count;
+            int first = allWheelDrive || frontWheelDrive ? 0 : 2;
+            int end = allWheelDrive ? 4 : first + 2;
+            float rpmSum = 0, speedSum = 0;
+            int count = 0;
+            for (int i = first; i < end; i++)
+            {
+                var wheel = wheels[i];
+                if (!wheel.enabled) continue;
+                float rpm = Mathf.Abs(wheel.rpm);
+                rpmSum += rpm;
+                speedSum += rpm * wheel.radius;
+                count++;
+            }
+            float wheelRpm = rpmSum / Mathf.Max(1, count);
+            DrivenWheelSpeedKph = speedSum * Mathf.PI * .12f / Mathf.Max(1, count);
             if (!EngineRunning) return 0f;
 
             if (drive < 0f) Gear = -1;
@@ -141,7 +160,7 @@ namespace Driving
             {
                 int next = Gear;
                 if (Gear < ForwardRatios.Length && shaftRpm * ratio > upshiftRpm) next++;
-                else if (Gear > 1 && shaftRpm * ratio < 2100f) next--;
+                else if (Gear > 1 && shaftRpm * ratio < downshiftRpm) next--;
                 if (next != Gear)
                 {
                     Gear = next;
@@ -166,10 +185,12 @@ namespace Driving
         float[] forwardGrip=new float[4];
         const float EngineStallImpactSpeed = 15f;
         public float ImpactRecovery => impactRecovery;
-        public void ReactToImpact(float normalSpeed,Vector3 point,Vector3 normal)
+        public void ReactToImpact(float normalSpeed, Vector3 point, Vector3 normal,
+            float normalSpeedChange = float.PositiveInfinity)
         {
             if(normalSpeed<3f) return;
-            if(normalSpeed>=EngineStallImpactSpeed) SetEngineRunning(false);
+            if (Mathf.Min(normalSpeed, normalSpeedChange) >= EngineStallImpactSpeed)
+                SetEngineRunning(false);
             // Contact impulses belong to the physics solver. Adding an outward impulse here
             // launches even a car already stopped by a wall and can add unwanted spin.
             impactRecovery=Mathf.Max(impactRecovery,Mathf.Clamp(normalSpeed*.07f,.35f,1.1f));
@@ -258,6 +279,7 @@ namespace Driving
 
         void OnEnable()
         {
+            if (initialized) ConfigureWheelSubsteps();
             var chassis = GetComponent<Rigidbody>();
             contactBodyId = chassis.GetInstanceID();
             foreach (var shape in GetComponentsInChildren<Collider>(true))
@@ -491,8 +513,7 @@ namespace Driving
             body.excludeLayers |= WalkerRagdoll.ProneMask;
             body.centerOfMass = centerOfMass;
             body.maxAngularVelocity = 7f;
-            if (wheels != null && wheels.Length == 4 && wheels[0])
-                wheels[0].ConfigureVehicleSubsteps(5f,12,15);
+            ConfigureWheelSubsteps();
             for(int i=0;i<4;i++) if(wheels!=null && i<wheels.Length && wheels[i])
             {
                 wheels[i].excludeLayers |= WalkerRagdoll.ProneMask;
@@ -500,6 +521,19 @@ namespace Driving
             }
             initialized = true;
         }
+        // Unity recreates the native vehicle when wheels leave or rejoin the body.
+        // Substeps belong to that vehicle, so one remaining wheel configures all of them.
+        internal void ConfigureWheelSubsteps()
+        {
+            if (articulatedBus || wheels == null) return;
+            foreach (var wheel in wheels)
+            {
+                if (!wheel || !wheel.enabled || !wheel.gameObject.activeInHierarchy) continue;
+                wheel.ConfigureVehicleSubsteps(5f, 12, 15);
+                break;
+            }
+        }
+
         public void CaptureSpawnPose()
         {
             if (!body) body=GetComponent<Rigidbody>();
@@ -644,7 +678,7 @@ namespace Driving
                 if (SpeedKph < 4.5f) brake = Mathf.Max(brake, .4f);
             }
             brake = Mathf.Max(brake, serviceBrakeDemand);
-            BrakeBurnout = !frontWheelDrive && drive > .01f && serviceBrakeDemand > .5f
+            BrakeBurnout = !allWheelDrive && !frontWheelDrive && drive > .01f && serviceBrakeDemand > .5f
                 && !parkBrakeEngaged && SpeedKph < 5f;
             BrakeAmount=brake;
             float limit=drive>=0 ? maxSpeedKph : reverseMaxKph;
@@ -673,7 +707,7 @@ namespace Driving
                 }
                 bool rear=i>=2;
                 if (!holdSteering && rear) wheel.steerAngle = 0f;
-                bool driven = frontWheelDrive ? !rear : rear;
+                bool driven = allWheelDrive || (frontWheelDrive ? !rear : rear);
                 if (driven)
                 {
                     float treadSpeed = Mathf.Abs(wheel.rpm) * (2f * Mathf.PI / 60f) * wheel.radius * 3.6f;
@@ -792,8 +826,6 @@ namespace Driving
             serviceBrakeDemand=0f;
             scrapeSlip = 0f;
             throttleDemand=steeringDemand=throttle=steering=rearGripBlend=0f; handbrake=false; holdSteering=false;
-            foreach(var wheel in wheels) if(wheel && wheel.enabled)
-            { wheel.motorTorque=0; wheel.brakeTorque=0; wheel.steerAngle=0; }
             DrivenWheelSpeedKph = 0f;
             BrakeBurnout=false; BrakeAmount=0f; impactRecovery=0;
             var effects=GetComponent<VehicleEffects>(); if(effects) effects.ClearExhaust();
@@ -801,6 +833,13 @@ namespace Driving
             else RepairEngine();
             if (articulatedBus)
                 foreach (var section in GetComponentsInChildren<IkarusDamage>(true)) section.Restore();
+            // Include reattached wheels. Stale RPM would upshift on the first tick at rest.
+            foreach (var wheel in TrackWheels)
+            {
+                if (!wheel || !wheel.enabled) continue;
+                wheel.motorTorque = wheel.brakeTorque = wheel.steerAngle = 0f;
+                wheel.rotationSpeed = 0f;
+            }
             // Restore clears EquipmentDisabled, which determines the starting gear.
             ResetTransmission();
             GetComponentInChildren<VehicleAntenna>()?.ResetMotion();

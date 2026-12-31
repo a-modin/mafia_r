@@ -1451,6 +1451,11 @@ MonoBehaviour:
   volgaPrefab: {fileID: 2325122285778192723, guid: cf07ac5f988ac468bac6e0b570d248c8, type: 3}
   taxiPrefab: {fileID: 6768190436731900522, guid: 6c1a10c4b9562454e9e2408978583ab4, type: 3}
   bmwPrefab: {fileID: 4337325179866022399, guid: d1231b2ecb5384bfd8eadc44dc566ebc, type: 3}
+  uazPrefab: {fileID: 948868860626203219, guid: 649b39b1b40fc4a6e98940c4252092a9, type: 3}
+  zazPrefab: {fileID: 853947812428437797, guid: 1d94560c141394dc4bafbd1b864419bf, type: 3}
+  lc80Prefab: {fileID: 7158168931051688893, guid: 778ab290066334135b128587ad8cbc9d, type: 3}
+  zjPrefab: {fileID: 4644942728368942164, guid: 0781cabc8c426464197adab0a147d5b2, type: 3}
+  audi80Prefab: {fileID: 688039538352157460, guid: 9eefd74ff510e4e74ae4c4ae68afea10, type: 3}
   busPrefab: {fileID: 2164692815666019071, guid: 34956b2c9ccea4347ac9b1616209f086, type: 3}
 --- !u!1 &969691678
 GameObject:

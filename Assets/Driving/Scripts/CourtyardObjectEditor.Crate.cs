@@ -42,6 +42,7 @@ namespace Driving
             if (!placed.crateBody)
             {
                 placed.crateBody = placed.root.AddComponent<CrateImpact>();
+                placed.crateBody.ManagedByDistricts = streets;
                 placed.crateBody.Initialize(() => ReleaseStack(placed), open || placed.item.noCollisions);
             }
             if (placed.item.pile)

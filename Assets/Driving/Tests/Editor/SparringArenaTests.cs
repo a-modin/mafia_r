@@ -1467,7 +1467,7 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var cars = arena.GetComponent<VehicleInput>().vehicles;
             var crates = arena.GetComponentsInChildren<MarketCrate>();
-            Assert.AreEqual(44, crates.Length);
+            Assert.AreEqual(51, crates.Length);
             foreach (var car in cars)
             {
                 var ahead = System.Array.Find(crates, c =>
@@ -1620,7 +1620,7 @@ namespace Driving.Tests
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var driver = arena.GetComponent<VehicleInput>();
             var hero = driver.walker;
-            Assert.AreEqual(11, driver.vehicles.Length);
+            Assert.AreEqual(15, driver.vehicles.Length);
             Assert.IsTrue(System.Array.Exists(driver.vehicles, c => c.TryGetComponent<ArticulatedBus>(out _)));
             Assert.IsTrue(System.Array.Exists(driver.vehicles, c => c.name == "GAZ3102 Parked"));
             foreach (var car in driver.vehicles)
@@ -2147,10 +2147,11 @@ namespace Driving.Tests
             var rig = npc.GetComponentInChildren<Animator>();
             var spine = rig.GetBoneTransform(HumanBodyBones.Spine);
             var bones = new BulletBones();
-            foreach (float offset in new[] { .075f, -.075f, .10f, -.10f })
+            foreach (float height in new[] { .05f, .025f, .075f, 0f })
+            foreach (float offset in new[] { .075f, -.075f, .10f, -.10f, .09f, -.09f, .115f, -.115f })
             {
                 view.transform.position = aim.Pivot;
-                view.transform.LookAt(spine.position + npc.right * offset + Vector3.up * .05f);
+                view.transform.LookAt(spine.position + npc.right * offset + Vector3.up * height);
                 aim.Aim(view, Vector2.zero, view.pixelRect.center, true, true, .02f);
                 aim.Pose();
                 ray = new Ray(aim.Muzzle, aim.ShotDirection);
@@ -2224,15 +2225,26 @@ namespace Driving.Tests
             yield return new ExitPlayMode();
         }
 
+        // These tests need a clear shot at a fixed distance and angle.
+        static Transform PositionCloseTarget(SparringArena arena)
+        {
+            var target = arena.transform.Find("Гопник");
+            var offset = new Vector3(-2.2f, 0, 2.4f);
+            target.SetPositionAndRotation(offset + Vector3.up * target.position.y, Quaternion.LookRotation(-offset));
+            arena.ArmOpponent(target.gameObject, target.GetComponentInChildren<Animator>());
+            Physics.SyncTransforms();
+            return target;
+        }
+
         [UnityTest]
         public IEnumerator PistolHitsIdleSpectatorWithBloodHiddenAndHeadshotFallsImmediately()
         {
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
+            var npc = PositionCloseTarget(arena);
             yield return EquipAndAim(arena);
             arena.SetSnow(0);
-            var npc = arena.transform.Find("Зритель");
             var rig = npc.GetComponentInChildren<Animator>();
             var pistol = npc.GetComponent<OpponentPistol>();
             var weapon = pistol.Weapon;
@@ -2315,10 +2327,10 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
+            var npc = PositionCloseTarget(arena);
             yield return EquipAndAim(arena);
             arena.SetSnow(0);
             var aim = arena.Pistol;
-            var npc = arena.transform.Find("Зритель");
             var skin = npc.GetComponentInChildren<SkinnedMeshRenderer>();
             var gap = new Ray(npc.position + npc.forward + npc.right * .24f + Vector3.up * 1.58f, -npc.forward);
             Assert.IsTrue(npc.GetComponent<Collider>().Raycast(gap, out _, 2f));
@@ -2458,8 +2470,8 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
+            var npc = PositionCloseTarget(arena);
             yield return EquipAndAim(arena);
-            var npc = arena.transform.Find("Зритель");
             var aim = arena.Pistol;
             // Thicken the fixture uniformly to force a long, closed passage.
             npc.localScale = Vector3.one * 2f;
@@ -2513,8 +2525,8 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
+            var npc = PositionCloseTarget(arena);
             yield return EquipAndAim(arena);
-            var npc = arena.transform.Find("Зритель");
             var rig = npc.GetComponentInChildren<Animator>();
             var bones = new BulletBones();
             var hip = rig.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
@@ -2591,9 +2603,9 @@ namespace Driving.Tests
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
+            var npc = PositionCloseTarget(arena);
             yield return EquipAndAim(arena);
             var aim = arena.Pistol;
-            var npc = arena.transform.Find("Зритель");
             var contact = AimThroughSoftTissue(aim, npc, out var ray);
             float depth = contact.exit.distance - contact.hit.distance;
             float finalSpeed = 86f * Mathf.Sqrt(PistolShots.ResidualEnergy(1f, depth));
@@ -3017,11 +3029,11 @@ namespace Driving.Tests
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var driver = arena.GetComponent<VehicleInput>();
-            var spectator = arena.transform.Find("Зритель");
+            var spectator = arena.transform.Find("Гопник");
             var mirror = Camera.main.GetComponent<ArenaFloorReflection>();
             Assert.IsFalse(arena.Gopniks);
             Assert.IsTrue(arena.CarsVisible && spectator.gameObject.activeInHierarchy);
-            Assert.AreEqual(11, driver.vehicles.Length);
+            Assert.AreEqual(15, driver.vehicles.Length);
             arena.SetSnow(0);
             Assert.Zero(arena.SnowCm);
             Assert.IsNull(arena.GetComponentInChildren<DeformableSnow>());
@@ -3118,25 +3130,17 @@ namespace Driving.Tests
             var hero = arena.GetComponent<VehicleInput>().walker;
             Assert.AreSame(arena.heroPrefab.GetComponentInChildren<Animator>().avatar, hero.animator.avatar);
             arena.SetSnow(0);
-            Assert.AreEqual(14, arena.PracticeTargets.Count);
             Assert.IsNull(arena.transform.Find("ФСБ · пальто"));
-            for (int i = 1; i <= 3; i++)
-            {
-                var extra = arena.transform.Find($"Гопник слева {i}");
-                Assert.Less(extra.position.x, arena.transform.Find("Зритель 3").position.x);
-                Assert.Contains(extra.GetComponent<ShotReaction>(), arena.PracticeTargets);
-                Assert.IsNull(extra.GetComponent<OpponentPistol>());
-            }
             var names = new[] { "Гопник", "Гопник в кожанке", "Девушка", "Женщина", "Бабушка", "Дедушка",
                 "ФСБ · пиджак", "Милиционер" };
-            float last = arena.transform.Find("Зритель").position.x;
-            foreach (var name in names)
+            Assert.AreEqual(names.Length, arena.PracticeTargets.Count);
+            for (int i = 0; i < names.Length; i++)
             {
+                var name = names[i];
                 var npc = arena.transform.Find(name);
                 Assert.IsNotNull(npc, name);
-                Assert.That(npc.position.x - last, Is.GreaterThan(1f));
-                Assert.That(npc.position.z, Is.EqualTo(4.5f).Within(.01f));
-                last = npc.position.x;
+                Assert.That(npc.position.x, Is.EqualTo(-.8f + i * 1.28f).Within(.01f), name);
+                Assert.That(npc.position.z, Is.EqualTo(4.5f).Within(.01f), name);
                 var target = npc.GetComponent<ShotReaction>();
                 Assert.Contains(target, arena.PracticeTargets);
                 Assert.IsNotNull(target.HeadBone, name);
@@ -3146,7 +3150,7 @@ namespace Driving.Tests
 
             var friend = arena.transform.Find("Гопник в кожанке").GetComponent<ShotReaction>();
             Assert.AreNotSame(arena.transform.Find("Гопник").GetComponent<ShotReaction>().Rig.avatar, friend.Rig.avatar);
-            Assert.AreSame(friend.Rig.avatar, arena.transform.Find("Зритель 2").GetComponent<ShotReaction>().Rig.avatar);
+            Assert.AreSame(friend.Rig.avatar, Resources.Load<GameObject>("GopnikFriend").GetComponent<WalkingPlayer>().animator.avatar);
             var officer = arena.transform.Find("Милиционер").GetComponent<ShotReaction>();
             var peak = officer.Rig.GetComponent<LooseHat>();
             Assert.IsTrue(peak.hat.IsChildOf(officer.HeadBone));
@@ -3234,7 +3238,7 @@ namespace Driving.Tests
             Assert.Greater(body.angularVelocity.magnitude, 1f);
             target.TakeStrike(hero, target.HeadBone.position, true);
             Assert.AreEqual(1, cap.hat.GetComponents<Rigidbody>().Length);
-            var friend = arena.transform.Find("Зритель 3").GetComponent<ShotReaction>();
+            var friend = arena.transform.Find("Гопник в кожанке").GetComponent<ShotReaction>();
             var other = friend.Rig.GetComponent<LooseHat>();
             Assert.IsFalse(other.Dropped);
             for (int i = 0; i < WalkingPlayer.DefaultHealth; i++)
@@ -3251,14 +3255,14 @@ namespace Driving.Tests
         }
 
         [UnityTest]
-        public IEnumerator SpectatorsStayIdleBesideTheHero()
+        public IEnumerator SpectatorsStayIdleInOneRow()
         {
             yield return SceneModeSwitchTests.EnterSparring();
             yield return null;
             var arena = Object.FindFirstObjectByType<SparringArena>();
             var hero = arena.GetComponent<VehicleInput>().walker;
-            var spectators = new[] { arena.transform.Find("Зритель"), arena.transform.Find("Зритель 2"),
-                arena.transform.Find("Зритель 3") };
+            var spectators = arena.PracticeTargets.ConvertAll(target => target.transform).ToArray();
+            Assert.AreEqual(8, spectators.Length);
             var starts = new Vector3[spectators.Length];
             for (int i = 0; i < spectators.Length; i++)
             {

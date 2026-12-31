@@ -378,6 +378,12 @@ namespace Driving.Tests
         [TestCase("MercedesW140/MercedesW140 FiveSpoke", "Glass_Rear")]
         [TestCase("GAZ3102/GAZ3102 Parked", "Glass_Windshield")]
         [TestCase("GAZ3102/GAZ3102 Parked", "Glass_Rear")]
+        [TestCase("LC80/LC80 Parked", "Glass_Windshield")]
+        [TestCase("ZJ/ZJ Parked", "Glass_Windshield")]
+        [TestCase("Audi80/Audi80 Parked", "Glass_Windshield")]
+        [TestCase("LC80/LC80 Parked", "Glass_Rear")]
+        [TestCase("ZJ/ZJ Parked", "Glass_Rear")]
+        [TestCase("Audi80/Audi80 Parked", "Glass_Rear")]
         public void ContactFilmFollowsItsOwnGlass(string model, string pane)
         {
             var car = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -405,6 +411,7 @@ namespace Driving.Tests
         [TestCase("MercedesW140/MercedesW140 Parked")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
         [TestCase("GAZ3102/GAZ3102 Parked")]
+        [TestCase("ZAZ968M/ZAZ968M Parked")]
         public void DrivingClearsGlassAfterBody(string model)
         {
             var car = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -437,7 +444,7 @@ namespace Driving.Tests
             var backDrift = glass.Single(r => r.name.EndsWith("· Glass_Rear"));
             late.Invoke(cover, null);
             Assert.IsTrue(drift.enabled && backDrift.enabled && !front.enabled);
-            bool rearFollowsRoof = model.StartsWith("GAZ3102/");
+            bool rearFollowsRoof = model.StartsWith("GAZ3102/") || model.StartsWith("ZAZ968M/");
             bool continuousRear = model.StartsWith("MercedesW140/") || rearFollowsRoof;
             Assert.AreEqual(continuousRear, rear.enabled);
             if (continuousRear)

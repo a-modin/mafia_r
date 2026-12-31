@@ -19,9 +19,11 @@ namespace Driving
         MaterialPropertyBlock block;
         float glow;
         VehicleDamage damage;
+        bool inArena;
         static readonly int Emission=Shader.PropertyToID("_EmissionColor");
         static readonly int Tint=Shader.PropertyToID("_Color");
         void Awake() { block=new MaterialPropertyBlock(); damage=GetComponent<VehicleDamage>();
+            inArena = gameObject.scene.path == SceneModeSwitch.SparringPath;
             if(exhaust) ConfigureExhaust();
             if(reverseLights!=null) foreach(var lamp in reverseLights) if(lamp) lamp.range=2.2f;
         }
@@ -34,6 +36,7 @@ namespace Driving
             if(!damage) damage=GetComponent<VehicleDamage>();
             var controls=GetComponent<VehicleInteractions>();
             float running=controls?(controls.ResolveHeadlights(nightAmount>.5f)?1:0):Mathf.Clamp01(nightAmount);
+            if (inArena && damage) damage.ApplyArenaHeadlights(running > 0f, block);
             if (taxiSign)
             {
                 taxiSign.GetPropertyBlock(block);

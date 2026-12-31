@@ -31,6 +31,10 @@ namespace Driving.Tests
 
         [TestCase(Sedan)]
         [TestCase("BMW_E34/BMW E34 Parked")]
+        [TestCase("ZAZ968M/ZAZ968M Parked")]
+        [TestCase("LC80/LC80 Parked")]
+        [TestCase("ZJ/ZJ Parked")]
+        [TestCase("Audi80/Audi80 Parked")]
         public void CollisionCracksTheWholeLaminateWithoutOpeningHoles(string model)
         {
             Spawn(model);
@@ -64,6 +68,10 @@ namespace Driving.Tests
         [TestCase("VAZ2106/VAZ2106 Parked")]
         [TestCase("VAZ2109/VAZ2109 Parked")]
         [TestCase("MercedesW140/MercedesW140 FiveSpoke")]
+        [TestCase("ZAZ968M/ZAZ968M Parked")]
+        [TestCase("LC80/LC80 Parked")]
+        [TestCase("ZJ/ZJ Parked")]
+        [TestCase("Audi80/Audi80 Parked")]
         public void LaminateAccumulatesOnThePaneAndBulletsPassThroughHoles(string model)
         {
             Spawn(model);

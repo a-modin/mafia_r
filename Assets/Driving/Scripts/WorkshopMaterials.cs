@@ -28,6 +28,41 @@ namespace Driving
         internal Material panel, joint, felt;
         internal Material mosaic, gas, ochre, redBase, portal, nineAddress, apron;
 
+        internal Material schoolInsert, schoolPlinth, schoolTread, schoolPlaque;
+        internal Material[] blinds;
+
+        internal void PrepareSchool()
+        {
+            if (schoolInsert) return;
+            schoolInsert = Copy(neutralFrame);
+            schoolInsert.name = "Подоконные вставки";
+            schoolInsert.color = new Color(.37f, .176f, .205f);
+            schoolInsert.SetFloat("_Glossiness", .09f);
+            schoolPlinth = Copy(concrete);
+            schoolPlinth.name = "Тёмная штукатурка цоколя";
+            schoolPlinth.color = new Color(.40f, .35f, .34f);
+            schoolTread = Copy(concrete);
+            schoolTread.name = "Бетон крыльца школы";
+            schoolTread.mainTexture = Resources.Load<Texture2D>("SchoolPorchStone");
+            schoolTread.color = new Color(.90f, .92f, .95f);
+            schoolTread.mainTextureScale = Vector2.one;
+            schoolTread.mainTextureOffset = Vector2.zero;
+            schoolTread.SetTexture("_BumpMap", null);
+            schoolTread.DisableKeyword("_NORMALMAP");
+            schoolPlaque = Copy(iron);
+            schoolPlaque.name = "Синяя эмаль вывески";
+            schoolPlaque.color = new Color(.10f, .27f, .45f);
+            blinds = new Material[FabricTints.Length];
+            for (int i = 0; i < blinds.Length; i++)
+            {
+                var slat = blinds[i] = Copy(curtains);
+                slat.name = $"Вертикальные жалюзи {i + 1}";
+                slat.mainTexture = null;
+                slat.color = Color.Lerp(new Color(.65f, .68f, .69f), FabricTints[i], .33f);
+            }
+            facadeMaterials = new List<Material>(facadeMaterials) { schoolInsert }.ToArray();
+        }
+
         internal void PrepareGazoprovod()
         {
             if (mosaic) return;
@@ -188,6 +223,14 @@ namespace Driving
                 yield return portal;
                 yield return apron;
                 yield return nineAddress;
+            }
+            if (schoolInsert)
+            {
+                yield return schoolInsert;
+                yield return schoolPlinth;
+                yield return schoolTread;
+                yield return schoolPlaque;
+                foreach (var blind in blinds) yield return blind;
             }
             yield return ice;
             yield return sill;

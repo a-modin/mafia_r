@@ -1,0 +1,122 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 02271113b86f4ce1a2df6f1c30c1fbab, type: 3}
+  m_Name: CityTraffic
+  m_EditorClassIdentifier:
+  types:
+  - title: Парень
+    outfits: 1
+  - title: Девушка
+    outfits: 2
+  - title: Дедушка
+    outfits: 4
+  - title: Бабушка
+    outfits: 8
+  - title: Деловой
+    outfits: 48
+  rows:
+  - id: catalog:vaz2107
+    frequency: 22
+    drivers:
+    - 40
+    - 20
+    - 25
+    - 5
+    - 10
+  - id: catalog:vaz2106
+    frequency: 17
+    drivers:
+    - 40
+    - 15
+    - 35
+    - 5
+    - 5
+  - id: catalog:vaz2109
+    frequency: 18
+    drivers:
+    - 55
+    - 25
+    - 5
+    - 0
+    - 15
+  - id: catalog:w140
+    frequency: 4
+    drivers:
+    - 5
+    - 5
+    - 0
+    - 0
+    - 90
+  - id: catalog:zaz968m
+    frequency: 10
+    drivers:
+    - 15
+    - 5
+    - 70
+    - 10
+    - 0
+  - id: catalog:lc80
+    frequency: 3
+    drivers:
+    - 20
+    - 5
+    - 0
+    - 0
+    - 75
+  - id: catalog:zj
+    frequency: 3
+    drivers:
+    - 25
+    - 5
+    - 0
+    - 0
+    - 70
+  - id: catalog:bmw-e34
+    frequency: 5
+    drivers:
+    - 30
+    - 10
+    - 0
+    - 0
+    - 60
+  - id: catalog:gaz3102
+    frequency: 9
+    drivers:
+    - 20
+    - 5
+    - 25
+    - 0
+    - 50
+  - id: catalog:gaz3102-taxi
+    frequency: 6
+    drivers:
+    - 60
+    - 5
+    - 25
+    - 0
+    - 10
+  - id: catalog:vaz2106-patrol
+    frequency: 1
+    drivers:
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0
+  - id: catalog:vaz2109-patrol
+    frequency: 2
+    drivers:
+    - 0
+    - 0
+    - 0
+    - 0
+    - 0

@@ -15,10 +15,8 @@ namespace Driving
         readonly Dictionary<Vector2Int, List<PlacedObject>> sleepingDistricts = new();
         readonly Dictionary<Item, int> pendingSlots = new();
         readonly List<PlacedObject> awakeProps = new();
-        // Keep the most recently parked roots in the existing sleeping grid.
-        // Recreating these prefabs also schedules expensive work after Update.
-        const int SleepingCarLimit = 16, SleepingKioskLimit = 6;
-        readonly List<PlacedObject> sleepingCars = new(SleepingCarLimit);
+        // Only static kiosks retain a small warm cache. Cars must reload their authored state.
+        const int SleepingKioskLimit = 6;
         readonly List<PlacedObject> sleepingKiosks = new(SleepingKioskLimit);
         readonly List<Vector3> trafficFocus = new();
         readonly HashSet<Vector2Int> visitedDistricts = new();
@@ -31,7 +29,7 @@ namespace Driving
             or Model.Car or Model.Spruce or Model.LargeSpruce or Model.NewYearSpruce or Model.Linden or Model.Rowan or Model.Lilac or Model.MetalGarage
             or Model.ShellGarage or Model.RuinedWall or Model.Substation or Model.Kiosk
             or Model.TrafficLight or Model.Dome or Model.Sandbox or Model.Slide or Model.Swing or Model.HockeyRink
-            or Model.Bench or Model.Dumpster or Model.Crate;
+            or Model.Bench or Model.Dumpster or Model.Crate or Model.PhoneBooth or Model.OpenPhoneBooth;
 
         static float Margin(Model type) => type switch
         {
@@ -139,7 +137,6 @@ namespace Driving
             }
             requests.Clear();
             retiring.Clear();
-            sleepingCars.Clear();
             sleepingKiosks.Clear();
             districtsReady = false;
             awakeProps.Clear();
@@ -287,7 +284,7 @@ namespace Driving
                     if (houseSteps != null && requests[i].item.model == (int)Model.House) continue;
                     var itemType = (Model)requests[i].item.model;
                     if (itemType == Model.Car && pendingVehicle != null) continue;
-                    if (itemType is Model.Car or Model.Bench or Model.Dumpster &&
+                    if (itemType is Model.Car or Model.Crate or Model.Bench or Model.Dumpster or Model.PhoneBooth or Model.OpenPhoneBooth &&
                         streets.Ground != null && !streets.Ground.Supported(requests[i].item.position, itemType == Model.Car ? 10 : 5))
                         continue;
                     if (best < 0 || requests[i].distance < requests[best].distance) best = i;
@@ -306,7 +303,9 @@ namespace Driving
                     }
                     else
                     {
-                        awakeProps.Add(Spawn(item));
+                        var restored = Spawn(item);
+                        if (LocalModel((Model)item.model)) awakeProps.Add(restored);
+                        if (restored.crateBody) PrintCrateBase(restored);
                         RemovePending(item);
                     }
                 }
@@ -321,26 +320,24 @@ namespace Driving
         void RetireOrKeep(PlacedObject prop, Model model)
         {
             if (!CanRelease(prop, model)) return;
-            if (model is not (Model.Car or Model.Kiosk))
+            if (model != Model.Kiosk)
             {
                 retiring.Enqueue(prop);
                 return;
             }
-            var recent = model == Model.Car ? sleepingCars : sleepingKiosks;
-            int limit = model == Model.Car ? SleepingCarLimit : SleepingKioskLimit;
-            if (recent.Count == limit)
+            if (sleepingKiosks.Count == SleepingKioskLimit)
             {
-                retiring.Enqueue(recent[0]);
-                recent.RemoveAt(0);
+                retiring.Enqueue(sleepingKiosks[0]);
+                sleepingKiosks.RemoveAt(0);
             }
-            recent.Add(prop);
+            sleepingKiosks.Add(prop);
         }
 
         static bool CanRelease(PlacedObject prop, Model model)
         {
             // Generated originals, stacks and linked objects have scene references.
             if (!string.IsNullOrEmpty(prop.item.original) || prop.item.pile || prop.space ||
-                prop.above != null || prop.below != null || model == Model.Crate) return false;
+                prop.above != null || prop.below != null) return false;
             if (model is Model.Car or Model.Tree or Model.StreetLamp)
                 return prop.item.source?.StartsWith("catalog:") == true;
             return LocalModel(model);
@@ -355,11 +352,23 @@ namespace Driving
             return false;
         }
 
+        // A placed pedestrian has a map entry. Retire only the runtime instance,
+        // so the normal district loader can spawn a healthy replacement on return.
+        internal bool RetireFallenResident(WalkingPlayer walker)
+        {
+            if (!districtsReady || !byRoot.TryGetValue(walker.transform, out var prop) ||
+                !string.IsNullOrEmpty(prop.item.original) || prop.space) return false;
+            awakeProps.Remove(prop);
+            walker.gameObject.SetActive(false);
+            UnloadCopy(prop);
+            return true;
+        }
+
         void Evict(PlacedObject prop)
         {
             if (!prop.asleep || !prop.root || !CanRelease(prop, (Model)prop.item.model)) return;
             // An older eviction may still be queued after a wake/sleep cycle.
-            if (sleepingCars.Contains(prop) || sleepingKiosks.Contains(prop)) return;
+            if (sleepingKiosks.Contains(prop)) return;
             var root = prop.root;
             if (root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
             {
@@ -389,6 +398,13 @@ namespace Driving
                 bucket.Remove(prop);
                 if (bucket.Count == 0) sleepingDistricts.Remove(key);
             }
+            if ((Model)prop.item.model == Model.StreetLamp) lampPosts.Remove(LampId(prop.item));
+            UnloadCopy(prop);
+        }
+
+        void UnloadCopy(PlacedObject prop)
+        {
+            var root = prop.root;
             objects.Remove(prop);
             byRoot.Remove(root.transform);
             pendingSlots.Add(prop.item, unbuilt.Count);
@@ -396,6 +412,28 @@ namespace Driving
             IndexSleeping(new PlacedObject { item = prop.item });
             prop.root = null;
             Destroy(root);
+        }
+
+        static bool TransientProp(Model model) => model is Model.Car or Model.Crate or Model.PhoneBooth
+            or Model.OpenPhoneBooth or Model.Dumpster or Model.Bench || IsTyre(model);
+
+        void ResetRetainedProp(PlacedObject prop, Model model)
+        {
+            var item = prop.item;
+            if (prop.crateBody)
+            {
+                if (!prop.crateBody.Loose && !prop.crateBody.Burning && prop.root.activeSelf) return;
+                prop.crateBody.ResetPose(item.position, item.Rotation * prop.baseRotation, item.noCollisions);
+                ApplySnow(prop);
+            }
+            else if (model == Model.Car && prop.root.TryGetComponent<VehicleController>(out var car))
+            {
+                SetPose(prop, item.position, item.Angles);
+                car.ResetVehicle();
+                car.ParkWithCurrentSteering();
+                ApplySettings(prop);
+            }
+            else if (prop.propBody) SetPose(prop, item.position, item.Angles);
         }
 
         void RefreshDistricts(Vector3? spawn = null)
@@ -457,12 +495,25 @@ namespace Driving
                 if (prop.root)
                 {
                     var model = (Model)prop.item.model;
-                    if (!prop.root.activeSelf || prop.item.falling || prop.hidden ||
-                        Needed(prop.root.transform.position, Margin(model) + 14f)) continue;
-                    if (model == Model.Car && (driver.IsTransitioning || driver.vehicle && driver.vehicle.gameObject == prop.root ||
-                        prop.root.TryGetComponent<VehicleDamage>(out var damage) && damage.BurningPercent > 0)) continue;
-                    if (prop.root.TryGetComponent<Rigidbody>(out var body) && !body.isKinematic &&
-                        (body.linearVelocity.sqrMagnitude > .25f || body.angularVelocity.sqrMagnitude > .25f)) continue;
+                    if (prop.item.falling || prop.hidden || (!prop.root.activeSelf && !prop.crateBody)) continue;
+                    var position = prop.root.transform.position;
+                    if (TransientProp(model))
+                    {
+                        if (Within(position, focus, NearbyActors.SleepDistance) ||
+                            cameraMode.SphereReachesView(position, Margin(model) + 8f) || NearTraffic(position, Margin(model) + 4f)) continue;
+                        if (model == Model.Car && (driver.IsTransitioning ||
+                            driver.vehicle && driver.vehicle.gameObject == prop.root ||
+                            driver.TransitionVehicle && driver.TransitionVehicle.gameObject == prop.root)) continue;
+                        // Stacks and scene originals have external references. Keep their roots
+                        // but put them back before indexing the sleeping district.
+                        if (!CanRelease(prop, model)) ResetRetainedProp(prop, model);
+                    }
+                    else
+                    {
+                        if (Needed(position, Margin(model) + 14f)) continue;
+                        if (prop.root.TryGetComponent<Rigidbody>(out var body) && !body.isKinematic &&
+                            (body.linearVelocity.sqrMagnitude > .25f || body.angularVelocity.sqrMagnitude > .25f)) continue;
+                    }
                     prop.asleep = true;
                     RetireOrKeep(prop, model);
                     prop.root.SetActive(false);
@@ -479,7 +530,11 @@ namespace Driving
 
             bool Needed(Vector3 p, float margin)
             {
-                if (Within(p, eye, radius + margin) || Within(p, focus, 48 + margin)) return true;
+                return Within(p, eye, radius + margin) || Within(p, focus, 48 + margin) || NearTraffic(p, margin);
+            }
+
+            bool NearTraffic(Vector3 p, float margin)
+            {
                 foreach (var point in trafficFocus)
                     if (Within(p, point, 24 + margin)) return true;
                 return false;
@@ -499,7 +554,10 @@ namespace Driving
                     {
                         var prop = list[i];
                         var model = (Model)prop.item.model;
-                        if (!Needed(prop.root ? prop.root.transform.position : prop.item.position, Margin(model))) continue;
+                        var position = prop.root ? prop.root.transform.position : prop.item.position;
+                        if (!Needed(position, Margin(model))) continue;
+                        if (TransientProp(model) && !Within(position, focus, NearbyActors.SleepDistance - 8f) &&
+                            !cameraMode.SphereReachesView(position, Margin(model) + 4f) && !NearTraffic(position, Margin(model))) continue;
                         if (!prop.root)
                         {
                             var item = prop.item;
@@ -511,11 +569,10 @@ namespace Driving
                             }
                             continue;
                         }
-                        if (model is Model.Car or Model.Crate or Model.Bench or Model.Dumpster &&
+                        if (model is Model.Car or Model.Crate or Model.Bench or Model.Dumpster or Model.PhoneBooth or Model.OpenPhoneBooth &&
                             streets.Ground != null && !streets.Ground.Supported(prop.root.transform.position, model == Model.Car ? 10 : 5))
                             continue;
                         prop.asleep = false;
-                        if (model == Model.Car) sleepingCars.Remove(prop);
                         if (model == Model.Kiosk) sleepingKiosks.Remove(prop);
                         prop.root.SetActive(true);
                         awakeProps.Add(prop);

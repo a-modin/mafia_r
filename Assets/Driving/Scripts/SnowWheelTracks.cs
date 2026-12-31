@@ -81,7 +81,12 @@ namespace Driving
             var visuals = GetComponent<VehicleVisuals>();
             if (visuals && visuals.visuals != null)
                 for (int i = 0; i < Mathf.Min(tyres.Length, visuals.visuals.Length); i++)
-                    if (visuals.visuals[i]) tyres[i] = visuals.visuals[i].GetComponent<MeshRenderer>();
+                {
+                    var hub = visuals.visuals[i];
+                    if (!hub) continue;
+                    var tire = hub.Find("Tire");
+                    tyres[i] = (tire ? tire : hub).GetComponent<MeshRenderer>();
+                }
             treadBlock = new MaterialPropertyBlock();
             // The bus carries each body collider on a child mesh.
             var bus = GetComponent<ArticulatedBus>();

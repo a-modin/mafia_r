@@ -215,7 +215,7 @@ namespace Driving
                 spill.color = glow.color;
                 // Compensate for the lower lamps being closer to the snow.
                 float power = signal switch { SignalColour.Red => 3.35f, SignalColour.Amber => 2.55f, _ => 1.95f };
-                spill.intensity = power * brightness;
+                spill.intensity = power * brightness / 3f;
             }
             if (halo)
             {

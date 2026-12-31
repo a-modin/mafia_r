@@ -41,12 +41,12 @@ namespace Driving.Tests
         {
             var house = Root("Workshop").AddComponent<KhrushchevkaWorkshop>();
             house.entrances = 6;
-            house.SwitchFamily(true);
+            house.SwitchFamily(KhrushchevkaWorkshop.Family.Gazoprovod);
             house.seed = 123;
-            house.SwitchFamily(false);
+            house.SwitchFamily(KhrushchevkaWorkshop.Family.Khrushchevka);
             Assert.That(house.Sections, Is.EqualTo(6));
             Assert.That(house.seed, Is.EqualTo(447));
-            house.SwitchFamily(true);
+            house.SwitchFamily(KhrushchevkaWorkshop.Family.Gazoprovod);
             Assert.That(house.seed, Is.EqualTo(123));
             Assert.That(house.BalconyCount, Is.EqualTo(14));
             house.glazing = 1f;
@@ -89,6 +89,250 @@ namespace Driving.Tests
                     UnityEngine.Object.DestroyImmediate(model);
                 }
                 foreach (var material in palette.PreviewInstances()) UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
+        public void SchoolKeepsDimensionsAndWearInWorkshopAndCityWithoutResidentialSections()
+        {
+            var workshop = Root("Workshop").AddComponent<KhrushchevkaWorkshop>();
+            workshop.SwitchFamily(KhrushchevkaWorkshop.Family.School);
+            var legacy = workshop.CaptureSettings();
+            Assert.AreEqual(0, legacy.grilles);
+            Assert.AreEqual(4, legacy.schoolFloors);
+            var original = KhrushchevkaWorkshopModel.BakePath(legacy);
+            legacy.grilles = 1;
+            legacy.schoolFloors = 0;
+            workshop.ApplyModelSettings(legacy);
+            Assert.AreEqual(0, workshop.grilles);
+            Assert.AreEqual(4, workshop.SchoolFloors);
+            Assert.AreEqual(original, KhrushchevkaWorkshopModel.BakePath(legacy));
+            workshop.wear = .81f;
+            Assert.AreEqual(original, KhrushchevkaWorkshopModel.BakePath(workshop.CaptureSettings()));
+            workshop.schoolFloors = 3;
+            Assert.AreNotEqual(original, KhrushchevkaWorkshopModel.BakePath(workshop.CaptureSettings()));
+            workshop.schoolBays = 11;
+            workshop.SwitchFamily(KhrushchevkaWorkshop.Family.Khrushchevka);
+            Assert.AreEqual(4, workshop.Sections);
+            Assert.AreEqual(0, workshop.CaptureSettings().schoolFloors);
+            workshop.SwitchFamily(KhrushchevkaWorkshop.Family.School);
+            Assert.AreEqual(11, workshop.schoolBays);
+            Assert.AreEqual(3, workshop.SchoolFloors);
+            Assert.AreEqual(.81f, workshop.wear);
+            Assert.AreNotEqual(original, KhrushchevkaWorkshopModel.BakePath(workshop.CaptureSettings()));
+
+            var editor = CreateEditor(out _);
+            editor.Place(CourtyardObjectEditor.Model.House, Vector3.zero, CourtyardObjectEditor.SchoolSource);
+            var school = ((Transform)Get(editor, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true);
+            Assert.AreEqual(9, school.schoolBays);
+            school.schoolBays = 11;
+            school.wear = .81f;
+            Invoke(editor, "Save");
+            school.schoolFloors = 3;
+            Invoke(editor, "Save");
+            var restarted = CreateEditor(out _);
+            Restore(restarted);
+            var restored = ((Transform)Get(restarted, "courtyard")).GetComponentInChildren<KhrushchevkaWorkshop>(true);
+            Assert.AreEqual(11, restored.schoolBays);
+            Assert.AreEqual(3, restored.SchoolFloors);
+            Assert.AreEqual(.81f, restored.wear, .0001f);
+            Assert.AreEqual(0, restored.Sections);
+            Assert.AreEqual(workshop.HouseLength, restored.HouseLength);
+        }
+
+        [TestCase(9, 4, false)]
+        [TestCase(6, 1, true)]
+        [TestCase(8, 2, false)]
+        [TestCase(11, 3, true)]
+        [TestCase(18, 5, true)]
+        public void SchoolRoofWindowsAndInsertsFollowStoreys(int bays, int floors, bool city)
+        {
+            var school = Root("School").AddComponent<KhrushchevkaWorkshop>();
+            school.SwitchFamily(KhrushchevkaWorkshop.Family.School);
+            school.schoolBays = bays;
+            school.schoolFloors = floors;
+            school.placedInWorld = city;
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/KhrushchevkaWorkshop/Courtyard House.prefab");
+            var palette = prefab.GetComponent<KhrushchevkaWorkshop>().palette.CreatePreview(.3f, 0, .35f);
+            var lights = new ApartmentLights(school.seed, city);
+            var builder = new KhrushchevkaWorkshopModel(school, palette, lights);
+            var model = builder.Build();
+            try
+            {
+                Assert.IsNull(model.transform.Find("Кондиционеры"));
+                Assert.IsNull(model.transform.Find("Решётки первого этажа"));
+                var lamp = model.GetComponentInChildren<EntranceLamp>();
+                Assert.IsFalse(lamp.GetComponent<Light>().enabled);
+                KhrushchevkaWorkshopModel.UpdateEntranceLights(model, 1);
+                Assert.IsTrue(lamp.GetComponent<Light>().enabled);
+                var doors = model.GetComponentsInChildren<EntranceDoor>();
+                Assert.AreEqual(4, doors.Length);
+                foreach (var door in doors)
+                {
+                    Assert.AreEqual(.9f, door.Threshold.y, .001f);
+                    Assert.IsTrue(door.GetComponentInChildren<MeshRenderer>().sharedMaterial == palette.entranceDoor);
+                    var hit = door.GetComponent<BoxCollider>();
+                    var closed = door.transform.TransformPoint(hit.center);
+                    door.SetInitialAngle(78);
+                    Assert.Less(door.transform.TransformPoint(hit.center).z, closed.z - .3f);
+                    door.SetInitialAngle(0);
+                }
+                var steps = Array.FindAll(model.GetComponents<BoxCollider>(), box => box.center.z < -9.32f);
+                Assert.AreEqual(6, steps.Length);
+                Array.Sort(steps, (a, b) => a.center.z.CompareTo(b.center.z));
+                for (int i = 0; i < steps.Length; i++)
+                    Assert.AreEqual(.15f * (i + 1), steps[i].bounds.max.y, .001f);
+                var platform = model.transform.Find("Площадка школы").GetComponent<Renderer>().bounds;
+                Assert.AreEqual(steps[5].bounds.max.y, platform.max.y, .001f);
+                Assert.AreEqual(steps[5].bounds.max.z, platform.min.z, .001f);
+                CheckSchoolPorch(model.transform, steps, platform);
+                var hood = model.transform.Find("Козырёк школы").GetComponent<Renderer>().bounds;
+                Assert.AreEqual(6f, hood.size.x, .001f);
+                Assert.Less(hood.min.z, platform.min.z);
+                Assert.Greater(hood.min.y - platform.max.y, 2.8f);
+                Assert.AreEqual(school.HouseLength, model.GetComponent<BoxCollider>().size.x);
+                CheckSchoolRoof(model, school, palette);
+                int total = (2 * bays + 4 + 3) * floors - 2;
+                var leaves = model.GetComponent<WindowVents>().Leaves;
+                Assert.AreEqual(total, leaves.Length);
+                var inserts = model.transform.Find("Подоконные вставки").GetComponent<MeshFilter>();
+                Assert.AreEqual(total * 24, inserts.sharedMesh.vertexCount);
+                var rows = new Dictionary<float, int>();
+                foreach (var leaf in leaves)
+                {
+                    Assert.AreEqual(68f, Mathf.Abs(leaf.swing), .001f);
+                    if (leaf.hinge.z > -5 || leaf.across.x == 0) continue;
+                    rows.TryGetValue(leaf.hinge.y, out int n);
+                    rows[leaf.hinge.y] = n + 1;
+                    Assert.Less(leaf.height, leaf.lowerHeight);
+                }
+                Assert.AreEqual(floors, rows.Count);
+                var windows = new int[floors];
+                Array.Fill(windows, bays);
+                windows[0] -= 2;
+                Assert.That(rows.Values, Is.EquivalentTo(windows));
+                lights.SetTarget(1);
+                Assert.AreEqual(total, lights.Rooms.Count);
+                lights.SetTarget(0);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(model);
+                foreach (var mesh in builder.OwnedMeshes()) UnityEngine.Object.DestroyImmediate(mesh);
+                foreach (var material in palette.PreviewInstances()) UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        static void CheckSchoolRoof(GameObject model, KhrushchevkaWorkshop school, WorkshopMaterials palette)
+        {
+            Bounds Part(string name) => model.transform.Find(name).GetComponent<Renderer>().bounds;
+            var roof = Part("Кровля школы");
+            Assert.AreEqual(.9f + school.SchoolFloors * 3.6f + .58f + .04f, roof.min.y, .001f);
+            Assert.AreEqual(roof.min.y, model.GetComponent<BoxCollider>().bounds.max.y, .001f);
+            Assert.Greater(Part("Ограждение кровли").max.y, Part("Парапет школы").max.y);
+            Assert.Greater(Part("Выход на крышу").max.y, roof.max.y + 2);
+            Assert.Greater(Part("Дверь выхода на крышу").min.y, roof.max.y);
+            CheckSchoolLadder(model, school);
+            foreach (string name in new[] { "Выход на крышу", "Вентшахты школы", "Фановые стояки",
+                         "Водосточные воронки", "Воздуховод на кровле" })
+            {
+                var bounds = Part(name);
+                Assert.Greater(bounds.max.y, roof.min.y);
+                Assert.Greater(bounds.min.x, roof.min.x);
+                Assert.Less(bounds.max.x, roof.max.x);
+                Assert.Greater(bounds.min.z, roof.min.z);
+                Assert.Less(bounds.max.z, roof.max.z);
+            }
+            Assert.AreEqual(3.6f, palette.panel.GetVector("_PanelCourse").y, .001f);
+            foreach (float wear in new[] { 0f, 1f })
+            {
+                palette.Apply(wear, 0, .35f);
+                foreach (var surface in new[] { palette.panel, palette.joint, palette.schoolInsert })
+                    Assert.AreEqual(wear, surface.GetFloat("_Wear"));
+            }
+        }
+
+        static void CheckSchoolLadder(GameObject model, KhrushchevkaWorkshop school)
+        {
+            bool expected = school.SchoolFloors >= 3;
+            var ladder = model.transform.Find("Пожарная лестница");
+            var landing = model.transform.Find("Площадка пожарной лестницы");
+            Assert.AreEqual(expected, ladder != null);
+            Assert.AreEqual(expected, landing != null);
+
+            float wall = -school.HouseLength / 2;
+            const float bay = 3.855f;
+            var rail = model.transform.Find("Ограждение кровли");
+            var mesh = rail.GetComponent<MeshFilter>().sharedMesh;
+            var vertices = Array.ConvertAll(mesh.vertices, rail.TransformPoint);
+            var triangles = mesh.triangles;
+            bool crosses = false;
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                var span = new Bounds(vertices[triangles[i]], Vector3.zero);
+                span.Encapsulate(vertices[triangles[i + 1]]);
+                span.Encapsulate(vertices[triangles[i + 2]]);
+                if (span.max.x < wall + .25f && span.min.z < bay && span.max.z > bay)
+                    crosses = true;
+            }
+            Assert.AreEqual(!expected, crosses, "Проход в ограждении нужен только над лестницей");
+            if (!expected) return;
+
+            var frame = ladder.GetComponent<Renderer>().bounds;
+            var deck = landing.GetComponent<Renderer>().bounds;
+            Assert.AreEqual(2.5f, frame.min.y, .001f);
+            Assert.AreEqual(bay, frame.center.z, .001f);
+            Assert.Less(frame.size.z, 1f);
+            Assert.AreEqual(deck.min.y, frame.max.y, .03f);
+            Assert.Greater(deck.min.y, school.SchoolRoofY);
+            Assert.Less(deck.min.x, wall);
+            Assert.Greater(deck.max.x, wall + .24f);
+            var cage = Array.ConvertAll(ladder.GetComponent<MeshFilter>().sharedMesh.vertices, ladder.TransformPoint);
+            Assert.IsFalse(Array.Exists(cage, p => p.x < wall - .65f && p.y < 9.97f));
+            Assert.IsTrue(Array.Exists(cage, p => p.x < wall - 1.2f && Mathf.Abs(p.y - 10f) < .03f));
+            var passage = new Vector3(wall + .12f, deck.min.y + .22f, bay);
+            Assert.IsFalse(Array.Exists(model.GetComponents<BoxCollider>(), hit => hit.bounds.Contains(passage)));
+        }
+
+        static void CheckSchoolPorch(Transform model, BoxCollider[] steps, Bounds platform)
+        {
+            Material Surface(string name) => model.Find(name).GetComponent<Renderer>().sharedMaterial;
+            var insert = Surface("Подоконные вставки");
+            Assert.AreSame(insert, Surface("Подступёнки школы"));
+            Assert.AreSame(insert, Surface("Основание крыльца"));
+            var concrete = Surface("Ступени школы");
+            Assert.AreSame(concrete, Surface("Площадка школы"));
+            Assert.AreSame(Resources.Load<Texture2D>("SchoolPorchStone"), concrete.mainTexture);
+            Assert.AreEqual(TextureWrapMode.Clamp, concrete.mainTexture.wrapMode);
+            Assert.AreEqual(Vector2.one, concrete.mainTextureScale);
+            Assert.AreEqual(Vector2.zero, concrete.mainTextureOffset);
+
+            var footprint = platform;
+            footprint.Encapsulate(steps[0].bounds);
+            float span = Mathf.Max(footprint.size.x, footprint.size.z);
+            foreach (string name in new[] { "Ступени школы", "Площадка школы" })
+            {
+                var part = model.Find(name);
+                var mesh = part.GetComponent<MeshFilter>().sharedMesh;
+                var vertices = mesh.vertices;
+                var uv = mesh.uv;
+                for (int i = 0; i < vertices.Length; i++)
+                {
+                    var delta = part.TransformPoint(vertices[i]) - footprint.center;
+                    Assert.AreEqual(.5f + delta.x / span, uv[i].x, .0001f);
+                    Assert.AreEqual(.5f + delta.z / span, uv[i].y, .0001f);
+                }
+            }
+
+            var snow = model.Find("Снег");
+            var points = Array.ConvertAll(snow.GetComponent<MeshFilter>().sharedMesh.vertices, snow.TransformPoint);
+            foreach (var step in steps)
+            {
+                var top = step.bounds.max.y;
+                var center = step.bounds.center;
+                Assert.IsTrue(Array.Exists(points, p => Mathf.Abs(p.x - center.x) < .1f &&
+                    Mathf.Abs(p.z - center.z) < .1f && p.y > top + .002f && p.y < top + .06f));
             }
         }
 

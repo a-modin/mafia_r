@@ -166,7 +166,9 @@ namespace Driving
                     if (!surface.enabled) return point;
                     glassOwner = surface.GetComponentInParent<VehicleDamage>();
                     var result = busSection ? busSection.HitGlassWithBullet(surface, point, direction) :
-                        glassOwner ? glassOwner.HitGlassWithBullet(surface, point, direction) : VehicleDamage.GlassHit.Decal;
+                        glassOwner ? glassOwner.HitGlassWithBullet(surface, point, direction) :
+                        surface.TryGetComponent<BoothPane>(out var pane) ? pane.Strike(surface, point, direction) :
+                        VehicleDamage.GlassHit.Decal;
                     if (result == VehicleDamage.GlassHit.Miss) return point;
                     if (result == VehicleDamage.GlassHit.Fractured)
                     {

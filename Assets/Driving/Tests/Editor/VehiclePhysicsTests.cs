@@ -141,6 +141,76 @@ namespace Driving.Tests
             var before=car.body.rotation; car.SetInput(0.5f,0.5f,false); Step(60);
             Assert.That(Quaternion.Angle(before,car.body.rotation),Is.GreaterThan(12f));
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PatrolKeepsAccelerationAfterReactivationOrWheelRepair(bool repair)
+        {
+            Object.DestroyImmediate(car.gameObject);
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/UAZ31512/UAZ31512Parked.prefab");
+            car = Object.Instantiate(prefab, Vector3.up * .15f, Quaternion.identity).GetComponent<VehicleController>();
+            car.SetEngineRunning(true);
+            car.CaptureSpawnPose();
+            Physics.SyncTransforms();
+
+            float Launch()
+            {
+                car.SetInput(0, 0, false);
+                Settle();
+                car.SetInput(1, 0, false);
+                Step(250);
+                return car.SpeedKph;
+            }
+
+            float baseline = Launch();
+            Assert.Greater(baseline, 35f);
+            if (repair)
+            {
+                var damage = car.GetComponent<VehicleDamage>();
+                damage.wheelBreakChance = 1f;
+                damage.ApplyImpact(car.GetComponent<VehicleVisuals>().visuals[0].position, Vector3.back, 30f);
+                Assert.IsFalse(car.wheels[0].enabled);
+                Step(5);
+                car.ResetVehicle();
+                Assert.IsTrue(car.wheels[0].enabled);
+            }
+            else
+            {
+                car.ResetVehicle();
+                car.gameObject.SetActive(false);
+                Physics.Simulate(Time.fixedDeltaTime);
+                car.gameObject.SetActive(true);
+                // Edit mode does not dispatch MonoBehaviour lifecycle callbacks.
+                typeof(VehicleController).GetMethod("OnEnable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(car, null);
+            }
+            Physics.SyncTransforms();
+            try
+            {
+                float speed = Launch();
+                TestContext.WriteLine($"UAZ at 5 s: baseline {baseline:F2}, after {(repair ? "repair" : "reactivation")} {speed:F2} km/h");
+                Assert.That(speed, Is.EqualTo(baseline).Within(1f));
+            }
+            finally
+            {
+                if (!repair)
+                    typeof(VehicleController).GetMethod("OnDisable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(car, null);
+            }
+        }
+
+        [Test] public void ResetAtSpeedStartsInFirstWithStationaryWheels()
+        {
+            Settle();
+            car.SetInput(1, 0, false);
+            Step(250);
+            Assert.Greater(car.Gear, 1);
+            car.ResetVehicle();
+            car.SetInput(1, 0, false);
+            Tick.Invoke(car, null);
+            Assert.That(car.DrivenWheelSpeedKph, Is.Zero.Within(.01f));
+            Assert.AreEqual(1, car.Gear);
+            Assert.Positive(car.wheels[2].motorTorque);
+        }
+
         [Test] public void ResetRestoresPoseAndClearsMotionAndPendingInput()
         {
             car.body.position = new Vector3(15,3,20);

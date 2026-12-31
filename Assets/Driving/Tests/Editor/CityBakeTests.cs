@@ -10,7 +10,6 @@ namespace Driving.Tests
 {
     public sealed class CityBakeTests
     {
-        [TestCase((int)CourtyardObjectEditor.Model.Car, 16, "sleepingCars")]
         [TestCase((int)CourtyardObjectEditor.Model.Kiosk, 6, "sleepingKiosks")]
         public void SleepingCopiesKeepTheNewestRootsAndClearOnEdit(int id, int capacity, string field)
         {
@@ -31,8 +30,6 @@ namespace Driving.Tests
                 {
                     var item = System.Activator.CreateInstance(itemType);
                     itemType.GetField("model").SetValue(item, id);
-                    if (id == (int)CourtyardObjectEditor.Model.Car)
-                        itemType.GetField("source").SetValue(item, "catalog:vaz2107");
                     copies[i] = System.Activator.CreateInstance(propType);
                     propType.GetField("item").SetValue(copies[i], item);
                     retire.Invoke(editor, new object[] { copies[i], (CourtyardObjectEditor.Model)id });

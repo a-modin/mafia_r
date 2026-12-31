@@ -7,7 +7,7 @@ namespace Driving
     public sealed class NearbyActors : MonoBehaviour
     {
         const float WakeDistance = 55f;
-        const float SleepDistance = 75f;
+        internal const float SleepDistance = 75f;
         [System.Serializable] sealed class SleepingActor
         {
             public GameObject root;
@@ -71,10 +71,10 @@ namespace Driving
             using var measureScan = DriveMarkers.Measure(DrivePart.NearbyScan);
 #endif
             actors.Clear();
-            bool deadOnly = gameObject.scene.path == SceneModeSwitch.CourtyardPath;
+            bool fallenOnly = gameObject.scene.path == SceneModeSwitch.CourtyardPath;
             // Vehicles must keep participating in traffic, collisions and joint simulation off screen.
             foreach (var person in FindObjectsByType<WalkingPlayer>(FindObjectsSortMode.None))
-                if ((!deadOnly || person.IsDead) && person.gameObject.scene == gameObject.scene &&
+                if ((!fallenOnly || person.IsDead || person.IsFallen) && person.gameObject.scene == gameObject.scene &&
                     !person.GetComponentInParent<VehicleController>())
                     actors.Add(person.gameObject);
         }
@@ -89,7 +89,7 @@ namespace Driving
             {
                 var state = sleeping[i];
                 if (!state.root) { sleeping.RemoveAt(i); continue; }
-                if (RemoveDead(state.root, view, focus, player))
+                if (RemoveFallen(state.root, view, focus, player))
                 {
                     sleeping.RemoveAt(i);
                     continue;
@@ -104,18 +104,20 @@ namespace Driving
             foreach (var actor in actors)
             {
                 if (!actor || !actor.activeInHierarchy) continue;
-                if (RemoveDead(actor, view, focus, player) || Protected(actor, player) ||
+                if (RemoveFallen(actor, view, focus, player) || Protected(actor, player) ||
                     CloseOrVisible(actor, view, focus, SleepDistance)) continue;
-                Sleep(actor);
+                if (gameObject.scene.path != SceneModeSwitch.CourtyardPath) Sleep(actor);
             }
         }
 
-        bool RemoveDead(GameObject actor, Camera view, Vector3 focus, VehicleInput player)
+        bool RemoveFallen(GameObject actor, Camera view, Vector3 focus, VehicleInput player)
         {
-            if (!actor.TryGetComponent<WalkingPlayer>(out var walker) || !walker.IsDead ||
+            if (!actor.TryGetComponent<WalkingPlayer>(out var walker) || (!walker.IsDead && !walker.IsFallen) ||
                 (player && player.walker == walker)) return false;
             if (CloseOrVisible(actor, view, focus, SleepDistance)) return false;
             if (player && player.opponent && player.opponent.gameObject == actor) player.opponent = null;
+            if (view.TryGetComponent<CourtyardObjectEditor>(out var editor) && editor.RetireFallenResident(walker))
+                return true;
             if (Application.isPlaying) Destroy(actor);
             else DestroyImmediate(actor);
             return true;

@@ -224,7 +224,9 @@ namespace Driving.Tests
                 body.mass = 1100f;
                 var damage = car.AddComponent<VehicleDamage>();
                 body.linearVelocity = new Vector3(15f, 0f, 2.5f);
-                for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+                // Edit Mode's test runner may advance more than once per physics step.
+                float impactDeadline = Time.fixedTime + 30 * Time.fixedDeltaTime;
+                while (Time.fixedTime < impactDeadline) yield return null;
                 Assert.That(damage.LastCollisionSpeed, Is.GreaterThan(9f), "A fixed lamp must transmit the closing speed to the vehicle damage model.");
                 Assert.That(model.sharedMesh.vertices[2].x, Is.GreaterThan(.02f), "A car arriving from the left must push the top to the right.");
                 Assert.That(impact.SnowShed, Is.True);
@@ -279,9 +281,10 @@ namespace Driving.Tests
                     Assert.That(Vector3.Dot(drift.normalized, new Vector3(15f, 0f, 2.5f).normalized), Is.GreaterThan(.995f));
                     Assert.That(drift.magnitude, Is.LessThan(.25f), "Chunks should fall almost vertically beside the shade.");
                 }
-                for (int i = 0; i < 145 && !System.Array.Exists(
-                    Object.FindObjectsByType<LampSnowClump>(FindObjectsSortMode.None), c => c.IsCrumb); i++)
-                    yield return new WaitForFixedUpdate();
+                float scatterDeadline = Time.fixedTime + 145 * Time.fixedDeltaTime;
+                while (Time.fixedTime < scatterDeadline && !System.Array.Exists(
+                    Object.FindObjectsByType<LampSnowClump>(FindObjectsSortMode.None), c => c.IsCrumb))
+                    yield return null;
                 var crumbs = System.Array.FindAll(Object.FindObjectsByType<LampSnowClump>(
                     FindObjectsSortMode.None), c => c.IsCrumb);
                 Assert.That(crumbs.Length, Is.GreaterThanOrEqualTo(4));

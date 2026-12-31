@@ -279,6 +279,13 @@ namespace Driving
             return centre + rotation * new Vector3(point.x, Mathf.Max(0f, height - arc), point.z);
         }
 
+        internal Vector3 WireAnchor(Vector3 local, out Quaternion rotation)
+        {
+            var point = BendPoint(local, out var bend);
+            rotation = transform.rotation * bend;
+            return transform.TransformPoint(point);
+        }
+
         Vector3 BendPoint(Vector3 point, out Quaternion rotation)
         {
             rotation = Quaternion.identity;

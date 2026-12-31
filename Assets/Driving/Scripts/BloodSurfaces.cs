@@ -184,6 +184,17 @@ namespace Driving
 
         static Vector3 Abs(Vector3 v) => new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
 
+        internal void Trim(Vector3 focus, Plane[] planes)
+        {
+            for (int i = batches.Count - 1; i >= 0; i--)
+            {
+                var batch = batches[i];
+                if (batch.Valid && NearbyActors.Keep(batch.renderer.bounds, focus, planes)) continue;
+                Count -= batch.count;
+                batches.RemoveAt(i);
+            }
+        }
+
         internal void Draw()
         {
             if (batches.Count == 0) return;

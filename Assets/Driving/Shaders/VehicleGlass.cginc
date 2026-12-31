@@ -3,7 +3,7 @@ float4 _FractureState, _FractureU, _FractureV;
 sampler2D _FractureMask;
 float4 _FractureMask_TexelSize;
 fixed4 _Color;
-half _Glossiness, _Metallic, _WindowGrime, _GlassMelt, _PowderRetention;
+half _Glossiness, _Metallic, _WindowTint, _WindowGrime, _GlassMelt, _PowderRetention;
 
 half _CoachSnow;
 float _GlassSnowClock;
@@ -87,7 +87,10 @@ void surf(Input IN, inout SurfaceOutputStandard o)
     half scratches = smoothstep(.76,.94,noise(grain*float2(14,330))) *
                      saturate(1-max(fwidth(grain.y)*330,0));
     half haze = _WindowGrime*(.032 + .11*smudges + .044*scratches);
-    o.Albedo = lerp(_Color.rgb,half3(.53,.51,.47),haze*2);
+    // Film darkens the pane beneath dust, snow and fractures. Keep its
+    // highlights and the existing per-pixel holes on both rendering paths.
+    half3 glassColour = lerp(_Color.rgb, half3(.018,.022,.026), _WindowTint);
+    o.Albedo = lerp(glassColour,half3(.53,.51,.47),haze*2);
     o.Metallic = _Metallic;
     o.Smoothness = saturate(_Glossiness-haze*1.65);
     UNITY_BRANCH if (_FractureState.x > 0)
@@ -148,7 +151,7 @@ void surf(Input IN, inout SurfaceOutputStandard o)
         float mass = max(sill,.62*rim)*(.44+.48*flakes);
         snow = max(snow, mass * sqrt(_CoachSnow) * (1-_GlassMelt));
     }
-    half glassAlpha = lerp(_Color.a,1,haze) * (1-snow);
+    half glassAlpha = lerp(lerp(_Color.a,1,_WindowTint),1,haze) * (1-snow);
     o.Alpha = glassAlpha + snow;
     half3 powder = half3(.91,.95,1);
     o.Albedo = (o.Albedo * glassAlpha + powder * snow) / max(o.Alpha,.0001h);

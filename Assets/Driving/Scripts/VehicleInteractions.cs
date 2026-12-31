@@ -19,9 +19,20 @@ namespace Driving
         public Vector3 seatedHipAdjustment;
         [Tooltip("Right wrist relative to the wheel hub, in vehicle axes. Mirrored for the left hand. Zero keeps the clip targets.")]
         public Vector3 wheelWristOffset;
+        // Slots 4/5 always refer to the front/rear lid, even on a rear-engined car.
+        public bool rearEngine;
+        internal int PanelLabelIndex(int i) => rearEngine && i is 4 or 5 ? 9 - i : i;
         public float hoodOpenAngle=62f;
+        public float trunkOpenAngle=65f;
         [Tooltip("Signed angle around local up for a side-hinged rear door. Zero retains the transverse trunk hinge.")]
         public float rearSwingAngle;
+        [Tooltip("Optional drop gate below a liftgate. Both halves share the trunk command and save bit.")]
+        public Transform lowerTailgate;
+        Quaternion closedTailgate;
+        public float windowDrop = .34f;
+        public float windowOutset;
+        [Tooltip("Degrees that each side window straightens as it enters the door.")]
+        public float windowTilt;
         public Transform[] panels=new Transform[0];
         public Transform[] windows=new Transform[0];
         public Transform[] vents=new Transform[0];
@@ -141,7 +152,7 @@ namespace Driving
         public bool EngineStarting=>Car.EngineStarting;
         VehicleController car;
         VehicleController Car {get { if(!car) car=GetComponent<VehicleController>(); return car; } }
-        Quaternion[] closedPanels,closedVents;
+        Quaternion[] closedPanels,closedVents,closedWindows;
         Vector3[] panelAxes,windowPositions,windowTravel,ventAxes;
         bool[] open;
         float[] progress;
@@ -188,6 +199,7 @@ namespace Driving
         {
             if (!Car.body || Car.body.isKinematic || !Car.body.detectCollisions) return;
             var door = panels[i];
+            if (!door) return;
             var swing = swingingDoors[i] ??= new SwingingDoor();
             if (swing.debris) return;
             EnsureDoorCollider(door,swing);
@@ -543,11 +555,17 @@ namespace Driving
                 bool vertical = i < 4 || (i == 5 && rearSwingAngle != 0f);
                 panelAxes[i]=panels[i].InverseTransformDirection(vertical?transform.up:transform.right).normalized;
             }
+            if (lowerTailgate) closedTailgate = lowerTailgate.localRotation;
             windowPositions=new Vector3[windows.Length]; windowTravel=new Vector3[windows.Length];
+            if (windowTilt != 0) closedWindows = new Quaternion[windows.Length];
             for(int i=0;i<windows.Length;i++) if(windows[i])
             {
                 windowPositions[i]=windows[i].localPosition;
-                windowTravel[i]=windows[i].parent.InverseTransformVector(-transform.up*.34f);
+                if (windowTilt != 0) closedWindows[i] = windows[i].localRotation;
+                // Follow the rake of the 968M door glass down into the panel.
+                var travel = -transform.up*windowDrop + transform.right*((i%2==0 ? -1 : 1)*windowOutset);
+                if (rearEngine) travel += transform.right*(i==0 ? -.08f : .08f);
+                windowTravel[i]=windows[i].parent.InverseTransformVector(travel);
             }
             closedVents=new Quaternion[vents.Length]; ventAxes=new Vector3[vents.Length];
             for(int i=0;i<vents.Length;i++) if(vents[i]) { closedVents[i]=vents[i].localRotation; ventAxes[i]=vents[i].InverseTransformDirection(transform.up).normalized; }
@@ -575,7 +593,7 @@ namespace Driving
         {
             if (ikarus) { ikarus.SetDoor(index, value); return; }
             Initialize();
-            if(index>=0 && index<open.Length && !IsDoorDetached(index)) { StopSwing(index); open[index]=value; }
+            if(index>=0 && index<open.Length && panels[index] && !IsDoorDetached(index)) { StopSwing(index); open[index]=value; }
         }
         public void SetPanelProgress(int index,float value)
         {
@@ -603,7 +621,13 @@ namespace Driving
         void ApplyPanel(int i,float next, bool silent = false)
         {
 
-            float angle=i<4?(i%2==0?58:-58):i==4?hoodOpenAngle:i==5 && rearSwingAngle!=0f?rearSwingAngle:65f;
+            float angle=i<4?(i%2==0?58:-58):i==4?hoodOpenAngle:i==5 && rearSwingAngle!=0f?rearSwingAngle:trunkOpenAngle;
+            if (i == 5 && lowerTailgate)
+            {
+                // Release the top overlap before folding down the lower leaf.
+                angle = 88f;
+                lowerTailgate.localRotation = closedTailgate * Quaternion.AngleAxis(-90f * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.2f, 1, next)), Vector3.right);
+            }
             panels[i].localRotation=closedPanels[i]*Quaternion.AngleAxis(angle*Mathf.SmoothStep(0,1,next),panelAxes[i]);
             if (silent) progress[i] = next;
             else RecordPanelProgress(i,next);
@@ -742,7 +766,14 @@ namespace Driving
                 if (Application.isPlaying && i<swingingDoors.Length && open[i] && progress[i]>=1f) StartSwing(i);
             }
             windowProgress=Mathf.MoveTowards(windowProgress,WindowsOpen?1:0,deltaTime/.6f);
-            for(int i=0;i<windows.Length;i++) if(windows[i]) windows[i].localPosition=windowPositions[i]+windowTravel[i]*Mathf.SmoothStep(0,1,windowProgress);
+            float travel = Mathf.SmoothStep(0, 1, windowProgress);
+            for (int i = 0; i < windows.Length; i++) if (windows[i])
+            {
+                windows[i].localPosition = windowPositions[i] + windowTravel[i] * travel;
+                if (windowTilt != 0)
+                    windows[i].localRotation = closedWindows[i] * Quaternion.AngleAxis(
+                        (i % 2 == 0 ? 1 : -1) * windowTilt * travel, Vector3.forward);
+            }
             ventProgress=Mathf.MoveTowards(ventProgress,VentsOpen?1:0,deltaTime/.35f);
             for(int i=0;i<vents.Length;i++) if(vents[i]) vents[i].localRotation=closedVents[i]*Quaternion.AngleAxis((i==0?45:-45)*Mathf.SmoothStep(0,1,ventProgress),ventAxes[i]);
             AdvanceWipers(deltaTime);

@@ -11,6 +11,7 @@ Shader "Driving/Vehicle enamel"
         [Toggle(_PANEL_OCCLUSION)] _VertexOcclusion ("Baked panel shadows", Float) = 0
         _Color ("Enamel colour", Color) = (.8,.8,.8,1)
         [Toggle(_SIDE_LIVERY)] _SideLivery ("Side livery", Float) = 0
+        _LowerBody ("Belt height, flare width and height, sill width (m)", Vector) = (0,0,0,0)
         [NoScaleOffset] _SideMask ("Side mask (left below, right above)", 2D) = "black" {}
         [ToggleUI] _PaintAtlas ("Full colour UV livery", Float) = 0
         _SideSpan ("Side mask length (m)", Float) = 4
@@ -29,6 +30,7 @@ Shader "Driving/Vehicle enamel"
         #ifdef _SIDE_LIVERY
         sampler2D _SideMask;
         fixed4 _StripeColor;
+        float4 _LowerBody;
         half _WrapStripe, _IsTrunk, _SideSpan, _PaintAtlas;
         #endif
         #include "CoachSnow.cginc"
@@ -87,23 +89,31 @@ Shader "Driving/Vehicle enamel"
             if (_CoachFinish > .5) salt *= 1-smoothstep(.4,1.15,IN.car.y);
             fixed3 enamel = _Color.rgb;
             #ifdef _SIDE_LIVERY
-            // Project both sides in closed-panel space, under the dust and soot.
-            // Each half of the mask spans _SideSpan metres along the car and 0.5–1 m in height.
-            float side = sign(IN.car.x);
-            float2 uv = float2(.5 + side * IN.car.z / max(_SideSpan, .01), clamp(IN.car.y - .5, 0, .5) + .5 * step(0, side));
-            // Extend the straight section of the shared lettering mask to both ends.
-            if (_WrapStripe > .5) {
-                // Keep the lettering above the door crease and clear of the handle.
-                uv.x = clamp(uv.x - side * .027, .31, .69);
-                uv.y = clamp((IN.car.y - .831) * 1.28 + .3, 0, .5) + .5 * step(0, side);
+            // A factory two-tone scheme uses the same closed-panel coordinates as a livery.
+            if (_LowerBody.x > 0) {
+                float width = abs(IN.car.x);
+                bool sill = width > _LowerBody.w && IN.car.y < _LowerBody.x;
+                bool flare = width > _LowerBody.y && IN.car.y < _LowerBody.z;
+                if (sill || flare) enamel = _StripeColor.rgb;
+            } else {
+                // Project both sides in closed-panel space, under the dust and soot.
+                // Each half of the mask spans _SideSpan metres along the car and 0.5–1 m in height.
+                float side = sign(IN.car.x);
+                float2 uv = float2(.5 + side * IN.car.z / max(_SideSpan, .01), clamp(IN.car.y - .5, 0, .5) + .5 * step(0, side));
+                // Extend the straight section of the shared lettering mask to both ends.
+                if (_WrapStripe > .5) {
+                    // Keep the lettering above the door crease and clear of the handle.
+                    uv.x = clamp(uv.x - side * .027, .31, .69);
+                    uv.y = clamp((IN.car.y - .831) * 1.28 + .3, 0, .5) + .5 * step(0, side);
+                }
+                half3 livery = tex2D(_SideMask, _PaintAtlas > .5 ? IN.panel.xz : uv).rgb;
+                half mask = livery.r;
+                bool rear = _WrapStripe > .5 && (_IsTrunk > .5 || (IN.car.z < -1.84 && IN.car.y > .81));
+                if (rear) mask = 1;
+                if ((abs(IN.car.x) > .72 || rear) && finishMask > -.5)
+                    enamel = lerp(enamel, _StripeColor.rgb, mask);
+                if (_PaintAtlas > .5) enamel = livery;
             }
-            half3 livery = tex2D(_SideMask, _PaintAtlas > .5 ? IN.panel.xz : uv).rgb;
-            half mask = livery.r;
-            bool rear = _WrapStripe > .5 && (_IsTrunk > .5 || (IN.car.z < -1.84 && IN.car.y > .81));
-            if (rear) mask = 1;
-            if ((abs(IN.car.x) > .72 || rear) && finishMask > -.5)
-                enamel = lerp(enamel, _StripeColor.rgb, mask);
-            if (_PaintAtlas > .5) enamel = livery;
             #endif
             o.Albedo=lerp(enamel*.94,float3(.29,.27,.24),salt*.19);
             o.Smoothness=saturate(_Glossiness-.06*film-.24*salt);

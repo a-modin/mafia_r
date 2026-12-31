@@ -88,6 +88,7 @@ namespace Driving
 
         void LateUpdate()
         {
+            UpdateLampWires();
             if (previewFrame != Time.frameCount) HideCratePreview();
         }
 

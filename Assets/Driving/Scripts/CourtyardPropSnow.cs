@@ -57,7 +57,7 @@ namespace Driving
             if (currentDepth > 0) SetDepth(currentDepth);
         }
 
-        void EnsureRenderer(MetalGarage garage, ShellGarage shell)
+        void EnsureRenderer(MetalGarage garage, ShellGarage shell, PhoneBooth booth = null)
         {
             if (!cover)
             {
@@ -73,18 +73,18 @@ namespace Driving
                     MatchSurfaceLOD(group, accumulationSurface.GetComponent<MeshRenderer>());
             }
             pitchedRoof = garage;
-            if ((garage || shell) && !garageLod)
+            if ((garage || shell || booth) && !garageLod)
             {
                 cover.sharedMaterial = MetalGarageSnow.AcquireMaterial();
                 garageLevels = new[] {
-                    new MetalGarageSnow.Level(cover, shell ? 6 : 8, shell ? 14 : 8),
-                    new MetalGarageSnow.Level(cover, 4, shell ? 8 : 4)
+                    new MetalGarageSnow.Level(cover, shell || booth ? 6 : 8, booth ? 6 : shell ? 14 : 8),
+                    new MetalGarageSnow.Level(cover, booth ? 2 : 4, booth ? 2 : shell ? 8 : 4)
                 };
                 garageLod = cover.gameObject.AddComponent<LODGroup>();
                 garageLod.SetLODs(new[] {
-                    new LOD(.58f, new Renderer[] { cover }),
-                    new LOD(.29f, new Renderer[] { garageLevels[0].renderer }),
-                    new LOD(0, new Renderer[] { garageLevels[1].renderer })
+                    new LOD(booth ? .26f : .58f, new Renderer[] { cover }),
+                    new LOD(booth ? .105f : .29f, new Renderer[] { garageLevels[0].renderer }),
+                    new LOD(booth ? .0017f : 0, new Renderer[] { garageLevels[1].renderer })
                 });
             }
         }
@@ -188,9 +188,12 @@ namespace Driving
             var garage = GetComponent<MetalGarage>();
             var shell = GetComponent<ShellGarage>();
             var signal = GetComponent<TrafficLightModel>();
-            EnsureRenderer(garage, shell);
+            var fence = GetComponent<PO2Fence>();
+            var booth = GetComponent<PhoneBooth>();
+            if (booth) localUp = Vector3.up;
+            EnsureRenderer(garage, shell, booth);
             // Close the gap between the raised seams and the lower canopy rim.
-            skirtDepth = signal ? .005f : shell ? .072f : kiosk ? .042f : substation ? .025f : 0f;
+            skirtDepth = booth ? .018f : signal ? .005f : shell ? .072f : kiosk ? .042f : substation ? .025f : 0f;
             int Vertex(Vector3 p, float thickness = 1f)
             {
                 var key = Vector3Int.RoundToInt(p * 10000f);
@@ -198,7 +201,7 @@ namespace Driving
                 index = surface.Count;
                 welded.Add(key, index);
                 var point = origin + p;
-                accumulation.Add(kiosk || substation || garage || shell || signal ? thickness : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
+                accumulation.Add(kiosk || substation || garage || shell || signal || fence || booth ? thickness : thickness * Mathf.Lerp(.58f, 1f, Mathf.PerlinNoise(p.x * 5f + p.y * 3f, p.z * 5f)));
                 surface.Add(toLocal.MultiplyPoint3x4(point));
                 return index;
             }
@@ -240,10 +243,12 @@ namespace Driving
             }
 
             if (hockeyRink) RinkSnow.Build(transform, Vertex, Triangle);
+            else if (fence) fence.BuildSnow(Vertex, Triangle);
             else if (signal) signal.BuildSnow(Vertex, Triangle);
             else if (TryGetComponent<MarketCrate>(out var crate))
                 crate.BuildSnow(Vertex, Triangle);
-            else if (garage || shell) MetalGarageSnow.Build(transform, shell, !garage || garage.padlock.activeSelf, Vertex, Triangle, garageLevels);
+            else if (garage || shell || booth)
+                MetalGarageSnow.Build(transform, shell, !garage || garage.padlock.activeSelf, Vertex, Triangle, garageLevels, booth);
             else if (kiosk || substation) BuildRoof(kiosk ? kiosk.transform : transform, substation, origin, Vertex, Triangle);
             else foreach (var filter in accumulationSurface ? new[] { accumulationSurface } : GetComponentsInChildren<MeshFilter>())
             {

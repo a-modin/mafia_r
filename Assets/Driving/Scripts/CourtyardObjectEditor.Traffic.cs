@@ -24,10 +24,12 @@ namespace Driving
         {
             internal readonly GameObject prefab;
             internal readonly bool patrol;
-            internal TrafficModel(GameObject prefab, bool patrol = false)
+            internal readonly string id;
+            internal TrafficModel(GameObject prefab, bool patrol = false, string id = null)
             {
                 this.prefab = prefab;
                 this.patrol = patrol;
+                this.id = id;
             }
 
             internal TrafficDriver Create(Vector3 position, Quaternion rotation, Transform parent)
@@ -42,6 +44,7 @@ namespace Driving
                     if (patrol) paint.ApplyLightbarPaint();
                 }
                 var ai = root.AddComponent<TrafficDriver>();
+                ai.trafficId = id;
                 ai.vehicle = root.GetComponent<VehicleController>();
                 return ai;
             }
@@ -63,18 +66,60 @@ namespace Driving
                 return fleet;
             }
         }
-        int nextModel;
+        internal static IEnumerable<(string id, string label)> TrafficEntries()
+        {
+            foreach (var item in CatalogItems)
+                if (item.type == Model.Car && item.source != BusSource)
+                    yield return (item.source, item.caption);
+            yield return (Vaz2106Source + "-patrol", "ВАЗ-2106 · Милиция");
+            yield return (Vaz2109Source + "-patrol", "ВАЗ-2109 · Милиция");
+        }
 
-        // One slot per fleet variant, shared by every district. Build at most one
-        // per frame when editing a new road. A city without roads needs no pool.
+        // The playground keeps its scripted fleet. City roads use the car catalog.
+        List<TrafficModel> cityFleet;
+        int mercedesVariants;
+        internal List<TrafficModel> CityFleet
+        {
+            get
+            {
+                if (cityFleet != null) return cityFleet;
+                cityFleet = new();
+                foreach (var (id, _) in TrafficEntries())
+                {
+                    bool patrol = id.EndsWith("-patrol", System.StringComparison.Ordinal);
+                    var source = patrol ? id.Substring(0, id.Length - "-patrol".Length) : id;
+                    if (copySources.TryGetValue(source, out var prefab) && prefab)
+                        cityFleet.Add(new TrafficModel(prefab, patrol, id));
+                    if (id != MercedesSource) continue;
+                    if (standardMercedes) cityFleet.Add(new TrafficModel(standardMercedes, false, id));
+                    if (cleanMercedes) cityFleet.Add(new TrafficModel(cleanMercedes, false, id));
+                }
+                mercedesVariants = cityFleet.FindAll(model => model.id == MercedesSource).Count;
+                return cityFleet;
+            }
+        }
+
+        internal int PickCityCar(TrafficProfile profile, float sample)
+        {
+            var models = CityFleet;
+            return TrafficProfile.Pick(models.Count, i =>
+            {
+                string id = models[i].id;
+                return (profile ? profile.Weight(id) : 1f) / (id == MercedesSource ? mercedesVariants : 1);
+            }, sample);
+        }
+
+        // Prewarm each variant once. Keep a bounded overflow for simultaneous duplicates.
         internal bool PrepareNextStreetCar()
         {
-            if (!streets || !Application.isPlaying || streetCars.Count >= TrafficFleet.Count ||
+            if (!streets || !Application.isPlaying || !copySources.ContainsKey(VazSource) ||
+                streetCars.Count >= CityFleet.Count ||
                 !streets.plan.items.Exists(s => !s.Area && s.kind == Feature.Road && s.width >= 3f)) return false;
-            var model = TrafficFleet[streetCars.Count];
+            var model = CityFleet[streetCars.Count];
             var car = model.Create(Vector3.zero, Quaternion.identity, streets.transform);
             try
             {
+                car.citySlot = streetCars.Count;
                 car.PrepareForStreet();
                 car.gameObject.SetActive(false);
                 streetCars.Add(car);
@@ -137,16 +182,17 @@ namespace Driving
                 if (ai.gameObject.activeSelf) count++;
             }
             if (carStarts.Count == 0 || count >= Mathf.Clamp(carStarts.Count / 5, 1, MaxStreetCars)) return;
-            // Rotate through the full fleet even when a small map only fits one car.
-            int slot = nextModel;
-            for (int n = 0; n < TrafficFleet.Count; n++)
-            {
-                if (slot >= streetCars.Count || !streetCars[slot] || !streetCars[slot].gameObject.activeSelf) break;
-                slot = (slot + 1) % TrafficFleet.Count;
-            }
-            var model = TrafficFleet[slot];
-            var free = slot < streetCars.Count ? streetCars[slot] : null;
-            if (free && free.gameObject.activeSelf) return;
+            int slot = PickCityCar(TrafficProfile.City, Random.value);
+            if (slot < 0) return;
+            var model = CityFleet[slot];
+            TrafficDriver free = null;
+            foreach (var candidate in streetCars)
+                if (candidate && candidate.citySlot == slot && !candidate.gameObject.activeSelf &&
+                    candidate.vehicle != driver.vehicle)
+                {
+                    free = candidate;
+                    break;
+                }
             bool bus = model.prefab == busPrefab;
             int first = Random.Range(0, carStarts.Count);
             // Prefer a long approach, but keep short streets usable on small maps.
@@ -188,8 +234,20 @@ namespace Driving
                 if (!free)
                 {
                     free = model.Create(spawn, rotation, streets.transform);
-                    while (streetCars.Count <= slot) streetCars.Add(null);
-                    streetCars[slot] = free;
+                    free.citySlot = slot;
+                    if (streetCars.Count >= CityFleet.Count + MaxStreetCars)
+                    {
+                        for (int j = CityFleet.Count; j < streetCars.Count; j++)
+                        {
+                            var old = streetCars[j];
+                            if (old && (old.gameObject.activeSelf || old.vehicle == driver.vehicle)) continue;
+                            if (old && weather) weather.UnregisterVehicle(old.vehicle);
+                            if (old) Destroy(old.gameObject);
+                            streetCars.RemoveAt(j);
+                            break;
+                        }
+                    }
+                    streetCars.Add(free);
                     RegisterVehicle(free.vehicle);
                 }
                 else
@@ -198,6 +256,7 @@ namespace Driving
                     free.gameObject.SetActive(true);
                     free.vehicle.body.position = spawn;
                     free.vehicle.body.rotation = rotation;
+                    free.RefreshCityDriver();
                     if (free.awaitingFirstTrip)
                     {
                         RegisterVehicle(free.vehicle);
@@ -222,11 +281,8 @@ namespace Driving
                 car.body.linearVelocity = free.transform.forward * speed;
                 if (bus) free.GetComponent<ArticulatedBus>().trailer.linearVelocity = car.body.linearVelocity;
                 car.MatchRollingGear(speed);
-                nextModel = (slot + 1) % TrafficFleet.Count;
                 return;
             }
-            // A street too narrow for the bus must not block subsequent spawns.
-            if (bus) nextModel = (slot + 1) % TrafficFleet.Count;
         }
     }
 }

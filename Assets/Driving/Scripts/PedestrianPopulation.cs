@@ -75,7 +75,9 @@ namespace Driving
             for (int i = walkers.Count - 1; i >= 0; i--)
             {
                 var w = walkers[i];
-                if (w.actor && (w.Position - focus).sqrMagnitude < 115 * 115)
+                // NearbyActors measures fallen pedestrians from the pelvis, which can
+                // still be in view after the disabled walking capsule leaves this area.
+                if (w.actor && (w.actor.IsFallen || (w.Position - focus).sqrMagnitude < 115 * 115))
                 {
                     w.SetDetail(!camera || (w.Position - focus).sqrMagnitude < 32 * 32 ||
                         GeometryUtility.TestPlanesAABB(viewPlanes, new Bounds(w.actor.transform.position, Vector3.one * 6f)));

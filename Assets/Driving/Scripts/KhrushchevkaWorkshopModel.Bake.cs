@@ -24,6 +24,8 @@ namespace Driving
 
         internal static string BakePath(KhrushchevkaWorkshop.ModelSettings recipe)
         {
+            if (recipe.schoolBays > 0)
+                return CityBake.PathFor("school7", $"{recipe.schoolBays}|{KhrushchevkaWorkshop.ResolveSchoolFloors(recipe.schoolFloors)}|{recipe.seed}");
             // Light levels, address, snow and weather are applied by the instance.
             return CityBake.PathFor("house4", $"{recipe.gazoprovod}|{recipe.panelFacade}|{recipe.flatRoof}|" +
                 $"{recipe.tripleLandingWindows}|{recipe.seed}|{recipe.entrances}|{recipe.glazing:R}|{recipe.grilles:R}");
@@ -84,6 +86,7 @@ namespace Driving
         internal static void PrimeBenches(KhrushchevkaWorkshop.ModelSettings house, int number,
             GameObject prefab, float snow)
         {
+            if (house.schoolBays > 0) return;
             int seed = house.seed ^ (number * 0x4C8AB);
             int sections = house.gazoprovod ? KhrushchevkaWorkshop.NineEntrances : Mathf.Clamp(house.entrances, 3, 8);
             if (!prefab || File.Exists(BenchesPath(seed, sections))) return;

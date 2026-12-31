@@ -37,7 +37,12 @@ namespace Driving
 
         void UndoCurrentEdit()
         {
-            if (grabbed != null && moving)
+            if (fenceStart.HasValue)
+            {
+                CancelFence();
+                status = "Линия забора отменена";
+            }
+            else if (grabbed != null && moving)
             {
                 EndGrab(cancel: true);
                 status = "Перемещение отменено";
@@ -70,7 +75,7 @@ namespace Driving
                 return false;
             }
             undoHistory.RemoveLast();
-            if (tool == Tool.StartPoint) tool = Tool.Select;
+            if (tool is Tool.StartPoint or Tool.Destination) tool = Tool.Select;
             Save();
             status = "Последняя правка отменена";
             return true;
@@ -107,9 +112,11 @@ namespace Driving
         }
 
         // Restoring the entire item would also reset the driver's engine, doors and lights.
-        void RememberGrime(PlacedObject placed, int previous)
+        void RememberFinish(PlacedObject placed, VehicleGrime finish)
         {
             if (settingsUndoTarget == placed) return;
+            int previous = finish.Percent;
+            var tint = finish.Tinting;
             RememberDefaults(placed.item);
             placed.item.undoIdentity ??= new object();
             RememberUndo(() =>
@@ -118,6 +125,7 @@ namespace Driving
                 if (current == null || !current.root || Locked(current) || (driver && driver.IsTransitioning) ||
                     !current.root.TryGetComponent<VehicleGrime>(out var grime)) return false;
                 grime.Percent = previous;
+                grime.Tinting = tint;
                 current.item.CaptureGrime(current.root);
                 RememberDefaults(current.item);
                 return true;
@@ -163,6 +171,7 @@ namespace Driving
         {
             // Remove changes both the selection and the links of neighbouring crates.
             // Record each step against the current list and replay in reverse order.
+            var removedWires = DetachLampWires(targets);
             var removed = new List<(PlacedObject placed, int index, bool generated,
                 PlacedObject below, PlacedObject above)>(targets.Count);
             foreach (var placed in targets)
@@ -185,6 +194,7 @@ namespace Driving
                         deleted.Remove(id);
                         if (wasGenerated) generated[id] = placed;
                     }
+                    TrackLamp(placed);
                     objects.Insert(Mathf.Clamp(index, 0, objects.Count), placed);
                     byRoot.Add(placed.root.transform, placed);
                     if (placed.root.TryGetComponent<KhrushchevkaWorkshop>(out var house))
@@ -202,6 +212,7 @@ namespace Driving
                     if (placed.item.pile) MarkPile(placed.item.position);
                     if (!placed.space) ApplySnow(placed);
                 }
+                lampWires.AddRange(removedWires);
                 QueueWorldObjects();
                 return true;
             }, () =>

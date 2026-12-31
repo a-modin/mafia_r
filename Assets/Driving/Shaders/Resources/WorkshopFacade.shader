@@ -9,6 +9,7 @@ Shader "Driving/Workshop Facade"
         _Glossiness ("Smoothness", Range(0,1)) = .2
         _Wear ("Facade wear", Range(0,1)) = .5
         [HideInInspector] _WeatherOffset ("Seed", Vector) = (0,0,0,0)
+        [HideInInspector] _PanelCourse ("Base and storey height", Vector) = (.91,2.75,0,0)
         [HideInInspector] _Surface ("Panel / seal / frame", Float) = 0
     }
     SubShader
@@ -19,7 +20,7 @@ Shader "Driving/Workshop Facade"
         #pragma target 3.0
         #include "../WorkshopWeather.cginc"
         sampler2D _MainTex, _BumpMap;
-        float4 _MainTex_ST, _WeatherOffset;
+        float4 _MainTex_ST, _WeatherOffset, _PanelCourse;
         half4 _Color;
         half _Surface, _Wear, _Glossiness, _BumpScale;
         struct Input { float2 metres; float4 opening; };
@@ -86,13 +87,14 @@ Shader "Driving/Workshop Facade"
                     baseTone *= 1 - grout * .56;
                 }
                 float4 win = IN.opening;
+                float hasOpening = step(.001, win.z);
                 float2 d = float2(abs(win.x)-win.z, abs(win.y-win.w*.5)-win.w*.5);
-                float reveal = length(max(d,0));
-                float course = frac((IN.metres.y - .91) / 2.75);
-                float seam = min(course,1-course)*2.75;
+                float reveal = lerp(1, length(max(d,0)), hasOpening);
+                float course = frac((IN.metres.y - _PanelCourse.x) / _PanelCourse.y);
+                float seam = min(course,1-course)*_PanelCourse.y;
                 float edge = 1-smoothstep(0,.19,min(seam,reveal));
                 float rain = weatherNoise(p*float2(12,.87) + .12 * patch);
-                float runoff = sillRunoff(win,p,rain);
+                float runoff = hasOpening * sillRunoff(win,p,rain);
                 float damp = weatherNoise(p*float2(.35,.68));
                 float splash = 1-smoothstep(.88,2.2,IN.metres.y);
                 float dirt = .22*coarse + .33*damp + .21*rain + .13*patch + .11*grit;
@@ -115,7 +117,7 @@ Shader "Driving/Workshop Facade"
                 float crack = (1-smoothstep(.001,.004+fwidth(path),abs(path))) *
                     saturate(.009/max(.001,fwidth(path))) * step(0,t) * (1-smoothstep(.06,.46,t)) *
                     smoothstep(.56,.75,hashCell(floor(float2(IN.metres.x-win.x, IN.metres.y-t)*3)
-                        + sign(win.x)*14 + _WeatherOffset.xy) + age*.18) * age;
+                        + sign(win.x)*14 + _WeatherOffset.xy) + age*.18) * age * hasOpening;
                 baseTone *= 1-.73*crack;
                 relief = -.002*grout - .006*flake*exposure - .004*stone*exposure - .003*crack;
                 roughness = .10 + age*.12;

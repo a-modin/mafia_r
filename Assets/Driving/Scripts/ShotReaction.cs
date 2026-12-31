@@ -54,7 +54,7 @@ namespace Driving
             return reaction;
         }
 
-        // Stationary targets share health and one ragdoll across both kinds of hit.
+        // All impacts on a stationary target share one health pool and ragdoll.
         internal void TakeStrike(WalkingPlayer attacker, Vector3 point, bool headHit)
         {
             if (walker || Dead) return;
@@ -80,10 +80,24 @@ namespace Driving
                 if (rig.TryGetComponent<LooseHat>(out var hat)) hat.Drop(direction);
                 return;
             }
-            if (TryGetComponent<Collider>(out var capsule)) capsule.enabled = false;
-            rig.enabled = false;
-            spectatorFall = new WalkerRagdoll(this, rig, direction * (shot ? .65f : 2.1f), point, supportFeet: true);
+            Fall(direction * (shot ? .65f : 2.1f), point);
             if (shot) spectatorFall.ShotImpulse(point, direction);
+        }
+
+        internal void TakeVehicleHit(PedestrianImpact hit)
+        {
+            if (walker || Dead) return;
+            spectatorHP = 0;
+            Fall(hit.Velocity, hit.Point, hit.Rollover, hit.Severe);
+            hit.Car.PedestrianImpulse(hit.Body, spectatorFall.Mass, hit.Speed, 1f);
+        }
+
+        void Fall(Vector3 velocity, Vector3 point, float rollover = 0f, bool severe = false)
+        {
+            if (TryGetComponent<Collider>(out var capsule)) capsule.enabled = false;
+            count = savedCount = 0;
+            rig.enabled = false;
+            spectatorFall = new WalkerRagdoll(this, rig, velocity, point, rollover, severe, supportFeet: true);
             if (TryGetComponent<OpponentPistol>(out var pistol)) pistol.Drop();
             recovery = null;
             enabled = true;

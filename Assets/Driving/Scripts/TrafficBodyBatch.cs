@@ -120,7 +120,7 @@ namespace Driving
                 for (var t = part; t != root; t = t.parent)
                 {
                     if (wheels && wheels.visuals != null && System.Array.IndexOf(wheels.visuals, t) >= 0) return true;
-                    if (t.name is "Windshield wipers" or "Steering_Wheel" or "NPC driver" or "Front registration"
+                    if (t.name is "BrushGuard" or "Windshield wipers" or "Steering_Wheel" or "NPC driver" or "Front registration"
                         or "Rear registration" or VehicleAntenna.PartName || t.TryGetComponent<VehicleLightbar>(out _) ||
                         t.TryGetComponent<WalkingPlayer>(out _)) return true;
                 }

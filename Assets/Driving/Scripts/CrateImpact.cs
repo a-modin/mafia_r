@@ -18,6 +18,7 @@ namespace Driving
         internal const int CrateMask = 1 << CrateLayer;
         Vector3 lastPrint;
         bool printed, cleared;
+        internal bool ManagedByDistricts;
         const float CleanupDistance = 45f;
         internal bool CanBurn => crate && !crate.IsPallet && !Dropping && body && !body.isKinematic && shape.enabled && isActiveAndEnabled;
         internal BoxCollider Shape => shape;
@@ -282,7 +283,7 @@ namespace Driving
 
         internal void Release(DeformableSnow surface)
         {
-            if (Application.isPlaying && !Loose)
+            if (Application.isPlaying && !ManagedByDistricts && !Loose)
                 InvokeRepeating(nameof(CheckDistance), 1f, .5f);
             snow = surface;
             body.useGravity = true;

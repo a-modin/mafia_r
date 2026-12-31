@@ -68,7 +68,7 @@ namespace Driving
                 if (showAll) title = $"{i+1}  {title}";
                 if (GUI.Button(new Rect(0,y,width-64,28),title,FlatButtons.Style(selection.Contains(placed))))
                 {
-                    if (tool is Tool.Place or Tool.Scatter or Tool.StartPoint) ChooseTool(Tool.Select);
+                    if (tool is Tool.Place or Tool.Scatter or Tool.StartPoint or Tool.Destination) ChooseTool(Tool.Select);
                     clicked = placed;
                     revealSettings = true;
                 }

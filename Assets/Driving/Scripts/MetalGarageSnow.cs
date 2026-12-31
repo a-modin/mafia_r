@@ -189,7 +189,7 @@ namespace Driving
             }
         }
 
-        internal static void Build(Transform root, bool shell, bool hasLock, Func<Vector3, float, int> vertex, Action<int,int,int> triangle, Level[] levels)
+        internal static void Build(Transform root, bool shell, bool hasLock, Func<Vector3, float, int> vertex, Action<int,int,int> triangle, Level[] levels, PhoneBooth booth = null)
         {
             // Sample a different part of the same stable field for neighbouring roofs.
             float u = 121.7f + root.position.x;
@@ -206,7 +206,7 @@ namespace Driving
                         float x = rx * Mathf.Sin(Mathf.PI * (i / (float)nx - .5f));
                         float z = rz * Mathf.Sin(Mathf.PI * (j / (float)nz - .5f));
                         // An extra close pair of samples rounds the ridge at eye level.
-                        if (roof && !shell && Mathf.Abs(i - nx/2) == 1) x = Mathf.Sign(x)*.062f;
+                        if (roof && !shell && !booth && Mathf.Abs(i - nx/2) == 1) x = Mathf.Sign(x)*.062f;
                         float dx = Mathf.Max(0, Mathf.Abs(x) - rx + radius);
                         float dz = Mathf.Max(0, Mathf.Abs(z) - rz + radius);
                         float edge = Mathf.Max(dx,dz);
@@ -223,7 +223,12 @@ namespace Driving
                         {
                             float drift = Mathf.PerlinNoise(u + x*.85f, v + z*.61f);
                             float depth = .68f + .85f*drift;
-                            if (shell)
+                            if (booth)
+                            {
+                                y = -.010f*(1-roll);
+                                depth = .46f + .72f*drift + .35f*Mathf.PerlinNoise(u + x*4, v + z*4);
+                            }
+                            else if (shell)
                             {
                                 float along = centre.z + z;
                                 y = ShellGarage.RoofHeight(along) - .020f*(1-roll);
@@ -250,6 +255,13 @@ namespace Driving
                 foreach (var level in levels) level.Patch(grid, roof);
             }
 
+            if (booth)
+            {
+                // Both sheet-metal canopies have a lower folded edge.
+                if (booth.HasDoor) Patch(new Vector3(0,2.421f,0),.48f,.48f,16,16,1,.065f,true);
+                else Patch(new Vector3(0,2.3925f,.015f),.495f,.46f,16,16,1,.065f,true);
+                return;
+            }
             if (shell)
             {
                 Patch(new Vector3(0,0,-.21f),1.254f,2.15f,12,56,1,.085f,true);

@@ -43,6 +43,41 @@ namespace Driving
             }
         }
 
+        // The original city may already be a local save. Like the garage dogs, give the
+        // parked UAZ a stable identity so later moves and deletions survive a reload.
+        void RestoreStartPatrol(Layout saved)
+        {
+            const string id = "car:uaz31512:start";
+            if (!streets || !uazPrefab || deleted.Contains(id)) return;
+            if (savedOriginals.TryGetValue(id, out var original))
+            {
+                if (original.source == UazSource && (Model)original.model == Model.Car) Spawn(original);
+                return;
+            }
+            if (cityId != CityLibrary.Original || !hasStartPoint ||
+                !saved.items.Exists(i => (Model)i.model == Model.Car) ||
+                saved.items.Exists(i => i.source == UazSource)) return;
+
+            // Look for a flat spot with the driver door facing the player. Wait until
+            // the rest of the yard is restored so a parked car or wall can veto it.
+            Physics.SyncTransforms();
+            foreach (float yaw in new[] { 180f, 0f, 90f, -90f })
+            {
+                var rotation = Quaternion.Euler(0, yaw, 0);
+                var position = OnGround(startPoint + rotation * new Vector3(2.35f, 0, -.25f), .08f);
+                if (!StreetPlan.Inside(new Vector2(position.x, position.z))) continue;
+                bool Flat(float x, float z) =>
+                    Mathf.Abs(streets.HeightAt(position + rotation * new Vector3(x, 0, z)) - (position.y - .08f)) <= .07f;
+                if (!Flat(-.72f, -1.19f) || !Flat(.72f, -1.19f) || !Flat(-.72f, 1.19f) || !Flat(.72f, 1.19f)) continue;
+                var centre = position + rotation * new Vector3(-.3f, 1.16f, 0);
+                if (Physics.CheckBox(centre, new Vector3(1.5f, 1f, 2.2f), rotation, ~0, QueryTriggerInteraction.Ignore)) continue;
+                Spawn(new Item { model = (int)Model.Car, original = id, source = UazSource,
+                    position = position, yaw = yaw, hasVehicleSetup = true, engineRunning = false,
+                    hasSnowCover = true, snowCovered = streets.plan.cover != Streets.Cover.Dry, snowPercent = 100 });
+                return;
+            }
+        }
+
         internal bool EditingYard => open || streets.enabled;
 
         [SerializeField] KhrushchevkaWorkshop houseTemplate;

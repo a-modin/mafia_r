@@ -16,6 +16,7 @@ namespace Driving
         public const string StartupPath = SparringPath;
         internal const string LastSceneKey = "Driving.LastScene.v1";
 
+        public const string TrafficPath = "Assets/Driving/Scenes/TrafficWorkshop.unity";
         public const string SoundPath = "Assets/Driving/Scenes/SoundLibrary.unity";
         public const string ViewerPath = "Assets/Driving/Scenes/ModelViewer.unity";
         public const string WorkshopPath = "Assets/Driving/Scenes/KhrushchevkaWorkshop.unity";
@@ -38,8 +39,8 @@ namespace Driving
         }
         public static bool IsPaused { get; private set; }
         internal static event System.Action Paused, Resumed;
-        static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, SoundPath };
-        static readonly string[] Labels = { "Город", "Модели", "Дома", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон", "Звуки" };
+        static readonly string[] Paths = { CourtyardPath, ViewerPath, WorkshopPath, BenchWorkshopPath, CombatPath, RagdollPath, DamagePath, SparringPath, TrafficPath, SoundPath };
+        static readonly string[] Labels = { "Город", "Модели", "Дома", "Скамейки", "Стрельба", "Пешеходы", "Краш-тест", "Полигон", "Трафик", "Звуки" };
         readonly Dictionary<int, List<GameObject>> parkedRoots = new();
         LoadingScreen screen;
         internal bool IsLoading => screen || loadingPath != null;
@@ -49,6 +50,7 @@ namespace Driving
         float frameSeconds;
         int frameCount;
         internal float DisplayFPS { get; private set; }
+        readonly FpsGraph fpsGraph = new();
         bool showFPS;
         bool detailRequested;
         static readonly string[] CarLabels = { "Машины · Авто F11", "Машины · Макс F11", "Машины · Низк F11" };
@@ -183,6 +185,7 @@ namespace Driving
             ViewMenu.Close();
             SceneManager.sceneLoaded -= OnSceneLoaded;
             SceneManager.activeSceneChanged -= OnActiveSceneChanged;
+            fpsGraph.Dispose();
             triangles.Dispose();
             CancelDefeat();
             SetSlowMotion(false, slowPercent);
@@ -241,7 +244,7 @@ namespace Driving
             }
         }
 
-        static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height-170), 138,158);
+        static Rect FpsRect => new Rect(Mathf.Max(0,Screen.width-150), Mathf.Max(0,Screen.height - FpsGraph.BottomSpace - 166), 138,158);
         static Rect ShowFpsRect => ToolbarArea.x >= 96 ? new Rect(12,12,80,28) : new Rect(12,48,80,22);
         internal static float ControlsBottom => Mathf.Max(ToggleRect.yMax, SlowRect.yMax);
         internal bool ShowFPS => showFPS;
@@ -367,6 +370,16 @@ namespace Driving
         void OnGUI()
         {
             if (screen || ReelsMode.Active) return;
+            DrawContent();
+            if (InterfaceVisible)
+            {
+                GUI.depth = -1100;
+                fpsGraph.Draw();
+            }
+        }
+
+        void DrawContent()
+        {
             if (Map.Open) { Map.Draw(); return; }
             if (CourtyardObjectEditor.CityDialog)
             {
@@ -446,6 +459,7 @@ namespace Driving
             hint ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
             var toolbar = ToolbarArea;
             float width = (toolbar.width - (Paths.Length - 1) * 4) / Paths.Length;
+            button.fontSize = Mathf.Clamp(Mathf.FloorToInt((width - 10) / 5.6f), 10, 15);
             bool enabled = GUI.enabled;
 
             for (int i = 0; i < Paths.Length; i++)
@@ -518,6 +532,7 @@ namespace Driving
             }
             if (DesktopInput.Pressed(Key.F11)) ToggleCars();
             if (DesktopInput.Pressed(Key.F10)) ToggleHeadlightShadows();
+            fpsGraph.Tick(Time.unscaledDeltaTime);
             frameSeconds+=Time.unscaledDeltaTime; frameCount++;
             if(frameSeconds>=.5f)
             {
@@ -531,14 +546,15 @@ namespace Driving
                 SceneManager.GetActiveScene().path == CourtyardPath)) return;
             if (loadingPath == null) ViewMenu.Update();
             if (ChoosingView) return;
+            bool typing = TrafficWorkshop.Editing;
             if (loadingPath == null && DesktopInput.Pressed(Key.F12)) ReelsMode.Set(!ReelsMode.Active);
-            else if (!ReelsMode.Active && DesktopInput.Pressed(Key.H)) InterfaceVisible = !InterfaceVisible;
+            else if (!typing && !ReelsMode.Active && DesktopInput.Pressed(Key.H)) InterfaceVisible = !InterfaceVisible;
             var pad = GamepadControls.Active;
             string destination = requestedPath;
             requestedPath = null;
             if (loadingPath != null) return;
-            if (DesktopInput.Pressed(Key.P)) SetPaused(!IsPaused);
-            if (DesktopInput.Pressed(Key.T)) SetSlowMotion(!slowMotion, slowPercent);
+            if (!typing && DesktopInput.Pressed(Key.P)) SetPaused(!IsPaused);
+            if (!typing && DesktopInput.Pressed(Key.T)) SetSlowMotion(!slowMotion, slowPercent);
             if (DesktopInput.Pressed(Key.F5)) { RestartGame(); return; }
             if (DesktopInput.Pressed(Key.F8)) NextDropout();
             else if (DesktopInput.Pressed(Key.F7)) PlayDropout();
@@ -566,7 +582,7 @@ namespace Driving
         }
 
         static bool RestartInPlace(string path) =>
-            path == SoundPath || path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath || path == BusPath;
+            path == TrafficPath || path == SoundPath || path == RagdollPath || path == SparringPath || path == CourtyardPath || path == StreetWorkshopPath || path == BusPath;
 
         Scene transition;
 

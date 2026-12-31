@@ -17,18 +17,40 @@ namespace Driving
         static readonly string[] CompactRoofs = { "Скатная", "Плоская" };
         static readonly string[] Roofs = { "Скатная · металл", "Плоская · рубероид" };
         [SerializeField] internal bool gazoprovod;
-        internal static readonly string[] Families = { "Хрущёвки", "Девятиэтажки" };
-        ModelSettings fiveStoreySettings, nineStoreySettings;
+        internal enum Family { Khrushchevka, Gazoprovod, School }
+        internal static readonly string[] Families = { "Хрущёвки", "Девятиэтажки", "Школа" };
+        readonly ModelSettings[] variants = new ModelSettings[Families.Length];
+        // Zero in older scenes and layouts denotes a residential building.
+        [SerializeField] internal int schoolBays;
+        [SerializeField] internal int schoolFloors = SchoolDefaultFloors;
+        internal bool IsSchool => schoolBays > 0;
+        internal Family CurrentFamily => IsSchool ? Family.School : gazoprovod ? Family.Gazoprovod : Family.Khrushchevka;
+        internal const int SchoolMin = 6, SchoolMax = 18, SchoolDefault = 9;
+        internal const float SchoolPitch = 2.64f;
+        internal const int SchoolMinFloors = 1, SchoolMaxFloors = 5, SchoolDefaultFloors = 4;
+        // The first saved schools had four storeys and no floor count in the recipe.
+        internal static int ResolveSchoolFloors(int floors) =>
+            floors == 0 ? SchoolDefaultFloors : Mathf.Clamp(floors, SchoolMinFloors, SchoolMaxFloors);
+        internal int SchoolFloors => IsSchool ? ResolveSchoolFloors(schoolFloors) : 0;
+        internal const int SchoolEndBays = 4;
+        internal const int SchoolEntranceBays = 2;
+        internal int FirstEntranceBay => (schoolBays - SchoolEntranceBays) / 2;
+        internal float SchoolEntryX => (FirstEntranceBay + SchoolEntranceBays * .5f) * SchoolPitch - HouseLength / 2;
+        int SchoolWindowsPerRow => 2 * (schoolBays + SchoolEndBays) - 1;
+        internal string SchoolTitle => $"Школа · {SchoolFloors} {(SchoolFloors == 1 ? "этаж" : SchoolFloors < 5 ? "этажа" : "этажей")}";
+        internal string SchoolDescription => $"{SchoolTitle} · Окон на фасаде {schoolBays * SchoolFloors - SchoolEntranceBays}";
+        internal float SchoolRoofY => KhrushchevkaWorkshopModel.SchoolHeightFor(SchoolFloors);
+        internal float ViewHeight => IsSchool ? (SchoolRoofY + 2.7f) * .5f : gazoprovod ? 13.5f : 7.3f;
         internal const int NineBays = 20;
         internal const float NineBayWidth = 3.2f;
         internal const int NineFloors = 9;
         internal const int NineEntrances = 2;
         [Range(3, 8)] public int entrances = 4;
-        internal int Sections => gazoprovod ? NineEntrances : Mathf.Clamp(entrances, 3, 8);
-        internal int BalconyCount => gazoprovod ? (NineFloors - 2) * 2 : Sections * 8;
-        internal int EligibleWindowCount => gazoprovod ? NineBays * 2 - NineEntrances : Sections * 6 + 4;
-        internal int ApartmentWindowCount => gazoprovod ? NineBays * 2 * NineFloors - NineEntrances : EligibleWindowCount * 5;
-        internal float HouseLength => gazoprovod ? NineBays * NineBayWidth : Sections * 14f;
+        internal int Sections => IsSchool ? 0 : gazoprovod ? NineEntrances : Mathf.Clamp(entrances, 3, 8);
+        internal int BalconyCount => IsSchool ? 0 : gazoprovod ? (NineFloors - 2) * 2 : Sections * 8;
+        internal int EligibleWindowCount => IsSchool ? 0 : gazoprovod ? NineBays * 2 - NineEntrances : Sections * 6 + 4;
+        internal int ApartmentWindowCount => IsSchool ? SchoolWindowsPerRow * SchoolFloors - SchoolEntranceBays : gazoprovod ? NineBays * 2 * NineFloors - NineEntrances : EligibleWindowCount * 5;
+        internal float HouseLength => IsSchool ? schoolBays * SchoolPitch : gazoprovod ? NineBays * NineBayWidth : Sections * 14f;
 
         internal void ResizeWalkway()
         {
@@ -38,6 +60,20 @@ namespace Driving
                     var scale = root.transform.localScale;
                     scale.x = HouseLength + 7f;
                     root.transform.localScale = scale;
+                    var position = root.transform.localPosition;
+                    position.z = IsSchool ? -12.45f : -8.15f;
+                    root.transform.localPosition = position;
+                    // The preview path is a scaled cube. Keep the concrete grain square at the foot of the stairs.
+                    if (root.TryGetComponent<Renderer>(out var path))
+                    {
+                        MaterialPropertyBlock block = null;
+                        if (IsSchool)
+                        {
+                            block = new MaterialPropertyBlock();
+                            block.SetVector("_MainTex_ST", new Vector4(scale.x / scale.z, 1, 0, 0));
+                        }
+                        path.SetPropertyBlock(block);
+                    }
                     break;
                 }
         }
@@ -63,7 +99,7 @@ namespace Driving
         Mesh[] previewMeshes = Array.Empty<Mesh>();
         WorkshopMaterials previewMaterials;
         ApartmentLights apartmentLights;
-        int displayedSections, displayedSeed, displayedGlazing, displayedGrilles, displayedLitWindows;
+        int displayedSections, displayedSchoolBays, displayedSchoolFloors, displayedSeed, displayedGlazing, displayedGrilles, displayedLitWindows;
         bool refreshRequested;
         Camera orbitCamera;
         BenchMetalWear[] courtyardBenches;
@@ -194,11 +230,11 @@ namespace Driving
                     if (root.TryGetComponent(out orbitCamera)) break;
                 if (!orbitCamera) return;
 
-                var pivot = transform.TransformPoint(new Vector3(0, gazoprovod ? 13.5f : 7.3f, 0));
+                var pivot = transform.TransformPoint(new Vector3(0, ViewHeight, 0));
                 var angles = orbitCamera.transform.eulerAngles;
                 orbit.SetTarget(pivot, Vector3.Distance(orbitCamera.transform.position, pivot));
                 orbit.SetAngles(angles.y, Mathf.DeltaAngle(0f, angles.x));
-                if (gazoprovod) FrameModel();
+                if (gazoprovod || IsSchool) FrameModel();
             }
 
             Vector3 mouse = DesktopInput.Position;
@@ -218,31 +254,46 @@ namespace Driving
                 orbit.ReadInput(orbitCamera, orbitDrag, overView, transform.position.y + .25f);
             }
             savedShadowDistance ??= QualitySettings.shadowDistance;
-            float distanceToHouse = Vector3.Distance(orbitCamera.transform.position, transform.TransformPoint(0, gazoprovod ? 13.5f : 7.3f, 0));
+            float distanceToHouse = Vector3.Distance(orbitCamera.transform.position, transform.TransformPoint(0, ViewHeight, 0));
             QualitySettings.shadowDistance = Mathf.Max(savedShadowDistance.Value, distanceToHouse + HouseLength / 2 + 8f);
         }
 
-        void FrameModel(bool end = false)
+        enum View { Whole, End, Front, Entrance, Roof }
+        View currentView;
+
+        void FrameModel(View view = View.Whole)
         {
             if (!orbitCamera || placedInWorld) return;
             SetFreeCamera(false);
-            float halfHeight = gazoprovod ? 13.5f : 7.3f;
+            currentView = view;
+            if (view == View.Entrance)
+            {
+                orbit.SetTarget(transform.TransformPoint(SchoolEntryX, 2.4f, -8.6f), 10f);
+                orbit.SetAngles(-18, 2);
+                return;
+            }
+            bool end = view == View.End, front = view == View.Front, roof = view == View.Roof;
+            float halfHeight = roof ? 6.5f : ViewHeight;
             float radius = Mathf.Max(halfHeight, (end ? 6 : HouseLength / 2) / orbitCamera.aspect);
-            float distance = radius * 1.22f / Mathf.Tan(orbitCamera.fieldOfView * Mathf.Deg2Rad / 2) + (end ? 1.5f : 13f);
-            var pivot = transform.TransformPoint(end ? -HouseLength / 2 : 0, halfHeight, 0);
+            float distance = radius * 1.22f / Mathf.Tan(orbitCamera.fieldOfView * Mathf.Deg2Rad / 2) + (end ? 1.5f : roof ? 6 : 13f);
+            var pivot = transform.TransformPoint(end ? -HouseLength / 2 : 0, roof ? SchoolRoofY + .7f : halfHeight, 0);
             orbit.SetTarget(pivot, distance);
-            orbit.SetAngles(end ? 78 : 32, end ? 2 : 8);
+            if (roof) orbit.SetAngles(16, 43);
+            else orbit.SetAngles(front ? 0 : end ? 78 : IsSchool ? 24 : 32, front ? 0 : end ? 2 : 8);
             orbit.Move(orbitCamera, Vector2.zero, Vector2.zero, 0, 0, transform.position.y + .25f);
         }
 
-        internal void SwitchFamily(bool nine)
+        internal void SwitchFamily(Family family)
         {
-            if (gazoprovod == nine || placedInWorld) return;
-            if (nine) fiveStoreySettings = CaptureSettings();
-            else nineStoreySettings = CaptureSettings();
-            ApplyModelSettings(nine ? nineStoreySettings ?? ModelSettings.Gazoprovod()
-                : fiveStoreySettings ?? new ModelSettings { entrances = 4, seed = 447, glazing = .25f,
-                    grilles = .9f, wear = .5f, roofWear = .25f, downpipeWear = .12f, litWindows = .32f, icicleAmount = 1 });
+            if (family == CurrentFamily || placedInWorld) return;
+            variants[(int)CurrentFamily] = CaptureSettings();
+            ApplyModelSettings(variants[(int)family] ?? (family switch
+            {
+                Family.School => ModelSettings.School(),
+                Family.Gazoprovod => ModelSettings.Gazoprovod(),
+                _ => new ModelSettings { entrances = 4, seed = 447, glazing = .25f,
+                    grilles = .9f, wear = .5f, roofWear = .25f, downpipeWear = .12f, litWindows = .32f, icicleAmount = 1 }
+            }));
             FrameModel();
         }
 
@@ -267,12 +318,15 @@ namespace Driving
             previewMaterials.Apply(wear, night, roofWear);
             int balconyCount = Count(BalconyCount, glazing);
             int grilleCount = Count(EligibleWindowCount, grilles);
-            if (!preview || apartmentLights == null || Sections != displayedSections || seed != displayedSeed || balconyCount != displayedGlazing ||
+            if (!preview || apartmentLights == null || Sections != displayedSections || schoolBays != displayedSchoolBays ||
+                SchoolFloors != displayedSchoolFloors || seed != displayedSeed || balconyCount != displayedGlazing ||
                 grilleCount != displayedGrilles || panelFacade != displayedPanelFacade || flatRoof != displayedFlatRoof ||
                 tripleLandingWindows != displayedTripleLandingWindows)
             {
                 if (!placedInWorld) ResizeWalkway();
                 displayedSections = Sections;
+                displayedSchoolBays = schoolBays;
+                displayedSchoolFloors = SchoolFloors;
                 displayedPanelFacade = panelFacade;
                 displayedFlatRoof = flatRoof;
                 displayedTripleLandingWindows = tripleLandingWindows;
@@ -342,20 +396,23 @@ namespace Driving
             if (Event.current.type == EventType.MouseDown && !ControlsArea.Contains(Event.current.mousePosition))
                 GUI.FocusControl(null);
             GUILayout.BeginArea(ControlsArea, GUI.skin.box);
-            bool nine = GUILayout.Toolbar(gazoprovod ? 1 : 0, Families) == 1;
-            if (nine != gazoprovod)
+            var family = (Family)GUILayout.Toolbar((int)CurrentFamily, Families);
+            if (family != CurrentFamily)
             {
                 GUI.FocusControl(null);
                 panelScroll = Vector2.zero;
-                SwitchFamily(nine);
+                SwitchFamily(family);
                 GUIUtility.ExitGUI();
             }
             panelScroll = GUILayout.BeginScrollView(panelScroll, false, false);
-            if (gazoprovod)
+            if (gazoprovod || IsSchool)
             {
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Весь дом")) FrameModel();
-                if (GUILayout.Button("Торец с лоджиями")) FrameModel(true);
+                if (IsSchool && GUILayout.Button("Фасад")) FrameModel(View.Front);
+                if (IsSchool && GUILayout.Button("Вход")) FrameModel(View.Entrance);
+                if (GUILayout.Button(IsSchool ? "Торец" : "Торец с лоджиями")) FrameModel(View.End);
+                if (IsSchool && GUILayout.Button("Крыша")) FrameModel(View.Roof);
                 GUILayout.EndHorizontal();
             }
             if (GUILayout.Button(freeCamera ? "Вернуть орбиту · F" : "Свободная камера · F"))
@@ -385,7 +442,12 @@ namespace Driving
         [Serializable]
         internal sealed class ModelSettings
         {
-            public int seed, entrances;
+            public int seed, entrances, schoolBays, schoolFloors;
+            internal static ModelSettings School() => new()
+            {
+                schoolBays = SchoolDefault, schoolFloors = SchoolDefaultFloors, seed = 1162, panelFacade = true, flatRoof = true,
+                wear = .32f, roofWear = .35f, litWindows = .08f
+            };
             public bool gazoprovod;
             internal static ModelSettings Gazoprovod() => new()
             {
@@ -406,21 +468,24 @@ namespace Driving
         internal ModelSettings CaptureSettings() => new()
         {
             panelFacade = panelFacade, flatRoof = flatRoof, tripleLandingWindows = tripleLandingWindows,
-            gazoprovod = gazoprovod, seed = seed, entrances = Sections, glazing = glazing, grilles = grilles, wear = wear,
+            schoolBays = schoolBays, schoolFloors = SchoolFloors, gazoprovod = gazoprovod, seed = seed, entrances = Sections,
+            glazing = glazing, grilles = IsSchool ? 0 : grilles, wear = wear,
             litWindows = litWindows, roofWear = roofWear, downpipeWear = downpipeWear, icicleAmount = icicleAmount
         };
 
         internal void ApplyModelSettings(ModelSettings settings)
         {
             if (settings == null) return;
-            gazoprovod = settings.gazoprovod;
-            panelFacade = gazoprovod || settings.panelFacade;
-            flatRoof = gazoprovod || settings.flatRoof;
+            schoolBays = settings.schoolBays > 0 ? Mathf.Clamp(settings.schoolBays, SchoolMin, SchoolMax) : 0;
+            schoolFloors = ResolveSchoolFloors(settings.schoolFloors);
+            gazoprovod = !IsSchool && settings.gazoprovod;
+            panelFacade = IsSchool || gazoprovod || settings.panelFacade;
+            flatRoof = IsSchool || gazoprovod || settings.flatRoof;
             tripleLandingWindows = settings.tripleLandingWindows;
             seed = settings.seed;
             entrances = gazoprovod ? NineEntrances : Mathf.Clamp(settings.entrances, 3, 8);
             glazing = Mathf.Clamp01(settings.glazing);
-            grilles = Mathf.Clamp01(settings.grilles);
+            grilles = IsSchool ? 0 : Mathf.Clamp01(settings.grilles);
             wear = Mathf.Clamp01(settings.wear);
             litWindows = Mathf.Clamp01(settings.litWindows);
             roofWear = Mathf.Clamp01(settings.roofWear);
@@ -432,7 +497,15 @@ namespace Driving
         internal bool DrawModelSettings(bool workshop)
         {
             var before = CaptureSettings();
-            if (gazoprovod) GUILayout.Label("Газопровод, 9к1  ·  9 этажей  ·  2 подъезда");
+            if (IsSchool)
+            {
+                GUILayout.Label(SchoolDescription);
+                schoolFloors = Mathf.RoundToInt(Slider($"Этажей · {SchoolFloors}", SchoolFloors, SchoolMinFloors, SchoolMaxFloors));
+                schoolBays = Mathf.RoundToInt(Slider($"Окон в ряду · {schoolBays}", schoolBays, SchoolMin, SchoolMax));
+                if (workshop && !freeCamera && (SchoolFloors != before.schoolFloors || schoolBays != before.schoolBays))
+                    FrameModel(currentView);
+            }
+            else if (gazoprovod) GUILayout.Label("Газопровод, 9к1  ·  9 этажей  ·  2 подъезда");
             else
             {
                 panelFacade = GUILayout.Toolbar(panelFacade ? 1 : 0, Facades) == 1;
@@ -445,14 +518,14 @@ namespace Driving
                 tripleLandingWindows != before.tripleLandingWindows;
             if (styleChanged) refreshRequested = true;
             seed = ChangeSeed(seed);
-            if (!gazoprovod) entrances = Mathf.RoundToInt(Slider($"Подъезды · {Sections}", Sections, 3f, 8f));
-            glazing = Slider($"Остекление балконов · {Count(BalconyCount, glazing)}/{BalconyCount}", glazing);
-            grilles = Slider($"Решётки на окнах · {Count(EligibleWindowCount, grilles)}/{EligibleWindowCount}", grilles);
+            if (!gazoprovod && !IsSchool) entrances = Mathf.RoundToInt(Slider($"Подъезды · {Sections}", Sections, 3f, 8f));
+            if (!IsSchool) glazing = Slider($"Остекление балконов · {Count(BalconyCount, glazing)}/{BalconyCount}", glazing);
+            if (!IsSchool) grilles = Slider($"Решётки на окнах · {Count(EligibleWindowCount, grilles)}/{EligibleWindowCount}", grilles);
             wear = Slider($"Износ фасада · {Mathf.RoundToInt(wear * 100)}%", wear);
             roofWear = Slider($"Износ крыши · {Mathf.RoundToInt(100f * roofWear)}%", roofWear);
-            if (!gazoprovod) downpipeWear = Slider($"Износ водостоков · {Mathf.RoundToInt(100f * downpipeWear)}%", downpipeWear);
+            if (!gazoprovod && !IsSchool) downpipeWear = Slider($"Износ водостоков · {Mathf.RoundToInt(100f * downpipeWear)}%", downpipeWear);
             if (workshop) snowAmount = Slider($"Снег · {Mathf.RoundToInt(100f * snowAmount)}%", snowAmount);
-            icicleAmount = Slider($"Сосульки · {Mathf.RoundToInt(icicleAmount * 100f)}%", icicleAmount);
+            if (!IsSchool) icicleAmount = Slider($"Сосульки · {Mathf.RoundToInt(icicleAmount * 100f)}%", icicleAmount);
             litWindows = Slider($"Свет в окнах · {Mathf.RoundToInt(litWindows * 100)}%", litWindows);
             if (workshop) night = Slider("День / ночь", night);
             if (GUILayout.Button("Новый вариант"))
@@ -461,7 +534,8 @@ namespace Driving
                 seedText = null;
                 refreshRequested = true;
             }
-            return styleChanged || seed != before.seed || Sections != before.entrances || glazing != before.glazing ||
+            return styleChanged || schoolBays != before.schoolBays || SchoolFloors != before.schoolFloors ||
+                seed != before.seed || Sections != before.entrances || glazing != before.glazing ||
                 grilles != before.grilles || wear != before.wear || litWindows != before.litWindows ||
                 roofWear != before.roofWear || downpipeWear != before.downpipeWear || icicleAmount != before.icicleAmount;
         }

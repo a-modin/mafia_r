@@ -5,23 +5,27 @@ namespace Driving
     public sealed class EntranceDoor : MonoBehaviour
     {
         [SerializeField] float targetAngle;
+        [SerializeField] float thresholdOffset = -.696f;
         Vector2 pressedAt;
         bool click;
 
         // This transform is the hinge. The opening stays fixed as the leaf swings.
-        internal Vector3 Threshold => transform.position - transform.parent.right * .696f;
+        internal Vector3 Threshold => transform.position + transform.parent.right * thresholdOffset;
+
+        internal void SetThresholdOffset(float offset) => thresholdOffset = offset;
+        Quaternion Rotation(float angle) => Quaternion.Euler(0, Mathf.Sign(thresholdOffset) * angle, 0);
 
         internal void SetInitialAngle(float angle)
         {
             targetAngle = angle;
-            transform.localRotation = Quaternion.Euler(0, -angle, 0);
+            transform.localRotation = Rotation(angle);
         }
 
         public void SetOpen(bool open) => targetAngle = open ? 78f : 0f;
 
         void Update()
         {
-            var target = Quaternion.Euler(0, -targetAngle, 0);
+            var target = Rotation(targetAngle);
             if (transform.localRotation != target)
                 transform.localRotation = Quaternion.RotateTowards(transform.localRotation, target, 110f * Time.deltaTime);
             if (DesktopInput.LeftPressed && DoorUnderPointer() == this) BeginClick();

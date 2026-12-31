@@ -1,0 +1,42 @@
+"""Workbench review in context. No camera, world or stage changes to authoring files."""
+import bpy,sys
+from pathlib import Path
+from mathutils import Vector
+sys.path.insert(0,str(Path(__file__).parent))
+from layout import out
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc=bpy.context.scene
+for f in ['exterior','body','cabin']:
+    if (out/(f+'.blend')).is_file():
+        with bpy.data.libraries.load(str(out/(f+'.blend'))) as (src,lib):
+            lib.objects=src.objects[:]
+        for o in lib.objects:
+            if o.type=='MESH':sc.collection.objects.link(o)
+bpy.ops.object.camera_add()
+cam=sc.camera=bpy.context.object
+sc.render.engine='BLENDER_WORKBENCH'
+sc.render.resolution_percentage=100
+sc.render.resolution_x=1024;sc.render.resolution_y=640
+sc.world=bpy.data.worlds.new('Studio');sc.world.color=(.19,.215,.24)
+sh=sc.display.shading
+sh.light='STUDIO';sh.color_type='MATERIAL';sh.show_cavity=True;sh.cavity_type='BOTH'
+sh.curvature_ridge_factor=1.5;sh.curvature_valley_factor=1.7
+sc.display.render_aa='8'
+sc.view_settings.view_transform='AgX'
+def shot(name,p,t=(0,0,.92),lens=57):
+    cam.location=p
+    cam.rotation_euler=(Vector(t)-Vector(p)).to_track_quat('-Z','Y').to_euler()
+    cam.data.lens=lens
+    sc.render.filepath=str(out/('ext_'+name+'.png'))
+    bpy.ops.render.render(write_still=True)
+shot('front',(4.42,-6.715,2.38))
+shot('rear',(-4.42,7.144,2.21),(0,.2,.972))
+shot('frontals',(.55,-5.7,1.42),(0,-2.14,.91))
+shot('rearclose',(-.77,6.37,1.67),(0,2.355,.94))
+shot('wheel',(-3.135,-1.855,.64),(-.78,-1.382,.523))
+cam.data.type='ORTHO';cam.data.ortho_scale=5.34
+shot('side',(6,.162,.944),(0,.162,.944))
+for o in bpy.data.objects:
+    if o.name.startswith(('Headlight_', 'Running_', 'Tail light_', 'Reverse light_', 'RearIndicator_','PositionLamp_')):o.hide_render=True
+cam.data.type='PERSP'
+shot('interior',(1.37,-3.29,1.26),(.541,-2.125,.956))

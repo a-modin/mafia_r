@@ -176,9 +176,12 @@ namespace Driving.Tests
                 settings.lightPercent = 150;
                 settings.haloPercent = 0;
                 model.Apply(settings, SignalColour.Green);
+                Assert.That(model.spill.intensity, Is.EqualTo(.65f * 1.5f).Within(.001f));
+                model.SetSignal(SignalColour.Red);
+                Assert.That(model.spill.intensity, Is.EqualTo(1.675f).Within(.001f));
                 model.SetSignal(SignalColour.Amber);
                 Assert.That(model.glow.intensity, Is.EqualTo(1.8f).Within(.001f));
-                Assert.That(model.spill.intensity, Is.EqualTo(2.55f * 1.5f).Within(.001f));
+                Assert.That(model.spill.intensity, Is.EqualTo(.85f * 1.5f).Within(.001f));
                 model.halo.GetPropertyBlock(block);
                 Assert.AreEqual(Color.clear, block.GetColor("_Tint"));
                 model.Apply(default, SignalColour.Green);

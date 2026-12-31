@@ -48,23 +48,28 @@ namespace Driving
                     offset += rowSize;
                 }
                 if (rows < 4) break;
-                Sheet(first, stride, rows + 1, 5, 5, false);
+                bool rounded = mesh.name.StartsWith("Snow LC80 ", System.StringComparison.Ordinal) ||
+                               mesh.name.StartsWith("Snow Audi80 ", System.StringComparison.Ordinal) ||
+                               mesh.name.StartsWith("Snow ZJ ", System.StringComparison.Ordinal);
+                if (rounded) Sheet(first, stride, rows + 1, 3, 3, true, keepCorners: true);
+                else Sheet(first, stride, rows + 1, 5, 5, false);
                 first += stride * (rows + 1);
             }
             if (first == 0) return;
             for (int i = first; i < map.Length; i++) map[i] = (ushort)i;
 
-            void Sheet(int start, int width, int height, int dx, int dy, bool roof)
+            void Sheet(int start, int width, int height, int dx, int dy, bool rolledEdges, bool keepCorners = false)
             {
                 for (int y = 0; y < height; y++)
                 for (int x = 0; x < width; x++)
                 {
                     int u = Sample(x, width - 1, dx);
                     int v = Sample(y, height - 1, dy);
-                    if (roof)
+                    if (rolledEdges)
                     {
                         // Extra samples at the rolled eaves and curved nose.
                         if (x >= 2 && x <= width - 3) u = Mathf.Clamp(u, 2, width - 3);
+                        else if (keepCorners) u = x;
                         if (y <= 2 || y >= height - 3) v = y;
                         else v = Mathf.Clamp(v, 2, height - 3);
                     }

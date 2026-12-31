@@ -86,6 +86,9 @@ namespace Driving
             materials.roof.SetVector("_WeatherOffset", offset);
             materials.roofPatch.SetVector("_WeatherOffset", offset);
             if (settings.gazoprovod) materials.PrepareGazoprovod();
+            if (settings.IsSchool) materials.PrepareSchool();
+            materials.panel.SetVector("_PanelCourse", settings.IsSchool
+                ? new Vector4(SchoolBase, SchoolStorey, 0, 0) : new Vector4(Base, FloorHeight, 0, 0));
             materials.SetFacadeOffset(offset);
             materials.snow.SetVector("_WeatherOffset", offset);
             interiors = new System.Random(settings.seed ^ 0x4C8AB);
@@ -122,6 +125,7 @@ namespace Driving
                 }
                 DiscardIncompleteBake();
             }
+            if (settings.IsSchool) return BuildSchool();
             if (settings.gazoprovod) return BuildGazoprovod();
             var glazed = Pick(settings.BalconyCount, settings.glazing, settings.seed ^ 0x4517);
             var barred = Pick(settings.EligibleWindowCount, settings.grilles, settings.seed ^ 0x21933);
@@ -234,6 +238,15 @@ namespace Driving
             root.AddComponent<WindowVents>().Configure(vents.ToArray(),
                 root.transform.Find(VentFrames).GetComponent<MeshFilter>(),
                 root.transform.Find(materials.windowGlass.name).GetComponent<MeshFilter>());
+            if (settings.IsSchool)
+            {
+                var block = root.AddComponent<BoxCollider>();
+                block.center = Vector3.up * (SchoolDeckY / 2);
+                block.size = new Vector3(Length, SchoolDeckY, Depth);
+                AssembleSchoolRoof(root);
+                AssembleSchoolPorch(root);
+                yield break;
+            }
             var ajar = Pick(settings.Sections, .2f, settings.seed ^ 0x613AB);
             int benchSeed = settings.seed ^ (settings.houseNumber * 0x4C8AB);
             bool placeBenches = settings.placedInWorld && settings.courtyardBenchPrefab;
@@ -523,7 +536,8 @@ namespace Driving
 
         void Frame(float x, float y, float z, float width, float height, Material frame, Material backing, int side, int sashes, bool solidLowerPanel = false, bool barred = false)
         {
-            const float outer = .084f, divider = .073f;
+            const float divider = .073f;
+            float outer = settings.IsSchool ? .046f : .084f;
             float front = z + side * .116f;
             for (int s = -1; s <= 1; s += 2)
             {
@@ -540,7 +554,7 @@ namespace Driving
                 float paneRight = edge - (sash == sashes - 1 ? 0 : divider / 2);
                 if (sash == 0)
                 {
-                    float transom = Mathf.Lerp(bottom, top, sashes == 1 ? .40f : .66f);
+                    float transom = Mathf.Lerp(bottom, top, solidLowerPanel ? .40f : .66f);
                     if (solidLowerPanel)
                     {
                         Box(frame, (left + paneRight) / 2, transom, front, paneRight - left, .062f, .107f);
@@ -852,6 +866,7 @@ namespace Driving
 
         Vector3 RoofPoint(float x, float z)
         {
+            if (settings.IsSchool) return new Vector3(x, SchoolDeckAt(z), z);
             if (settings.flatRoof) return new Vector3(x, Eaves + .11f, z);
             float run = Mathf.Min(RoofHalfLength - Mathf.Abs(x), RoofHalfDepth - Mathf.Abs(z));
             return new Vector3(x, Eaves + .11f + run * RoofPitch, z);
@@ -1247,7 +1262,7 @@ namespace Driving
             List<Vector4> windowCoords;
 
             // Hand-applied mastic. The two edges wander independently around a raised ridge.
-            internal void Seal(float x, float y, float length, int side, bool vertical, int seed)
+            internal void Seal(float x, float y, float length, int side, bool vertical, int seed, float scale = 1f)
             {
                 seal = true;
                 int count = Mathf.CeilToInt(length / .14f);
@@ -1261,8 +1276,8 @@ namespace Driving
                     int start = vertices.Count;
                     for (int k = -1; k <= 1; k++)
                     {
-                        float across = drift + k * (.047f + .043f * Rough(k * 13));
-                        float depth = k == 0 ? .016f + .013f * Rough(37) : .002f;
+                        float across = scale * (drift + k * (.047f + .043f * Rough(k * 13)));
+                        float depth = k == 0 ? scale * (.016f + .013f * Rough(37)) : .002f;
                         if (!vertical) depth += .003f;
                         var point = new Vector3(x + (vertical ? across : t), y + (vertical ? t : across),
                             side * (5.5f + depth));
@@ -1444,9 +1459,33 @@ namespace Driving
                 }
             }
 
-            void Quad(Vector3 center, Vector3 u, Vector3 v)
+            internal void Quad(Vector3 center, Vector3 u, Vector3 v)
             {
                 Face(center - u - v, center + u - v, center + u + v, center - u + v);
+            }
+
+            internal void FeltStrip(Vector3 center, Vector3 run, float halfWidth, float phase)
+            {
+                int first = VertexCount;
+                Quad(center, run, Vector3.right * halfWidth);
+                // Offset each roll and sample on a bias so the same stain never lines up across rolls.
+                for (int i = first; i < VertexCount; i++)
+                {
+                    var p = uv[i];
+                    uv[i] = new Vector2(p.x * .82f + phase * 14, p.y + p.x * .13f + phase * 8);
+                }
+            }
+
+            internal void TopSurface(Bounds slab, Bounds footprint)
+            {
+                int first = VertexCount;
+                Quad(slab.center + Vector3.up * slab.extents.y,
+                    Vector3.forward * slab.extents.z, Vector3.right * slab.extents.x);
+                // Project the whole footprint once, preserving the scale across adjacent slabs.
+                Vector2 center = new(footprint.center.x, footprint.center.z);
+                float span = Mathf.Max(footprint.size.x, footprint.size.z);
+                for (int i = first; i < VertexCount; i++)
+                    uv[i] = (uv[i] - center) / span + Vector2.one * .5f;
             }
 
             internal void Decal(Vector3 a, Vector3 b, Vector3 c, Vector3 d, int side)
@@ -1475,7 +1514,7 @@ namespace Driving
 
             void Vertex(Vector3 point, Vector3 normal)
             {
-                if (opening.z > 0)
+                if (opening.z > 0 || windowCoords != null)
                 {
                     windowCoords ??= new List<Vector4>();
                     windowCoords.Add(new Vector4(point.x - opening.x, point.y - opening.y, opening.z, opening.w));

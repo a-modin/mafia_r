@@ -32,7 +32,8 @@ namespace Driving
                     string path = AssetDatabase.GetAssetPath(mesh);
                     if (path.EndsWith("/W140 Engine.fbx") || path.EndsWith("/VAZ2107 Engine.asset") ||
                         path.EndsWith("/W140 Engine Bay.fbx") || filter.name == "BayAccessories" ||
-                        path == "Assets/Driving/Models/UAZ31512/Meshes/EngineBay.asset")
+                        path == "Assets/Driving/Models/UAZ31512/Meshes/EngineBay.asset" ||
+                        (path is "Assets/Driving/Models/ZAZ968M/ZAZ968M.fbx" or "Assets/Driving/Models/LC80/LC80.fbx" or "Assets/Driving/Models/ZJ/ZJ.fbx" or "Assets/Driving/Models/Audi80/Audi80.fbx" && filter.name == "EngineBay"))
                     {
                         underHood.Add(mesh);
                         continue;
@@ -42,10 +43,23 @@ namespace Driving
                     // The entrance steps and chassis include the passenger deck.
                     if (bus && !snow && filter.name is not ("Body" or "Interior" or "Chassis" or "Hatch")
                         && !filter.name.StartsWith("Door ") && !filter.name.StartsWith("Entry ")) continue;
-                    bool panel = filter.name is "Body" or "Hood" or "Trunk" || filter.name.StartsWith("Door_");
+                    bool panel = filter.name is "Body" or "Hood" or "Trunk" or "Tailgate" || filter.name.StartsWith("Door_");
+                    // The E34 has separate bulbs, reflectors and lenses for damage.
+                    // Even the small meshes add up across the separate lamp assemblies.
+                    bool e34Detail = path == "Assets/Driving/Models/BMW_E34/E34.fbx" &&
+                        (mesh.name.StartsWith("Optic_") || mesh.name.StartsWith("Reflector_") ||
+                         mesh.name.StartsWith("Bezel_") || mesh.name.StartsWith("Kidney_"));
+                    // Preserve the SUV's external seams and tyre profile. Its cast
+                    // wheel webs and small cabin fittings can simplify more at range.
+                    bool cruiserDetail = path is "Assets/Driving/Models/LC80/LC80.fbx" or "Assets/Driving/Models/ZJ/ZJ.fbx" or "Assets/Driving/Models/Audi80/Audi80.fbx" &&
+                        (filter.name.StartsWith("Wheel") || filter.name.StartsWith("DoorCard_") ||
+                         filter.name.StartsWith("Seat_") || filter.name.StartsWith("Handle_") ||
+                         filter.name.StartsWith("Trim_") || filter.name.StartsWith("Mirror_") ||
+                         filter.name is "Cabin" or "Gearshift" or "Dashboard" or "Console" or "Pedals" or
+                             "Steering_Wheel" or "Luggage" or "Trunk_Fittings" or "Handbrake");
                     if (!mesh.isReadable || mesh.vertexCount > ushort.MaxValue ||
-                        mesh.triangles.Length < (snow || panel ? 600 : 1050)) continue;
-                    var map = Collapse(mesh, snow, panel || (bus && !snow));
+                        mesh.triangles.Length < (e34Detail || cruiserDetail ? 180 : snow || panel ? 600 : 1050)) continue;
+                    var map = Collapse(mesh, snow, panel || (bus && !snow), e34Detail, cruiserDetail);
                     if (map == null) continue;
                     var bytes = new byte[map.Length * 2];
                     System.Buffer.BlockCopy(map, 0, bytes, 0, bytes.Length);
@@ -61,7 +75,7 @@ namespace Driving
 
         // Collapse connected edges only. Coincident vertices move together across UV
         // and material seams, but keep their individual texture coordinates and normals.
-        static ushort[] Collapse(Mesh mesh, bool snow, bool panel)
+        static ushort[] Collapse(Mesh mesh, bool snow, bool panel, bool e34Detail, bool cruiserDetail)
         {
             var p = mesh.vertices;
             var faces = mesh.triangles;
@@ -98,9 +112,15 @@ namespace Driving
                     (border[b] ??= new()).Add(a);
                 }
 
-            float limit = snow ? .19f : panel ? .16f : Mathf.Min(.075f, mesh.bounds.size.magnitude * .055f);
+            float limit = snow ? .19f : panel ? .16f : e34Detail ? .055f : Mathf.Min(.075f, mesh.bounds.size.magnitude * .055f);
             float maxError = snow ? .009f : panel ? .017f : limit * .16f;
             float target = snow ? .17f : panel ? .27f : .30f;
+            if (cruiserDetail)
+            {
+                limit = .085f;
+                maxError = .014f;
+                target = .26f;
+            }
             var radius = new float[p.Length];
             var candidates = new List<(float cost,int from,int to)>();
             void Offer(int a, int b)

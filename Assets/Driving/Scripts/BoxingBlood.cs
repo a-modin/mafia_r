@@ -209,6 +209,7 @@ namespace Driving
         // A single gun or car can leave marks in several parts of town.
         internal void TrimGroundStains(Vector3 focus, Vector3 eye, Plane[] planes)
         {
+            surfaces.Trim(focus, planes);
             int kept = 0, newer = 0;
             for (int i = 0; i < groundCount; i++)
             {

@@ -2,6 +2,7 @@ Shader "Driving/Amber indicator"
 {
     Properties
     {
+        [HideInInspector] _LensXY ("XY lens plane", Float) = 0
         _Color ("Amber", Color) = (1,.45,.018,1)
         _Glossiness ("Smoothness", Range(0,1)) = .85
         [HDR] _EmissionColor ("Signal", Color) = (0,0,0,1)
@@ -10,6 +11,7 @@ Shader "Driving/Amber indicator"
     {
         Tags { "RenderType"="Opaque" "DisableBatching"="True" }
         CGPROGRAM
+            float _LensXY;
         #pragma target 3.0
         #pragma surface surf Standard vertex:vert
         #include "UnityCG.cginc"
@@ -20,7 +22,7 @@ Shader "Driving/Amber indicator"
         struct Input { float2 prism; };
         void vert(inout appdata_full v, out Input o)
         {
-            o.prism = v.vertex.xz / float2(.008, .005);
+            o.prism = lerp(v.vertex.xz, v.vertex.xy, _LensXY) / float2(.008, .005);
         }
 
         void surf(Input i, inout SurfaceOutputStandard o)

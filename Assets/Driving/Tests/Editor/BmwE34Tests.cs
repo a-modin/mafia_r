@@ -420,6 +420,8 @@ namespace Driving.Tests
             try
             {
                 yield return new WaitForSecondsRealtime(.55f);
+                // The wait can expire during a long frame before VehicleLod.LateUpdate applies it.
+                yield return null;
                 Assert.IsTrue(model.Find("WheelFront_L").GetComponent<MeshFilter>().sharedMesh.name.EndsWith("LOD1"));
                 var engine = model.Find("BayAccessories").GetComponent<Renderer>();
                 Assert.IsTrue(engine.forceRenderingOff);

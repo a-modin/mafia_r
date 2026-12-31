@@ -37,30 +37,6 @@ namespace Driving
                 || name.Contains("_FogRear_") || name.Contains("_TurnRear_");
         }
 
-        // Rectangular lamp sections are part of the rear panel or the moving lid.
-        // Bend the lenses, bowls and bulbs together and carry each light on its lens.
-        void PrepareE34Rear()
-        {
-            void Bind(Renderer lens, Light light)
-            {
-                if (!lens || !light) return;
-                var panel = panelState.panels.Find(p => p.filter.transform == lens.transform);
-                panel?.BindFitting(light.transform, lens.bounds.center);
-                var lamp = lamps.Find(l => l.lens == lens);
-                if (lamp != null) lamp.beam = light;
-            }
-            foreach (var signal in indicators)
-                if (signal.lens.name.StartsWith("RearIndicator_")) Bind(signal.lens, signal.light);
-            if (!TryGetComponent<VehicleEffects>(out var effects)) return;
-            for (int i = 0; i < effects.brakeLenses.Length && i < effects.brakeLights.Length; i++)
-                Bind(effects.brakeLenses[i], effects.brakeLights[i]);
-            for (int i = 0; i < effects.reverseLenses.Length && i < effects.reverseLights.Length; i++)
-                Bind(effects.reverseLenses[i], effects.reverseLights[i]);
-            if (effects.exhaust)
-                panelState.panels.Find(p => p.filter.name == "Exhaust_Inner")?.BindFitting(
-                    effects.exhaust.transform, effects.exhaust.transform.position);
-        }
-
         void PrepareE34Front(Transform model)
         {
             var rail = panelState.frontSupport;

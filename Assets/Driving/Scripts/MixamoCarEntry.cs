@@ -112,6 +112,14 @@ namespace Driving
             wheelWristOffset = panels ? panels.wheelWristOffset : Vector3.zero;
             // Underside of the exterior pull, measured from each closed door mesh.
             var handle = vaz ? new Vector3(-.061f, .115f, -.84f) : new Vector3(-.185f, .059f, -.93f);
+            bool zaz = panels && panels.rearEngine && car.Find("ZAZ968M");
+            bool cruiser = panels && car.Find("LC80");
+            bool zj = panels && car.Find("ZJ");
+            bool audi80 = panels && car.Find("Audi80");
+            if (audi80) handle = new Vector3(-.014f, -.06f, -.971f);
+            if (zj) handle = new Vector3(-.028f, .036f, -.939f);
+            if (cruiser) handle = new Vector3(-.03f, .014f, -.84f);
+            if (zaz) handle = new Vector3(-.009f, .058f, -.802f);
             handleInDoor = door.InverseTransformPoint(door.position + car.rotation * handle);
             animator.Play(State, 0, StartFrame / LastFrame);
             animator.Update(0);
@@ -160,7 +168,28 @@ namespace Driving
             // Floor heights below the hinge at the left and right heel of each model.
             // The W140 cushion extends farther into the footwell.
             var footwellOrigin = seat + Vector3.forward * (vaz ? .20f : .28f);
-            if (uaz)
+            if (cruiser)
+            {
+                leftFoot = new FootPlant(animator, true, new Vector3(-.553f, 0, .39f), wheelAxes, hips, .57f, 30f, true);
+                rightFoot = new FootPlant(animator, false, new Vector3(-.339f, 0, .39f), wheelAxes, hips, .57f, 27f, true);
+            }
+            else if (audi80)
+            {
+                leftFoot = new FootPlant(animator, true, new Vector3(-.47f, 0, .40f), wheelAxes, hips, .275f, 23f, true);
+                rightFoot = new FootPlant(animator, false, new Vector3(-.25f, 0, .40f), wheelAxes, hips, .275f, 20f, true);
+            }
+            else if (zj)
+            {
+                leftFoot = new FootPlant(animator, true, new Vector3(-.516f, 0, .39f), wheelAxes, hips, .465f, 27f, true);
+                rightFoot = new FootPlant(animator, false, new Vector3(-.305f, 0, .39f), wheelAxes, hips, .465f, 24f, true);
+            }
+            else if (zaz)
+            {
+                // Pedal pads at x = -413/-217 mm, mat at 265 mm above the road.
+                leftFoot = new FootPlant(animator, true, new Vector3(-.413f, 0, .396f), wheelAxes, hips, .265f, 23f, true);
+                rightFoot = new FootPlant(animator, false, new Vector3(-.217f, 0, .396f), wheelAxes, hips, .265f, 20f, true);
+            }
+            else if (uaz)
             {
                 // The sedan take extends beyond the UAZ firewall. Plant each heel
                 // on the raised mat and aim the boots at the clutch and accelerator.

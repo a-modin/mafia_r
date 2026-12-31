@@ -34,6 +34,10 @@ namespace Driving.Editor
             Add(list,"Автомобили","ГАЗ-3102 Волга · такси","Assets/Driving/Models/GAZ3102/GAZ3102 Taxi.prefab");
             Add(list,"Автомобили","ВАЗ-2107","Assets/Driving/Models/VAZ2107/VAZ2107 Parked.prefab");
             Add(list,"Автомобили","ВАЗ-2106","Assets/Driving/Models/VAZ2106/VAZ2106 Parked.prefab");
+            Add(list,"Автомобили","ЗАЗ-968М «Запорожец»","Assets/Driving/Models/ZAZ968M/ZAZ968M Parked.prefab");
+            Add(list,"Автомобили","Toyota Land Cruiser 80 VX","Assets/Driving/Models/LC80/LC80 Parked.prefab");
+            Add(list,"Автомобили","Jeep Grand Cherokee ZJ Limited","Assets/Driving/Models/ZJ/ZJ Parked.prefab");
+            Add(list,"Автомобили","Audi 80 B3 1.8 S","Assets/Driving/Models/Audi80/Audi80 Parked.prefab");
             Add(list,"Автомобили","ВАЗ-2109","Assets/Driving/Models/VAZ2109/VAZ2109 Parked.prefab");
             Add(list,"Автомобили","BMW 525i E34","Assets/Driving/Models/BMW_E34/BMW E34 Parked.prefab");
             Add(list,"Персонажи","Герой","Assets/Driving/Models/TripoHero/Hero.fbx", "Assets/Driving/Models/TripoHero/Hero_WalkSource.fbx", "Assets/Driving/Models/TripoHero/Fast Run.fbx");
@@ -44,6 +48,8 @@ namespace Driving.Editor
             Add(list,"Окружение","Кирпичная хрущёвка","Assets/Driving/Models/BrickKhrushchevka/Brick Khrushchevka.prefab");
             var wall = Add(list,"Окружение","Разрушенная кирпичная стена",RuinedBrickWallInstaller.PrefabPath);
             if (wall != null) wall.supportsPropSnow = true;
+            var fence = Add(list,"Окружение","Бетонный забор ПО-2",PO2Builder.PrefabPath);
+            if (fence != null) fence.supportsPropSnow = true;
             var sandbox = Add(list,"Окружение","Песочница","Assets/Driving/Models/CourtyardSandbox/CourtyardSandbox.fbx");
             if (sandbox != null) sandbox.supportsSandboxDamage = true;
             var swing = Add(list,"Окружение","Качели-лодочка",CourtyardPlaygroundBuilder.SwingPath);

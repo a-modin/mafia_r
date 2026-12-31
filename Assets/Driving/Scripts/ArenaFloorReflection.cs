@@ -2,8 +2,9 @@ using UnityEngine;
 
 namespace Driving
 {
-    // Run after both types of camera have settled for the frame. All three floors are at y = 0.
-    [DefaultExecutionOrder(200), RequireComponent(typeof(Camera))]
+    // VehicleLod submits the combined body at 500. Render the mirror after that
+    // submission so it sees the same parts as the main camera in this frame.
+    [DefaultExecutionOrder(600), RequireComponent(typeof(Camera))]
     public sealed class ArenaFloorReflection : MonoBehaviour
     {
         public Renderer floorRenderer;

@@ -626,7 +626,7 @@ namespace Driving
                 lamp.shadows=lit && shadowBudget && (!damage || damage.BurningPercent <= 0f)
                     ? LightShadows.Soft : LightShadows.None;
                 lamp.color=HalogenColour;
-                if(lens&&!broken) SetLensGlow(lens,HalogenColour*(lightsOn?0.9f:0));
+                if(lens&&!broken) SetLensGlow(lens,HalogenColour*(lightsOn?0.9f:0), emission);
             }
         }
         void SetGlow(Renderer lens,Color colour)
@@ -639,14 +639,14 @@ namespace Driving
                     lens.GetPropertyBlock(emission,i); emission.SetColor("_EmissionColor",colour);
                     lens.SetPropertyBlock(emission,i); return;
                 }
-            SetLensGlow(lens, colour);
+            SetLensGlow(lens, colour, emission);
         }
 
         static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
 
         // Headlights use a renderer-wide block. Only street posts need a search
         // through material slots for the luminous glass.
-        void SetLensGlow(Renderer lens, Color colour)
+        internal static void SetLensGlow(Renderer lens, Color colour, MaterialPropertyBlock emission)
         {
             var material = lens.sharedMaterial;
             if (material && !material.IsKeywordEnabled("_EMISSION")) material.EnableKeyword("_EMISSION");

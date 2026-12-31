@@ -138,7 +138,7 @@ namespace Driving.Tests
                 car.GetComponent<VehicleSnowCover>().SetInitialPercent(100);
                 car.GetComponent<VehicleDamage>().Prepare();
                 if (!car.TryGetComponent<VehicleLod>(out var lod)) lod = car.AddComponent<VehicleLod>();
-                lod.Prepare(placedInCity: true);
+                lod.Prepare(batchParkedCar: true);
                 return car;
             }
 
@@ -184,6 +184,61 @@ namespace Driving.Tests
             Assert.AreEqual(before, MeshCount());
             VehicleLod.Mode = VehicleLod.Detail.Auto;
             yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator SparringMirrorSeesTheCurrentBodyWhenPanelsMove()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            yield return CheckSparringMirror();
+            yield return new ExitPlayMode();
+        }
+
+        static IEnumerator CheckSparringMirror()
+        {
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SetSnow(0);
+            var car = arena.GetComponent<VehicleInput>().vehicles.Single(c => c.transform.Find("ZJ"));
+            var camera = arena.GetComponentInChildren<TopDownCamera>();
+            camera.enabled = false;
+            camera.transform.SetPositionAndRotation(car.transform.position + new Vector3(0, 10, -6), Quaternion.Euler(60, 0, 0));
+            VehicleLod.Mode = VehicleLod.Detail.Full;
+            yield return new WaitForSecondsRealtime(.55f);
+
+            var parts = car.GetComponentsInChildren<MeshRenderer>();
+            var trim = parts.FirstOrDefault(r => r.forceRenderingOff && !TrafficBodyBatch.Hidden(r));
+            Assert.IsNotNull(trim, "The parked Jeep should submit a combined body");
+            var guard = car.transform.Find("ZJ/BrushGuard").GetComponent<MeshRenderer>();
+            Assert.IsFalse(guard.forceRenderingOff, "The removable guard must stay independent");
+            var controls = car.GetComponent<VehicleInteractions>();
+            var mirror = camera.GetComponentsInChildren<Camera>().Single(c => c.transform != camera.transform);
+            bool? combinedInMirror = null;
+            void CheckMirror(Camera view)
+            {
+                if (view == mirror) combinedInMirror = trim.forceRenderingOff;
+            }
+
+            Camera.onPreCull += CheckMirror;
+            try
+            {
+                foreach (float progress in new[] { .6f, 0f })
+                {
+                    combinedInMirror = null;
+                    controls.SetPanelProgress(0, progress);
+                    yield return null;
+                    Assert.AreEqual(progress == 0, trim.forceRenderingOff);
+                    if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                        Assert.AreEqual(trim.forceRenderingOff, combinedInMirror, "Reflection must update in the same frame");
+                }
+            }
+            finally { Camera.onPreCull -= CheckMirror; }
+            arena.SetCars(false);
+            Assert.IsFalse(trim.forceRenderingOff);
+            arena.SetCars(true);
+            yield return null;
+            Assert.IsTrue(trim.forceRenderingOff);
+            VehicleLod.Mode = VehicleLod.Detail.Auto;
         }
 
         static IEnumerator CheckCloseSnow(string model)

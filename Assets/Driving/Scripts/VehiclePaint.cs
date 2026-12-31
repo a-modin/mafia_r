@@ -9,6 +9,17 @@ namespace Driving
         [SerializeField] VehicleLightbar lightbar;
         public VehicleLightbar Lightbar => lightbar && lightbar.gameObject.activeSelf ? lightbar : null;
 
+        [SerializeField] GameObject brushGuard;
+        internal bool SupportsBrushGuard => brushGuard;
+        internal bool BrushGuardInstalled
+        {
+            get => brushGuard && brushGuard.activeSelf;
+            set
+            {
+                if (brushGuard && brushGuard.activeSelf != value) brushGuard.SetActive(value);
+            }
+        }
+
         internal bool HasRemovableBeacon => lightbar && !lightbarPaint;
 
         internal void SetBeaconInstalled(bool installed)

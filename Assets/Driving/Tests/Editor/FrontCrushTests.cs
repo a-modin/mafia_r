@@ -26,7 +26,7 @@ namespace Driving.Tests
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             try
             {
-                for (int scenario = 0; scenario < 3; scenario++)
+                for (int scenario = 0; scenario < 4; scenario++)
                 {
                     bool parked = scenario == 0;
                     var origin = testOrigin + Vector3.right * (scenario * 15f);
@@ -46,8 +46,15 @@ namespace Driving.Tests
                         Physics.Simulate(Time.fixedDeltaTime);
                     }
                     for (int i = 0; i < 40; i++) Step();
-                    first.body.linearVelocity = Vector3.forward * (scenario == 2 ? 14f : 11f);
-                    second.body.linearVelocity = Vector3.back * (parked ? 0f : scenario == 2 ? 8f : 11f);
+                    var (firstSpeed, secondSpeed) = scenario switch
+                    {
+                        0 => (11f, 0f),   // parked
+                        1 => (11f, 11f),  // moderate head-on
+                        2 => (14f, 8f),   // unequal momentum
+                        _ => (19f, 19f)   // severe head-on
+                    };
+                    first.body.linearVelocity = Vector3.forward * firstSpeed;
+                    second.body.linearVelocity = Vector3.back * secondSpeed;
                     first.SetInput(1f, 0f, false);
                     if (!parked) second.SetInput(1f, 0f, false);
                     for (int i = 0; i < 20 && damage.LastCollisionSpeed < 5f; i++) Step();
@@ -69,8 +76,18 @@ namespace Driving.Tests
                     else
                     {
                         Assert.That(first.body.linearVelocity.z, Is.EqualTo(second.body.linearVelocity.z).Within(.35f));
-                        if (scenario == 1)
+                        TestContext.WriteLine($"Closing speed {damage.LastCollisionSpeed:F2} m/s, " +
+                            $"engines running: {first.EngineRunning}, {second.EngineRunning}.");
+                        if (scenario == 3)
                         {
+                            Assert.IsFalse(first.EngineRunning || second.EngineRunning,
+                                "A severe head-on impact should stall both engines.");
+                        }
+                        else if (scenario == 1)
+                        {
+                            Assert.Greater(damage.LastCollisionSpeed, 15f);
+                            Assert.IsTrue(first.EngineRunning && second.EngineRunning,
+                                "Two moderate speed changes should not stall either engine.");
                             // A short gap between the noses must not restore power into the other car.
                             second.body.position += Vector3.forward * .45f;
                             var traffic = second.gameObject.AddComponent<TrafficDriver>();
@@ -88,8 +105,13 @@ namespace Driving.Tests
                             Assert.That(Mathf.Abs(second.body.linearVelocity.z), Is.LessThan(1f));
                             Assert.That(first.body.position.z - firstStop, Is.LessThan(.4f));
                             Assert.That(second.body.position.z - secondStop, Is.LessThan(.4f));
+                            float reverseStart = first.body.position.z;
                             first.SetInput(-1f, 0f, false);
                             for (int i = 0; i < 40; i++) Step();
+                            float travel = reverseStart - first.body.position.z;
+                            TestContext.WriteLine($"Reverse travel over {40 * Time.fixedDeltaTime:F2} s: {travel:F3} m.");
+                            Assert.AreEqual(-1, first.Gear);
+                            Assert.Greater(travel, .4f);
                             Assert.That(first.body.position.z, Is.LessThan(firstStop - .4f));
                         }
                         else Assert.That(second.body.linearVelocity.z, Is.InRange(1.5f, 4.5f));

@@ -11,7 +11,7 @@ namespace Driving
             public MeshFilter filter;
             public Mesh original, bent, frame;
             public bool front;
-            public int secondMount;
+            public SurfaceMount left, right;
             public float fold;
         }
 
@@ -40,7 +40,7 @@ namespace Driving
             var source = trunk.filter.transform;
             var plate = plates.Find(p => !p.detached && p.parent == source);
             var lid = new DamagedLid(source, body, trunk.mesh.bounds, canTearOff: false, attachment: plate?.view);
-            if (isE34) lid.Shape.GetComponent<PhysicalLid>().BindTailLights(source);
+            if (isE34 || audi80) lid.Shape.GetComponent<PhysicalLid>().BindTailLights(source);
             return lid;
         }
 
@@ -51,19 +51,20 @@ namespace Driving
             // Bind once, on the first collision. Both bolts follow cumulative mesh damage.
             if (plate.support == null)
             {
-                plate.support = (!plate.front && plate.frame ? panelState.panels.Find(p => p.filter.name == "Light_Panel_Rear") : null)
-                    ?? panelState.panels.Find(p => p.filter.transform == plate.parent)
-                    ?? (useW140Panels ? panelState.panels.Find(p =>
-                        p.filter.name == (plate.front ? "Bumper_Front" : "Bumper_Rear")) : null)
-                    ?? panelState.frontSupport
+                // Moving lids take precedence. The UAZ and ZAZ rear frames
+                // sit on the apron, while the Samara front is on its bumper.
+                plate.support = panelState.panels.Find(p => p.filter.transform == plate.parent)
+                    ?? panelState.panels.Find(p => p.filter.name == (plate.front ? "Bumper_Front" : "Light_Panel_Rear"))
+                    ?? panelState.panels.Find(p => p.filter.name == "Body")
                     ?? panelState.panels.Find(p => p.filter.name == bumper ||
-                        p.filter.name == (plate.front ? "Bumper_F" : "Bumper_R"))
-                    ?? panelState.panels.Find(p => p.filter.name == "Body");
+                        p.filter.name == (plate.front ? "Bumper_F" : "Bumper_R"));
                 if (plate.support != null)
                 {
                     var sheet = plate.filter.transform;
-                    plate.mountVertex = ClosestVertex(plate.support, sheet.TransformPoint(-.375f, 0, 0));
-                    plate.secondMount = ClosestVertex(plate.support, sheet.TransformPoint(.375f, 0, 0));
+                    var toSheet = sheet.worldToLocalMatrix * plate.support.filter.transform.localToWorldMatrix;
+                    var indices = plate.support.mesh.triangles;
+                    plate.left = BindMount(plate.support, indices, toSheet, -.375f, sheet.TransformPoint(-.375f,0,0));
+                    plate.right = BindMount(plate.support, indices, toSheet, .375f, sheet.TransformPoint(.375f,0,0));
                 }
             }
             var panel = plate.support;
@@ -73,10 +74,8 @@ namespace Driving
                 return;
             }
 
-            Vector3 Shift(int i) => panel == null ? Vector3.zero :
-                panel.filter.transform.TransformVector(panel.vertices[i] - panel.rest[i]);
-            var left = Shift(plate.mountVertex);
-            var right = Shift(plate.secondMount);
+            var left = panel == null ? Vector3.zero : plate.left.Displacement(panel);
+            var right = panel == null ? Vector3.zero : plate.right.Displacement(panel);
             // Panel displacements are measured on the hidden source, while
             // the physical trunk may already have swung open.
             if (view.parent != plate.parent)
@@ -87,17 +86,40 @@ namespace Driving
             }
             var origin = view.parent.TransformPoint(plate.position);
             float travel = Mathf.Max(left.magnitude, right.magnitude);
-            float load = 1f - Mathf.SmoothStep(0, 1, (Vector3.Distance(point, view.position) - .42f) / .65f);
+            float load = 1f - Mathf.SmoothStep(0, 1, (Vector3.Distance(point, plate.filter.transform.position) - .42f) / .65f);
             if (crush.depth > 0 && plate.front != crush.rear)
-                load = Mathf.Max(load, crush.LateralLoad(0));
+                load = Mathf.Max(load, crush.LateralLoad(transform.InverseTransformPoint(plate.filter.transform.position).x));
 
             if (travel < .0001f && load <= 0 && !plate.bent) return;
             view.position = origin + (left + right) * .5f;
             if (plate.frame)
             {
                 view.localRotation = plate.rotation;
+                // Imported frames may have their pivot at the car origin.
+                var centre = plate.filter.transform.position;
                 var span = plate.filter.transform.TransformVector(.75f, 0, 0);
                 view.rotation = Quaternion.FromToRotation(span, span + right - left) * view.rotation;
+                view.position += centre - plate.filter.transform.position;
+                if ((cruiser || zj || audi80) && panel != null)
+                {
+                    // The bumper and tailgate can bow between the two bolts.
+                    // Keep the rigid frame clear until it comes off the mounts.
+                    var sheet = plate.filter.transform;
+                    var toPlate = sheet.worldToLocalMatrix * panel.filter.transform.localToWorldMatrix;
+                    // On the ZJ the plate sits inside a stamped recess. Do not
+                    // push it forward on the lip outside its 159 mm frame.
+                    float halfHeight = zj && !plate.front ? .0795f / sheet.localScale.y :
+                        audi80 ? .066f / sheet.localScale.y : .7f;
+                    float halfWidth = audi80 ? .27f / sheet.localScale.x : .57f;
+                    float clearance = 0f;
+                    foreach (var vertex in panel.vertices)
+                    {
+                        var p = toPlate.MultiplyPoint3x4(vertex);
+                        if (Mathf.Abs(p.x) < halfWidth && Mathf.Abs(p.y) < halfHeight)
+                            clearance = Mathf.Max(clearance, .0005f - p.z);
+                    }
+                    view.position -= sheet.forward * clearance;
+                }
             }
             else
             {
@@ -113,7 +135,9 @@ namespace Driving
         static void BendPlate(Plate plate, Vector3 delta)
         {
             const int columns = 9, face = columns * 2;
-            var vertices = new Vector3[face * 2];
+            bool rail = plate.original.vertexCount > 4;
+            var vertices = new Vector3[face * 2 + (rail ? 8 : 0)];
+            if (rail) VehicleController.SetPlateRail(vertices, plate.original.bounds.max.z, delta);
             for (int i = 0; i < face; i++)
             {
                 float x = (i / 2 - 4) / 8f, y = i % 2 - .5f;
@@ -133,6 +157,7 @@ namespace Driving
                     int b = i + face;
                     indices.AddRange(new[] { i,i+1,i+2, i+2,i+1,i+3, b,b+2,b+1, b+2,b+3,b+1 });
                 }
+                if (rail) VehicleController.AddPlateRail(indices, face * 2);
                 plate.bent = new Mesh { name = "Bent registration", vertices = vertices, uv = uv };
                 plate.bent.SetTriangles(indices, 0);
                 plate.filter.sharedMesh = plate.bent;

@@ -10,6 +10,86 @@ namespace Driving.Tests
 {
     public class SparringVehicleTests
     {
+        static readonly float[] ApproachSpeeds = { 12f, -7f, 1.5f };
+
+        [UnityTest]
+        public IEnumerator CarCanDriveThroughThePracticeRow([ValueSource(nameof(ApproachSpeeds))] float speed)
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SetSnow(0);
+            var input = arena.GetComponent<VehicleInput>();
+            input.walker.SetWalking(true, new Vector3(-12, .05f, 0));
+            var car = input.vehicles.Single(c => c.transform.Find("Audi80"));
+            var target = arena.PracticeTargets[0];
+            var neighbour = arena.PracticeTargets[1];
+            var capsule = target.GetComponent<CapsuleCollider>();
+            var start = target.transform.position;
+            var body = car.body;
+            body.position = new Vector3(start.x, .03f, start.z + 3.2f);
+            body.rotation = Quaternion.Euler(0, speed > 0 ? 180 : 0, 0);
+            car.SetEngineRunning(true);
+            car.SetInput(0, 0, true);
+            Physics.SyncTransforms();
+            yield return new WaitForSeconds(.45f);
+            car.SetInput(Mathf.Sign(speed) * .18f, 0, false);
+            body.angularVelocity = Vector3.zero;
+            body.linearVelocity = Vector3.back * Mathf.Abs(speed);
+            bool gentle = Mathf.Abs(speed) < target.GetComponent<ArenaSpectator>().KnockdownSpeed;
+            float until = Time.fixedTime + (gentle ? .8f : .45f);
+            var step = new WaitForFixedUpdate();
+            while (Time.fixedTime < until) yield return step;
+
+            float retained = Vector3.Dot(body.linearVelocity, Vector3.back) / Mathf.Abs(speed);
+            Debug.Log($"Practice row {speed:F1} m/s, speed retained {retained:P1}, travel {start.z + 3.2f - body.position.z:F2} m");
+            Assert.Greater(retained, .7f, "The spectator stopped the car");
+            Assert.IsFalse(neighbour.Dead);
+            Assert.IsTrue(neighbour.GetComponent<CapsuleCollider>().enabled);
+            if (gentle)
+            {
+                Assert.IsTrue(capsule.enabled && target.Rig.enabled);
+                Assert.Greater(Vector3.Distance(start, target.transform.position), .1f);
+            }
+            else
+            {
+                Assert.IsFalse(capsule.enabled);
+                Assert.IsFalse(target.Rig.enabled);
+                Assert.Greater(target.GetComponentsInChildren<Rigidbody>().Length, 5);
+                Assert.Less(target.HeadBone.position.z, start.z - .1f);
+                Assert.Less(body.position.z, start.z + .5f);
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator EveryCharacterInTheRowYieldsToADrivingCar()
+        {
+            yield return SceneModeSwitchTests.EnterSparring();
+            yield return null;
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            arena.SetSnow(0);
+            var input = arena.GetComponent<VehicleInput>();
+            var car = input.vehicles.First(c => c.name.Contains("2107"));
+            var row = arena.PracticeTargets;
+            var body = car.body;
+            body.position = new Vector3(-18, .05f, row[0].transform.position.z);
+            body.rotation = Quaternion.Euler(0, 90, 0);
+            car.SetEngineRunning(true);
+            car.SetInput(1, 0, false);
+            float finish = row[row.Count - 1].transform.position.x + 2;
+            float until = Time.fixedTime + 7f;
+            while (body.position.x < finish && Time.fixedTime < until) yield return null;
+            Debug.Log($"Practice row drive finished at {body.position}, {car.SpeedKph:F1} km/h");
+            Assert.GreaterOrEqual(body.position.x, finish);
+            foreach (var target in row)
+            {
+                Assert.IsFalse(target.GetComponent<CapsuleCollider>().enabled, target.name);
+                Assert.IsNotNull(target.GetComponentInChildren<Rigidbody>(), target.name);
+            }
+            yield return new ExitPlayMode();
+        }
+
         [UnityTest]
         public IEnumerator ZhiguliKeepCentrePillarsAndFrontJambsAfterDoorLoss()
         {
@@ -218,7 +298,23 @@ namespace Driving.Tests
 
             var driver = Object.FindFirstObjectByType<VehicleInput>();
             var camera = Camera.main.GetComponent<TopDownCamera>();
-            Assert.That(driver.vehicles, Has.Length.EqualTo(11));
+            Assert.That(driver.vehicles, Has.Length.EqualTo(15));
+            var audi = driver.vehicles.Single(c => c.transform.Find("Audi80"));
+            Assert.That(audi.transform.position.x, Is.EqualTo(-36f).Within(.1f));
+            Assert.IsTrue(audi.HandbrakeApplied);
+            Assert.IsFalse(audi.EngineRunning);
+            var jeep = driver.vehicles.Single(c => c.transform.Find("ZJ"));
+            Assert.That(jeep.transform.position.x, Is.EqualTo(-31.5f).Within(.1f));
+            Assert.IsTrue(jeep.HandbrakeApplied);
+            Assert.IsFalse(jeep.EngineRunning);
+            var cruiser = driver.vehicles.Single(c => c.transform.Find("LC80"));
+            Assert.That(cruiser.transform.position.x, Is.EqualTo(-27f).Within(.1f));
+            Assert.IsTrue(cruiser.HandbrakeApplied);
+            Assert.IsFalse(cruiser.EngineRunning);
+            var zaz = driver.vehicles.Single(c => c.transform.Find("ZAZ968M"));
+            Assert.That(zaz.transform.position.x, Is.EqualTo(-22.5f).Within(.1f));
+            Assert.IsTrue(zaz.HandbrakeApplied);
+            Assert.IsFalse(zaz.EngineRunning);
             var uaz = driver.vehicles.Single(c => c.transform.Find("UAZ31512"));
             Assert.That(uaz.transform.position.x, Is.EqualTo(-18.5f).Within(.1f));
             Assert.IsTrue(uaz.HandbrakeApplied);

@@ -12,13 +12,23 @@ Shader "Driving/CityMap"
             #pragma fragment frag
             #pragma target 3.0
             #include "UnityCG.cginc"
-            sampler2D _MainTex;
-            float4 _View, _Axes, _Player, _Pin;
+            sampler2D _MainTex, _Route;
+            float4 _View, _Axes, _Player, _Pin, _Ends;
 
             float2 projectPoint(float2 world)
             {
                 float2 d = (world - _View.xy) / _View.z;
                 return float2(dot(d,float2(_Axes.x,-_Axes.y)),dot(d,_Axes.yx));
+            }
+
+            // Dots distinguish the off-road approach from the drivable route.
+            float approach(float2 p, float2 a, float2 b, float unit)
+            {
+                float2 delta = (b-a)*unit;
+                float2 v = (p-a)*unit;
+                float n = max(1,round(length(delta)/7));
+                float t = saturate(dot(v,delta)/max(.001,dot(delta,delta)));
+                return length(v - delta*(round(t*n)/n));
             }
 
             float4 frag(v2f_img i) : SV_Target
@@ -39,14 +49,41 @@ Shader "Driving/CityMap"
                 float2 grid = abs(frac(world / 100 + .5) - .5) * 100 * unit / _View.z;
                 colour = lerp(colour,1,.065*saturate(1-min(grid.x,grid.y)/aa));
 
+                float2 north = float2(-_Axes.y, _Axes.x);
+                float northRadius = (unit - 16) / max(abs(north.x),abs(north.y));
                 if (_Pin.z > 0)
                 {
+                    if (_Pin.w > 0 && all(abs(world) <= _View.w))
+                    {
+                        float metres = (1 - tex2D(_Route,uv).r) * 12.75;
+                        float dots = min(approach(world,_Player.xy,_Ends.xy,unit/_View.z),
+                                         approach(world,_Pin.xy,_Ends.zw,unit/_View.z));
+                        colour = lerp(colour,ink,saturate((2.5-dots)/aa));
+                        colour = lerp(colour,amber,saturate((1.8-dots)/aa));
+                        float width = max(2.2, .85 * unit / _View.z);
+                        float dRoute = metres >= 12.74 ? 100 : metres * unit / _View.z - width;
+                        colour = lerp(colour,ink,saturate((1.3-dRoute)/aa + .5));
+                        colour = lerp(colour,amber,saturate(.5-dRoute/aa));
+                    }
                     float2 pin = projectPoint(_Pin.xy);
                     if (_Player.w < .5) pin /= max(1,max(abs(pin.x),abs(pin.y))/.87);
+                    // Preserve the exact pin position when the destination lies due north.
+                    if (length(pin*unit - north*northRadius) < 23)
+                        northRadius = dot(pin*unit,north) - 24;
                     float d = length((p-pin)*unit);
                     colour = lerp(colour,ink,saturate((11-d)/aa));
                     colour = lerp(colour,amber,saturate((9-d)/aa));
                     colour = lerp(colour,ink,saturate((4-d)/aa));
+                }
+                if (_Player.w < .5)
+                {
+                    // Upright N in a dark disc at the north edge of the rotating map.
+                    float2 n = p*unit - north*northRadius;
+                    colour = lerp(colour,ink,saturate(.5+(10.5-length(n))/aa));
+                    float stems = abs(abs(n.x)-3.6);
+                    float diagonal = abs(n.x + .72*n.y)*.81;
+                    float glyph = max(abs(n.y)-5.6,min(stems,diagonal)-1.05);
+                    colour = lerp(colour,1,saturate(.5-glyph/aa));
                 }
                 float2 v = (p-projectPoint(_Player.xy))*unit;
                 float2 dir = float2(sin(_Player.z),cos(_Player.z));

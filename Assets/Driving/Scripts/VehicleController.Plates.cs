@@ -19,10 +19,11 @@ namespace Driving
         internal void InstallPlates()
         {
             if (plateMaterial || !TryGetComponent<BoxCollider>(out var chassis)) return;
+            var audi = transform.Find("Audi80");
             char Letter() => Letters[PlateRandom.Next(Letters.Length)];
             do
             {
-                registration = $"{Letter()}{PlateRandom.Next(1,1000):000}{Letter()}{Letter()}{Regions[PlateRandom.Next(Regions.Length)]}";
+                registration = $"{Letter()}{PlateRandom.Next(1,1000):000}{Letter()}{Letter()}{(audi ? "77" : Regions[PlateRandom.Next(Regions.Length)])}";
             } while (!Issued.Add(registration));
 
             plateTexture = DrawPlate(registration);
@@ -38,7 +39,33 @@ namespace Driving
             var volga = transform.Find("GAZ3102");
             var e34 = transform.Find("BMW_E34");
             var uaz = transform.Find("UAZ31512");
-            if (uaz)
+            var zaz = transform.Find("ZAZ968M");
+            var cruiser = transform.Find("LC80");
+            var zj = transform.Find("ZJ");
+            if (audi)
+            {
+                Mount(true, .432f, 2.198f, audi, audi.Find("Plate_Frame_Front"));
+                Mount(false, .753f, 2.140f, audi.Find("Trunk"), audi.Find("Trunk/Plate_Frame_Rear"), 0f);
+            }
+            else if (zj)
+            {
+                squareTexture = DrawPlate(registration, true);
+                squareMaterial = new Material(plateMaterial) { mainTexture = squareTexture };
+                squareMaterial.SetTexture("_EmissionMap", squareTexture);
+                Mount(true, .54f, 2.151f, zj, zj.Find("Plate_Frame_Front"));
+                Mount(false, .91f, 2.256f, zj.Find("Trunk"), zj.Find("Trunk/Plate_Frame_Rear"), 0f, offsetX: 0f);
+            }
+            else if (cruiser)
+            {
+                Mount(true, .639f, 2.2465f, cruiser, cruiser.Find("Plate_Frame_Front"));
+                Mount(false, .89f, 2.486f, cruiser.Find("Tailgate"), cruiser.Find("Tailgate/Plate_Frame_Rear"), 0f);
+            }
+            else if (zaz)
+            {
+                Mount(true, .407f, 1.769f, zaz, zaz.Find("Plate_Frame_Front"));
+                Mount(false, .688f, 1.927f, zaz, zaz.Find("Plate_Frame_Rear"), 0f);
+            }
+            else if (uaz)
             {
                 squareTexture = DrawPlate(registration, true);
                 squareMaterial = new Material(plateMaterial) { mainTexture = squareTexture };
@@ -58,19 +85,20 @@ namespace Driving
             }
             else if (imported && luxury)
             {
-                Mount(true, .425f, 2.616f);
+                Mount(true, .425f, 2.609f, rail: .047f);
                 var panels = GetComponent<VehicleInteractions>()?.panels;
-                Mount(false, .786f, 2.586f, panels is { Length: > 5 } ? panels[5] : null);
+                var trunk = panels is { Length: > 5 } ? panels[5] : null;
+                Mount(false, .786f, 2.556f, trunk, rail: trunk && trunk.Find("Trunk_RecessReturn") ? .116f : .039f);
             }
             else if (imported && transform.Find("VAZ2109 Visual"))
             {
-                Mount(true, .410f, 2.026f);
-                Mount(false, .632f, 1.931f);
+                Mount(true, .410f, 2.026f, rail: .009f);
+                Mount(false, .632f, 1.931f, rail: .013f);
             }
             else if (imported)
             {
-                Mount(true, .427f, 2.082f);
-                Mount(false, .696f, 2.015f);
+                Mount(true, .427f, 2.079f, rail: .025f);
+                Mount(false, .696f, 1.977f, rail: .054f);
             }
             else if (luxury)
             {
@@ -85,7 +113,30 @@ namespace Driving
             }
         }
 
-        void Mount(bool front, float y, float distance, Transform parent = null, Transform frame = null, float slope = .128f)
+        Mesh frontSheet, rearSheet;
+
+        // Plain plates need a dark mounting rail bridging the recess to the metal.
+        // Keep it in the plate mesh so it travels with the sheet without another draw call.
+        internal static void SetPlateRail(Vector3[] vertices, float depth, Vector3 delta)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                float x = (i & 1) == 0 ? -.425f : .425f;
+                vertices[vertices.Length - 8 + i] = new Vector3(x, (i & 2) == 0 ? -.24f : .24f,
+                    (i & 4) == 0 ? .0008f : depth) + delta * (x / .75f);
+            }
+        }
+
+        internal static void AddPlateRail(List<int> triangles, int start)
+        {
+            // The default UV (0,0) samples the dark border of the registration.
+            foreach (int i in new[] { 0,2,1, 1,2,3, 4,5,6, 5,7,6, 0,4,2, 2,4,6,
+                                      1,3,5, 3,7,5, 0,1,4, 1,5,4, 2,6,3, 3,6,7 })
+                triangles.Add(start+i);
+        }
+
+        void Mount(bool front, float y, float distance, Transform parent = null, Transform frame = null,
+            float slope = .128f, float rail = 0f, float offsetX = -.542f)
         {
             if (!parent) parent = transform;
             string label = front ? "Front registration" : "Rear registration";
@@ -93,13 +144,29 @@ namespace Driving
             var copy = parent.Find(label);
             if (!copy && frame) copy = frame.Find(label);
             var plate = copy ? copy.gameObject : new GameObject(label, typeof(MeshFilter), typeof(MeshRenderer));
-            plate.GetComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            var mesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            if (rail > 0)
+            {
+                var vertices = mesh.vertices;
+                var uv = mesh.uv;
+                var triangles = new List<int>(mesh.triangles);
+                AddPlateRail(triangles, vertices.Length);
+                System.Array.Resize(ref vertices, vertices.Length + 8);
+                System.Array.Resize(ref uv, vertices.Length);
+                SetPlateRail(vertices, rail, Vector3.zero);
+                mesh = new Mesh { name = label, vertices = vertices, uv = uv };
+                mesh.SetTriangles(triangles, 0);
+                mesh.RecalculateNormals();
+                if (front) frontSheet = mesh;
+                else rearSheet = mesh;
+            }
+            plate.GetComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = plate.GetComponent<MeshRenderer>();
             bool square = !front && squareMaterial;
             renderer.sharedMaterial = square ? squareMaterial : plateMaterial;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             plate.transform.SetParent(transform, false);
-            plate.transform.localPosition = new Vector3(square ? -.542f : 0f, y, front ? distance : -distance);
+            plate.transform.localPosition = new Vector3(square ? offsetX : 0f, y, front ? distance : -distance);
             // Follow the rake of the Volga's rear surround (128 mm per metre).
             float rake = frame && !front ? -Mathf.Atan(slope) * Mathf.Rad2Deg : 0f;
             plate.transform.localRotation = Quaternion.Euler(rake, front ? 180 : 0, 0);
@@ -111,6 +178,8 @@ namespace Driving
         void ReleasePlates()
         {
             if (registration != null) Issued.Remove(registration);
+            if (frontSheet) Destroy(frontSheet);
+            if (rearSheet) Destroy(rearSheet);
             if (plateMaterial) Destroy(plateMaterial);
             if (plateTexture) Destroy(plateTexture);
             if (squareMaterial) Destroy(squareMaterial);

@@ -115,6 +115,7 @@ namespace Driving
         readonly List<Part> parts = new();
         readonly List<MeshRenderer> engine = new();
         VehicleInteractions controls;
+        int engineLidIndex;
         Transform hood;
         MeshRenderer lid;
         Part hoodPart;
@@ -144,9 +145,9 @@ namespace Driving
             engineMeshes.Clear();
         }
 
-        void Start() => Prepare(gameObject.scene.path == SceneModeSwitch.CourtyardPath);
+        void Start() => Prepare(gameObject.scene.path is SceneModeSwitch.CourtyardPath or SceneModeSwitch.SparringPath);
 
-        internal void Prepare(bool placedInCity = false)
+        internal void Prepare(bool batchParkedCar = false)
         {
             if (parts.Count != 0 || engine.Count != 0) return;
             if (entries.Count == 0)
@@ -159,7 +160,8 @@ namespace Driving
                         entries[entry.source] = entry;
             }
             controls = GetComponent<VehicleInteractions>();
-            if (controls && controls.panels.Length > 4) hood = controls.panels[4];
+            engineLidIndex = controls && controls.rearEngine ? 5 : 4;
+            if (controls && controls.panels.Length > engineLidIndex) hood = controls.panels[engineLidIndex];
             var damage = GetComponent<VehicleDamage>();
             var snow = GetComponent<VehicleSnowCover>();
             bool traffic = TryGetComponent<TrafficDriver>(out var driver);
@@ -180,7 +182,7 @@ namespace Driving
                     if (filter.TryGetComponent<MeshRenderer>(out var renderer)) engine.Add(renderer);
                     continue;
                 }
-                if (filter.name == "Hood") lid = filter.GetComponent<MeshRenderer>();
+                if (filter.transform == hood) lid = filter.GetComponent<MeshRenderer>();
                 var cap = snow ? snow.FindSettling(full) : null;
                 if (cap != null) source = cap.Original;
                 if (!shapes.TryGetValue(source, out var shape))
@@ -193,7 +195,7 @@ namespace Driving
                 if (lid && lid.transform == filter.transform) hoodPart = part;
                 parts.Add(part);
             }
-            if ((traffic || placedInCity) && controls && Application.isPlaying &&
+            if ((traffic || batchParkedCar) && controls && Application.isPlaying &&
                 !bodyDamaged && !(damage && damage.HasExploded) && !GetComponent<ArticulatedBus>())
             {
                 var low = new Dictionary<MeshFilter, Mesh>();
@@ -264,8 +266,8 @@ namespace Driving
             // positioning and detached or bent lids after a collision.
             if (engine.Count > 0)
                 HideEngine(blend >= 1 && hood && controls && lid && lid.enabled &&
-                    lid.gameObject.activeInHierarchy && hood.IsChildOf(transform) && !controls.IsPanelOpen(4) &&
-                    Quaternion.Angle(hood.localRotation, controls.ClosedPanelRotation(4)) < .5f &&
+                    lid.gameObject.activeInHierarchy && hood.IsChildOf(transform) && !controls.IsPanelOpen(engineLidIndex) &&
+                    Quaternion.Angle(hood.localRotation, controls.ClosedPanelRotation(engineLidIndex)) < .5f &&
                     hoodPart?.damaged != true);
             if (update)
             {

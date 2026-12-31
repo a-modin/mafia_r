@@ -6,15 +6,17 @@ namespace Driving
     {
         const string CatalogViewKey = "Driving.CityCatalog.List";
         internal const string GazoprovodSource = "gazoprovod-9k1";
-        static Texture2D catalog, ninePreview;
+        internal const string SchoolSource = "school-4";
+        const int SchoolPreview = -28;
+        static Texture2D catalog, schoolPreview, ninePreview, boothPreview, openBoothPreview;
         static Texture2D grandmotherPreview, youngWomanPreview, elderlyManPreview, friendPreview, dogPreview, blackDogPreview, pigeonPreview;
         static Texture2D fsbOfficerPreview, fsbCoatPreview;
         static Texture2D garagePreview, hockeyRinkPreview, trafficLightPreview;
-        const int TyrePreview = -20, BmwPreview = -22, RowanPreview = -24;
-        static Texture2D shellPreview;
+        const int TyrePreview = -20, BmwPreview = -22, RowanPreview = -24, ZazPreview = -25, Lc80Preview = -26, ZjPreview = -27, Audi80Preview = -32;
+        static Texture2D shellPreview, fencePreview;
         static Texture2D lilacPreview;
         static Texture2D sprucePreview, largeSprucePreview, newYearPreview, lindenPreview, rowanPreview;
-        static Texture2D volgaPreview, taxiPreview, bmwPreview;
+        static Texture2D volgaPreview, taxiPreview, bmwPreview, zazPreview, lc80Preview, zjPreview, audi80Preview;
         [System.NonSerialized] GUIStyle tileCaption;
         bool listView;
 
@@ -23,6 +25,7 @@ namespace Driving
         {
             (Model.House, null, "Хрущёвка", 0),
             (Model.House, GazoprovodSource, "9 этажей", -18),
+            (Model.House, SchoolSource, "Школа", SchoolPreview),
             (Model.Rowan, null, "Рябина", RowanPreview),
             (Model.Linden, null, "Липа", -21),
             (Model.Tree, null, "Дерево", 1),
@@ -39,10 +42,13 @@ namespace Driving
             (Model.Slide, null, "Горка", 7),
             (Model.Swing, null, "Качели", 8),
             (Model.HockeyRink, null, "Коробка", -17),
+            (Model.PhoneBooth, null, PhoneBooth.Label, -29),
+            (Model.OpenPhoneBooth, null, "Полукабина", -30),
             (Model.Kiosk, null, "Ларёк", 9),
             (Model.MetalGarage, null, "Гараж", -2),
             (Model.ShellGarage, null, "Ракушка", -3),
             (Model.RuinedWall, null, "Стена", 10),
+            (Model.Fence, null, "Забор ПО-2", -31),
             (Model.Substation, null, "Подстанция", 11),
             (Model.Dumpster, null, "Контейнер", 12),
             (Model.VAZFullTyre, null, "Легковая", TyrePreview),
@@ -64,6 +70,10 @@ namespace Driving
             (Model.Car, Vaz2106Source, "ВАЗ-2106", 16),
             (Model.Car, Vaz2109Source, "ВАЗ-2109", 17),
             (Model.Car, MercedesSource, "Mercedes W140", 18),
+            (Model.Car, ZazSource, "ЗАЗ-968М", ZazPreview),
+            (Model.Car, Lc80Source, "Toyota Land Cruiser 80", Lc80Preview),
+            (Model.Car, ZjSource, "Jeep Grand Cherokee ZJ", ZjPreview),
+            (Model.Car, Audi80Source, "Audi 80 B3 1.8 S", Audi80Preview),
             (Model.Car, BmwSource, "BMW 525i E34", BmwPreview),
             (Model.Car, VolgaSource, "ГАЗ-3102 Волга", -6),
             (Model.Car, TaxiSource, "Волга · такси", -8),
@@ -111,6 +121,26 @@ namespace Driving
             {
                 ChooseTool(Tool.StartPoint);
                 status = "Кликни по земле, где герой появится при запуске";
+            }
+            if (streets && activeTab == EditorTab.Objects)
+            {
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Цель маршрута", FlatButtons.Style(tool == Tool.Destination)))
+                {
+                    ChooseTool(Tool.Destination);
+                    status = "Кликни по земле, куда нужно доехать";
+                }
+                if (CityDestination.HasValue && GUILayout.Button("Убрать цель")) SetDestination(null);
+                GUILayout.EndHorizontal();
+                if (tool == Tool.Destination || CityDestination.HasValue)
+                {
+                    GUILayout.Label("Диаметр маркера");
+                    GUILayout.BeginHorizontal();
+                    foreach (var size in CityDestinationMarker.Sizes)
+                        if (GUILayout.Button(CityDestinationMarker.Label(size),FlatButtons.Style(size == DestinationSize)))
+                            SetDestinationSize(size);
+                    GUILayout.EndHorizontal();
+                }
             }
             if (!listView && !catalog) catalog = Resources.Load<Texture2D>("CityCatalog");
             int columns = activeTab == EditorTab.Objects ? 3 : 2;
@@ -166,12 +196,47 @@ namespace Driving
             var uv = new Rect((image % 5 * 288 + 144 - width) / (float)catalog.width,
                 ((3 - image / 5) * 192 + 96 - height) / (float)catalog.height,
                 width * 2f / catalog.width, height * 2f / catalog.height);
-            if (type == Model.Rowan)
+            if (type == Model.Fence)
+            {
+                if (!fencePreview) fencePreview = Resources.Load<Texture2D>("PO2Preview");
+                GUI.DrawTexture(preview, fencePreview, ScaleMode.ScaleToFit);
+            }
+            else if (type == Model.PhoneBooth)
+            {
+                if (!boothPreview) boothPreview = Resources.Load<Texture2D>("PhoneBooth/Preview");
+                GUI.DrawTexture(preview, boothPreview, ScaleMode.ScaleToFit);
+            }
+            else if (type == Model.OpenPhoneBooth)
+            {
+                if (!openBoothPreview) openBoothPreview = Resources.Load<Texture2D>("PhoneBooth/OpenPreview");
+                GUI.DrawTexture(preview, openBoothPreview, ScaleMode.ScaleToFit);
+            }
+            else if (type == Model.Rowan)
             {
                 if (!rowanPreview) rowanPreview = Resources.Load<Texture2D>("RowanPreview");
                 GUI.DrawTexture(preview, rowanPreview, ScaleMode.ScaleToFit);
             }
             else if (image == TyrePreview) GUI.DrawTexture(preview, tyres[type].preview, ScaleMode.ScaleToFit);
+            else if (image == Audi80Preview)
+            {
+                if (!audi80Preview) audi80Preview = Resources.Load<Texture2D>("Audi80Preview");
+                GUI.DrawTexture(preview, audi80Preview, ScaleMode.ScaleToFit);
+            }
+            else if (image == ZjPreview)
+            {
+                if (!zjPreview) zjPreview = Resources.Load<Texture2D>("ZJPreview");
+                GUI.DrawTexture(preview, zjPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == Lc80Preview)
+            {
+                if (!lc80Preview) lc80Preview = Resources.Load<Texture2D>("LC80Preview");
+                GUI.DrawTexture(preview, lc80Preview, ScaleMode.ScaleToFit);
+            }
+            else if (image == ZazPreview)
+            {
+                if (!zazPreview) zazPreview = Resources.Load<Texture2D>("ZAZ968MPreview");
+                GUI.DrawTexture(preview, zazPreview, ScaleMode.ScaleToFit);
+            }
             else if (image == BmwPreview)
             {
                 if (!bmwPreview) bmwPreview = Resources.Load<Texture2D>("BMW_E34Preview");
@@ -186,6 +251,11 @@ namespace Driving
             {
                 if (!trafficLightPreview) trafficLightPreview = Resources.Load<Texture2D>("TrafficLightPreview");
                 GUI.DrawTexture(preview, trafficLightPreview, ScaleMode.ScaleToFit);
+            }
+            else if (image == SchoolPreview)
+            {
+                if (!schoolPreview) schoolPreview = Resources.Load<Texture2D>("SchoolPreview");
+                GUI.DrawTexture(preview, schoolPreview, ScaleMode.ScaleToFit);
             }
             else if (image == -18)
             {

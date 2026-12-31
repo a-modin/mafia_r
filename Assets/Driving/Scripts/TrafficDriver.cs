@@ -113,14 +113,39 @@ namespace Driving
             if (!TryGetComponent<VehicleLod>(out var lod)) lod = gameObject.AddComponent<VehicleLod>();
             lod.Prepare();
             SeatDriver();
+            preparedRevision = TrafficProfile.Revision;
             awaitingFirstTrip = true;
+        }
+
+        [SerializeField, HideInInspector] internal int citySlot;
+        [SerializeField, HideInInspector] internal string trafficId;
+        [SerializeField, HideInInspector] string driverModel;
+
+        int preparedRevision;
+        internal void RefreshCityDriver()
+        {
+            if (awaitingFirstTrip && preparedRevision == TrafficProfile.Revision) return;
+            var model = TrafficProfile.City ? TrafficProfile.City.Driver(trafficId) : null;
+            if (occupant && model == driverModel) return;
+            if (occupant)
+            {
+                occupant.SetActive(false);
+                Destroy(occupant);
+                occupant = null;
+            }
+            driverModel = model;
+            SeatDriver();
         }
 
         void Start() => SeatDriver();
         void SeatDriver()
         {
             if (!occupant && (bus || GetComponent<VehicleInteractions>()))
-                occupant = TrafficOccupant.Seat(transform, TryGetComponent<VehiclePaint>(out var paint) && paint.Lightbar);
+            {
+                if (string.IsNullOrEmpty(driverModel) && !string.IsNullOrEmpty(trafficId) && TrafficProfile.City)
+                    driverModel = TrafficProfile.City.Driver(trafficId);
+                occupant = TrafficOccupant.Seat(transform, TryGetComponent<VehiclePaint>(out var paint) && paint.Lightbar, driverModel);
+            }
         }
         void OnEnable()
         {

@@ -23,10 +23,11 @@ namespace Driving
             Houses.Add(new[] { centre-end-side, centre+end-side, centre+end+side, centre-end+side });
         }
 
-        internal Texture2D Bake()
+        internal Texture2D Bake(out CityRoute route)
         {
             var paint = new Raster();
             paint.Draw(this);
+            route = new CityRoute(paint);
             var texture = new Texture2D(Raster.Size, Raster.Size, TextureFormat.RGBA32, true)
             {
                 name = "City atlas", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear
@@ -47,6 +48,12 @@ namespace Driving
             static readonly Color32 Yard = new(144, 164, 170, 255);
             static readonly Color32 Road = new(216, 224, 219, 255);
             static readonly Color32 House = new(153, 165, 181, 255);
+
+            internal bool Drivable(int pixel)
+            {
+                var colour = Pixels[pixel];
+                return colour.r == Road.r || colour.r == Yard.r;
+            }
 
             internal void Draw(CityAtlas atlas)
             {

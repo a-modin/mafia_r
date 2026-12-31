@@ -120,7 +120,22 @@ namespace Driving
         static readonly int PanelToCar = Shader.PropertyToID("_GrimePanelToCar");
         readonly List<MeshRenderer> panels = new();
         internal static readonly int WindowAmount = Shader.PropertyToID("_WindowGrime");
-        readonly List<(MeshRenderer pane, int index)> windows = new();
+        static readonly int WindowTint = Shader.PropertyToID("_WindowTint");
+        readonly List<(MeshRenderer pane, int index, VehicleWindowTint.Group group)> windows = new();
+        [SerializeField, InspectorName("Тонировка стёкол")] VehicleWindowTint tint;
+        VehicleWindowTint appliedTint;
+
+        public VehicleWindowTint Tinting
+        {
+            get => tint;
+            set
+            {
+                value.Clamp();
+                tint = value;
+                if (isActiveAndEnabled && !appliedTint.Matches(tint)) ApplyWindows(percent);
+            }
+        }
+
         MaterialPropertyBlock block;
         int applied;
 
@@ -148,7 +163,8 @@ namespace Driving
                 var materials = panel.sharedMaterials;
                 for (int i = 0; i < materials.Length; i++)
                 {
-                    if (materials[i] && materials[i].HasProperty(WindowAmount)) windows.Add((panel, i));
+                    if (materials[i] && materials[i].HasProperty(WindowAmount))
+                        windows.Add((panel, i, VehicleWindowTint.Classify(panel.transform, coach)));
                 }
                 foreach (var material in materials)
                 {
@@ -189,6 +205,14 @@ namespace Driving
                 original[i].GetPropertyBlock(block);
                 copies[i].SetPropertyBlock(block);
                 if (panels.Contains(original[i])) panels.Add(copies[i]);
+                for (int j = windows.Count - 1; j >= 0; j--)
+                {
+                    var (pane, slot, group) = windows[j];
+                    if (pane != original[i]) continue;
+                    pane.GetPropertyBlock(block, slot);
+                    copies[i].SetPropertyBlock(block, slot);
+                    windows.Add((copies[i], slot, group));
+                }
                 for (int j = 0; j < finishCount; j++)
                 {
                     var entry = finishes[j];
@@ -206,6 +230,7 @@ namespace Driving
             foreach (var panel in copy.GetComponentsInChildren<MeshRenderer>(true))
             {
                 panels.Remove(panel);
+                windows.RemoveAll(entry => entry.pane == panel);
                 finishes.RemoveAll(entry => entry.renderer == panel);
             }
         }
@@ -213,10 +238,26 @@ namespace Driving
         void Update()
         {
             if (applied != percent || appliedSnow != busSnowPercent) Apply(percent);
+            else if (!appliedTint.Matches(tint)) ApplyWindows(percent);
             if (appliedSoot != sootPercent) ApplySoot(sootPercent);
         }
 
         void OnDisable() { Apply(0); ApplySoot(0); }
+
+        void ApplyWindows(int value)
+        {
+            tint.Clamp();
+            appliedTint = tint;
+            foreach (var (pane, index, group) in windows)
+            {
+                if (!pane) continue;
+                pane.GetPropertyBlock(block, index);
+                block.SetFloat(WindowAmount, value * .01f);
+                block.SetFloat(WindowTint, tint.Amount(group));
+                if (coach) block.SetFloat(CoachSnow, appliedSnow * .01f);
+                pane.SetPropertyBlock(block, index);
+            }
+        }
 
         void Apply(int value)
         {
@@ -231,14 +272,7 @@ namespace Driving
                 block.SetMatrix(PanelToCar, Matrix4x4.Translate(Vector3.up * .60f));
                 bottom.SetPropertyBlock(block);
             }
-            foreach (var (pane, index) in windows)
-            {
-                if (!pane) continue;
-                pane.GetPropertyBlock(block, index);
-                block.SetFloat(WindowAmount, value * .01f);
-                if (coach) block.SetFloat(CoachSnow, snow);
-                pane.SetPropertyBlock(block, index);
-            }
+            ApplyWindows(value);
             foreach (var panel in panels)
             {
                 if (!panel) continue;

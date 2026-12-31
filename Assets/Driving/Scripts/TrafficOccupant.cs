@@ -7,9 +7,9 @@ namespace Driving
     {
         static readonly string[] civilians = { "GopnikFriend", "YoungWoman", "ElderlyMan" };
 
-        internal static GameObject Seat(Transform car, bool patrol)
+        internal static GameObject Seat(Transform car, bool patrol, string preferred = null)
         {
-            var model = patrol ? "MilitiaOfficer" : civilians[Random.Range(0, civilians.Length)];
+            var model = patrol ? "MilitiaOfficer" : !string.IsNullOrEmpty(preferred) ? preferred : civilians[Random.Range(0, civilians.Length)];
             var source = Resources.Load<GameObject>(model).GetComponent<WalkingPlayer>();
             var visual = Object.Instantiate(source.visual, car, false);
             visual.name = "NPC driver";

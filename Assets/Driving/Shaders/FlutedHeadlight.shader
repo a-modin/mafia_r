@@ -2,6 +2,8 @@ Shader "Driving/Fluted headlight glass"
 {
     Properties
     {
+        [HideInInspector] _LensXY ("XY lens plane", Float) = 0
+        [HideInInspector] _ReflectorSpacing ("Reflector spacing (m)", Float) = 0
         _Color ("Glass tint and opacity", Color) = (.69,.80,.91,.39)
         [HDR] _EmissionColor ("Light", Color) = (0,0,0,1)
     }
@@ -16,6 +18,7 @@ Shader "Driving/Fluted headlight glass"
             Cull Back
 
             CGPROGRAM
+            float _LensXY, _ReflectorSpacing;
             #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
@@ -39,7 +42,7 @@ Shader "Driving/Fluted headlight glass"
                 Varyings o;
                 o.pos = UnityObjectToClipPos(v.vertex);
                 // Both E34 lamps use the imported X/Z plane and a 72 mm radius.
-                o.lens = v.vertex.xz / .072;
+                o.lens = lerp(v.vertex.xz, v.vertex.xy, _LensXY) / .072;
                 o.normal = UnityObjectToWorldNormal(v.normal);
                 o.eye = WorldSpaceViewDir(v.vertex);
                 UNITY_TRANSFER_FOG(o,o.pos);
@@ -57,6 +60,7 @@ Shader "Driving/Fluted headlight glass"
             half4 frag(Varyings i) : SV_Target
             {
                 float2 p = i.lens;
+                if (_ReflectorSpacing > 0) p.x -= sign(p.x) * (_ReflectorSpacing / .144);
                 float r = length(p);
                 float y = abs(p.y + .025*p.x*p.x);
                 float bands = smoothstep(.30,.32,y);

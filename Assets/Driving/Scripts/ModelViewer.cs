@@ -45,6 +45,8 @@ namespace Driving
         bool signalCloseUp;
         TrafficLightModel.Settings signalSettings = TrafficLightModel.Settings.Default;
         MetalGarage garage;
+        PO2Fence fence;
+        PhoneBooth booth;
         ShellGarage shell;
         GarageDents dents;
         int sandboxDamagePercent;
@@ -95,6 +97,14 @@ namespace Driving
                     catalog.Insert(catalog.FindIndex(e => e.label == "Деревянный ящик") + 1,
                         new Entry { category = "Окружение", label = BurntCrate.Label });
             }
+            void AddBooth(string resource, string label)
+            {
+                var prefab = Resources.Load<GameObject>(resource);
+                if (prefab && !catalog.Exists(e => e.label == label))
+                    catalog.Add(new Entry { category = "Окружение", label = label, prefab = prefab, supportsPropSnow = true });
+            }
+            AddBooth(PhoneBooth.Resource, PhoneBooth.Label);
+            AddBooth(PhoneBooth.OpenResource, PhoneBooth.OpenLabel);
             entries = catalog.ToArray();
             Select(0);
         }
@@ -128,7 +138,7 @@ namespace Driving
             var entry = entries[index];
             sandboxDamage = null;
             marketCrate = null;
-            if (spruce || rowan || linden || trafficLight) orbit.SetAngles(135, 18);
+            if (spruce || rowan || linden || trafficLight || booth) orbit.SetAngles(135, 18);
             trafficLight = null;
             spruce = null;
             rowan = null;
@@ -136,6 +146,8 @@ namespace Driving
             kioskPreview?.Release();
             kioskPreview = null;
             garage = null;
+            fence = null;
+            booth = null;
             shell = null;
             dents = null;
             controlsScroll = Vector2.zero;
@@ -171,6 +183,20 @@ namespace Driving
             foreach (var behaviour in current.GetComponentsInChildren<MonoBehaviour>(true)) behaviour.enabled = behaviour is VehicleInteractions || behaviour is VehicleEffects || behaviour is VehicleGrime || behaviour is VehicleSnowCover || behaviour is BusBellows || behaviour is VehicleLightbar || behaviour is TrafficLightModel;
             trafficLight = current.GetComponent<TrafficLightModel>();
             if (trafficLight) trafficLight.Apply(signalSettings, trafficLight.Signal);
+            current.TryGetComponent(out fence);
+            if (current.TryGetComponent(out booth))
+            {
+                booth.InViewer = true;
+                booth.enabled = booth.HasDoor;
+                orbit.SetAngles(192, 7);
+                // Keep mesh picking and wire view on the same geometry as the preview.
+                var group = current.GetComponent<LODGroup>();
+                var levels = group.GetLODs();
+                group.enabled = false;
+                for (int i=1; i<levels.Length; i++)
+                    foreach (var part in levels[i].renderers)
+                        if (Array.IndexOf(levels[0].renderers,part) < 0) part.enabled = false;
+            }
             shell = current.GetComponent<ShellGarage>();
             if (current.TryGetComponent(out garage))
             {
@@ -300,7 +326,7 @@ namespace Driving
             }
             if (DesktopInput.LeftPressed)
             {
-                pendingPanelClick = overView && (interactions || garage);
+                pendingPanelClick = overView && (interactions || garage || (booth && booth.HasDoor));
                 pressPosition = mouse;
             }
             if (!overView || DesktopInput.RightHeld || ((Vector2)mouse - pressPosition).sqrMagnitude > 25f)
@@ -322,6 +348,11 @@ namespace Driving
             foreach (var renderer in modelRenderers)
             {
                 if (MeshPick.Closer(renderer, ray, ref nearest)) surface = renderer.transform;
+            }
+            if (booth)
+            {
+                booth.Toggle(surface);
+                return;
             }
             if (garage)
             {
@@ -573,6 +604,18 @@ namespace Driving
             if (linden) DrawLinden();
             if (spruce) DrawSpruce();
             if (kioskPreview != null) DrawKioskPreview();
+            if (fence)
+            {
+                if (displayMode == DisplayMode.Textured)
+                {
+                    GUILayout.Label($"Износ · {Mathf.RoundToInt(fence.Wear * 100)}%", small);
+                    float wear = GUILayout.HorizontalSlider(fence.Wear, 0f, 1f);
+                    if (!Mathf.Approximately(wear, fence.Wear)) fence.SetWear(wear);
+                }
+                bool enabled = fence.wire.activeSelf;
+                if (GUILayout.Button(enabled ? "Колючая проволока · вкл." : "Колючая проволока · выкл.", enabled ? selectedButton : button))
+                    fence.wire.SetActive(!enabled);
+            }
             if (shell && shell.DrawWear(small, out float shellWear))
             {
                 shell.SetWear(shellWear);
@@ -582,6 +625,7 @@ namespace Driving
                     ApplyDisplayMode();
                 }
             }
+            if (booth && booth.DrawOpening(small, out float opening)) booth.ApplyOpening(opening);
             if (garage && garage.Draw(button, small, out var garageSettings))
             {
                 garage.Apply(garageSettings);
@@ -673,6 +717,8 @@ namespace Driving
                     for (int i = 0; i < modelRenderers.Count; i++)
                         originalMaterials[i] = modelRenderers[i].sharedMaterials;
                 }
+                if (paint && paint.SupportsBrushGuard)
+                    paint.BrushGuardInstalled = GUILayout.Toggle(paint.BrushGuardInstalled, "Кенгурятник");
                 if (paint && paint.HasRemovableBeacon)
                     paint.SetBeaconInstalled(GUILayout.Toggle(paint.Lightbar != null, "Мигалка на крыше"));
                 if (paint && paint.Lightbar)
@@ -689,6 +735,7 @@ namespace Driving
                 }
                 GUILayout.Label($"Грязь {grime.Percent}%", small);
                 grime.Percent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.Percent, 0, 100));
+                grime.Tinting = grime.Tinting.DrawControls(small);
                 GUILayout.Label($"Копоть {grime.SootPercent}%", small);
                 grime.SootPercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(grime.SootPercent, 0, 100));
             }
@@ -716,7 +763,7 @@ namespace Driving
                 else GUILayout.Label("Клик по двери, капоту или багажнику открывает и закрывает их.", small);
                 string[] names = { "Передняя левая дверь", "Передняя правая дверь", "Задняя левая дверь", "Задняя правая дверь", "Капот", "Багажник" };
                 for (int i=0; i<interactions.panels.Length && i<names.Length; i++) if (interactions.panels[i])
-                    if (GUILayout.Button(names[i] + (interactions.IsPanelOpen(i) ? "  ·  открыто" : ""), button)) interactions.SetPanelOpen(i, !interactions.IsPanelOpen(i));
+                    if (GUILayout.Button(names[interactions.PanelLabelIndex(i)] + (interactions.IsPanelOpen(i) ? "  ·  открыто" : ""), button)) interactions.SetPanelOpen(i, !interactions.IsPanelOpen(i));
                 if (interactions.windows.Length > 0 && GUILayout.Button("Боковые стёкла", button)) interactions.SetWindowsOpen(!interactions.WindowsOpen);
                 if (interactions.vents.Length > 0 && GUILayout.Button("Форточки", button)) interactions.SetVentsOpen(!interactions.VentsOpen);
                 if (GUILayout.Button("Закрыть всё", button)) interactions.CloseAll();

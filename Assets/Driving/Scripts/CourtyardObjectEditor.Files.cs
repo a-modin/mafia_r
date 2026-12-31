@@ -153,6 +153,9 @@ namespace Driving
             clipboard = new Item
             {
                 model = item.model, damage = item.damage, crate = item.crate, pile = item.pile, kiosk = item.kiosk, garage = item.garage,
+                boothOpening = item.boothOpening,
+                fenceCount = item.fenceCount, fenceWear = item.fenceWear, fenceSnow = item.fenceSnow, fenceWire = item.fenceWire,
+                fenceReversed = item.fenceReversed,
                 dentSeed = item.dentSeed, dentCount = item.dentCount,
                 lindenHeight = item.lindenHeight, shellWear = item.shellWear, sandboxSeed = item.sandboxSeed,
                 signal = item.signal, signalSettings = item.signalSettings, signalSnowDepth = item.signalSnowDepth,
@@ -173,6 +176,7 @@ namespace Driving
             {
                 clipboard.hasPaint = true;
                 clipboard.paintIndex = paint.colourIndex;
+                clipboard.brushGuard = paint.BrushGuardInstalled;
             }
             pasteAnchor = selected.root.transform.position;
             var bounds = MeasureLocalBounds(selected);

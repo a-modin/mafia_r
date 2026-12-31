@@ -1266,6 +1266,41 @@ namespace Driving.Tests
             return new EnterPlayMode();
         }
 
+        [UnityTest]
+        public IEnumerator TrafficTabOpensFromSparringAndResumes()
+        {
+            var paths = (string[])typeof(SceneModeSwitch).GetField("Paths", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            var labels = (string[])typeof(SceneModeSwitch).GetField("Labels", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            int index = System.Array.IndexOf(paths, SceneModeSwitch.SparringPath) + 1;
+            Assert.AreEqual(SceneModeSwitch.TrafficPath, paths[index]);
+            Assert.AreEqual("Трафик", labels[index]);
+            EditorSceneManager.playModeStartScene = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(SceneModeSwitch.SparringPath);
+            yield return new EnterPlayMode();
+            yield return WaitFor(SceneModeSwitch.SparringPath);
+            var modes = Object.FindFirstObjectByType<SceneModeSwitch>();
+            var arena = Object.FindFirstObjectByType<SparringArena>();
+            modes.SwitchTo(SceneModeSwitch.TrafficPath);
+            yield return WaitFor(SceneModeSwitch.TrafficPath);
+            var workshop = Object.FindFirstObjectByType<TrafficWorkshop>();
+            Assert.IsNotNull(workshop);
+            Assert.AreSame(workshop.gameObject, Camera.main.gameObject);
+            var tab = typeof(TrafficWorkshop).GetField("tab", BindingFlags.NonPublic | BindingFlags.Instance);
+            for (int i = 0; i < 3; i++)
+            {
+                tab.SetValue(workshop, i);
+                yield return null;
+            }
+            modes.SwitchTo(SceneModeSwitch.SparringPath);
+            yield return WaitFor(SceneModeSwitch.SparringPath);
+            Assert.AreSame(arena, Object.FindFirstObjectByType<SparringArena>());
+            modes.SwitchTo(SceneModeSwitch.TrafficPath);
+            yield return WaitFor(SceneModeSwitch.TrafficPath);
+            Assert.AreSame(workshop, Object.FindFirstObjectByType<TrafficWorkshop>());
+            Assert.AreEqual(2, tab.GetValue(workshop));
+            yield return new ExitPlayMode();
+            Driving.Editor.DrivingFirstOpen.SetStartScene();
+        }
+
         static IEnumerator WaitFor(string path)
         {
             var modes = Object.FindFirstObjectByType<SceneModeSwitch>();

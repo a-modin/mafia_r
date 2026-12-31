@@ -13,7 +13,7 @@ namespace Driving
         readonly HashSet<(int, int)> uniqueEdges = new();
         readonly Dictionary<SkinnedMeshRenderer,Mesh> poses = new();
         readonly Plane[] planes = new Plane[6];
-        readonly Dictionary<Renderer, (LODGroup group, int level)> membership = new();
+        readonly Dictionary<Renderer, (LODGroup group, int mask)> membership = new();
         readonly Dictionary<LODGroup, LOD[]> groups = new();
         readonly Dictionary<LODGroup, int> selected = new();
         MeshFilter[] filters;
@@ -115,7 +115,12 @@ namespace Driving
                 groups.Add(group, levels);
                 for (int i = 0; i < levels.Length; i++)
                     foreach (var renderer in levels[i].renderers)
-                        if (renderer is MeshRenderer) membership[renderer] = (group, i);
+                        if (renderer is MeshRenderer)
+                        {
+                            // A physical glass pane can belong to several visual LODs.
+                            membership.TryGetValue(renderer, out var previous);
+                            membership[renderer] = (group, (previous.group == group ? previous.mask : 0) | (1 << i));
+                        }
             }
         }
 
@@ -137,7 +142,7 @@ namespace Driving
                 while (index >= 0 && index < levels.Length && fraction < levels[index].screenRelativeTransitionHeight) index++;
                 selected.Add(group, index);
             }
-            return item.level == index;
+            return (item.mask & (1 << index)) != 0;
         }
 
         void OnPreCull()

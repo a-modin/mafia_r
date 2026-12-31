@@ -14,19 +14,23 @@ namespace Driving
             public GlassType type;
         }
 
+        internal const int DefaultTemperedHits = 5;
+        internal const float DefaultTemperedCellSize = .027f;
+        internal const float DefaultCrumbleDelay = .19f;
+
         [Header("Vehicle glass")]
         public GlassType windshieldType = GlassType.Laminated;
         public GlassType rearGlassType = GlassType.Tempered;
         public GlassType sideGlassType = GlassType.Tempered;
         public PaneOverride[] paneOverrides = System.Array.Empty<PaneOverride>();
         [Min(1)] public int laminatedCriticalHits = 5;
-        [Min(1)] public int temperedShatterHits = 5;
+        [Min(1)] public int temperedShatterHits = DefaultTemperedHits;
         [Min(2.5f), Tooltip("Скорость удара при ДТП, м/с")] public float glassImpactSpeed = 7f;
         [Range(.08f, .8f), Tooltip("Длина радиальных трещин, м")] public float crackReach = .175f;
         [Range(.04f, .32f), Tooltip("Радиус разрыва плёнки, м")] public float criticalHoleRadius = .14f;
         [Range(0, 1)] public float laminatedHaze = .5f;
-        [Range(.01f, .08f), Tooltip("Размер ячеек закалённого стекла, м")] public float temperedCellSize = .027f;
-        [Range(0, 1), Tooltip("Задержка до осыпания, с")] public float crumbleDelay = .19f;
+        [Range(.01f, .08f), Tooltip("Размер ячеек закалённого стекла, м")] public float temperedCellSize = DefaultTemperedCellSize;
+        [Range(0, 1), Tooltip("Задержка до осыпания, с")] public float crumbleDelay = DefaultCrumbleDelay;
 
         [System.Serializable]
         sealed class Glass

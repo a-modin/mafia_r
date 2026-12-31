@@ -12,7 +12,7 @@ namespace Driving
         struct LensPair
         {
             public Renderer source, copy;
-            public Light glow;
+            public Light glow, copiedGlow;
             public Vector3 glowOffset;
         }
         LensPair[] lenses;
@@ -35,6 +35,10 @@ namespace Driving
                     if (index >= 0 && index < effects.reverseLights.Length && effects.reverseLights[index])
                     {
                         pair.glow = effects.reverseLights[index];
+                        // On the Audi the emitter rides on the operable lid. Its
+                        // original becomes inactive when the hinge copy takes over.
+                        if (pair.glow.transform.parent == source)
+                            pair.copiedGlow = transform.GetChild(pair.glow.transform.GetSiblingIndex()).GetComponent<Light>();
                         pair.glowOffset = child.InverseTransformPoint(pair.glow.transform.position) - pair.source.localBounds.center;
                     }
                 }
@@ -50,9 +54,17 @@ namespace Driving
             {
                 if (!lens.source || !lens.copy) continue;
                 lens.copy.enabled = lens.source.enabled;
+                if (lens.copiedGlow)
+                {
+                    lens.copiedGlow.enabled = lens.copy.enabled && lens.glow.enabled;
+                    lens.copiedGlow.intensity = lens.glow.intensity;
+                }
                 if (!lens.copy.enabled) continue;
                 if (lens.glow)
-                    lens.glow.transform.position = lens.copy.transform.TransformPoint(lens.copy.localBounds.center + lens.glowOffset);
+                {
+                    var emitter = lens.copiedGlow ? lens.copiedGlow : lens.glow;
+                    emitter.transform.position = lens.copy.transform.TransformPoint(lens.copy.localBounds.center + lens.glowOffset);
+                }
                 block ??= new MaterialPropertyBlock();
                 lens.source.GetPropertyBlock(block);
                 lens.copy.SetPropertyBlock(block);

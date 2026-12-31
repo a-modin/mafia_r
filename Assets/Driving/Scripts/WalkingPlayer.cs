@@ -37,7 +37,6 @@ namespace Driving
         [Min(.1f)] public float knockdownSpeed = 2.5f;
         [Tooltip("Minimum vehicle speed into the pedestrian (m/s).")]
         [Min(.1f)] public float vehicleKnockdownSpeed = 4.2f;
-        const float SevereVehicleStrikeSpeed = 30f / 3.6f;
         [Tooltip("HP before a knockdown. Zero uses the default health pool.")]
         [Min(0)] public int boxingKnockdownHits;
         public bool IsDead { get; private set; }
@@ -1021,91 +1020,31 @@ namespace Driving
                 return;
             }
             if (!IsWalking || (ControlsLocked && getUp == null) || !controller || !controller.enabled) return;
-            var bounds = controller.bounds;
-            // Look ahead one physics step before the controller blocks an approaching body.
-            var extents = bounds.extents + Vector3.one * (45f * Time.fixedDeltaTime);
-            int count;
-            while ((count = Physics.OverlapBoxNonAlloc(bounds.center, extents, impactCandidates,
-                Quaternion.identity, ~0, QueryTriggerInteraction.Ignore)) == impactCandidates.Length)
-                System.Array.Resize(ref impactCandidates, impactCandidates.Length * 2);
-
-            for (int i = 0; i < count; i++)
+            if (PedestrianImpact.TryFind(controller.bounds, ref impactCandidates, vehicleKnockdownSpeed, this, out var hit))
             {
-                var shape = impactCandidates[i];
-                var body = shape.attachedRigidbody;
-                if (!body || shape is WheelCollider) continue;
-                bool vehicle = body.TryGetComponent<VehicleController>(out var car);
-                if (!vehicle)
+                if (hit.YieldOnly)
                 {
-                    var other = body.GetComponentInParent<WalkingPlayer>();
-                    if (!other || other == this || !other.IsFallen) continue;
+                    controller.Move(hit.StepAside);
+                    return;
                 }
-                var axis = bounds.center;
-                float radius = bounds.extents.x;
-                axis.y = Mathf.Clamp(shape.bounds.center.y, bounds.min.y + radius, bounds.max.y - radius);
-                var contact = shape.ClosestPoint(axis);
-                var offset = axis - contact;
-                float distance = offset.magnitude;
-                Vector3 normal;
-                if (distance > .0001f) normal = offset / distance;
-                else
-                {
-                    // A fast bumper can cross the capsule axis between two physics ticks.
-                    if (!vehicle) continue;
-                    var travel = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up).normalized;
-                    // An overlapping parked car has no approach direction to raycast along.
-                    if (travel == Vector3.zero) continue;
-                    float reach = shape.bounds.size.magnitude + radius;
-                    if (!shape.Raycast(new Ray(axis + travel * reach, -travel), out var hit, reach)) continue;
-                    contact = hit.point;
-                    normal = hit.normal;
-                }
-                var velocity = body.GetPointVelocity(contact);
-                if (vehicle) velocity.y = 0;
-                float impactSpeed = Vector3.Dot(velocity, normal);
-                float closingSpeed = Vector3.Dot(velocity - GroundVelocity, normal);
-                float threshold = vehicle ? vehicleKnockdownSpeed : knockdownSpeed;
-                float reachAhead = closingSpeed * Time.fixedDeltaTime;
-                if (vehicle)
-                {
-                    if (impactSpeed <= 0 || closingSpeed <= 0 ||
-                        distance > radius + reachAhead + shape.contactOffset) continue;
-                    if (impactSpeed < threshold || closingSpeed < threshold || impactSpeed < velocity.magnitude * .45f)
-                    {
-                        var outward = Vector3.ProjectOnPlane(normal, Vector3.up).normalized;
-                        var right = body.rotation * Vector3.right;
-                        right.y = 0;
-                        float sign = Mathf.Sign(Vector3.Dot(axis - body.worldCenterOfMass, right));
-                        float step = Mathf.Clamp(radius + reachAhead + shape.contactOffset - distance, 0, .18f);
-                        float sidestep = Mathf.Min(1.6f, impactSpeed) * Time.fixedDeltaTime;
-                        controller.Move(outward * step + right.normalized * (sign * sidestep));
-                        return;
-                    }
-                }
-                if (impactSpeed < threshold || closingSpeed < threshold || distance > radius + reachAhead) continue;
                 if (!WalkerRagdoll.HasSkeleton(animator) && !(visual && visual.Find("Torso") && visual.Find("Head")
-                    && legs != null && arms != null)) continue;
-                // A glancing hit only transfers the velocity along the contact normal.
-                float strikeSpeed = Mathf.Min(impactSpeed, closingSpeed);
-                bool severe = vehicle && strikeSpeed >= SevereVehicleStrikeSpeed;
-                bool recover = !severe && animator && animator.isHuman &&
+                    && legs != null && arms != null)) return;
+                bool recover = !hit.Severe && animator && animator.isHuman &&
                     (GetComponentInParent<PlaygroundPopulation>() || TryGetComponent<BoxingOpponent>(out _));
-                // A fast frontal bumper strike catches the legs below the centre of mass.
-                float frontal = vehicle ? Mathf.InverseLerp(.45f, .9f, Vector3.Dot(body.rotation * Vector3.forward, normal)) : 0f;
-                float rollover = frontal * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 12f, strikeSpeed));
-                Fall(velocity, contact, rollover, recover, severeStrike: severe);
-                if (severe) RunOver();
-                var playground = vehicle ? GetComponentInParent<PlaygroundPopulation>() : null;
+                Fall(hit.Velocity, hit.Point, hit.Rollover, recover, severeStrike: hit.Severe);
+                if (hit.Severe) RunOver();
+                if (!hit.Car) return;
+                var playground = GetComponentInParent<PlaygroundPopulation>();
                 float brakingScale = playground ? playground.BrakingScale : 1f;
                 float traceMetres = playground ? playground.TraceMetres : .35f;
-                if (vehicle) car.PedestrianImpulse(body, ragdoll.Mass, strikeSpeed, brakingScale);
-                if (vehicle && FightSettings.ShowBlood)
+                hit.Car.PedestrianImpulse(hit.Body, ragdoll.Mass, hit.Speed, brakingScale);
+                if (FightSettings.ShowBlood)
                 {
-                    if (!body.TryGetComponent<VehicleBloodMarks>(out var marks))
-                        marks = body.gameObject.AddComponent<VehicleBloodMarks>();
-                    marks.TrySplash(this, contact, normal);
-                    if (traceMetres > 0f && body.linearVelocity.magnitude > 30f / 3.6f)
-                        marks.AddMark(this, contact, normal, traceMetres);
+                    if (!hit.Body.TryGetComponent<VehicleBloodMarks>(out var marks))
+                        marks = hit.Body.gameObject.AddComponent<VehicleBloodMarks>();
+                    marks.TrySplash(this, hit.Point, hit.Normal);
+                    if (traceMetres > 0f && hit.Body.linearVelocity.magnitude > 30f / 3.6f)
+                        marks.AddMark(this, hit.Point, hit.Normal, traceMetres);
                 }
                 return;
             }
@@ -1410,6 +1349,9 @@ namespace Driving
         {
             if (WorldAtmosphere.PhysicsOff) return;
             var body=hit.rigidbody;
+            if (body && !body.isKinematic && body.TryGetComponent<HingeJoint>(out var joint) &&
+                joint.connectedBody && joint.connectedBody.TryGetComponent<PhoneBooth>(out var booth))
+                booth.PushDoor(hit);
             if(body&&!body.isKinematic&&body.mass<10f&&Mathf.Abs(hit.moveDirection.y)<0.3f)
                 body.AddForceAtPosition(new Vector3(hit.moveDirection.x,0,hit.moveDirection.z)*6f,hit.point);
         }

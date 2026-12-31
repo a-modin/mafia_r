@@ -192,6 +192,30 @@ MonoBehaviour:
     supportsPropSnow: 0
     animations: []
   - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: "ЗАЗ-968М «Запорожец»"
+    prefab: {fileID: 853947812428437797, guid: 1d94560c141394dc4bafbd1b864419bf, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: "Toyota Land Cruiser 80 VX"
+    prefab: {fileID: 7158168931051688893, guid: 778ab290066334135b128587ad8cbc9d, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: "Jeep Grand Cherokee ZJ Limited"
+    prefab: {fileID: 4644942728368942164, guid: 0781cabc8c426464197adab0a147d5b2, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
+    label: "Audi 80 B3 1.8 S"
+    prefab: {fileID: 688039538352157460, guid: 9eefd74ff510e4e74ae4c4ae68afea10, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 0
+    animations: []
+  - category: "\u0410\u0432\u0442\u043E\u043C\u043E\u0431\u0438\u043B\u0438"
     label: "\u0412\u0410\u0417-2109"
     prefab: {fileID: 552248369919865147, guid: 19c5db4739a844aaeaff06845942c1a9, type: 3}
     supportsSandboxDamage: 0
@@ -290,6 +314,12 @@ MonoBehaviour:
     label: "\u0420\u0430\u0437\u0440\u0443\u0448\u0435\u043D\u043D\u0430\u044F \u043A\u0438\u0440\u043F\u0438\u0447\u043D\u0430\u044F
       \u0441\u0442\u0435\u043D\u0430"
     prefab: {fileID: 3070720584756239071, guid: eb5def9e034b64bb0bcee48ee02331d2, type: 3}
+    supportsSandboxDamage: 0
+    supportsPropSnow: 1
+    animations: []
+  - category: Окружение
+    label: Бетонный забор ПО-2
+    prefab: {fileID: 4737502172898410218, guid: b6932862f72494277a14be44a87c3b56, type: 3}
     supportsSandboxDamage: 0
     supportsPropSnow: 1
     animations: []

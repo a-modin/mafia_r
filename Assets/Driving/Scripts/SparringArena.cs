@@ -39,7 +39,7 @@ namespace Driving
         [SerializeField] BoxingOpponent gopnikPrefab;
         BoxingOpponent friendPrefab;
         readonly BoxingOpponent[] rivals = new BoxingOpponent[3];
-        internal readonly List<ShotReaction> PracticeTargets = new(15);
+        internal readonly List<ShotReaction> PracticeTargets = new(8);
         BoxingOpponent.StrikeEffects practiceEffects;
         internal SparringGroup Group { get; private set; }
         bool endlessWaves;
@@ -367,29 +367,14 @@ namespace Driving
             hero.animator.applyRootMotion = false;
             hero.SetWalking(true, Vector3.up * .02f);
             friendPrefab = Resources.Load<GameObject>("GopnikFriend").GetComponent<BoxingOpponent>();
-            var gopnik = gopnikPrefab.GetComponent<WalkingPlayer>();
-            PlaceSpectator("Зритель", gopnik, new Vector3(-2.2f, 0, 2.4f), armed: true);
-            PlaceSpectator("Зритель 2", friendPrefab.GetComponent<WalkingPlayer>(), new Vector3(-3.6f, 0, 1.8f), armed: true);
-            PlaceSpectator("Зритель 3", gopnik, new Vector3(-4.9f, 0, 2.7f), armed: true);
-
-            void PlaceInRow(string label, string resource, int index)
-            {
-                var source = resource == null ? gopnik : Resources.Load<GameObject>(resource).GetComponent<WalkingPlayer>();
-                PlaceSpectator(label, source, new Vector3(-.8f + index * 1.28f, 0, 4.5f));
-            }
-            PlaceInRow("Гопник", null, 0);
-            PlaceInRow("Гопник в кожанке", "GopnikFriend", 1);
-            PlaceInRow("Девушка", "YoungWoman", 2);
-            PlaceInRow("Женщина", "BoxingGrandma", 3);
-            PlaceInRow("Бабушка", "WalkingGrandmother", 4);
-            PlaceInRow("Дедушка", "ElderlyMan", 5);
-            PlaceInRow("ФСБ · пиджак", "FsbOfficer", 6);
-            PlaceInRow("Милиционер", "MilitiaOfficer", 7);
-
-            var friend = friendPrefab.GetComponent<WalkingPlayer>();
-            PlaceSpectator("Гопник слева 1", gopnik, new Vector3(-6.5f, 0, 2.55f), yaw: 195f);
-            PlaceSpectator("Гопник слева 2", friend, new Vector3(-7.65f, 0, 1.65f), yaw: 95f);
-            PlaceSpectator("Гопник слева 3", gopnik, new Vector3(-6.25f, 0, 1f), yaw: -35f);
+            PlaceInRow("Гопник", gopnikPrefab.gameObject);
+            PlaceInRow("Гопник в кожанке", friendPrefab.gameObject);
+            PlaceInRow("Девушка", Resources.Load<GameObject>("YoungWoman"));
+            PlaceInRow("Женщина", Resources.Load<GameObject>("BoxingGrandma"));
+            PlaceInRow("Бабушка", Resources.Load<GameObject>("WalkingGrandmother"));
+            PlaceInRow("Дедушка", Resources.Load<GameObject>("ElderlyMan"));
+            PlaceInRow("ФСБ · пиджак", Resources.Load<GameObject>("FsbOfficer"));
+            PlaceInRow("Милиционер", Resources.Load<GameObject>("MilitiaOfficer"));
 
             // SceneModeSwitch keeps other modes loaded. Only use cars on this arena.
             var cars = new List<VehicleController>();
@@ -442,22 +427,23 @@ namespace Driving
             dog.GetComponent<CourtyardDog>().Initialize(this);
         }
 
-        void PlaceSpectator(string spectatorName, WalkingPlayer source, Vector3 offset, bool armed = false, float yaw = 180f)
+        void PlaceInRow(string spectatorName, GameObject prefab)
         {
             // Share the character's damage and reactions without registering a fighting AI.
+            var source = prefab.GetComponent<WalkingPlayer>();
             var spectator = Child(spectatorName);
-            spectator.transform.SetPositionAndRotation(offset + Vector3.up * source.controller.skinWidth,
-                armed ? Quaternion.LookRotation(-offset) : Quaternion.Euler(0, yaw, 0));
+            var position = new Vector3(-.8f + PracticeTargets.Count * 1.28f, source.controller.skinWidth, 4.5f);
+            spectator.transform.SetPositionAndRotation(position, Quaternion.Euler(0, 180f, 0));
             var model = Instantiate(source.visual, spectator.transform, false);
             CharacterMeshes.RegisterNpc(model.gameObject);
             var rig = model.GetComponent<Animator>();
-            if (armed) ArmOpponent(spectator, rig);
             spectator.AddComponent<BulletSurface>().surface = BulletSurface.Kind.Person;
             var capsule = spectator.AddComponent<CapsuleCollider>();
             capsule.center = source.controller.center;
             capsule.height = source.controller.height;
             capsule.radius = source.controller.radius;
             PracticeTargets.Add(ShotReaction.Bind(capsule, rig));
+            spectator.AddComponent<ArenaSpectator>().KnockdownSpeed = source.vehicleKnockdownSpeed;
         }
 
         internal void TryStrikeTarget(ShotReaction target)
@@ -510,6 +496,14 @@ namespace Driving
             Stack(-11.36f, -33f, 2, -6f);
             Stack(-10.64f, -33f, 2, 8f);
             Stack(-14.5f, -45f, 2, -12f);
+            // Outer lanes and the bus also need a target beyond the manoeuvring area.
+            Stack(-22.5f, -32f, 1, 6f);
+            Stack(-18.5f, -40f, 1, -8f);
+            Stack(11f, -42f, 1, 10f);
+            Stack(14f, -35f, 1, -7f);
+            Stack(18f, -28f, 1, 5f);
+            Stack(22f, -37f, 1, -12f);
+            Stack(-27f, -41f, 1, 7f);
 
             // Each upper crate straddles four below it. Leave a small gap
             // between neighbours so the pile is stable before the first hit.

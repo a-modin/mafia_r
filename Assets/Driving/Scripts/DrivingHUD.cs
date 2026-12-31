@@ -96,7 +96,7 @@ namespace Driving
                 speed=new GUIStyle(title){fontSize=66,alignment=TextAnchor.MiddleRight};
                 label=new GUIStyle(small){alignment=TextAnchor.MiddleRight};
             }
-            float gaugesBottom = h - 54f / scale;
+            float gaugesBottom = h - (showControls ? FpsGraph.BottomSpace + 10f : 54f) / scale;
             if (drawSpeedometer)
             {
                 var panel = new Rect(w-246, gaugesBottom-169, 222, 145);
@@ -298,7 +298,9 @@ namespace Driving
             if(GUI.Button(Button(panel,1,5),"Закрыть всё")) controls.CloseAll();
             if (controls.TryGetComponent<VehicleDamage>(out var damage))
                 DrawIgnitionButton(Button(panel,0,6), damage);
-            if (paint && paint.Lightbar)
+            if (paint && paint.SupportsBrushGuard)
+                paint.BrushGuardInstalled = GUI.Toggle(Button(panel,1,6), paint.BrushGuardInstalled, "Кенгурятник");
+            else if (paint && paint.Lightbar)
             {
                 var bar = paint.Lightbar;
                 bar.SetFlashing(GUI.Toggle(Button(panel,1,6), bar.Flashing, "Мигалки"));

@@ -44,5 +44,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Driving/Scenes/SoundLibrary.unity
     guid: f7d2d8f58fa34b3eacb35d0e131d4ec6
+  - enabled: 1
+    path: Assets/Driving/Scenes/TrafficWorkshop.unity
+    guid: ad3574f5c9ed4806b1b71c7d2aeeb725
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0

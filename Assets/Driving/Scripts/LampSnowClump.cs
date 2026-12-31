@@ -58,6 +58,24 @@ namespace Driving
             {
                 var vertices = new List<Vector3>();
                 var indices = new List<int>();
+                // Weld adjacent clipped triangles. Walls inside the clump would
+                // pull each top normal sideways and leave stripes on wide roofs.
+                var columns = new Dictionary<Vector3Int,int>();
+                var rim = new HashSet<(int a,int b)>();
+                int ColumnIndex(Column col)
+                {
+                    var key = Vector3Int.RoundToInt(col.top * 100000f);
+                    if (columns.TryGetValue(key, out int index)) return index;
+                    index = vertices.Count;
+                    columns.Add(key, index);
+                    vertices.Add(col.top);
+                    vertices.Add(col.bottom);
+                    return index;
+                }
+                void Edge(int a, int b)
+                {
+                    if (!rim.Remove((b,a))) rim.Add((a,b));
+                }
                 bool right = (slice & 1) != 0, front = (slice & 2) != 0;
                 var outward = new Vector3(right ? 1f : -1f, 0, front ? 1f : -1f).normalized;
                 for (int i = 0; i < triangles.Length; i += 3)
@@ -72,20 +90,25 @@ namespace Driving
                     face = Clip(face, 0, bounds.min.x + bounds.size.x * .46f, right);
                     face = Clip(face, 2, bounds.min.z + bounds.size.z * .46f, front);
                     if (face.Count < 3) continue;
-                    int first = vertices.Count;
-                    foreach (var col in face) { vertices.Add(col.top); vertices.Add(col.bottom); }
-                    for (int j = 1; j < face.Count - 1; j++)
+                    int first = ColumnIndex(face[0]), b = ColumnIndex(face[1]);
+                    for (int j = 2; j < face.Count; j++)
                     {
-                        int b = first + 2*j;
-                        indices.AddRange(new[] {first,b,b+2, first+1,b+3,b+1});
-                    }
-                    for (int j = 0; j < face.Count; j++)
-                    {
-                        int a = first + 2*j, b = first + 2*((j+1)%face.Count);
-                        indices.AddRange(new[] {a,a+1,b, b,a+1,b+1});
+                        int c = ColumnIndex(face[j]);
+                        if (first != b && b != c && c != first)
+                        {
+                            indices.Add(first); indices.Add(b); indices.Add(c);
+                            indices.Add(first+1); indices.Add(c+1); indices.Add(b+1);
+                            Edge(first,b); Edge(b,c); Edge(c,first);
+                        }
+                        b = c;
                     }
                 }
-                if (vertices.Count == 0) continue;
+                if (indices.Count == 0) continue;
+                foreach (var (a,b) in rim)
+                {
+                    indices.Add(a); indices.Add(a+1); indices.Add(b);
+                    indices.Add(b); indices.Add(a+1); indices.Add(b+1);
+                }
                 var extent = new Bounds(vertices[0], Vector3.zero);
                 foreach (var v in vertices) extent.Encapsulate(v);
                 for (int i = 0; i < vertices.Count; i++) vertices[i] -= extent.center;
