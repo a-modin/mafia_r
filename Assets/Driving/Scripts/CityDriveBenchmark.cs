@@ -17,6 +17,13 @@ namespace Driving
         static readonly Vector3[] Loop = { new(-12,0,21), new(-12,0,-33), new(22,0,-35),
             new(38,0,-5), new(38,0,21), new(-12,0,21), new(-12,0,-33), new(22,0,-35) };
 
+        // Two approaches from the night driving profile. Repeat the busy part
+        // of the street with the same traffic and cache still resident.
+        static readonly Vector3[] West = { new(-28,0,37.5f), new(-76,0,37.5f), new(-28,0,37.5f),
+            new(-76,0,37.5f), new(-28,0,37.5f) };
+        static readonly Vector3[] East = { new(186,0,-27), new(225.44f,0,-.3f), new(265,0,26.6f),
+            new(186,0,-27), new(265,0,26.6f) };
+
         internal enum Part { VehicleCollision, BodyImpact, DentNormals, StreamObjects, Districts, StreetTraffic, LampCache, StreamRoads }
         static readonly double[] elapsed = new double[8];
 
@@ -47,7 +54,7 @@ namespace Driving
         {
             public double ms, collision, body, normals, props, districts, traffic, cache, roads;
             public long triangles;
-            public int renders;
+            public int renders, cached, width, height;
             public Vector3 point;
             public int frame, cars, walkers, pending, lights, collections, steps, segment;
         }
@@ -73,6 +80,8 @@ namespace Driving
             var instance = new GameObject(nameof(CityDriveBenchmark));
             DontDestroyOnLoad(instance);
             instance.AddComponent<CityDriveBenchmark>().path =
+                Array.IndexOf(args, "-westYardDrive") >= 0 ? West :
+                Array.IndexOf(args, "-eastYardDrive") >= 0 ? East :
                 Array.IndexOf(args, "-yardDrive") >= 0 ? Loop : Route;
         }
 #endif
@@ -149,6 +158,8 @@ namespace Driving
                     if (count == samples.Length) { Finish(3); return; }
                     samples[count++] = new Sample {
                         frame = Time.frameCount, ms = (now - previous) * 1000, point = point,
+                        cached = lights ? lights.CachedLights : 0,
+                        width = view.scaledPixelWidth, height = view.scaledPixelHeight,
                         segment = next, cars = city.ActiveStreetCars, walkers = city.WalkerCount,
                         pending = city.SpawnCount, lights = lights ? lights.ActiveLights : 0,
                         collections = GC.CollectionCount(0), steps = steps,
@@ -180,12 +191,12 @@ namespace Driving
                 // Buffer samples to avoid allocations and disk I/O during the timed route.
                 string file = Path.GetFullPath($"CityDrive-{DateTime.Now:yyyyMMdd-HHmmss-fff}.csv");
                 using var output = new StreamWriter(File.Open(file, FileMode.CreateNew));
-                output.WriteLine("frame,frame_ms,x,z,segment,cars,walkers,pending,lights,gc,steps,renders,triangles,collision,body,normals,props,districts,traffic,cache,roads");
+                output.WriteLine("frame,frame_ms,x,z,segment,cars,walkers,pending,lights,gc,steps,renders,triangles,collision,body,normals,props,districts,traffic,cache,roads,cached,width,height");
                 for (int i = 0; i < count; i++)
                 {
                     var s = samples[i];
                     output.WriteLine(FormattableString.Invariant(
-                        $"{s.frame},{s.ms:F3},{s.point.x:F2},{s.point.z:F2},{s.segment},{s.cars},{s.walkers},{s.pending},{s.lights},{s.collections},{s.steps},{s.renders},{s.triangles},{s.collision:F3},{s.body:F3},{s.normals:F3},{s.props:F3},{s.districts:F3},{s.traffic:F3},{s.cache:F3},{s.roads:F3}"));
+                        $"{s.frame},{s.ms:F3},{s.point.x:F2},{s.point.z:F2},{s.segment},{s.cars},{s.walkers},{s.pending},{s.lights},{s.collections},{s.steps},{s.renders},{s.triangles},{s.collision:F3},{s.body:F3},{s.normals:F3},{s.props:F3},{s.districts:F3},{s.traffic:F3},{s.cache:F3},{s.roads:F3},{s.cached},{s.width},{s.height}"));
                 }
                 Debug.Log($"CITY_DRIVE_COMPLETE {count} {file}");
             }

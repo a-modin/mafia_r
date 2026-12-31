@@ -17,9 +17,9 @@ namespace Driving.Tests
             fixture=new GameObject("Shadow quality tests");
             // The city intentionally limits casters. Test unrestricted lighting
             // independently of the scene left active by previous editor tests.
-            testScene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(
-                UnityEditor.SceneManagement.NewSceneSetup.EmptyScene,
-                UnityEditor.SceneManagement.NewSceneMode.Additive);
+            // A previous Play Mode test can leave an unsaved untitled scene.
+            // A preview scene is isolated even in that case.
+            testScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
             UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(fixture, testScene);
             fixture.SetActive(false);
             atmosphere=fixture.AddComponent<WorldAtmosphere>();
@@ -46,7 +46,43 @@ namespace Driving.Tests
         {
             Object.DestroyImmediate(fixture);
             Object.DestroyImmediate(lampRoot);
-            UnityEditor.SceneManagement.EditorSceneManager.CloseScene(testScene, true);
+            UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(testScene);
+        }
+
+        [Test]
+        public void RecentShadowDepthsTransferOnlyExactMatchesAndEvictTheOldest()
+        {
+            var recent = new LampShadowCache.RecentDepths();
+            var maps = new Texture2D[StreetLightShadows.CityBudget + 1];
+            var tiles = new Mesh();
+            var keys = new Hash128[maps.Length];
+            try
+            {
+                var lamp = lights[0];
+                for (int i = 0; i < maps.Length; i++)
+                {
+                    lamp.transform.position += Vector3.right;
+                    keys[i] = LampShadowCache.LightKey(lamp, 1);
+                    maps[i] = new Texture2D(4, 4);
+                    recent.Store(keys[i], maps[i], i == 1 ? tiles : null);
+                }
+                Assert.IsFalse(maps[0]);
+                Assert.IsFalse(recent.Take(keys[0], out _, out _));
+                Assert.IsFalse(recent.Take(LampShadowCache.LightKey(lamp, 0), out _, out _));
+                Assert.IsTrue(recent.Take(keys[1], out var hit, out var coverage));
+                Assert.AreSame(maps[1], hit);
+                Assert.AreSame(tiles, coverage);
+                Assert.IsFalse(recent.Take(keys[1], out _, out _));
+                recent.Clear();
+                Assert.IsTrue(hit && coverage);
+                Assert.IsFalse(maps[^1]);
+            }
+            finally
+            {
+                recent.Clear();
+                foreach (var map in maps) if (map) Object.DestroyImmediate(map);
+                if (tiles) Object.DestroyImmediate(tiles);
+            }
         }
 
         [Test]

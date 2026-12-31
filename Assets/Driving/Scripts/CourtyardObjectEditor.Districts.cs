@@ -154,11 +154,23 @@ namespace Driving
             list.Add(prop);
         }
 
+        bool quitting;
+        void OnApplicationQuit() => quitting = true;
+
         void RestoreDistricts(bool build)
         {
             snowRead = null;
             snowRequest = null;
             CancelVehicle();
+            // The prepared house can already have been destroyed by Unity on
+            // exit. Never publish it or wake sleeping roots during teardown.
+            // Its item is still in unbuilt, which is included in pending saves.
+            if (quitting)
+            {
+                (houseSteps as System.IDisposable)?.Dispose();
+                houseSteps = null;
+                return;
+            }
             if (houseSteps != null)
             {
                 while (houseSteps.MoveNext()) { }

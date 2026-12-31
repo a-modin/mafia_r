@@ -22,11 +22,14 @@ namespace Driving
         readonly List<int> triangles = new();
         Mesh mesh;
         MeshRenderer snowRenderer;
+        // The mesh instance survives board edits and weather changes.
+        internal int Revision { get; private set; }
         internal float Depth { get; private set; }
         BenchCastingSnow[] castings;
 
         internal void UpdateCover(MeshRenderer[] boards, float metres)
         {
+            Revision++;
             Depth = Mathf.Clamp(metres, 0f, MaxDepth);
             if (Depth <= 0f)
             {

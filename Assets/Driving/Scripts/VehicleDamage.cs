@@ -1442,6 +1442,7 @@ namespace Driving
 
         void BreakLamp(Lamp lamp)
         {
+            GetComponent<VehicleLod>()?.BreakLens(lamp.lens);
             lamp.broken = true;
             if (lamp.lens.name == "Headlight" ? separateHeadlightGlass : separateRearGlass)
             {
@@ -1656,6 +1657,7 @@ namespace Driving
                     if (!E34LensStrained(indicator.lens) && (speed < 5f || !StruckLens(indicator.lens, .25f))) continue;
                 }
                 else if (!StruckLens(indicator.lens, dentRadius)) continue;
+                GetComponent<VehicleLod>()?.BreakLens(indicator.lens);
                 indicator.broken = true;
                 indicator.lens.enabled = false;
                 if (indicator.light) indicator.light.enabled = false;

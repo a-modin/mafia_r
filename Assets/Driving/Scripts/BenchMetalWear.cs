@@ -51,6 +51,7 @@ namespace Driving
                     CityBake.Write(path, writer => breaks.Save(writer, Boards));
                 }
             }
+            shadowDirty = true;
             InitialBoards = recipe;
             Apply();
             if (snow) snow.RefreshBoards(Boards);
@@ -65,6 +66,7 @@ namespace Driving
 
         internal void SetBrokenBoards(int count)
         {
+            shadowDirty = true;
             InitialBoards = null;
             if (!breaks && count > 0) breaks = gameObject.AddComponent<BenchBreaks>();
             BrokenBoardCount = breaks ? breaks.UpdateBreaks(Boards, count, variantSeed, BreakGroundHeight) : 0;
@@ -113,6 +115,91 @@ namespace Driving
         const string IronShader = "Driving/Bench Painted Iron";
         const string WoodShader = "Driving/Bench Painted Wood";
 
+        // Keep individual slats for picking, paint and fracture. Their opaque
+        // shadow pass has no vertex displacement or alpha test, so every light
+        // can draw the exact same triangles in one submission per bench.
+        Mesh boardShadow;
+        Material shadowMaterial;
+        MeshRenderer[] shadowBoards;
+        bool shadowDirty = true;
+
+        void LateUpdate()
+        {
+            if (!Application.IsPlaying(gameObject) || gameObject.scene.path != SceneModeSwitch.CourtyardPath) return;
+            if (shadowDirty) RebuildBoardShadow();
+            if (shadowBoards == null) return;
+            var parameters = new RenderParams(shadowMaterial)
+            {
+                shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly,
+                layer = gameObject.layer
+            };
+            Graphics.RenderMesh(parameters, boardShadow, 0, transform.localToWorldMatrix);
+        }
+
+        internal Mesh RebuildBoardShadow()
+        {
+            RestoreBoardShadows();
+            shadowDirty = false;
+            var slats = Boards;
+            if (slats.Length < 2) return null;
+            var toBench = transform.worldToLocalMatrix;
+            int count = 0;
+            foreach (var board in slats)
+            {
+                if (!board.enabled || !board.gameObject.activeInHierarchy) continue;
+                var material = board.sharedMaterial;
+                if (board.forceRenderingOff || board.gameObject.layer != gameObject.layer ||
+                    board.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.On ||
+                    !material || material.shader.name != WoodShader ||
+                    !board.TryGetComponent<MeshFilter>(out var filter) || !filter.sharedMesh ||
+                    !filter.sharedMesh.isReadable || filter.sharedMesh.subMeshCount != 1 ||
+                    (toBench * board.localToWorldMatrix).determinant <= 0) return null;
+                shadowMaterial = material;
+                count++;
+            }
+            if (count < 2) return null;
+            var parts = new CombineInstance[count];
+            var sources = new MeshRenderer[count];
+            int i = 0;
+            foreach (var board in slats)
+            {
+                if (!board.enabled || !board.gameObject.activeInHierarchy) continue;
+                sources[i] = board;
+                parts[i++] = new CombineInstance
+                {
+                    mesh = board.GetComponent<MeshFilter>().sharedMesh,
+                    transform = toBench * board.localToWorldMatrix
+                };
+            }
+            if (!boardShadow) boardShadow = new Mesh { name = "Bench board shadows" };
+            boardShadow.Clear();
+            boardShadow.CombineMeshes(parts);
+            shadowBoards = sources;
+            foreach (var board in sources) board.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return boardShadow;
+        }
+
+        void RestoreBoardShadows()
+        {
+            if (shadowBoards == null) return;
+            foreach (var board in shadowBoards)
+                if (board) board.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            shadowBoards = null;
+        }
+
+        void OnDisable()
+        {
+            RestoreBoardShadows();
+            shadowDirty = true;
+        }
+
+        void OnDestroy()
+        {
+            if (!boardShadow) return;
+            if (Application.isPlaying) Destroy(boardShadow);
+            else DestroyImmediate(boardShadow);
+        }
+
         void Awake()
         {
             if (Application.isPlaying && randomizeOnPlay)
@@ -124,6 +211,7 @@ namespace Driving
         void OnValidate() => Apply();
         void OnTransformChildrenChanged()
         {
+            shadowDirty = true;
             boards = null;
             Apply();
         }

@@ -56,27 +56,33 @@ namespace Driving
                 if (renderer.name.StartsWith("Снег", System.StringComparison.Ordinal) ||
                     renderer.name.StartsWith("Contact snow ", System.StringComparison.Ordinal) ||
                     mesh.name.StartsWith("Snow ", System.StringComparison.Ordinal)) continue;
-                if (Moving(t) || renderer.name is "Headlight" or "Tail light" or "Reverse light" or "TailLamp_L" or "TailLamp_R" ||
+                if (Moving(t) || (effects && renderer == effects.taxiSign)) continue;
+                bool lamp = renderer.name is "Headlight" or "Tail light" or "Reverse light" or "TailLamp_L" or "TailLamp_R" ||
                     Includes(controls.indicatorLenses, renderer) ||
-                    (effects && (renderer == effects.taxiSign || Includes(effects.brakeLenses, renderer) ||
-                        Includes(effects.runningLenses, renderer) || Includes(effects.reverseLenses, renderer)))) continue;
+                    (effects && (Includes(effects.brakeLenses, renderer) ||
+                        Includes(effects.runningLenses, renderer) || Includes(effects.reverseLenses, renderer)));
+                // A repaired lens can use a different shader from its broken replacement.
+                if (lamp && damage && damage.IsLampBroken(renderer)) continue;
                 renderer.GetSharedMaterials(slots);
                 if (slots.Count != mesh.subMeshCount) continue;
-                bool eligible = true, painted = false;
+                bool eligible = true, painted = false, shadowOnly = lamp;
                 for (int i = 0; i < slots.Count; i++)
                 {
                     var mat = slots[i];
-                    if (!mat || mat.renderQueue > 2000 || (mat.shader != enamel &&
-                        (mat.shader != standard || mat.mainTexture || mat.IsKeywordEnabled("_NORMALMAP") ||
-                         mat.IsKeywordEnabled("_METALLICGLOSSMAP") || mat.IsKeywordEnabled("_DETAIL_MULX2") ||
-                         mat.GetTexture("_EmissionMap") || mat.GetTexture("_OcclusionMap"))))
+                    if (!mat || mat.renderQueue > 2000 || !mat.GetShaderPassEnabled("ShadowCaster"))
                     { eligible = false; break; }
-                    painted |= mat.shader == enamel;
+                    if (mat.shader == enamel) { painted = true; continue; }
+                    if (mat.shader != standard || mat.GetFloat("_Mode") != 0 || mat.IsKeywordEnabled("_ALPHATEST_ON"))
+                    { eligible = false; break; }
+                    // Textures, dashboard dials and emissive lamps need their
+                    // authored colour passes, but cast solid Standard shadows.
+                    shadowOnly |= mat.mainTexture || mat.IsKeywordEnabled("_NORMALMAP") ||
+                        mat.IsKeywordEnabled("_METALLICGLOSSMAP") || mat.IsKeywordEnabled("_DETAIL_MULX2") ||
+                        mat.GetTexture("_EmissionMap") || mat.GetTexture("_OcclusionMap");
                 }
-                // Independent blocks control lamps, indicators, signs and glass.
-                if (!eligible || (!painted && renderer.HasPropertyBlock())) continue;
+                if (!eligible || (!painted && !lamp && renderer.HasPropertyBlock())) continue;
                 var matrix = Matrix4x4.identity;
-                if (sources.Count > 0 && renderer.gameObject.layer != layer) continue;
+                if (shadowSources.Count > 0 && renderer.gameObject.layer != layer) continue;
                 int panels = 0;
                 for (var p = t; p != root; p = p.parent)
                 {
@@ -101,11 +107,11 @@ namespace Driving
                 full.Add(mesh);
                 low.TryGetValue(filter, out var small);
                 pieces.Add(new Piece(source, small, matrix, indices));
-                // Paint-only panels already cost one colour draw. Keep the
-                // renderer (and its live property block) for that pass.
-                if (painted && slots.Count == 1)
+                // Keep all original slots and live colour overrides for lamps,
+                // textured trim and single-slot paint. Pack only their shadows.
+                if (shadowOnly || (painted && slots.Count == 1))
                 {
-                    indices[0] = -1;
+                    System.Array.Fill(indices, -1);
                     continue;
                 }
                 sources.Add(renderer);
@@ -136,6 +142,9 @@ namespace Driving
                 return false;
             }
         }
+
+        internal bool IncludesShadow(Renderer part) =>
+            part is MeshRenderer renderer && shadowSources.Contains(renderer);
 
         // Only immutable geometry is shared. Each car retains its own renderers,
         // materials, property blocks and damage state. The last user frees both LODs.

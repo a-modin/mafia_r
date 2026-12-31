@@ -43,6 +43,38 @@ namespace Driving.Tests
             Assert.Throws<EndOfStreamException>(() => CityBake.ReadBlock(input, 1, scratch));
         }
 
+        [Test]
+        public void QuittingDisposesPendingHouseWithoutActivatingIt()
+        {
+            const System.Reflection.BindingFlags flags =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            bool disposed = false;
+            System.Collections.IEnumerator Steps()
+            {
+                try
+                {
+                    yield return 0;
+                    Assert.Fail("House assembly resumed during teardown");
+                }
+                finally { disposed = true; }
+            }
+            var fixture = new GameObject("Exiting during district load");
+            fixture.SetActive(false);
+            try
+            {
+                var editor = fixture.AddComponent<CourtyardObjectEditor>();
+                var type = typeof(CourtyardObjectEditor);
+                var pending = Steps();
+                Assert.IsTrue(pending.MoveNext());
+                type.GetField("houseSteps", flags).SetValue(editor, pending);
+                type.GetMethod("OnApplicationQuit", flags).Invoke(editor, null);
+                type.GetMethod("RestoreDistricts", flags).Invoke(editor, new object[] { false });
+                Assert.IsTrue(disposed);
+                Assert.IsNull(type.GetField("houseSteps", flags).GetValue(editor));
+            }
+            finally { Object.DestroyImmediate(fixture); }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void TrafficLaunchDefersPropWorkByOneTurnWithoutStarvation(bool collision)
@@ -338,6 +370,45 @@ namespace Driving.Tests
                 Object.DestroyImmediate(copy);
                 File.Delete(path);
             }
+        }
+
+        [Test]
+        public void BenchCastsOnlyRemainingBoardsAndRestoresTheirIndependentShadows()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Driving/Models/Bench/Courtyard_Bench.prefab");
+            var bench = Object.Instantiate(prefab).GetComponent<BenchMetalWear>();
+            try
+            {
+                void CheckShadow()
+                {
+                    var mesh = bench.RebuildBoardShadow();
+                    Assert.IsNotNull(mesh);
+                    var visible = bench.Boards.Where(b => b.enabled).ToArray();
+                    Assert.AreEqual(visible.Sum(b => (int)b.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0)),
+                        (int)mesh.GetIndexCount(0));
+                    Assert.IsTrue(visible.All(b => b.shadowCastingMode == ShadowCastingMode.Off));
+                    var vertices = mesh.vertices;
+                    int i = 0;
+                    foreach (var board in visible)
+                        foreach (var point in board.GetComponent<MeshFilter>().sharedMesh.vertices)
+                            Assert.Less(Vector3.Distance(bench.transform.TransformPoint(vertices[i++]),
+                                board.transform.TransformPoint(point)), .0001f);
+                }
+                bench.transform.SetPositionAndRotation(new Vector3(15, 0, -30), Quaternion.Euler(0, 38, 0));
+                CheckShadow();
+                bench.SetMissingBoards(2);
+                bench.SetBrokenBoards(1);
+                CheckShadow();
+                bench.SetMissingBoards(bench.Boards.Length);
+                Assert.IsNull(bench.RebuildBoardShadow());
+                Assert.IsTrue(bench.Boards.All(b => b.shadowCastingMode == ShadowCastingMode.On));
+                bench.SetMissingBoards(0);
+                CheckShadow();
+                bench.enabled = false;
+                Assert.IsTrue(bench.Boards.All(b => b.shadowCastingMode == ShadowCastingMode.On));
+            }
+            finally { Object.DestroyImmediate(bench.gameObject); }
         }
 
         [Test]

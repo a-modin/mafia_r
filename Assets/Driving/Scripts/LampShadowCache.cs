@@ -18,6 +18,7 @@ namespace Driving
         readonly Dictionary<Mesh, Hash128> geometry = new();
         readonly List<Hash128> keys = new();
         readonly List<Slot> slots = new();
+        readonly RecentDepths recent = new();
         readonly Material material;
         readonly string device;
         float snow;
@@ -145,7 +146,7 @@ namespace Driving
                 if (Eligible(slot.light) && System.Array.IndexOf(lamps, slot.light) >= 0 &&
                     slot.projection == LightKey(slot.light, snow) &&
                     (!refresh || slot.key == Key(slot.light))) continue;
-                Release(slot);
+                Release(slot, retain: !weather);
                 slots.RemoveAt(i);
             }
             foreach (var light in lamps)
@@ -181,7 +182,15 @@ namespace Driving
                     }
                     continue;
                 }
-                if (slot.failed || Time.unscaledTime < slot.readyAt || uploaded) continue;
+                if (slot.failed) continue;
+                if (slot.read == null && slot.coverage == null && recent.Take(slot.key, out var textureHit, out var tileHit))
+                {
+                    slot.texture = textureHit;
+                    slot.tiles = tileHit;
+                    Connect(slot);
+                    continue;
+                }
+                if (Time.unscaledTime < slot.readyAt || uploaded) continue;
                 if (slot.coverage == null)
                 {
                     slot.read ??= LampShadowStorage.Load(slot.path, slot.size);
@@ -258,12 +267,15 @@ namespace Driving
         void Connect(Slot slot)
         {
             var cb = slot.merge = new CommandBuffer { name = "Restore static lamp depth" };
-            var runs = slot.coverage.Result;
+            var runs = slot.coverage?.Result;
             slot.coverage = null;
-            if (runs.vertices.Length > 0)
+            if (runs != null && runs.vertices.Length > 0)
             {
                 slot.tiles = new Mesh { name = "Occupied lamp shadow tiles", vertices = runs.vertices, triangles = runs.triangles };
                 slot.tiles.UploadMeshData(true);
+            }
+            if (slot.tiles)
+            {
                 cb.SetGlobalTexture(Depth, slot.texture);
                 cb.DrawMesh(slot.tiles, Matrix4x4.identity, material, 0, 1);
             }
@@ -285,7 +297,7 @@ namespace Driving
             slot.capture.Release();
         }
 
-        void Release(Slot slot)
+        void Release(Slot slot, bool retain = false)
         {
             if (slot == baking) StopCapture(slot);
             // An abandoned task may still read its array. Let it finish and
@@ -299,6 +311,11 @@ namespace Driving
                     slot.light.RemoveCommandBuffer(MergeEvent, slot.merge);
                 }
                 slot.merge.Release();
+                if (retain && slot.texture)
+                {
+                    recent.Store(slot.key, slot.texture, slot.tiles);
+                    return;
+                }
             }
             if (slot.texture) Object.Destroy(slot.texture);
             if (slot.tiles) Object.Destroy(slot.tiles);
@@ -308,6 +325,7 @@ namespace Driving
         {
             foreach (var slot in slots) Release(slot);
             slots.Clear();
+            recent.Clear();
             foreach (var caster in casters) caster.Release();
             casters.Clear();
             Active = 0;
@@ -320,6 +338,61 @@ namespace Driving
             {
                 if (Application.isPlaying) Object.Destroy(material);
                 else Object.DestroyImmediate(material);
+            }
+        }
+
+        // Keep only the last few completed projections. Crossing the lamp
+        // selection boundary twice should not inflate another 4 MiB texture.
+        // No lights, scene objects or command buffers are retained here.
+        internal sealed class RecentDepths
+        {
+            readonly List<(Hash128 key, Texture texture, Mesh tiles)> entries = new(StreetLightShadows.CityBudget);
+
+            internal void Store(Hash128 key, Texture texture, Mesh tiles)
+            {
+                if (entries.Count == StreetLightShadows.CityBudget) Discard(0);
+                entries.Add((key, texture, tiles));
+            }
+
+            internal bool Take(Hash128 key, out Texture texture, out Mesh tiles)
+            {
+                for (int i = entries.Count - 1; i >= 0; i--)
+                {
+                    var item = entries[i];
+                    if (item.key != key) continue;
+                    if (!item.texture || (item.texture is RenderTexture rt && !rt.IsCreated()))
+                    {
+                        Discard(i);
+                        continue;
+                    }
+                    texture = item.texture;
+                    tiles = item.tiles;
+                    entries.RemoveAt(i);
+                    return true;
+                }
+                texture = null;
+                tiles = null;
+                return false;
+            }
+
+            void Discard(int index)
+            {
+                var item = entries[index];
+                entries.RemoveAt(index);
+                ReleaseResource(item.texture);
+                ReleaseResource(item.tiles);
+            }
+
+            static void ReleaseResource(Object resource)
+            {
+                if (!resource) return;
+                if (Application.isPlaying) Object.Destroy(resource);
+                else Object.DestroyImmediate(resource);
+            }
+
+            internal void Clear()
+            {
+                while (entries.Count > 0) Discard(entries.Count - 1);
             }
         }
 

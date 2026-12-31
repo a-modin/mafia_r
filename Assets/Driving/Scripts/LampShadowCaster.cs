@@ -20,7 +20,8 @@ namespace Driving
             {
                 var model = (Model)prop.item.model;
                 if (model is not (Model.LargeSpruce or Model.NewYearSpruce or Model.House or Model.ShellGarage or Model.MetalGarage
-                    or Model.Dome or Model.Slide or Model.HockeyRink or Model.Substation or Model.RuinedWall)) continue;
+                    or Model.Dome or Model.Slide or Model.HockeyRink or Model.Substation or Model.RuinedWall or Model.Bench)
+                    && !IsTyre(model)) continue;
                 var root = prop.root;
                 if (!root || !root.activeInHierarchy ||
                     !cache.Near(new Bounds(root.transform.position, Vector3.one * (2 * Margin(model))))) continue;
@@ -31,7 +32,13 @@ namespace Driving
                 {
                     if (r.gameObject.layer != 0 || !r.enabled || r.forceRenderingOff ||
                         !cache.Near(r.bounds)) continue;
-                    if (model == Model.House && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly) continue;
+                    // Entrance benches are children of the house. Boards already
+                    // share a single live caster. Only cache the snow and castings.
+                    if (model == Model.Bench || (model == Model.House && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly))
+                    {
+                        if (!r.transform.parent || !r.transform.parent.TryGetComponent<BenchMetalWear>(out _) ||
+                            !r.sharedMaterial || r.sharedMaterial.shader.name is not ("Driving/Bench Snow" or "Driving/Bench Painted Iron")) continue;
+                    }
                     if (garage && (r.transform.IsChildOf(garage.left) || r.transform.IsChildOf(garage.right) ||
                         r.transform.IsChildOf(garage.wicket) || (garage.padlock && r.transform.IsChildOf(garage.padlock.transform)))) continue;
                     if (!r.GetComponentInParent<LODGroup>()) result.Add(r);
@@ -54,8 +61,11 @@ namespace Driving
         readonly Matrix4x4 matrix;
         readonly bool shadowOnly;
         readonly SpruceImpact spruce;
+        readonly BenchSnow bench;
+        readonly int revision;
 
-        internal bool Valid => source && proxy && (!spruce || !spruce.HasLocalSnow) && source.enabled && !source.forceRenderingOff &&
+        internal bool Valid => source && proxy && (ReferenceEquals(bench, null) || (bench && bench.Revision == revision)) &&
+            (!spruce || !spruce.HasLocalSnow) && source.enabled && !source.forceRenderingOff &&
             source.gameObject.activeInHierarchy && filter && mesh && filter.sharedMesh == mesh &&
             source.sharedMaterial == material && source.localToWorldMatrix.Equals(matrix);
 
@@ -63,6 +73,8 @@ namespace Driving
         {
             source = r;
             spruce = r.GetComponentInParent<SpruceImpact>();
+            bench = r.GetComponentInParent<BenchSnow>();
+            revision = bench ? bench.Revision : 0;
             bounds = r.bounds;
             this.filter = filter;
             mesh = filter.sharedMesh;

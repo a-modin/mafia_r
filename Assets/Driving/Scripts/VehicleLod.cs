@@ -210,6 +210,12 @@ namespace Driving
             bodyDamaged = damaged;
             if (damaged) batch?.Restore();
         }
+
+        // A strike can remove a lens without denting its supporting panel.
+        internal void BreakLens(Renderer lens)
+        {
+            if (!bodyDamaged && batch?.IncludesShadow(lens) == true) SetBodyDamaged(true);
+        }
         float blend;
         internal bool DistantSnow => isActiveAndEnabled && far;
 
